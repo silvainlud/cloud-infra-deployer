@@ -1,6 +1,6 @@
 // Commande deploy-gateway : proxy de déploiement filtré devant Coolify.
 //
-//	deploy-gateway serve            démarre le proxy (configuration par variables d'environnement)
+//	deploy-gateway serve [fichier]   démarre le proxy (variables d'environnement ; fichier = ressources.yaml, sinon DEPLOY_RESSOURCES_FILE)
 //	deploy-gateway valider <yaml>   valide un fichier ressources.yaml (utilisé par la CI de cloud-infra)
 //	deploy-gateway sante            sonde /healthz en local (HEALTHCHECK du conteneur)
 package main
@@ -22,7 +22,7 @@ func main() {
 	case "valider":
 		err = cmdValider(os.Args[2:])
 	case "serve":
-		err = cmdServe()
+		err = cmdServe(os.Args[2:])
 	case "sante":
 		err = cmdSante()
 	case "version":
@@ -38,5 +38,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: deploy-gateway serve | valider <ressources.yaml> | sante | version")
+	fmt.Fprintln(os.Stderr, "usage: deploy-gateway serve [ressources.yaml] | valider <ressources.yaml> | sante | version")
 }

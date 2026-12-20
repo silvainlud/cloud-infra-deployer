@@ -47,7 +47,7 @@ Sous-commandes de l'image `ghcr.io/silvainlud/cloud-infra-deployer:<tag>` (priv�
 
 | Commande | Rôle |
 |---|---|
-| `serve` | démarre le proxy (refuse de démarrer si `ressources.yaml` est absent ou invalide) |
+| `serve [fichier]` | démarre le proxy ; le fichier en argument est prioritaire sur `DEPLOY_RESSOURCES_FILE` ; refuse de démarrer si `ressources.yaml` est absent ou invalide. `DEPLOY_OWNER_ID` et `COOLIFY_<NOM>_*` restent obligatoires : en local, utiliser `make dev` puis `make run` |
 | `valider <fichier>` | valide `ressources.yaml` ; utilisée par la CI de cloud-infra |
 | `sante` | sonde `/healthz` en local (HEALTHCHECK du conteneur) |
 

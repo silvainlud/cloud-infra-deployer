@@ -40,18 +40,30 @@ func getenvInt(k string, def int) (int, error) {
 	return n, nil
 }
 
+// cheminRessources : l'argument de la ligne de commande est prioritaire sur DEPLOY_RESSOURCES_FILE.
+func cheminRessources(args []string) string {
+	if len(args) == 1 {
+		return args[0]
+	}
+	return getenv("DEPLOY_RESSOURCES_FILE", "/config/ressources.yaml")
+}
+
 // Variables : DEPLOY_LISTEN, DEPLOY_RESSOURCES_FILE, DEPLOY_STATE_DIR, DEPLOY_OIDC_ISSUER, DEPLOY_OIDC_JWKS_URL,
 // DEPLOY_OIDC_AUDIENCE, DEPLOY_OWNER_ID (obligatoire), DEPLOY_COOLIFY_ENVS_PATH, DEPLOY_RATE_REPO, DEPLOY_RATE_RESSOURCE,
 // et COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN pour chaque serveur déclaré dans ressources.yaml.
-func cmdServe() error {
+func cmdServe(args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: deploy-gateway serve [ressources.yaml]")
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	cfg, err := config.Charger(getenv("DEPLOY_RESSOURCES_FILE", "/config/ressources.yaml"))
+	fichier := cheminRessources(args)
+	cfg, err := config.Charger(fichier)
 	if err != nil {
 		return fmt.Errorf("fichier d'autorisation invalide ou absent (refus de démarrer): %w", err)
 	}
 	owner := os.Getenv("DEPLOY_OWNER_ID")
 	if owner == "" {
-		return errors.New("DEPLOY_OWNER_ID est obligatoire")
+		return errors.New("DEPLOY_OWNER_ID est obligatoire (en local : make dev puis make run)")
 	}
 	issuer := getenv("DEPLOY_OIDC_ISSUER", oidc.Issuer)
 	ver := &oidc.Verifier{
