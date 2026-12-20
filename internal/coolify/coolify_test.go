@@ -42,7 +42,7 @@ func TestContratCoolify(t *testing.T) {
 	}
 	// seules les routes prévues sont appelées
 	for _, a := range f.Appels {
-		if !strings.HasPrefix(a, "GET /api/v1/") && !strings.HasPrefix(a, "PATCH /api/v1/applications/app1/envs") && !strings.HasPrefix(a, "POST /api/v1/applications/app1/envs") {
+		if !strings.HasPrefix(a, "GET /api/v1/") && !strings.HasPrefix(a, "POST /api/v1/deploy") && !strings.HasPrefix(a, "PATCH /api/v1/applications/app1/envs") && !strings.HasPrefix(a, "POST /api/v1/applications/app1/envs") {
 			t.Errorf("appel inattendu: %s", a)
 		}
 	}
@@ -101,5 +101,44 @@ func TestErreurIndiqueMethodeEtChemin(t *testing.T) {
 	_, err = c.Deploy(context.Background(), "u1")
 	if !errors.Is(err, ErrIndisponible) || strings.Contains(err.Error(), "?") || strings.Contains(err.Error(), "tok") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// Cas exact de production : COOLIFY_PROJECT_URL se termine par « / » (https://coolify.silvain.eu/).
+// Un « // » devant /api provoquerait un 404 ; la base doit être normalisée.
+func TestBaseAvecSlashFinal(t *testing.T) {
+	f := fakecoolify.New("tok")
+	defer f.Close()
+	f.Envs["fsfcujhwaa4xxpm1giyyioir"] = []fakecoolify.Env{{Key: "TAG", Value: "1.0"}}
+	for _, base := range []string{f.URL + "/", f.URL + "//", f.URL + "/api", f.URL + "/api/v1/"} {
+		c := New(base, "tok")
+		if v, ok, err := c.GetEnv(context.Background(), "fsfcujhwaa4xxpm1giyyioir", "TAG"); err != nil || !ok || v != "1.0" {
+			t.Errorf("%q: %q %v %v", base, v, ok, err)
+		}
+	}
+}
+
+func TestDeployRepliGET(t *testing.T) {
+	f := fakecoolify.New("tok")
+	defer f.Close()
+	c := New(f.URL, "tok")
+	if d, err := c.Deploy(context.Background(), "app1"); err != nil || d == "" {
+		t.Fatalf("POST: %v", err)
+	}
+	f.SetGETSeulement(true)
+	if d, err := c.Deploy(context.Background(), "app1"); err != nil || d == "" {
+		t.Fatalf("repli GET: %v", err)
+	}
+	var posts, gets int
+	for _, a := range f.Appels {
+		if strings.HasPrefix(a, "POST /api/v1/deploy") {
+			posts++
+		}
+		if strings.HasPrefix(a, "GET /api/v1/deploy") {
+			gets++
+		}
+	}
+	if posts != 2 || gets != 1 {
+		t.Fatalf("posts=%d gets=%d %v", posts, gets, f.Appels)
 	}
 }

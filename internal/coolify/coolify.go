@@ -147,15 +147,22 @@ func (c *Client) SetEnv(ctx context.Context, uuid, nom, valeur string, existe bo
 	return c.do(ctx, "écriture variable", method, c.envPath(uuid), body, nil)
 }
 
-// Deploy déclenche le déploiement et renvoie l'uuid du déploiement.
+// Deploy déclenche le déploiement et renvoie l'uuid du déploiement. L'API documentée actuelle est
+// POST /api/v1/deploy?uuid=… ; les versions plus anciennes n'acceptent que GET : repli sur GET si POST est refusé (404/405).
 func (c *Client) Deploy(ctx context.Context, uuid string) (string, error) {
+	chemin := "/api/v1/deploy?uuid=" + url.QueryEscape(uuid) + "&force=false"
 	var r struct {
 		Deployments []struct {
 			DeploymentUUID string `json:"deployment_uuid"`
 			ResourceUUID   string `json:"resource_uuid"`
 		} `json:"deployments"`
 	}
-	if err := c.do(ctx, "déclenchement", http.MethodGet, "/api/v1/deploy?uuid="+url.QueryEscape(uuid)+"&force=false", nil, &r); err != nil {
+	err := c.do(ctx, "déclenchement", http.MethodPost, chemin, nil, &r)
+	var h *ErreurHTTP
+	if errors.As(err, &h) && (h.Code == http.StatusNotFound || h.Code == http.StatusMethodNotAllowed) {
+		err = c.do(ctx, "déclenchement", http.MethodGet, chemin, nil, &r)
+	}
+	if err != nil {
 		return "", err
 	}
 	for _, d := range r.Deployments {

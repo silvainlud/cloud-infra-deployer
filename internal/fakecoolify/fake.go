@@ -24,6 +24,7 @@ type Fake struct {
 	Sante        map[string]string // uuid app -> santé
 	Panne        bool              // répond 503 partout
 	Deploiements int
+	GETSeulement bool     // ancienne API : /deploy refuse POST
 	Auto         bool     // déploiements immédiatement « finished » (usage local)
 	Appels       []string // « METHODE chemin » (traçabilité)
 }
@@ -77,6 +78,8 @@ func (f *Fake) NbDeploiements() int {
 	return f.Deploiements
 }
 
+func (f *Fake) SetGETSeulement(v bool) { f.mu.Lock(); f.GETSeulement = v; f.mu.Unlock() }
+
 func (f *Fake) SetPanne(p bool) { f.mu.Lock(); f.Panne = p; f.mu.Unlock() }
 
 func (f *Fake) handle(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +92,10 @@ func (f *Fake) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.Panne {
 		http.Error(w, "boom", 503)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "//") {
+		http.NotFound(w, r) // un « // » devant /api donne 404 sur un vrai Coolify
 		return
 	}
 	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/") // api v1 ...
@@ -139,7 +146,11 @@ func (f *Fake) handle(w http.ResponseWriter, r *http.Request) {
 		default:
 			http.NotFound(w, r)
 		}
-	case len(p) == 3 && p[2] == "deploy" && r.Method == http.MethodGet:
+	case len(p) == 3 && p[2] == "deploy" && (r.Method == http.MethodGet || r.Method == http.MethodPost):
+		if r.Method == http.MethodPost && f.GETSeulement {
+			http.Error(w, "method not allowed", 405)
+			return
+		}
 		f.Deploiements++
 		id := fmt.Sprintf("dep%04d", f.Deploiements)
 		if _, ok := f.Statuts[id]; !ok {

@@ -145,7 +145,7 @@ Routes Coolify utilisées (API v1, à vérifier sur la version installée) :
 | lire les variables | `GET /api/v1/applications/{uuid}/envs` |
 | modifier une variable existante | `PATCH /api/v1/applications/{uuid}/envs` (corps `key`, `value`, `is_preview`) |
 | créer une variable absente | `POST /api/v1/applications/{uuid}/envs` |
-| déclencher le déploiement | `GET /api/v1/deploy?uuid={uuid}` |
+| déclencher le déploiement | `POST /api/v1/deploy?uuid={uuid}&force=false` (repli sur `GET` si 404/405, anciennes versions) |
 | état du déploiement / de l'application | `GET /api/v1/deployments/{uuid}`, `GET /api/v1/applications/{uuid}` |
 
 Variantes possibles selon la version de Coolify : une route différente pour les variables (réglable par `DEPLOY_COOLIFY_ENVS_PATH`),
