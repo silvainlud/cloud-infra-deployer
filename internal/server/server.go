@@ -318,7 +318,7 @@ func resumeCoolify(err error) string {
 		return h.Resume()
 	}
 	if errors.Is(err, coolify.ErrIndisponible) {
-		return "Coolify injoignable ou en erreur (5xx)"
+		return "Coolify injoignable ou en erreur 5xx (" + strings.TrimPrefix(err.Error(), coolify.ErrIndisponible.Error()+": ") + "). Indice : vérifier COOLIFY_<NOM>_URL"
 	}
 	return "Coolify a renvoyé une réponse inattendue"
 }

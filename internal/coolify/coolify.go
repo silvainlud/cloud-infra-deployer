@@ -29,26 +29,55 @@ type Client struct {
 	HTTP      *http.Client
 }
 
+// NormaliserBase tolère un slash final et un suffixe /api ou /api/v1 déjà présent (les routes l'ajoutent elles-mêmes).
+func NormaliserBase(base string) string {
+	b := strings.TrimRight(strings.TrimSpace(base), "/")
+	for _, suf := range []string{"/api/v1", "/api"} {
+		if strings.HasSuffix(b, suf) {
+			return strings.TrimRight(strings.TrimSuffix(b, suf), "/")
+		}
+	}
+	return b
+}
+
 func New(base, token string) *Client {
-	return &Client{Base: strings.TrimRight(base, "/"), Token: token, CheminEnv: CheminEnvsDefaut,
+	return &Client{Base: NormaliserBase(base), Token: token, CheminEnv: CheminEnvsDefaut,
 		HTTP: &http.Client{Timeout: 20 * time.Second}}
 }
 
 // ErreurHTTP : réponse 3xx/4xx de Coolify (route inexistante, jeton refusé, valeur rejetée…).
 type ErreurHTTP struct {
-	Code int
-	Op   string
+	Code    int
+	Op      string
+	Methode string
+	Chemin  string // sans query ni jeton
 }
 
-func (e *ErreurHTTP) Error() string { return fmt.Sprintf("coolify: %s: HTTP %d", e.Op, e.Code) }
+func (e *ErreurHTTP) Error() string {
+	return fmt.Sprintf("coolify: %s: %s %s: HTTP %d", e.Op, e.Methode, e.Chemin, e.Code)
+}
 
-// Resume : texte sans secret, destiné à l'appelant.
+// Resume : texte sans secret, destiné à l'appelant (méthode, chemin, indice).
 func (e *ErreurHTTP) Resume() string {
-	return fmt.Sprintf("Coolify a répondu HTTP %d (%s)", e.Code, e.Op)
+	return fmt.Sprintf("Coolify a répondu HTTP %d (%s : %s %s)%s", e.Code, e.Op, e.Methode, e.Chemin, e.Indice())
+}
+
+// Indice propose une cause probable selon le code.
+func (e *ErreurHTTP) Indice() string {
+	switch e.Code {
+	case 404:
+		return ". Indice : uuid d'application inconnu ou route DEPLOY_COOLIFY_ENVS_PATH inadaptée à cette version de Coolify"
+	case 401, 403:
+		return ". Indice : jeton Coolify refusé ou droits insuffisants (lecture, écriture, déploiement)"
+	case 422:
+		return ". Indice : Coolify a refusé la valeur ou le nom de variable"
+	}
+	return ""
 }
 
 // Le jeton n'est jamais inclus dans les erreurs.
 func (c *Client) do(ctx context.Context, op, method, path string, body any, out any) error {
+	chemin, _, _ := strings.Cut(path, "?")
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -65,15 +94,15 @@ func (c *Client) do(ctx context.Context, op, method, path string, body any, out 
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %s: réseau", ErrIndisponible, op)
+		return fmt.Errorf("%w: %s: %s %s: réseau", ErrIndisponible, op, method, chemin)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode >= 500 {
-		return fmt.Errorf("%w: %s: HTTP %d", ErrIndisponible, op, resp.StatusCode)
+		return fmt.Errorf("%w: %s: %s %s: HTTP %d", ErrIndisponible, op, method, chemin, resp.StatusCode)
 	}
 	if resp.StatusCode >= 300 {
-		return &ErreurHTTP{Code: resp.StatusCode, Op: op}
+		return &ErreurHTTP{Code: resp.StatusCode, Op: op, Methode: method, Chemin: chemin}
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

@@ -66,3 +66,40 @@ func TestErreurs(t *testing.T) {
 		t.Fatalf("réseau: %v", err)
 	}
 }
+
+func TestNormaliserBase(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://c.example.org":         "https://c.example.org",
+		"https://c.example.org/":        "https://c.example.org",
+		"https://c.example.org/api":     "https://c.example.org",
+		"https://c.example.org/api/":    "https://c.example.org",
+		"https://c.example.org/api/v1/": "https://c.example.org",
+		" http://127.0.0.1:8000 ":       "http://127.0.0.1:8000",
+		"https://c.example.org/coolify": "https://c.example.org/coolify",
+	} {
+		if got := NormaliserBase(in); got != want {
+			t.Errorf("%q: %q, attendu %q", in, got, want)
+		}
+	}
+}
+
+func TestErreurIndiqueMethodeEtChemin(t *testing.T) {
+	f := fakecoolify.New("tok")
+	defer f.Close()
+	c := New(f.URL, "tok")
+	c.CheminEnv = "/api/v1/inconnu/{uuid}/envs"
+	_, _, err := c.GetEnv(context.Background(), "u1", "X")
+	var h *ErreurHTTP
+	if !errors.As(err, &h) || h.Code != 404 || h.Methode != "GET" || h.Chemin != "/api/v1/inconnu/u1/envs" {
+		t.Fatalf("%v", err)
+	}
+	if !strings.Contains(h.Resume(), "GET /api/v1/inconnu/u1/envs") || !strings.Contains(h.Resume(), "uuid d'application inconnu") {
+		t.Fatal(h.Resume())
+	}
+	// la query du déclenchement n'apparaît pas dans le chemin
+	f.SetPanne(true)
+	_, err = c.Deploy(context.Background(), "u1")
+	if !errors.Is(err, ErrIndisponible) || strings.Contains(err.Error(), "?") || strings.Contains(err.Error(), "tok") {
+		t.Fatalf("%v", err)
+	}
+}

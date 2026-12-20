@@ -49,6 +49,7 @@ Sous-commandes de l'image `ghcr.io/silvainlud/cloud-infra-deployer:<tag>` (priv�
 |---|---|
 | `serve [fichier]` | démarre le proxy ; le fichier en argument est prioritaire sur `DEPLOY_RESSOURCES_FILE` ; refuse de démarrer si `ressources.yaml` est absent ou invalide. `DEPLOY_OWNER_ID` et `COOLIFY_<NOM>_*` restent obligatoires : en local, utiliser `make dev` puis `make run` |
 | `valider <fichier>` | valide `ressources.yaml` ; utilisée par la CI de cloud-infra |
+| `diagnostic <alias> [fichier]` | **lecture seule** : interroge Coolify pour la ressource (application puis variables) et affiche code HTTP et cause probable, sans jamais afficher le jeton. Même variables `COOLIFY_<NOM>_*` que `serve` |
 | `sante` | sonde `/healthz` en local (HEALTHCHECK du conteneur) |
 
 ### Configuration (variables d'environnement)
@@ -121,6 +122,35 @@ Un dev container est fourni (`.devcontainer/`). Le faux Coolify (`internal/fakec
 
 Publication : tag `vX.Y.Z` → le workflow `image.yml` pousse l'image **privée** sur ghcr.io ; le tag glissant `v1` de l'action
 se déplace à la main après chaque version compatible. Le workflow `ci.yml` exécute l'action contre un faux proxy.
+
+## Diagnostic Coolify
+
+Une erreur 502 du proxy nomme maintenant l'opération, la méthode et le chemin appelés (sans jeton ni query), avec un indice :
+404 = uuid inconnu ou route `DEPLOY_COOLIFY_ENVS_PATH` inadaptée ; 401/403 = jeton ou droits ; 422 = valeur ou nom refusé. Le même
+texte est dans `detail` du journal d'audit. Au démarrage, le proxy vérifie en plus que chaque uuid du fichier existe dans Coolify
+(avertissement dans le journal, jamais bloquant).
+
+Depuis le serveur, dans le conteneur du proxy (variables `COOLIFY_*` déjà présentes) :
+
+```bash
+/deploy-gateway diagnostic riftbound-api /config/ressources.yaml
+```
+
+`COOLIFY_<NOM>_URL` : `https://hôte[:port]`, avec ou sans slash final ; un suffixe `/api` ou `/api/v1` est toléré (retiré).
+
+Routes Coolify utilisées (API v1, à vérifier sur la version installée) :
+
+| Usage | Route |
+|---|---|
+| lire les variables | `GET /api/v1/applications/{uuid}/envs` |
+| modifier une variable existante | `PATCH /api/v1/applications/{uuid}/envs` (corps `key`, `value`, `is_preview`) |
+| créer une variable absente | `POST /api/v1/applications/{uuid}/envs` |
+| déclencher le déploiement | `GET /api/v1/deploy?uuid={uuid}` |
+| état du déploiement / de l'application | `GET /api/v1/deployments/{uuid}`, `GET /api/v1/applications/{uuid}` |
+
+Variantes possibles selon la version de Coolify : une route différente pour les variables (réglable par `DEPLOY_COOLIFY_ENVS_PATH`),
+ou une mise à jour groupée `PATCH .../envs/bulk` (non utilisée). Une application Docker Compose n'expose pas forcément ses
+variables par cette route avant un premier déploiement : c'est ce que `diagnostic` permet de constater (« variable absente »).
 
 ## Points à confirmer (non inventés)
 

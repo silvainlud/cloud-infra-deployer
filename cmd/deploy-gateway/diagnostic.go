@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/silvainlud/cloud-infra-deployer/internal/config"
+	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
+)
+
+// cmdDiagnostic : `deploy-gateway diagnostic <alias> [ressources.yaml]`. Lecture seule : aucune écriture, aucun
+// déploiement, le jeton n'est jamais affiché. Nécessite COOLIFY_<NOM>_URL et COOLIFY_<NOM>_TOKEN (comme `serve`).
+func cmdDiagnostic(args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return errors.New("usage: deploy-gateway diagnostic <alias> [ressources.yaml]")
+	}
+	cfg, err := config.Charger(cheminRessources(args[1:]))
+	if err != nil {
+		return err
+	}
+	res, ok := cfg.Ressources[args[0]]
+	if !ok {
+		return fmt.Errorf("alias %q absent du fichier", args[0])
+	}
+	nom := cfg.Serveurs[res.Serveur].Coolify
+	u, t := os.Getenv("COOLIFY_"+nom+"_URL"), os.Getenv("COOLIFY_"+nom+"_TOKEN")
+	if u == "" || t == "" {
+		return fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires", nom, nom)
+	}
+	c := coolify.New(u, t)
+	c.CheminEnv = getenv("DEPLOY_COOLIFY_ENVS_PATH", coolify.CheminEnvsDefaut)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if !diagnostiquer(ctx, os.Stdout, args[0], res, c) {
+		return errors.New("diagnostic : problème détecté")
+	}
+	return nil
+}
+
+// verdict traduit une erreur Coolify en code HTTP lisible et cause probable.
+func verdict(err error) string {
+	var h *coolify.ErreurHTTP
+	switch {
+	case errors.As(err, &h):
+		return fmt.Sprintf("HTTP %d%s", h.Code, h.Indice())
+	case errors.Is(err, coolify.ErrIndisponible):
+		return "injoignable ou erreur 5xx (" + err.Error() + "). Indice : vérifier COOLIFY_<NOM>_URL (http(s)://hôte:port ; un suffixe /api est toléré), réseau entre le proxy et Coolify"
+	}
+	return "erreur : " + err.Error()
+}
+
+// diagnostiquer écrit un rapport et retourne true si tout est en ordre.
+func diagnostiquer(ctx context.Context, w io.Writer, alias string, res config.Ressource, c *coolify.Client) bool {
+	ok := true
+	fmt.Fprintf(w, "Ressource %s : serveur %s, uuid %s, variable %s\nCoolify : %s\n", alias, res.Serveur, res.UUID, res.Variable.Nom, c.Base)
+
+	appPath := "/api/v1/applications/" + res.UUID
+	envPath := strings.ReplaceAll(c.CheminEnv, "{uuid}", res.UUID)
+
+	statut, err := c.Sante(ctx, res.UUID)
+	appOK := err == nil
+	if appOK {
+		fmt.Fprintf(w, "1. GET %s : HTTP 200, statut %q\n", appPath, statut)
+	} else {
+		ok = false
+		fmt.Fprintf(w, "1. GET %s : %s\n", appPath, verdict(err))
+	}
+
+	_, existe, err := c.GetEnv(ctx, res.UUID, res.Variable.Nom)
+	switch {
+	case err == nil && existe:
+		fmt.Fprintf(w, "2. GET %s : HTTP 200, variable %s présente\n", envPath, res.Variable.Nom)
+	case err == nil:
+		fmt.Fprintf(w, "2. GET %s : HTTP 200, variable %s absente (elle sera créée au premier déploiement ; rollback impossible ce jour-là)\n", envPath, res.Variable.Nom)
+	default:
+		ok = false
+		fmt.Fprintf(w, "2. GET %s : %s\n", envPath, verdict(err))
+	}
+
+	switch {
+	case ok:
+		fmt.Fprintln(w, "Conclusion : lecture OK. L'écriture (PATCH/POST sur la même route) et le déploiement ne sont pas testés (lecture seule).")
+	case !appOK:
+		fmt.Fprintln(w, "Conclusion : l'application n'est pas lisible : vérifier l'uuid dans deploy/ressources.yaml, l'URL et le jeton.")
+	default:
+		fmt.Fprintln(w, "Conclusion : l'application existe mais la route des variables échoue : adapter DEPLOY_COOLIFY_ENVS_PATH à cette version de Coolify.")
+	}
+	return ok
+}
