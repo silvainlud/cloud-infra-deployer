@@ -120,7 +120,7 @@ attendre() {
       [[ "$FIN_STATUT" =~ ^($NONTERMINAUX)$ ]] || return 0
       journal "… $FIN_STATUT (santé: ${SANTE:-n/a})"
     elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 ]]; then
-      MESSAGE="Lecture du déploiement refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
+      MESSAGE="Lecture du déploiement $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
     fi
     if (( SECONDS - debut >= DEP_DELAI )); then FIN_STATUT=delai_depasse; return 0; fi
     sleep "$DEP_POLL"
@@ -135,7 +135,12 @@ rollback() {
     MESSAGE="${MESSAGE:+$MESSAGE. }Rollback impossible (${ROLLBACK_RES}). Intervention manuelle requise."
     return 1
   fi
-  id="$(jq -r '.id' <<<"$HTTP_BODY")"
+  id="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || id=""
+  if [[ -z "$id" ]]; then
+    ROLLBACK_RES="réponse sans identifiant ($(extrait "$HTTP_BODY"))"
+    MESSAGE="${MESSAGE:+$MESSAGE. }Rollback non suivi : intervention manuelle requise."
+    return 1
+  fi
   attendre "$id"
   T_ROLLBACK=$((SECONDS - t0))
   if [[ "$FIN_STATUT" == termine ]]; then
@@ -155,11 +160,16 @@ main() {
   body="$(jq -nc --arg r "$DEP_RESSOURCE" --arg v "$DEP_VALEUR" --arg c "$cle" --argjson rb "$([[ "${DEP_ROLLBACK:-false}" == true ]] && echo true || echo false)" \
     '{ressource:$r, valeur:$v, cle_idempotence:$c, rollback:$rb}')"
   if ! proxy_retry POST /v1/deployments "$body"; then
-    MESSAGE="${MESSAGE:-Proxy: HTTP $HTTP_CODE, $(erreur_proxy "$HTTP_BODY")}"
+    MESSAGE="${MESSAGE:-Proxy ($DEP_URL_PROXY/v1/deployments): $(erreur_proxy "$HTTP_BODY")}"
     erreur_gha "$MESSAGE"
     return 1
   fi
-  DEP_ID="$(jq -r '.id' <<<"$HTTP_BODY")"
+  DEP_ID="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || DEP_ID=""
+  if [[ -z "$DEP_ID" ]]; then
+    MESSAGE="Réponse du proxy sans identifiant de déploiement (HTTP $HTTP_CODE, corps: $(extrait "$HTTP_BODY"))"
+    erreur_gha "$MESSAGE"
+    return 1
+  fi
   ANCIENNE="$(jq -r '.ancienne_valeur // ""' <<<"$HTTP_BODY")"
   URL_COOLIFY="$(jq -r '.url_coolify // ""' <<<"$HTTP_BODY")"
   journal "Déploiement $DEP_ID lancé"
@@ -187,7 +197,7 @@ main() {
   STATUT=echec
   MESSAGE="$echec"
   erreur_gha "$echec"
-  if [[ "${DEP_ROLLBACK:-false}" == true ]]; then rollback; fi
+  if [[ "${DEP_ROLLBACK:-false}" == true && -n "$DEP_ID" ]]; then rollback; fi
   return 1
 }
 

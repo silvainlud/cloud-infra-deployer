@@ -64,7 +64,7 @@ func (s *Server) lire(w http.ResponseWriter, r *http.Request) {
 	cp, err := s.rafraichir(r.Context(), rec, res)
 	if err != nil {
 		s.audit(r, cl, rec.Alias, res.Variable.Nom, "echec", 502, err.Error(), "id", rec.ID)
-		erreur(w, 502, "coolify_indisponible", "Coolify indisponible")
+		erreur(w, 502, "coolify_indisponible", resumeCoolify(err))
 		return
 	}
 	ecrire(w, 200, s.vue(cp))
@@ -191,12 +191,12 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	if err := s.lancer(r.Context(), child, res, child.Valeur); err != nil {
-		s.finir(child, StatutEchec, "rollback non lancé")
+		s.echecLancement(child)
 		s.mu.Lock()
 		rec.RollbackID = ""
 		s.st.sauver()
 		s.mu.Unlock()
-		refus(502, "coolify_indisponible", "Coolify indisponible ou a refusé la requête", err.Error())
+		refus(502, "coolify_indisponible", resumeCoolify(err), err.Error())
 		return
 	}
 	s.mu.Lock()

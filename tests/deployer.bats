@@ -106,3 +106,27 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   [ "$status" -ne 0 ]
   grep -q 'id-token' "$GITHUB_STEP_SUMMARY"
 }
+
+@test "régression : POST 200 sans corps (rejeu vide) = échec explicite, pas de GET sur /v1/deployments/" {
+  : >"$SCEN/post_raw"; echo 200 >"$SCEN/post_code"
+  export DEP_ROLLBACK=true
+  lancer
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sans identifiant"* && "$output" == *"HTTP 200"* && "$output" == *"(vide)"* ]]
+  ! grep -q '^GET /v1/deployments' "$SCEN/appels.log"
+  ! grep -q '/rollback' "$SCEN/appels.log"
+}
+
+@test "régression : GET non JSON (404 texte) : code HTTP et extrait dans le message" {
+  printf '404 page not found' >"$SCEN/get_raw"; echo 404 >"$SCEN/get_code"
+  lancer
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"HTTP 404"* && "$output" == *"réponse non JSON: 404 page not found"* ]]
+  ! grep -q 'jeton-oidc-test' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "erreur JSON du proxy : code HTTP, code et message" {
+  echo '{"code":"coolify_indisponible","message":"Coolify a répondu HTTP 404 (écriture variable)"}' >"$SCEN/post_raw"; echo 400 >"$SCEN/post_code"
+  lancer
+  [[ "$output" == *"HTTP 400 coolify_indisponible: Coolify a répondu HTTP 404"* ]]
+}

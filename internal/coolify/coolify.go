@@ -34,12 +34,18 @@ func New(base, token string) *Client {
 		HTTP: &http.Client{Timeout: 20 * time.Second}}
 }
 
-type erreurHTTP struct {
+// ErreurHTTP : réponse 3xx/4xx de Coolify (route inexistante, jeton refusé, valeur rejetée…).
+type ErreurHTTP struct {
 	Code int
 	Op   string
 }
 
-func (e *erreurHTTP) Error() string { return fmt.Sprintf("coolify: %s: HTTP %d", e.Op, e.Code) }
+func (e *ErreurHTTP) Error() string { return fmt.Sprintf("coolify: %s: HTTP %d", e.Op, e.Code) }
+
+// Resume : texte sans secret, destiné à l'appelant.
+func (e *ErreurHTTP) Resume() string {
+	return fmt.Sprintf("Coolify a répondu HTTP %d (%s)", e.Code, e.Op)
+}
 
 // Le jeton n'est jamais inclus dans les erreurs.
 func (c *Client) do(ctx context.Context, op, method, path string, body any, out any) error {
@@ -67,7 +73,7 @@ func (c *Client) do(ctx context.Context, op, method, path string, body any, out 
 		return fmt.Errorf("%w: %s: HTTP %d", ErrIndisponible, op, resp.StatusCode)
 	}
 	if resp.StatusCode >= 300 {
-		return &erreurHTTP{Code: resp.StatusCode, Op: op}
+		return &ErreurHTTP{Code: resp.StatusCode, Op: op}
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

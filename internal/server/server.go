@@ -224,6 +224,11 @@ func (s *Server) creer(w http.ResponseWriter, r *http.Request) {
 	s.st.purger(now)
 	if prec := s.st.parCle[cle]; prec != nil {
 		defer s.mu.Unlock()
+		if len(prec.Reponse) == 0 {
+			s.audit(r, cl, d.Ressource, res.Variable.Nom, "refus", 409, "clé d'idempotence en cours d'initialisation")
+			erreur(w, 409, "conflit", "un appel avec cette clé d'idempotence est en cours")
+			return
+		}
 		if prec.CorpsHash != corps {
 			s.audit(r, cl, d.Ressource, res.Variable.Nom, "refus", 409, "clé d'idempotence réutilisée")
 			erreur(w, 409, "conflit", "clé d'idempotence déjà utilisée avec un autre corps")
@@ -247,9 +252,9 @@ func (s *Server) creer(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	if err := s.lancer(r.Context(), rec, res, valeur); err != nil {
-		s.finir(rec, StatutEchec, "coolify indisponible ou refus")
+		s.echecLancement(rec)
 		s.audit(r, cl, d.Ressource, res.Variable.Nom, "echec", 502, err.Error(), "id", rec.ID)
-		erreur(w, 502, "coolify_indisponible", "Coolify indisponible ou a refusé la requête")
+		erreur(w, 502, "coolify_indisponible", resumeCoolify(err))
 		return
 	}
 	s.mu.Lock()
@@ -304,6 +309,29 @@ func (s *Server) reponseInitiale(rec *Record) []byte {
 	}
 	b, _ := json.Marshal(v)
 	return append(b, '\n')
+}
+
+// resumeCoolify décrit l'échec sans détail interne ni secret (code HTTP et opération).
+func resumeCoolify(err error) string {
+	var h *coolify.ErreurHTTP
+	if errors.As(err, &h) {
+		return h.Resume()
+	}
+	if errors.Is(err, coolify.ErrIndisponible) {
+		return "Coolify injoignable ou en erreur (5xx)"
+	}
+	return "Coolify a renvoyé une réponse inattendue"
+}
+
+// echecLancement termine l'enregistrement et libère sa clé d'idempotence : un nouvel essai avec la même clé
+// doit relancer l'opération, jamais rejouer une réponse vide.
+func (s *Server) echecLancement(rec *Record) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.st.parCle, rec.CleHash)
+	rec.CleHash = ""
+	rec.terminer(StatutEchec, "lancement échoué côté Coolify", s.o.Now())
+	s.st.sauver()
 }
 
 func (s *Server) finir(rec *Record, statut, erreur string) {

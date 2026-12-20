@@ -52,6 +52,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/health":
             code = int(lire("health_code", "200"))
             return self.rep(code, brut=lire("health.json", "{}").encode())
+        if p.startswith("/v1/deployments/") and lire("get_raw"):
+            return self.rep(int(lire("get_code", "404")), brut=lire("get_raw").encode())
         if p.startswith("/v1/deployments/"):
             id_ = p.rsplit("/", 1)[1]
             nom = "statuts.txt" if id_ == "dep1" else "rollback_statuts.txt"
@@ -67,6 +69,8 @@ class H(BaseHTTPRequestHandler):
         c = self.corps()
         self.noter(c)
         p = self.path
+        if p == "/v1/deployments" and os.path.exists(os.path.join(d, "post_raw")):
+            return self.rep(int(lire("post_code", "200")), brut=lire("post_raw").encode())
         if p == "/v1/deployments":
             code = int(lire("post_code", "202"))
             if code == 202:

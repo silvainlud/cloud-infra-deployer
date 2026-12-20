@@ -66,8 +66,19 @@ hc_boucle() { # url code jsonpath operateur attendu delai essais intervalle
   done
 }
 
-# Texte lisible d'une réponse d'erreur du proxy (code et message seulement).
-erreur_proxy() { jq -r '"\(.code // "?"): \(.message // "")"' <<<"${1:-null}" 2>/dev/null || echo "réponse illisible"; }
+# Extrait d'un corps de réponse, sur une ligne, borné (jamais d'en-tête ni de jeton).
+extrait() { local t; t="$(printf '%s' "${1:-}" | tr '\r\n\t' '   ' | cut -c1-300)"; printf '%s' "${t:-(vide)}"; }
+
+# Description d'une réponse d'erreur du proxy : « HTTP 403 non_autorise: texte » ou, hors JSON, un extrait du corps.
+# Utilise HTTP_CODE (positionné par proxy) et le corps passé en argument.
+erreur_proxy() {
+  local d
+  if d="$(jq -er 'select(type=="object") | "\(.code // "?"): \(.message // "")"' <<<"${1:-}" 2>/dev/null)"; then
+    printf 'HTTP %s %s' "${HTTP_CODE:-?}" "$d"
+  else
+    printf 'HTTP %s, réponse non JSON: %s' "${HTTP_CODE:-?}" "$(extrait "${1:-}")"
+  fi
+}
 
 # Valeur d'échappement pour un tableau Markdown.
 md() { local s="${1//|/\\|}"; printf '%s' "${s//$'\n'/ }"; }

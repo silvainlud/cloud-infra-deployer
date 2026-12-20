@@ -440,3 +440,36 @@ func TestDemarrageRefuseSansClientCoolify(t *testing.T) {
 		t.Fatal("un serveur déclaré sans client doit empêcher le démarrage")
 	}
 }
+
+// Régression (premier run réel) : un lancement échoué côté Coolify ne doit pas laisser une clé d'idempotence
+// rejouant une réponse VIDE (200 sans corps) lors du nouvel essai de l'action.
+func TestEchecCoolifyNeBloquePasLaCle(t *testing.T) {
+	e := nouveau(t)
+	bon := e.srv.o.Coolify["project"].(*coolify.Client)
+	mauvais := coolify.New(e.fake.URL, tokCool)
+	mauvais.CheminEnv = "/api/v1/inexistant/{uuid}/envs" // route erronée : Coolify répond 404
+	e.srv.o.Coolify["project"] = mauvais
+
+	c, m := e.deployer("1.9.0", "run5-1-riftbound-api")
+	msg, _ := m["message"].(string)
+	if c != 502 || m["code"] != "coolify_indisponible" || !strings.Contains(msg, "HTTP 404") {
+		t.Fatalf("le code HTTP de Coolify doit être indiqué: %d %v", c, m)
+	}
+	// nouvel essai avec la MÊME clé, une fois la route corrigée
+	e.srv.o.Coolify["project"] = bon
+	c, m = e.deployer("1.9.0", "run5-1-riftbound-api")
+	if c != 202 || m["id"] == nil || m["id"] == "" {
+		t.Fatalf("le rejeu ne doit pas renvoyer un corps vide: %d %v", c, m)
+	}
+}
+
+func TestRejeuSansReponseRefuse(t *testing.T) {
+	e := nouveau(t)
+	// appel concurrent en cours d'initialisation : enregistrement sans réponse
+	cle := hash("silvainlud/riftbound-api", "k-vide")
+	e.srv.st.ajouter(&Record{ID: "dep_x", Alias: "riftbound-api", Depot: "silvainlud/riftbound-api", Statut: StatutAttente,
+		Debut: e.now, CleHash: cle, CorpsHash: hash("riftbound-api", "1.9.1", "false")})
+	if c, m := e.deployer("1.9.1", "k-vide"); c != 409 || m["code"] != "conflit" {
+		t.Fatalf("%d %v", c, m)
+	}
+}
