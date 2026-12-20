@@ -21,17 +21,21 @@ lien_run() { printf '%s/%s/actions/runs/%s' "${GITHUB_SERVER_URL:-https://github
 
 creer() {
   local prod=false body id
+  groupe "🚀 Création du Deployment GitHub"
   [[ "${DEP_ENVIRONNEMENT:?}" == "production" ]] && prod=true
   body="$(jq -nc --arg ref "$GITHUB_SHA" --arg env "$DEP_ENVIRONNEMENT" --argjson prod "$prod" \
     --arg desc "Déploiement de ${DEP_RESSOURCE:?} via cloud-infra-deployer" \
     '{ref:$ref, environment:$env, auto_merge:false, required_contexts:[], production_environment:$prod, task:"deploy", description:$desc}')"
   if ! gh_api POST "/repos/$GITHUB_REPOSITORY/deployments" "$body"; then
-    erreur_gha "Création du Deployment GitHub impossible (HTTP $API_CODE) : vérifier permissions: deployments: write"
+    fin_groupe
+    erreur_gha "❌ Création du Deployment GitHub impossible (HTTP $API_CODE) : vérifier permissions: deployments: write"
     exit 1
   fi
-  id="$(jq -er '.id' <<<"$API_BODY")" || { erreur_gha "Réponse GitHub inattendue"; exit 1; }
+  id="$(jq -er '.id' <<<"$API_BODY")" || { fin_groupe; erreur_gha "❌ Réponse GitHub inattendue"; exit 1; }
+  info "✅ Deployment #$id créé (environnement $DEP_ENVIRONNEMENT, ref ${GITHUB_SHA:0:7}, production=$prod)"
   statut "$id" in_progress "Déploiement en cours" ""
   printf 'deployment_github_id=%s\n' "$id" >>"${GITHUB_OUTPUT:?}"
+  fin_groupe
 }
 
 statut() { # id state description [environment_url]
@@ -39,16 +43,18 @@ statut() { # id state description [environment_url]
   body="$(jq -nc --arg s "$state" --arg d "$desc" --arg l "$(lien_run)" --arg e "$envurl" --arg env "${DEP_ENVIRONNEMENT:-}" \
     '{state:$s, description:$d, log_url:$l, auto_inactive:true} + (if $e != "" then {environment_url:$e} else {} end) + (if $env != "" then {environment:$env} else {} end)')"
   gh_api POST "/repos/$GITHUB_REPOSITORY/deployments/$id/statuses" "$body" \
-    || { journal "Statut $state du Deployment $id refusé (HTTP $API_CODE)"; return 1; }
+    || { printf '::warning::⚠️ Statut %s du Deployment %s refusé (HTTP %s)\n' "$state" "$id" "$API_CODE"; return 1; }
+  info "📌 Deployment #$id → $state"
 }
 
 # Commentaire de PR unique, mis à jour (marqueur HTML). Sans PR liée à l'événement : rien.
 commenter() { # fichier_rapport
   local pr marqueur="<!-- cloud-infra-deployer:${DEP_RESSOURCE:?}:${DEP_ENVIRONNEMENT:?} -->" corps cid
-  case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_target) ;; *) journal "Pas de PR liée : commentaire ignoré"; return 0 ;; esac
+  case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_target) ;; *) info "💬 pas de PR liée à l'événement : commentaire ignoré"; return 0 ;; esac
   pr="$(jq -er '.pull_request.number' "${GITHUB_EVENT_PATH:?}" 2>/dev/null)" || return 0
   corps="$(jq -nc --arg m "$marqueur" --rawfile r "$1" '{body: ($m + "\n" + $r)}')"
   gh_api GET "/repos/$GITHUB_REPOSITORY/issues/$pr/comments?per_page=100" "" || { journal "Lecture des commentaires refusée (HTTP $API_CODE)"; return 1; }
+  info "💬 commentaire de la PR #$pr"
   cid="$(jq -r --arg m "$marqueur" '[.[] | select(.body | startswith($m))][0].id // empty' <<<"$API_BODY")"
   if [[ -n "$cid" ]]; then
     gh_api PATCH "/repos/$GITHUB_REPOSITORY/issues/comments/$cid" "$corps"

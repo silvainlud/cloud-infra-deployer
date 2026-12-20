@@ -93,7 +93,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Deployment GitHub
+    - name: 🚀 Deployment GitHub
       id: deployment
       shell: bash
       env:
@@ -102,7 +102,7 @@ runs:
         DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
       run: '"$GITHUB_ACTION_PATH/scripts/github-deployment.sh" creer'
 
-    - name: Déploiement
+    - name: 📦 Déploiement (proxy, attente, healthcheck, rollback)
       id: deployer
       shell: bash
       env:
@@ -125,7 +125,7 @@ runs:
         HC_INTERVALLE: ${{ inputs.healthcheck_intervalle }}
       run: '"$GITHUB_ACTION_PATH/scripts/deployer.sh"'
 
-    - name: Statut du Deployment et rapport
+    - name: 📌 Statut du Deployment et rapport
       if: always() && !cancelled()
       shell: bash
       env:
@@ -140,7 +140,7 @@ runs:
         DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
       run: '"$GITHUB_ACTION_PATH/scripts/finaliser.sh"'
 
-    - name: Statut du Deployment (job annulé)
+    - name: 🛑 Statut du Deployment (job annulé)
       if: cancelled()
       shell: bash
       env:

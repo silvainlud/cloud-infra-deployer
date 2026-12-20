@@ -59,7 +59,11 @@ hc_boucle() { # url code jsonpath operateur attendu delai essais intervalle
   while :; do
     n=$((n + 1))
     HC_TENTATIVES=$n
-    if hc_une_tentative "$1" "$2" "$3" "$4" "$5"; then return 0; fi
+    if hc_une_tentative "$1" "$2" "$3" "$4" "$5"; then
+      info "🩺 tentative $n/$7 : HTTP $HC_CODE${HC_VALEUR:+, valeur lue « $HC_VALEUR »} ✅"
+      return 0
+    fi
+    info "🩺 tentative $n/$7 : HTTP $HC_CODE (attendu $2)${HC_VALEUR:+, valeur lue « $HC_VALEUR » (attendu : $5)} ❌"
     ((n >= $7)) && return 1
     (( SECONDS - debut + $8 > $6 )) && return 1
     sleep "$8"
@@ -84,3 +88,10 @@ erreur_proxy() {
 md() { local s="${1//|/\\|}"; printf '%s' "${s//$'\n'/ }"; }
 
 duree_txt() { printf '%ss' "${1:-0}"; }
+
+# --- présentation des journaux (groupes repliables, émojis) ---
+groupe() { printf '::group::%s\n' "$*"; }
+fin_groupe() { printf '::endgroup::\n'; }
+info() { printf '   %s\n' "$*"; }
+# mm:ss à partir d'un nombre de secondes
+chrono() { printf '%02d:%02d' $(($1 / 60)) $(($1 % 60)); }

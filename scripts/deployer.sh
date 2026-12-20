@@ -22,10 +22,29 @@ RAPPORT="${RUNNER_TEMP:-$TMP}/rapport-deploiement.md"
 
 STATUT=echec; MESSAGE=""; DEP_ID=""; ANCIENNE=""; URL_COOLIFY=""; SANTE=""; COMMIT=""; HC_RES="non demandé"; HC_VAL=""
 ROLLBACK_RES=""; T_DEPLOIEMENT=0; T_HC=0; T_ROLLBACK=0; DEBUT=$SECONDS
+ETAPES=()   # « emoji|libellé|résultat|durée en s » pour le récapitulatif et le rapport
+etape() { ETAPES+=("$1|$2|$3|$4"); }
 NONTERMINAUX='en_attente|en_cours'
+
+recap_console() {
+  local e ico lib res d
+  echo
+  echo "━━━━━━━━━━━━━━━━ 📝 Récapitulatif ━━━━━━━━━━━━━━━━"
+  for e in "${ETAPES[@]:-}"; do
+    [[ -z "$e" ]] && continue
+    IFS='|' read -r ico lib res d <<<"$e"
+    printf '  %s %-34s %-22s %s\n' "$ico" "$lib" "$res" "$(chrono "$d")"
+  done
+  case "$STATUT" in
+    reussi) echo "  ✅ Déploiement réussi en $(chrono $((SECONDS - DEBUT))) : $DEP_RESSOURCE → $DEP_VALEUR" ;;
+    restaure) echo "  ↩️  Échec, ancienne valeur restaurée (${ANCIENNE:-?}) en $(chrono $((SECONDS - DEBUT)))" ;;
+    *) echo "  ❌ Échec en $(chrono $((SECONDS - DEBUT)))${MESSAGE:+ : $MESSAGE}" ;;
+  esac
+}
 
 fin() {
   local rc=$?
+  recap_console
   ecrire_sorties
   ecrire_rapport
   rm -rf "$TMP"
@@ -69,6 +88,16 @@ ecrire_rapport() {
     echo "| Run | ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-?}/actions/runs/${GITHUB_RUN_ID:-0} |"
     [[ -n "$URL_COOLIFY" ]] && echo "| Coolify | $URL_COOLIFY |"
     [[ -n "$DEP_GH_ID" ]] && echo "| Deployment GitHub | ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-?}/deployments |"
+    if [[ ${#ETAPES[@]} -gt 0 ]]; then
+      echo; echo "### Étapes"; echo
+      echo "| | Étape | Résultat | Durée |"
+      echo "|---|---|---|---|"
+      local e ico lib res d
+      for e in "${ETAPES[@]}"; do
+        IFS='|' read -r ico lib res d <<<"$e"
+        echo "| $ico | $(md "$lib") | $(md "$res") | $(chrono "$d") |"
+      done
+    fi
     if [[ -n "$MESSAGE" ]]; then echo; echo "> $(md "$MESSAGE")"; fi
   } >"$RAPPORT"
   cat "$RAPPORT" >>"$SUMMARY"
@@ -110,6 +139,7 @@ proxy_retry() {
 # Attend un état terminal du déploiement proxy $1. Écrit FIN_STATUT. Plafond global DEP_DELAI.
 attendre() {
   local id="$1" debut=$SECONDS
+  DERNIER_STATUT=""; DERNIER_LOG=$SECONDS
   FIN_STATUT=""
   while :; do
     if proxy GET "/v1/deployments/$id"; then
@@ -118,7 +148,10 @@ attendre() {
       COMMIT="$(jq -r '.commit // ""' <<<"$HTTP_BODY")"
       local u; u="$(jq -r '.url_coolify // ""' <<<"$HTTP_BODY")"; [[ -n "$u" ]] && URL_COOLIFY="$u"
       [[ "$FIN_STATUT" =~ ^($NONTERMINAUX)$ ]] || return 0
-      journal "… $FIN_STATUT (santé: ${SANTE:-n/a})"
+      if [[ "$FIN_STATUT" != "$DERNIER_STATUT" || $((SECONDS - DERNIER_LOG)) -ge 60 ]]; then
+        info "⏳ [$(chrono $((SECONDS - debut)))] $FIN_STATUT · santé Coolify : ${SANTE:-n/a}"
+        DERNIER_STATUT="$FIN_STATUT"; DERNIER_LOG=$SECONDS
+      fi
     elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 ]]; then
       MESSAGE="Lecture du déploiement $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
     fi
@@ -129,74 +162,121 @@ attendre() {
 
 rollback() {
   local t0=$SECONDS id
-  journal "Rollback demandé"
+  groupe "↩️ Rollback : restauration de l'ancienne valeur (${ANCIENNE:-inconnue})"
   if ! proxy_retry POST "/v1/deployments/$DEP_ID/rollback"; then
     ROLLBACK_RES="refusé: $(erreur_proxy "$HTTP_BODY")"
     MESSAGE="${MESSAGE:+$MESSAGE. }Rollback impossible (${ROLLBACK_RES}). Intervention manuelle requise."
+    fin_groupe; etape "↩️" "Rollback" "❌ refusé" "$((SECONDS - t0))"; erreur_gha "↩️ $MESSAGE"
     return 1
   fi
   id="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || id=""
   if [[ -z "$id" ]]; then
     ROLLBACK_RES="réponse sans identifiant ($(extrait "$HTTP_BODY"))"
     MESSAGE="${MESSAGE:+$MESSAGE. }Rollback non suivi : intervention manuelle requise."
+    fin_groupe; etape "↩️" "Rollback" "❌ sans identifiant" "$((SECONDS - t0))"; erreur_gha "↩️ $MESSAGE"
     return 1
   fi
+  info "📡 rollback $id lancé"
   attendre "$id"
   T_ROLLBACK=$((SECONDS - t0))
   if [[ "$FIN_STATUT" == termine ]]; then
     ROLLBACK_RES="restauré (ancienne valeur rétablie, migrations de données non annulées)"
     STATUT=restaure
+    info "↩️ ancienne valeur rétablie ; les migrations de données ne sont pas annulées"
+    fin_groupe; etape "↩️" "Rollback" "✅ restauré" "$T_ROLLBACK"
+    printf '::warning::↩️ Rollback effectué : %s est revenu à %s\n' "$DEP_RESSOURCE" "${ANCIENNE:-?}"
     return 0
   fi
   ROLLBACK_RES="échec du rollback ($FIN_STATUT)"
   MESSAGE="${MESSAGE:+$MESSAGE. }Le rollback a échoué : intervention manuelle requise."
+  fin_groupe; etape "↩️" "Rollback" "❌ $FIN_STATUT" "$T_ROLLBACK"; erreur_gha "↩️ $MESSAGE"
   return 1
 }
 
 main() {
-  url_https_ou_local "$DEP_URL_PROXY" || { MESSAGE="url_proxy doit être en HTTPS"; return 1; }
-  local cle body t0=$SECONDS
+  local t_prep=$SECONDS cle body t0 t1
+  groupe "🔎 Préparation et validation des entrées"
+  info "📦 Ressource      : $DEP_RESSOURCE"
+  info "🌍 Environnement  : $DEP_ENVIRONNEMENT"
+  info "🏷️  Valeur         : $DEP_VALEUR"
+  info "📂 Dépôt / ref    : ${GITHUB_REPOSITORY:-?} @ ${GITHUB_REF:-${GITHUB_SHA:0:7}}"
+  info "📡 Proxy          : $DEP_URL_PROXY (audience $DEP_AUDIENCE)"
+  info "🩺 Healthcheck    : $([[ "$HC_ACTIF" == true ]] && echo "activé (${HC_URL:-?}${HC_JSONPATH:+, $HC_JSONPATH})" || echo "désactivé")"
+  info "↩️  Rollback       : $([[ "${DEP_ROLLBACK:-false}" == true ]] && echo "activé" || echo "désactivé")"
+  if ! url_https_ou_local "$DEP_URL_PROXY"; then
+    MESSAGE="url_proxy doit être en HTTPS"
+    fin_groupe; etape "🔎" "Préparation" "❌ entrées invalides" 0; erreur_gha "❌ $MESSAGE"
+    return 1
+  fi
   cle="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}-$DEP_RESSOURCE"
   body="$(jq -nc --arg r "$DEP_RESSOURCE" --arg v "$DEP_VALEUR" --arg c "$cle" --argjson rb "$([[ "${DEP_ROLLBACK:-false}" == true ]] && echo true || echo false)" \
     '{ressource:$r, valeur:$v, cle_idempotence:$c, rollback:$rb}')"
+  info "🔑 Clé d'idempotence : $cle"
+  fin_groupe
+  etape "🔎" "Préparation" "✅ ok" "$((SECONDS - t_prep))"
+
+  t0=$SECONDS
+  groupe "🔐 Jeton OIDC et 📡 demande au proxy"
   if ! proxy_retry POST /v1/deployments "$body"; then
     MESSAGE="${MESSAGE:-Proxy ($DEP_URL_PROXY/v1/deployments): $(erreur_proxy "$HTTP_BODY")}"
-    erreur_gha "$MESSAGE"
+    fin_groupe; etape "📡" "Demande au proxy" "❌ refusée" "$((SECONDS - t0))"
+    erreur_gha "❌ $MESSAGE"
     return 1
   fi
   DEP_ID="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || DEP_ID=""
   if [[ -z "$DEP_ID" ]]; then
     MESSAGE="Réponse du proxy sans identifiant de déploiement (HTTP $HTTP_CODE, corps: $(extrait "$HTTP_BODY"))"
-    erreur_gha "$MESSAGE"
+    fin_groupe; etape "📡" "Demande au proxy" "❌ sans identifiant" "$((SECONDS - t0))"
+    erreur_gha "❌ $MESSAGE"
     return 1
   fi
   ANCIENNE="$(jq -r '.ancienne_valeur // ""' <<<"$HTTP_BODY")"
   URL_COOLIFY="$(jq -r '.url_coolify // ""' <<<"$HTTP_BODY")"
-  journal "Déploiement $DEP_ID lancé"
+  info "🔐 jeton OIDC obtenu (masqué)"
+  info "✅ accepté (HTTP $HTTP_CODE) : déploiement $DEP_ID, ancienne valeur ${ANCIENNE:-inconnue}"
+  fin_groupe
+  etape "📡" "Demande au proxy" "✅ acceptée" "$((SECONDS - t0))"
 
+  groupe "⏳ Déploiement Coolify en cours"
+  t0=$SECONDS
   attendre "$DEP_ID"
   T_DEPLOIEMENT=$((SECONDS - t0))
   local echec=""
   if [[ "$FIN_STATUT" != termine ]]; then
     echec="Déploiement Coolify : ${FIN_STATUT:-inconnu}"
     [[ "$FIN_STATUT" == erreur ]] && echec="$MESSAGE"
-  elif [[ "$HC_ACTIF" == true ]]; then
-    local t1=$SECONDS attendu="${HC_ATTENDU:-$DEP_VALEUR}"
-    [[ -z "$attendu" ]] && attendu="$DEP_VALEUR"
-    if hc_boucle "${HC_URL:?healthcheck_url requis}" "${HC_CODE:-200}" "${HC_JSONPATH:-}" "${HC_OPERATEUR:-egal}" "$attendu" \
-        "${HC_DELAI:-300}" "${HC_ESSAIS:-30}" "${HC_INTERVALLE:-10}"; then
-      HC_RES="réussi après $HC_TENTATIVES tentative(s)"; HC_VAL="$HC_VALEUR"
-    else
-      HC_RES="échec après $HC_TENTATIVES tentative(s) (HTTP $HC_CODE)"; HC_VAL="$HC_VALEUR"
-      echec="Healthcheck en échec"
+    info "❌ $echec"
+    fin_groupe; etape "⏳" "Déploiement Coolify" "❌ ${FIN_STATUT:-inconnu}" "$T_DEPLOIEMENT"
+  else
+    info "✅ déploiement terminé · santé Coolify : ${SANTE:-n/a}${COMMIT:+ · commit ${COMMIT:0:7}}"
+    fin_groupe; etape "⏳" "Déploiement Coolify" "✅ terminé" "$T_DEPLOIEMENT"
+    if [[ "$HC_ACTIF" == true ]]; then
+      local attendu="${HC_ATTENDU:-$DEP_VALEUR}"
+      [[ -z "$attendu" ]] && attendu="$DEP_VALEUR"
+      t1=$SECONDS
+      groupe "🩺 Healthcheck de donnée"
+      info "URL : ${HC_URL:?healthcheck_url requis}"
+      info "Attendu : HTTP ${HC_CODE:-200}${HC_JSONPATH:+, ${HC_JSONPATH} ${HC_OPERATEUR:-egal} « $attendu »}"
+      if hc_boucle "$HC_URL" "${HC_CODE:-200}" "${HC_JSONPATH:-}" "${HC_OPERATEUR:-egal}" "$attendu" \
+          "${HC_DELAI:-300}" "${HC_ESSAIS:-30}" "${HC_INTERVALLE:-10}"; then
+        HC_RES="réussi après $HC_TENTATIVES tentative(s)"; HC_VAL="$HC_VALEUR"
+        T_HC=$((SECONDS - t1)); fin_groupe; etape "🩺" "Healthcheck" "✅ $HC_TENTATIVES tentative(s)" "$T_HC"
+      else
+        HC_RES="échec après $HC_TENTATIVES tentative(s) (HTTP $HC_CODE)"; HC_VAL="$HC_VALEUR"
+        echec="Healthcheck en échec"
+        T_HC=$((SECONDS - t1)); fin_groupe; etape "🩺" "Healthcheck" "❌ $HC_TENTATIVES tentative(s)" "$T_HC"
+      fi
     fi
-    T_HC=$((SECONDS - t1))
   fi
 
-  if [[ -z "$echec" ]]; then STATUT=reussi; return 0; fi
+  if [[ -z "$echec" ]]; then
+    STATUT=reussi
+    printf '::notice::✅ %s déployé en %s (%s)\n' "$DEP_RESSOURCE" "$(chrono $((SECONDS - DEBUT)))" "$DEP_VALEUR"
+    return 0
+  fi
   STATUT=echec
   MESSAGE="$echec"
-  erreur_gha "$echec"
+  erreur_gha "❌ $echec"
   if [[ "${DEP_ROLLBACK:-false}" == true && -n "$DEP_ID" ]]; then rollback; fi
   return 1
 }

@@ -6,6 +6,7 @@ here="$(dirname "$0")"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
 rc=0
+groupe "📌 Statut du Deployment GitHub et rapport"
 if [[ -n "${DEP_GH_ID:-}" ]]; then
   if [[ "${ANNULE:-false}" == true ]]; then
     "$here/github-deployment.sh" statut "$DEP_GH_ID" inactive "Job annulé ; le déploiement Coolify en cours n'est pas interrompu" || rc=1
@@ -20,4 +21,5 @@ fi
 if [[ "${COMMENTER:-false}" == true && -f "${RAPPORT:-}" ]]; then
   "$here/github-deployment.sh" commenter "$RAPPORT" || rc=1
 fi
+fin_groupe
 exit "$rc"

@@ -39,6 +39,35 @@ Entrées, sorties et défauts : voir [`action.yml`](action.yml). Points à conna
 - JSONPath accepté : `$.a.b`, `$.a[0].b` (sous-ensemble, traduit en `jq`). Opérateurs : `egal`, `regex`, `existe`.
 - Dépendances sur le runner : `bash`, `curl`, `jq`. Aucune action tierce.
 
+### Exemple de sortie
+
+Chaque phase est un **groupe repliable** du journal GitHub, avec émojis, annotations `::notice::` / `::error::` / `::warning::`
+(jetons masqués) et un récapitulatif des étapes en fin de log, repris dans le résumé du job :
+
+```text
+▸ 🚀 Création du Deployment GitHub
+     ✅ Deployment #8708581376 créé (environnement production, ref abc1234, production=true)
+▸ 🔎 Préparation et validation des entrées
+     📦 Ressource : riftbound-api · 🌍 production · 🏷️ 1.4.2 · 📡 https://deploy.project.silvain.eu
+▸ 🔐 Jeton OIDC et 📡 demande au proxy
+     ✅ accepté (HTTP 202) : déploiement dep_…, ancienne valeur 1.0.0
+▸ ⏳ Déploiement Coolify en cours
+     ⏳ [00:12] en_cours · santé Coolify : running:healthy
+     ✅ déploiement terminé · santé Coolify : running:healthy · commit abc1234
+▸ 🩺 Healthcheck de donnée
+     🩺 tentative 1/30 : HTTP 200, valeur lue « 1.4.2 » ✅
+✅ riftbound-api déployé en 00:34 (1.4.2)
+
+━━━━━━━━━━━━━━━━ 📝 Récapitulatif ━━━━━━━━━━━━━━━━
+  🔎 Préparation                 ✅ ok               00:00
+  📡 Demande au proxy            ✅ acceptée         00:01
+  ⏳ Déploiement Coolify         ✅ terminé          00:27
+  🩺 Healthcheck                 ✅ 1 tentative(s)   00:00
+  ✅ Déploiement réussi en 00:34 : riftbound-api → 1.4.2
+```
+
+En cas d'échec, la cause lisible (code HTTP, code d'erreur du proxy ou extrait du corps) est affichée en `::error::❌ …`.
+
 Le jeton OIDC (durée de vie courte) est redemandé à chaque appel au proxy et masqué dans les journaux.
 
 ## Proxy
