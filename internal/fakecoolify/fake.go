@@ -4,6 +4,7 @@ package fakecoolify
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +24,7 @@ type Fake struct {
 	Sante        map[string]string // uuid app -> santé
 	Panne        bool              // répond 503 partout
 	Deploiements int
+	Auto         bool     // déploiements immédiatement « finished » (usage local)
 	Appels       []string // « METHODE chemin » (traçabilité)
 }
 
@@ -30,6 +32,20 @@ func New(token string) *Fake {
 	f := &Fake{Token: token, Envs: map[string][]Env{}, Statuts: map[string]string{}, Sante: map[string]string{}, Commit: "abc1234"}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.handle))
 	return f
+}
+
+// Ecouter démarre le faux sur une adresse précise (usage local, voir cmd/dev).
+func Ecouter(addr, token string) (*Fake, error) {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	f := &Fake{Token: token, Envs: map[string][]Env{}, Statuts: map[string]string{}, Sante: map[string]string{}, Commit: "abc1234"}
+	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.handle))
+	f.Server.Listener.Close()
+	f.Server.Listener = l
+	f.Server.Start()
+	return f, nil
 }
 
 func (f *Fake) Fixer(deployUUID, statut string) {
@@ -128,6 +144,9 @@ func (f *Fake) handle(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprintf("dep%04d", f.Deploiements)
 		if _, ok := f.Statuts[id]; !ok {
 			f.Statuts[id] = "queued"
+			if f.Auto {
+				f.Statuts[id] = "finished"
+			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"deployments": []map[string]any{
 			{"message": "queued", "resource_uuid": r.URL.Query().Get("uuid"), "deployment_uuid": id}}})

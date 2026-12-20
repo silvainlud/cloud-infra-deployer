@@ -74,6 +74,41 @@ Refus uniforme `403` (alias inconnu ou non autorisé), valeur validée par la re
 champs inconnus refusés, un déploiement actif par ressource, limitation de débit, clé d'idempotence, journal d'audit JSON sans
 jeton. Les jetons Coolify ne sont jamais journalisés ni renvoyés.
 
+## Lancer en local
+
+Sans Coolify ni GitHub : un faux Coolify et un faux émetteur OIDC fournissent tout ce qu'il faut (dans le dev container ou avec Go 1.23).
+
+```bash
+# Valider un fichier d'autorisation
+go run ./cmd/deploy-gateway valider internal/config/testdata/cloud-infra-pilote.yaml
+```
+
+```bash
+# Terminal 1 : faux Coolify (:18081), faux OIDC (:18082) et jeton valide 1 h dans /tmp/deploy-dev.jeton
+make dev
+```
+
+```bash
+# Terminal 2 : le proxy sur 127.0.0.1:8080 (RESSOURCES=... pour un autre fichier)
+make run
+```
+
+```bash
+# Terminal 3 : essais
+curl -s localhost:8080/healthz
+DEPLOY_LISTEN=127.0.0.1:8080 go run ./cmd/deploy-gateway sante && echo ok
+J=$(cat /tmp/deploy-dev.jeton)
+curl -s -XPOST localhost:8080/v1/deployments -H "Authorization: Bearer $J" \
+  -d '{"ressource":"riftbound-api","valeur":"1.4.2","cle_idempotence":"essai-1"}'
+curl -s localhost:8080/v1/deployments/<id> -H "Authorization: Bearer $J"
+```
+
+Avec l'image : `docker build -t deploy-gateway .` puis `docker run --rm -p 8080:8080 -v $PWD/deploy:/config:ro -e DEPLOY_OWNER_ID=... -e COOLIFY_PROJECT_URL=... -e COOLIFY_PROJECT_TOKEN=... deploy-gateway`.
+
+**Tester l'action** : en local, `make bats` rejoue les scripts de l'action (`deployer.sh`, Deployment, rapport, healthcheck) contre
+`tests/fake_server.py`. Une exécution réelle exige un runner GitHub (jeton OIDC émis par GitHub) : c'est le rôle du job `action`
+de `ci.yml`, puis du dépôt pilote une fois la stack du proxy déployée.
+
 ## Développement
 
 ```bash
