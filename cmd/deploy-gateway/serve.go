@@ -1,6 +1,123 @@
 package main
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
 
-func cmdServe() error { return errors.New("non implémenté") }
-func cmdSante() error { return errors.New("non implémenté") }
+	"github.com/silvainlud/cloud-infra-deployer/internal/config"
+	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
+	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/server"
+)
+
+func getenv(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func getenvInt(k string, def int) (int, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s: entier positif attendu", k)
+	}
+	return n, nil
+}
+
+// Variables : DEPLOY_LISTEN, DEPLOY_RESSOURCES_FILE, DEPLOY_STATE_DIR, DEPLOY_OIDC_ISSUER, DEPLOY_OIDC_JWKS_URL,
+// DEPLOY_OIDC_AUDIENCE, DEPLOY_OWNER_ID (obligatoire), DEPLOY_COOLIFY_ENVS_PATH, DEPLOY_RATE_REPO, DEPLOY_RATE_RESSOURCE,
+// et COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN pour chaque serveur déclaré dans ressources.yaml.
+func cmdServe() error {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	cfg, err := config.Charger(getenv("DEPLOY_RESSOURCES_FILE", "/config/ressources.yaml"))
+	if err != nil {
+		return fmt.Errorf("fichier d'autorisation invalide ou absent (refus de démarrer): %w", err)
+	}
+	owner := os.Getenv("DEPLOY_OWNER_ID")
+	if owner == "" {
+		return errors.New("DEPLOY_OWNER_ID est obligatoire")
+	}
+	issuer := getenv("DEPLOY_OIDC_ISSUER", oidc.Issuer)
+	ver := &oidc.Verifier{
+		Issuer: issuer, Audience: getenv("DEPLOY_OIDC_AUDIENCE", "deploy-gateway"), OwnerID: owner,
+		Keys: oidc.NewJWKS(getenv("DEPLOY_OIDC_JWKS_URL", strings.TrimRight(issuer, "/")+"/.well-known/jwks"), nil),
+	}
+	clients := map[string]server.Coolify{}
+	for nom, s := range cfg.Serveurs {
+		u, t := os.Getenv("COOLIFY_"+s.Coolify+"_URL"), os.Getenv("COOLIFY_"+s.Coolify+"_TOKEN")
+		if u == "" || t == "" {
+			return fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires (serveur %s)", s.Coolify, s.Coolify, nom)
+		}
+		c := coolify.New(u, t)
+		c.CheminEnv = getenv("DEPLOY_COOLIFY_ENVS_PATH", coolify.CheminEnvsDefaut)
+		clients[nom] = c
+	}
+	rd, err := getenvInt("DEPLOY_RATE_REPO", 20)
+	if err != nil {
+		return err
+	}
+	rr, err := getenvInt("DEPLOY_RATE_RESSOURCE", 10)
+	if err != nil {
+		return err
+	}
+	etat := ""
+	if d := os.Getenv("DEPLOY_STATE_DIR"); d != "" {
+		etat = filepath.Join(d, "etat.json")
+	}
+	srv, err := server.New(server.Options{Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr})
+	if err != nil {
+		return err
+	}
+	hs := &http.Server{Addr: getenv("DEPLOY_LISTEN", ":8080"), Handler: srv,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second,
+		MaxHeaderBytes: 16 << 10}
+	log.Info("démarrage", "version", version, "ressources", len(cfg.Ressources), "ressources_sha256", cfg.SHA256, "ecoute", hs.Addr)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	errc := make(chan error, 1)
+	go func() { errc <- hs.ListenAndServe() }()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return hs.Shutdown(sctx)
+	}
+}
+
+// cmdSante interroge /healthz en local (HEALTHCHECK du conteneur, l'image n'ayant ni shell ni curl).
+func cmdSante() error {
+	addr := getenv("DEPLOY_LISTEN", ":8080")
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	c := http.Client{Timeout: 4 * time.Second}
+	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("healthz: HTTP %d", resp.StatusCode)
+	}
+	return nil
+}

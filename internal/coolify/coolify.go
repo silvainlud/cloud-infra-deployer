@@ -1,0 +1,152 @@
+// Package coolify : client minimal de l'API Coolify, limité à ce que le proxy utilise
+// (lire/écrire UNE variable, déclencher un déploiement, lire son état et la santé).
+package coolify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// CheminEnvsDefaut est la route des variables d'une application ; à confirmer sur la version de Coolify installée
+// (point ouvert) et surchargeable par GATEWAY_COOLIFY_ENVS_PATH.
+const CheminEnvsDefaut = "/api/v1/applications/{uuid}/envs"
+
+// ErrIndisponible couvre erreurs réseau et réponses 5xx.
+var ErrIndisponible = errors.New("coolify indisponible")
+
+type Client struct {
+	Base      string // https://coolify.example.org, sans slash final
+	Token     string
+	CheminEnv string
+	HTTP      *http.Client
+}
+
+func New(base, token string) *Client {
+	return &Client{Base: strings.TrimRight(base, "/"), Token: token, CheminEnv: CheminEnvsDefaut,
+		HTTP: &http.Client{Timeout: 20 * time.Second}}
+}
+
+type erreurHTTP struct {
+	Code int
+	Op   string
+}
+
+func (e *erreurHTTP) Error() string { return fmt.Sprintf("coolify: %s: HTTP %d", e.Op, e.Code) }
+
+// Le jeton n'est jamais inclus dans les erreurs.
+func (c *Client) do(ctx context.Context, op, method, path string, body any, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Base+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %s: réseau", ErrIndisponible, op)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode >= 500 {
+		return fmt.Errorf("%w: %s: HTTP %d", ErrIndisponible, op, resp.StatusCode)
+	}
+	if resp.StatusCode >= 300 {
+		return &erreurHTTP{Code: resp.StatusCode, Op: op}
+	}
+	if out != nil {
+		if err := json.Unmarshal(data, out); err != nil {
+			return fmt.Errorf("coolify: %s: réponse illisible", op)
+		}
+	}
+	return nil
+}
+
+func (c *Client) envPath(uuid string) string {
+	return strings.ReplaceAll(c.CheminEnv, "{uuid}", url.PathEscape(uuid))
+}
+
+type envVar struct {
+	UUID      string `json:"uuid"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	IsPreview bool   `json:"is_preview"`
+}
+
+// GetEnv lit la valeur d'une variable (hors preview).
+func (c *Client) GetEnv(ctx context.Context, uuid, nom string) (string, bool, error) {
+	var l []envVar
+	if err := c.do(ctx, "lecture variable", http.MethodGet, c.envPath(uuid), nil, &l); err != nil {
+		return "", false, err
+	}
+	for _, e := range l {
+		if e.Key == nom && !e.IsPreview {
+			return e.Value, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// SetEnv écrit la variable : PATCH si elle existe, POST sinon.
+func (c *Client) SetEnv(ctx context.Context, uuid, nom, valeur string, existe bool) error {
+	body := map[string]any{"key": nom, "value": valeur, "is_preview": false}
+	method := http.MethodPost
+	if existe {
+		method = http.MethodPatch
+	}
+	return c.do(ctx, "écriture variable", method, c.envPath(uuid), body, nil)
+}
+
+// Deploy déclenche le déploiement et renvoie l'uuid du déploiement.
+func (c *Client) Deploy(ctx context.Context, uuid string) (string, error) {
+	var r struct {
+		Deployments []struct {
+			DeploymentUUID string `json:"deployment_uuid"`
+			ResourceUUID   string `json:"resource_uuid"`
+		} `json:"deployments"`
+	}
+	if err := c.do(ctx, "déclenchement", http.MethodGet, "/api/v1/deploy?uuid="+url.QueryEscape(uuid)+"&force=false", nil, &r); err != nil {
+		return "", err
+	}
+	for _, d := range r.Deployments {
+		if d.DeploymentUUID != "" && (d.ResourceUUID == "" || d.ResourceUUID == uuid) {
+			return d.DeploymentUUID, nil
+		}
+	}
+	return "", errors.New("coolify: déploiement non créé")
+}
+
+type EtatDeploiement struct {
+	Statut string `json:"status"` // queued, in_progress, finished, failed, cancelled-by-user
+	Commit string `json:"commit"`
+}
+
+func (c *Client) Deploiement(ctx context.Context, deployUUID string) (EtatDeploiement, error) {
+	var e EtatDeploiement
+	err := c.do(ctx, "état du déploiement", http.MethodGet, "/api/v1/deployments/"+url.PathEscape(deployUUID), nil, &e)
+	return e, err
+}
+
+// Sante renvoie l'état de l'application (ex. running:healthy).
+func (c *Client) Sante(ctx context.Context, uuid string) (string, error) {
+	var r struct {
+		Status string `json:"status"`
+	}
+	err := c.do(ctx, "santé", http.MethodGet, "/api/v1/applications/"+url.PathEscape(uuid), nil, &r)
+	return r.Status, err
+}

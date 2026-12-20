@@ -15,7 +15,7 @@ FROM scratch
 COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/deploy-gateway /deploy-gateway
 USER 65532:65532
-ENV GATEWAY_ADDR=:8080 GATEWAY_RESSOURCES=/config/ressources.yaml GATEWAY_ETAT=/etat
+ENV DEPLOY_LISTEN=:8080 DEPLOY_RESSOURCES_FILE=/config/ressources.yaml DEPLOY_STATE_DIR=/state
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/deploy-gateway", "sante"]
 ENTRYPOINT ["/deploy-gateway"]
