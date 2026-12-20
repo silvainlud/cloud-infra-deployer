@@ -1,0 +1,128 @@
+name: Release
+
+# Publie une version depuis main, en un clic (Actions > Release > Run workflow) :
+#   1. calcule la version (X.Y.Z saisie, sinon incrément patch/minor/major du dernier tag vX.Y.Z) ;
+#   2. refuse si le commit de main n'a pas une CI verte ou si le tag existe déjà ;
+#   3. pose le tag annoté vX.Y.Z ; l'image est construite par le workflow « Image du proxy » (lancé ici explicitement :
+#      un tag poussé avec GITHUB_TOKEN ne déclenche pas l'événement push) ;
+#   4. une fois l'image publiée, déplace le tag mobile vX (celui de `uses: silvainlud/cloud-infra-deployer@vX`) ;
+#   5. publie la release GitHub avec les notes générées depuis le tag précédent.
+# Si l'image échoue, le tag mobile n'est pas déplacé et aucune release n'est publiée (le tag vX.Y.Z reste : le supprimer
+# ou corriger puis relancer avec une version supérieure).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version à publier, sans le « v » (ex. 1.0.3). Vide : incrément du dernier tag'
+        required: false
+        type: string
+      increment:
+        description: 'Incrément utilisé si la version est vide'
+        required: false
+        default: patch
+        type: choice
+        options: [patch, minor, major]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_INCREMENT: ${{ inputs.increment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Version
+        id: v
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+          last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
+          if [ -n "$INPUT_VERSION" ]; then
+            version="$INPUT_VERSION"
+          else
+            IFS=. read -r ma mi pa <<< "${last#v}"
+            case "$INPUT_INCREMENT" in
+              major) version="$((ma + 1)).0.0" ;;
+              minor) version="$ma.$((mi + 1)).0" ;;
+              *)     version="$ma.$mi.$((pa + 1))" ;;
+            esac
+          fi
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Version invalide : '$version' (attendu X.Y.Z)"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::Le tag v$version existe déjà"; exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "major=v${version%%.*}"
+            echo "previous=$last"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $version (précédente : ${last:-aucune})"
+
+      - name: CI verte sur le commit de main
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          conclusion=$(gh run list --workflow ci.yml --commit "$sha" --status completed --json conclusion --jq '[.[].conclusion] | first // "aucune"')
+          if [ "$conclusion" != success ]; then
+            echo "::error::La CI du commit $sha n'est pas verte (résultat : $conclusion)"; exit 1
+          fi
+
+      - name: Tag annoté
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Version ${TAG#v}"
+          git push origin "refs/tags/$TAG"
+
+      - name: Image (workflow « Image du proxy »)
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh workflow run image.yml --ref "$TAG"
+          id=""
+          for _ in $(seq 1 30); do
+            id=$(gh run list --workflow image.yml --event workflow_dispatch --branch "$TAG" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 5
+          done
+          [ -n "$id" ] || { echo "::error::Run image.yml introuvable pour $TAG"; exit 1; }
+          gh run watch "$id" --exit-status --interval 15
+
+      - name: Tag mobile
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          MAJOR: ${{ steps.v.outputs.major }}
+        run: |
+          set -euo pipefail
+          git tag -f -a "$MAJOR" -m "$MAJOR = $TAG" "$TAG^{commit}"
+          git push -f origin "refs/tags/$MAJOR"
+
+      - name: Release GitHub
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          PREVIOUS: ${{ steps.v.outputs.previous }}
+        run: |
+          set -euo pipefail
+          args=(--title "$TAG" --generate-notes --verify-tag)
+          [ -z "$PREVIOUS" ] || args+=(--notes-start-tag "$PREVIOUS")
+          gh release create "$TAG" "${args[@]}"
