@@ -297,17 +297,3 @@ func (j *JWKS) charger(ctx context.Context) error {
 	j.keys = keys
 	return nil
 }
-
-// proprietaireOK : l'identifiant du jeton doit figurer dans la liste configurée (identifiants séparés par des virgules,
-// espaces tolérés, éléments vides ignorés). Liste vide ou identifiant absent : refus (jamais d'ouverture par défaut).
-func proprietaireOK(id, liste string) bool {
-	if id == "" {
-		return false
-	}
-	for _, o := range strings.Split(liste, ",") {
-		if o = strings.TrimSpace(o); o != "" && o == id {
-			return true
-		}
-	}
-	return false
-}
