@@ -250,3 +250,13 @@ func glob(motif, s string) bool {
 	}
 	return strings.HasSuffix(s, parts[len(parts)-1])
 }
+
+// ServeurUtilise indique si au moins une ressource cible ce serveur.
+func (c *Config) ServeurUtilise(nom string) bool {
+	for _, r := range c.Ressources {
+		if r.Serveur == nom {
+			return true
+		}
+	}
+	return false
+}

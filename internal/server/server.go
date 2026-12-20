@@ -77,7 +77,7 @@ func New(o Options) (*Server, error) {
 		return nil, errors.New("configuration et authentification requises")
 	}
 	for nom := range o.Cfg.Serveurs {
-		if o.Coolify[nom] == nil {
+		if o.Cfg.ServeurUtilise(nom) && o.Coolify[nom] == nil {
 			return nil, errors.New("client Coolify manquant pour le serveur " + nom)
 		}
 	}

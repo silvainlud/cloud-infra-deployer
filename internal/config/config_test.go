@@ -111,3 +111,14 @@ func TestFichierExemple(t *testing.T) {
 		t.Fatal("un fichier absent doit être refusé")
 	}
 }
+
+// Fichier réel du dépôt cloud-infra (copie figée du pilote) : le validateur doit l'accepter.
+func TestFichierPiloteCloudInfra(t *testing.T) {
+	c, err := Charger("testdata/cloud-infra-pilote.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ServeurUtilise("data2") || !c.ServeurUtilise("project") {
+		t.Fatal("seul project est utilisé par le pilote")
+	}
+}

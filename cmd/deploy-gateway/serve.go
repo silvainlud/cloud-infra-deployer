@@ -60,6 +60,9 @@ func cmdServe() error {
 	}
 	clients := map[string]server.Coolify{}
 	for nom, s := range cfg.Serveurs {
+		if !cfg.ServeurUtilise(nom) {
+			continue // un serveur déclaré mais sans ressource n'exige pas de jeton
+		}
 		u, t := os.Getenv("COOLIFY_"+s.Coolify+"_URL"), os.Getenv("COOLIFY_"+s.Coolify+"_TOKEN")
 		if u == "" || t == "" {
 			return fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires (serveur %s)", s.Coolify, s.Coolify, nom)
