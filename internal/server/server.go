@@ -56,7 +56,7 @@ type Coolify interface {
 type Options struct {
 	Cfg     *config.Config
 	Auth    Authenticator
-	Coolify map[string]Coolify // par nom de serveur du fichier (project, data2)
+	Coolify map[string]Coolify // par nom de serveur du fichier (ex. project)
 	Now     func() time.Time
 	Etat    string // chemin du fichier d'état ; vide = mémoire seule
 	Log     *slog.Logger
