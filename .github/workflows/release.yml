@@ -1,128 +1,197 @@
-name: Release
+name: Publier une version
 
-# Publie une version depuis main, en un clic (Actions > Release > Run workflow) :
-#   1. calcule la version (X.Y.Z saisie, sinon incrément patch/minor/major du dernier tag vX.Y.Z) ;
-#   2. refuse si le commit de main n'a pas une CI verte ou si le tag existe déjà ;
-#   3. pose le tag annoté vX.Y.Z ; l'image est construite par le workflow « Image du proxy » (lancé ici explicitement :
-#      un tag poussé avec GITHUB_TOKEN ne déclenche pas l'événement push) ;
-#   4. une fois l'image publiée, déplace le tag mobile vX (celui de `uses: silvainlud/cloud-infra-deployer@vX`) ;
-#   5. publie la release GitHub avec les notes générées depuis le tag précédent.
-# Si l'image échoue, le tag mobile n'est pas déplacé et aucune release n'est publiée (le tag vX.Y.Z reste : le supprimer
-# ou corriger puis relancer avec une version supérieure).
+# Publie l'image PRIVEE ghcr.io/<proprietaire>/cloud-infra-deployer (tags vX.Y.Z et X.Y.Z), déplace les tags glissants
+# de l'action (vN, vN.M), crée la GitHub Release avec ses notes. Remplace l'ancien workflow image.yml.
+#
+# Un seul déclencheur : « Run workflow » (UI ou `gh workflow run release.yml -f niveau=patch`). Tout se passe dans le même run :
+# version, tag, image, tags glissants, release. Aucun déclencheur « push de tag » : un tag poussé avec GITHUB_TOKEN ne lancerait
+# de toute façon aucun autre workflow. La concurrence sérialise les exécutions.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version à publier, sans le « v » (ex. 1.0.3). Vide : incrément du dernier tag'
+        description: "Version exacte vX.Y.Z (ou vX.Y.Z-rc.N). Vide : calculée depuis le dernier tag avec « niveau »"
         required: false
         type: string
-      increment:
-        description: 'Incrément utilisé si la version est vide'
+      niveau:
+        description: "Incrément si « version » est vide"
         required: false
-        default: patch
         type: choice
+        default: patch
         options: [patch, minor, major]
 
 concurrency:
   group: release
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  actions: write
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/cloud-infra-deployer
 
 jobs:
-  release:
+  preparer:
+    name: Calculer et valider la version
     runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      INPUT_VERSION: ${{ inputs.version }}
-      INPUT_INCREMENT: ${{ inputs.increment }}
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sans_v: ${{ steps.v.outputs.sans_v }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      majeur: ${{ steps.v.outputs.majeur }}
+      mineur: ${{ steps.v.outputs.mineur }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 0
-
       - name: Version
         id: v
+        env:
+          REF: ${{ github.ref }}
+          SAISIE: ${{ inputs.version }}
+          NIVEAU: ${{ inputs.niveau }}
         run: |
           set -euo pipefail
-          git fetch --tags --force
-          last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)
-          if [ -n "$INPUT_VERSION" ]; then
-            version="$INPUT_VERSION"
+          re='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.[0-9]+)?$'
+          [[ "$REF" == refs/heads/main ]] || { echo "::error::Lancer ce workflow depuis la branche main"; exit 1; }
+          if [[ -n "$SAISIE" ]]; then
+            version="$SAISIE"
           else
-            IFS=. read -r ma mi pa <<< "${last#v}"
-            case "$INPUT_INCREMENT" in
-              major) version="$((ma + 1)).0.0" ;;
-              minor) version="$ma.$((mi + 1)).0" ;;
-              *)     version="$ma.$mi.$((pa + 1))" ;;
+            dernier="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Ev -- '-rc' | head -1 || true)"
+            dernier="${dernier:-v0.0.0}"
+            IFS=. read -r maj min pat <<<"${dernier#v}"
+            case "$NIVEAU" in
+              major) maj=$((maj + 1)); min=0; pat=0 ;;
+              minor) min=$((min + 1)); pat=0 ;;
+              patch) pat=$((pat + 1)) ;;
+              *) echo "::error::niveau inconnu : $NIVEAU"; exit 1 ;;
             esac
+            version="v$maj.$min.$pat"
           fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Version invalide : '$version' (attendu X.Y.Z)"; exit 1
+          [[ "$version" =~ $re ]] || { echo "::error::Version invalide « $version » (attendu vX.Y.Z ou vX.Y.Z-rc.N)"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+            echo "::error::Le tag $version existe déjà"; exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-            echo "::error::Le tag v$version existe déjà"; exit 1
-          fi
+          # le commit publié doit appartenir à main
+          git fetch -q origin main
+          git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main || { echo "::error::Le commit n'est pas dans main"; exit 1; }
+          prerelease=false; [[ -n "${BASH_REMATCH[4]}" ]] && prerelease=true
           {
             echo "version=$version"
-            echo "tag=v$version"
-            echo "major=v${version%%.*}"
-            echo "previous=$last"
-          } >> "$GITHUB_OUTPUT"
-          echo "Version $version (précédente : ${last:-aucune})"
+            echo "sans_v=${version#v}"
+            echo "prerelease=$prerelease"
+            echo "majeur=v${BASH_REMATCH[1]}"
+            echo "mineur=v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          } >>"$GITHUB_OUTPUT"
+          echo "### Version $version (prerelease : $prerelease)" >>"$GITHUB_STEP_SUMMARY"
 
-      - name: CI verte sur le commit de main
-        run: |
-          set -euo pipefail
-          sha=$(git rev-parse HEAD)
-          conclusion=$(gh run list --workflow ci.yml --commit "$sha" --status completed --json conclusion --jq '[.[].conclusion] | first // "aucune"')
-          if [ "$conclusion" != success ]; then
-            echo "::error::La CI du commit $sha n'est pas verte (résultat : $conclusion)"; exit 1
-          fi
+  tests:
+    name: Tests (go vet, go test, bats, shellcheck)
+    needs: preparer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Outils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3
+      - run: shellcheck -x -S warning scripts/*.sh tests/lancer.sh
+      - run: bats tests
 
-      - name: Tag annoté
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
+  publier:
+    name: Image, tags glissants et GitHub Release
+    needs: [preparer, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # tags et release
+      packages: write   # image ghcr.io
+      id-token: write   # attestation de provenance
+      attestations: write
+    env:
+      VERSION: ${{ needs.preparer.outputs.version }}
+      SANS_V: ${{ needs.preparer.outputs.sans_v }}
+      PRERELEASE: ${{ needs.preparer.outputs.prerelease }}
+      MAJEUR: ${{ needs.preparer.outputs.majeur }}
+      MINEUR: ${{ needs.preparer.outputs.mineur }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag de version
         run: |
-          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Version ${TAG#v}"
-          git push origin "refs/tags/$TAG"
+          git tag -a "$VERSION" -m "Version $VERSION"
+          git push origin "refs/tags/$VERSION"
 
-      - name: Image (workflow « Image du proxy »)
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
+      - name: Construction de l'image
         run: |
-          set -euo pipefail
-          gh workflow run image.yml --ref "$TAG"
-          id=""
-          for _ in $(seq 1 30); do
-            id=$(gh run list --workflow image.yml --event workflow_dispatch --branch "$TAG" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-            [ -n "$id" ] && break
-            sleep 5
+          docker build --build-arg VERSION="$VERSION" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            -t "$IMAGE:$VERSION" -t "$IMAGE:$SANS_V" .
+
+      - name: Publication de l'image (privée)
+        id: push
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:$SANS_V"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")"
+          echo "digest=${digest#*@}" >>"$GITHUB_OUTPUT"
+          echo "Image publiée : \`$IMAGE:$VERSION\` (\`$IMAGE:$SANS_V\`), digest \`${digest#*@}\`" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Attestation de provenance
+        continue-on-error: true   # ne bloque pas la version si l'attestation n'est pas disponible
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Tags glissants de l'action
+        if: env.PRERELEASE == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for t in "$MAJEUR" "$MINEUR"; do
+            git tag -f "$t" "$VERSION^{commit}"
+            git push -f origin "refs/tags/$t"
           done
-          [ -n "$id" ] || { echo "::error::Run image.yml introuvable pour $TAG"; exit 1; }
-          gh run watch "$id" --exit-status --interval 15
+          echo "Tags glissants déplacés : $MAJEUR et $MINEUR → $VERSION" >>"$GITHUB_STEP_SUMMARY"
 
-      - name: Tag mobile
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
-          MAJOR: ${{ steps.v.outputs.major }}
+      - name: GitHub Release
         run: |
           set -euo pipefail
-          git tag -f -a "$MAJOR" -m "$MAJOR = $TAG" "$TAG^{commit}"
-          git push -f origin "refs/tags/$MAJOR"
-
-      - name: Release GitHub
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
-          PREVIOUS: ${{ steps.v.outputs.previous }}
-        run: |
-          set -euo pipefail
-          args=(--title "$TAG" --generate-notes --verify-tag)
-          [ -z "$PREVIOUS" ] || args+=(--notes-start-tag "$PREVIOUS")
-          gh release create "$TAG" "${args[@]}"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "La release $VERSION existe déjà : rien à créer."; exit 0
+          fi
+          precedent="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Fvx "$VERSION" | grep -Ev -- '-rc' | head -1 || true)"
+          {
+            echo "## Image"
+            echo
+            echo "\`$IMAGE:$VERSION\` (privée ; aussi \`$IMAGE:$SANS_V\`)"
+            echo
+            echo "Action : \`uses: ${GITHUB_REPOSITORY}@${MAJEUR}\`"
+            echo
+            echo "## Changements"
+            echo
+            if [[ -n "$precedent" ]]; then
+              git log "$precedent..$VERSION^{commit}" --no-merges --pretty='- %s (%h)'
+            else
+              git log "$VERSION^{commit}" --no-merges --pretty='- %s (%h)'
+            fi
+          } >notes.md
+          args=(--verify-tag --title "$VERSION" --notes-file notes.md --generate-notes)
+          [[ -n "$precedent" ]] && args+=(--notes-start-tag "$precedent")
+          [[ "$PRERELEASE" == true ]] && args+=(--prerelease) || args+=(--latest)
+          gh release create "$VERSION" "${args[@]}"

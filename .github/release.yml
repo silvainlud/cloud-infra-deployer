@@ -1,0 +1,19 @@
+# Catégories des notes générées automatiquement (pull requests fusionnées, par étiquette).
+# Les commits poussés directement sur main sont listés dans la section « Changements » de chaque release.
+changelog:
+  exclude:
+    labels:
+      - ignorer-notes
+    authors:
+      - dependabot
+  categories:
+    - title: "🚀 Nouveautés"
+      labels: [fonctionnalite, enhancement]
+    - title: "🐛 Corrections"
+      labels: [correctif, bug]
+    - title: "🔐 Sécurité"
+      labels: [securite, security]
+    - title: "📝 Documentation"
+      labels: [documentation]
+    - title: "🔧 Autres changements"
+      labels: ["*"]

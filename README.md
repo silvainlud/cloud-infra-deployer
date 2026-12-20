@@ -174,8 +174,28 @@ tests/lancer.sh     # bats seul (Docker si bats n'est pas installé)
 Un dev container est fourni (`.devcontainer/`). Le faux Coolify (`internal/fakecoolify`) et le faux proxy/GitHub
 (`tests/fake_server.py`) rejouent succès, échec, délai et 5xx.
 
-Publication : tag `vX.Y.Z` → le workflow `image.yml` pousse l'image **privée** sur ghcr.io ; le tag glissant `v1` de l'action
-se déplace à la main après chaque version compatible. Le workflow `ci.yml` exécute l'action contre un faux proxy.
+Le workflow `ci.yml` exécute les tests, construit l'image (sans la publier) et exécute l'action contre un faux proxy.
+
+## Publier une version
+
+Un seul workflow, `release.yml`, fait tout dans le même run, sans dépendre d'un autre déclencheur. Il se lance à la main depuis `main` :
+
+- **UI** : Actions → « Publier une version » → *Run workflow* ; choisir `niveau` (`patch`, `minor`, `major`, calculé depuis le dernier tag stable)
+  ou saisir `version` (`v1.2.3`, ou `v1.3.0-rc.1` pour une préversion).
+- **Ligne de commande** :
+
+```bash
+gh workflow run release.yml -f niveau=patch
+gh workflow run release.yml -f version=v1.2.0
+```
+
+Le workflow : valide le semver et que le commit est dans `main` ; relance `go vet`, `go test`, shellcheck et bats ; crée le tag `vX.Y.Z` ;
+construit et publie l'image **privée** `ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z` (et `:X.Y.Z`), avec attestation de provenance
+(non bloquante) ; déplace les tags glissants `vN` et `vN.M` de l'action (sauf pour un `-rc`) ; crée la GitHub Release avec les notes
+générées (commits depuis la version précédente + notes GitHub catégorisées par `.github/release.yml`), marquée *prerelease* pour un `-rc`.
+
+Une exécution à la fois (`concurrency`), un tag existant est refusé. Dans cloud-infra, mettre dans le compose le tag **exact** publié
+(`ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z`) ; les dépôts appelants utilisent `silvainlud/cloud-infra-deployer@v1`.
 
 ## Diagnostic Coolify
 

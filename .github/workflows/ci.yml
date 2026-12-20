@@ -29,6 +29,13 @@ jobs:
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest
 
+  # Construction de l'image sans publication (la publication est faite par release.yml).
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t cloud-infra-deployer:ci .
+
   # Exécute l'action telle qu'un dépôt appelant le ferait, contre un faux proxy local.
   # Le Deployment GitHub est réel (environnement « ci-test ») ; le jeton OIDC est celui de GitHub, mais le faux proxy ne le vérifie pas.
   action:
