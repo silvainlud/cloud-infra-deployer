@@ -180,8 +180,11 @@ Le workflow `ci.yml` exécute les tests, construit l'image (sans la publier) et 
 
 Un seul workflow, `release.yml`, fait tout dans le même run, sans dépendre d'un autre déclencheur.
 
-- **Automatique** : chaque push sur `main` publie une version **patch** (`v1.0.3` → `v1.0.4`). Un push qui ne modifie que la documentation
-  (`*.md`, `.devcontainer/`…) n'en publie pas ; ajouter `[skip release]` au message du commit l'évite aussi.
+- **Automatique** : chaque push sur `main` publie une version dont le niveau est déduit des commits depuis le dernier tag stable :
+  `BREAKING CHANGE` (ligne du message) ou `type!:` → **major** ; `feat:` / `feat(x):` → **minor** ; tout le reste (y compris les messages en
+  français sans préfixe) → **patch** (`v1.0.3` → `v1.0.4`). Les tests passent d'abord : un échec bloque la release. Un push qui ne
+  modifie que la documentation (`*.md`, `.devcontainer/`, `tests/`) n'en publie pas ; `[skip release]` dans le message du commit
+  (ou `[skip ci]`, géré par GitHub) l'évite aussi. Le workflow ne pousse jamais de commit, seulement des tags : pas de boucle.
 - **À la main** (depuis `main`) pour un minor, un major, une version exacte ou une préversion :
 
 - **UI** : Actions → « Publier une version » → *Run workflow* ; choisir `niveau` (`patch`, `minor`, `major`, calculé depuis le dernier tag stable)

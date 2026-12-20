@@ -15,6 +15,7 @@ on:
       - '**.md'
       - '.devcontainer/**'
       - '.github/release.yml'
+      - 'tests/**'
       - '.gitignore'
       - '.dockerignore'
   workflow_dispatch:
@@ -24,11 +25,11 @@ on:
         required: false
         type: string
       niveau:
-        description: "Incrément si « version » est vide"
+        description: "Incrément si « version » est vide (auto : déduit des commits depuis le dernier tag)"
         required: false
         type: choice
-        default: patch
-        options: [patch, minor, major]
+        default: auto
+        options: [auto, patch, minor, major]
 
 concurrency:
   group: release
@@ -61,7 +62,7 @@ jobs:
         env:
           REF: ${{ github.ref }}
           SAISIE: ${{ inputs.version }}
-          NIVEAU: ${{ inputs.niveau || 'patch' }}
+          NIVEAU: ${{ inputs.niveau || 'auto' }}
         run: |
           set -euo pipefail
           re='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.[0-9]+)?$'
@@ -72,6 +73,15 @@ jobs:
             dernier="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -Ev -- '-rc' | head -1 || true)"
             dernier="${dernier:-v0.0.0}"
             IFS=. read -r maj min pat <<<"${dernier#v}"
+            if [[ "$NIVEAU" == auto ]]; then
+              # Règle : « BREAKING CHANGE » ou « type!: » → major ; « feat »/« feat(x): » → minor ; sinon patch.
+              if git rev-parse -q --verify "refs/tags/$dernier" >/dev/null; then plage="$dernier..HEAD"; else plage="HEAD"; fi
+              NIVEAU="patch"
+              if git log "$plage" --no-merges --pretty='%s%n%b' | grep -Eq '^BREAKING[ -]CHANGE|^[a-z]+(\([^)]*\))?!:'; then NIVEAU="major"
+              elif git log "$plage" --no-merges --pretty='%s' | grep -Eq '^feat(\([^)]*\))?:'; then NIVEAU="minor"
+              fi
+              echo "Niveau déduit des commits ($plage) : $NIVEAU"
+            fi
             case "$NIVEAU" in
               major) maj=$((maj + 1)); min=0; pat=0 ;;
               minor) min=$((min + 1)); pat=0 ;;
