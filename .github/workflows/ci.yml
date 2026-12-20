@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - run: go vet ./...
+      - run: go test ./...
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3
+      - run: shellcheck -x -S warning scripts/*.sh tests/lancer.sh
+      - run: bats tests
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest
+
+  # Exécute l'action telle qu'un dépôt appelant le ferait, contre un faux proxy local.
+  # Le Deployment GitHub est réel (environnement « ci-test ») ; le jeton OIDC est celui de GitHub, mais le faux proxy ne le vérifie pas.
+  action:
+    runs-on: ubuntu-latest
+    environment: ci-test
+    permissions: { id-token: write, deployments: write, contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Faux proxy
+        run: |
+          mkdir -p "$RUNNER_TEMP/scen"
+          echo '{"version":"1.4.2"}' > "$RUNNER_TEMP/scen/health.json"
+          nohup python3 tests/fake_server.py 18080 "$RUNNER_TEMP/scen" >/dev/null 2>&1 &
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:18080/token >/dev/null && break; sleep 0.2; done
+      - id: deploy
+        uses: ./
+        with:
+          ressource: exemple
+          valeur: 1.4.2
+          environnement: ci-test
+          url_proxy: http://127.0.0.1:18080
+          healthcheck: 'true'
+          healthcheck_url: http://127.0.0.1:18080/health
+          healthcheck_jsonpath: $.version
+      - name: Sorties
+        env:
+          STATUT: ${{ steps.deploy.outputs.statut }}
+        run: test "$STATUT" = reussi

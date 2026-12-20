@@ -1,0 +1,108 @@
+#!/usr/bin/env bats
+load helper
+setup() { demarrer_faux; env_action; }
+teardown() { arreter_faux; }
+
+lancer() { run "$RACINE/scripts/deployer.sh"; }
+
+@test "succès : statut, sorties, rapport, clé d'idempotence" {
+  echo "en_cours en_cours termine" >"$SCEN/statuts.txt"
+  lancer
+  [ "$status" -eq 0 ]
+  [ "$(sortie statut)" = reussi ]
+  [ "$(sortie deploiement_id)" = dep1 ]
+  [ "$(sortie ancienne_valeur)" = 1.0.0 ]
+  [ "$(sortie sante)" = running:healthy ]
+  grep -q 'Déploiement de `riftbound-api` : reussi' "$GITHUB_STEP_SUMMARY"
+  grep -q 'cle_idempotence":"77-1-riftbound-api' "$SCEN/appels.log"
+  # jeton neuf à chaque appel, masqué
+  [ "$(grep -c '^GET /token' "$SCEN/appels.log")" -ge 4 ]
+  [[ "$output" == *"::add-mask::jeton-oidc-test"* ]]
+  # le corps n'envoie jamais de nom de variable
+  ! grep -q 'IMAGE_TAG' "$SCEN/appels.log"
+}
+
+@test "refus 403 du proxy : échec, message, aucun polling" {
+  echo 403 >"$SCEN/post_code"
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = echec ]
+  [[ "$output" == *"non_autorise"* ]]
+  ! grep -q '^GET /v1/deployments' "$SCEN/appels.log"
+}
+
+@test "déploiement en échec sans rollback" {
+  echo "echec" >"$SCEN/statuts.txt"
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = echec ]
+  ! grep -q "/rollback" "$SCEN/appels.log"
+}
+
+@test "déploiement en échec avec rollback réussi : restaure" {
+  echo "echec" >"$SCEN/statuts.txt"; echo "en_cours termine" >"$SCEN/rollback_statuts.txt"
+  export DEP_ROLLBACK=true
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = restaure ]
+  grep -q 'POST /v1/deployments/dep1/rollback' "$SCEN/appels.log"
+  grep -q 'Rollback' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "rollback refusé (409) : message d'intervention manuelle" {
+  echo "echec" >"$SCEN/statuts.txt"; echo 409 >"$SCEN/rollback_code"
+  export DEP_ROLLBACK=true
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = echec ]
+  grep -qi 'intervention manuelle' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "rollback qui échoue aussi : echec + intervention manuelle" {
+  echo "echec" >"$SCEN/statuts.txt"; echo "echec" >"$SCEN/rollback_statuts.txt"
+  export DEP_ROLLBACK=true
+  lancer
+  [ "$(sortie statut)" = echec ]
+  grep -qi 'intervention manuelle' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "healthcheck réussi sur une donnée" {
+  echo '{"version":"1.4.2"}' >"$SCEN/health.json"
+  export HC_ACTIF=true HC_URL="$BASE/health" HC_JSONPATH='$.version' HC_OPERATEUR=egal HC_ESSAIS=2 HC_INTERVALLE=0
+  lancer
+  [ "$status" -eq 0 ]
+  [ "$(sortie healthcheck_valeur)" = 1.4.2 ]
+  grep -q 'Healthcheck | réussi' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "healthcheck en échec = échec de déploiement, rollback demandé" {
+  echo '{"version":"0.0.1"}' >"$SCEN/health.json"; echo "termine" >"$SCEN/rollback_statuts.txt"
+  export HC_ACTIF=true HC_URL="$BASE/health" HC_JSONPATH='$.version' HC_ESSAIS=2 HC_INTERVALLE=0 DEP_ROLLBACK=true
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = restaure ]
+  grep -q 'Healthcheck | échec' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "délai global dépassé" {
+  echo "en_cours" >"$SCEN/statuts.txt"
+  export DEP_DELAI=0
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = echec ]
+  [[ "$output" == *"delai_depasse"* ]]
+}
+
+@test "url_proxy en http refusée" {
+  export DEP_URL_PROXY=http://deploy.example.org
+  lancer
+  [ "$status" -ne 0 ]
+  [ ! -s "$SCEN/appels.log" ]
+}
+
+@test "sans jeton OIDC : message sur la permission" {
+  export ACTIONS_ID_TOKEN_REQUEST_URL="$BASE/absent"
+  lancer
+  [ "$status" -ne 0 ]
+  grep -q 'id-token' "$GITHUB_STEP_SUMMARY"
+}

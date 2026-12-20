@@ -1,0 +1,11 @@
+{
+  "name": "cloud-infra-deployer",
+  "image": "mcr.microsoft.com/devcontainers/go:1-1.23-bookworm",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3 && go mod download",
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.go", "timonwong.shellcheck", "jetmartin.bats"]
+    }
+  },
+  "remoteUser": "vscode"
+}

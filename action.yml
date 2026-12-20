@@ -1,0 +1,151 @@
+name: Déploiement via cloud-infra-deployer
+description: >-
+  Met à jour une variable d'une ressource Coolify (via le proxy filtré, jamais l'API Coolify) puis déclenche le déploiement,
+  déclare un GitHub Deployment, publie un rapport et réalise un healthcheck facultatif.
+author: silvainlud
+branding: { icon: upload-cloud, color: blue }
+
+inputs:
+  ressource:
+    description: Alias de la ressource dans deploy/ressources.yaml
+    required: true
+  valeur:
+    description: Nouvelle valeur de la variable déclarée pour la ressource (le nom de la variable n'est pas une entrée)
+    required: true
+  environnement:
+    description: Environnement GitHub (Deployment) ; doit correspondre au claim OIDC
+    required: true
+  url_proxy:
+    description: URL de base du proxy
+    default: https://deploy.project.silvain.eu
+  audience:
+    description: Audience OIDC
+    default: deploy-gateway
+  url_environnement:
+    description: URL publique affichée sur le Deployment
+    default: ''
+  rollback:
+    description: Restaurer l'ancienne valeur en cas d'échec
+    default: 'false'
+  commenter:
+    description: Publier ou mettre à jour un commentaire de PR (nécessite pull-requests, write)
+    default: 'false'
+  delai:
+    description: Plafond global côté action (secondes), borné par le fichier d'autorisation côté proxy
+    default: '1800'
+  healthcheck:
+    description: Active le healthcheck de donnée
+    default: 'false'
+  healthcheck_url:
+    description: URL à interroger (HTTPS)
+    default: ''
+  healthcheck_jsonpath:
+    description: Expression JSONPath ($.a.b, $.a[0].b) ; absente, seul le code HTTP est validé
+    default: ''
+  healthcheck_code:
+    description: Code HTTP attendu (200, 204, 2xx)
+    default: '200'
+  healthcheck_attendu:
+    description: Valeur attendue (par défaut la valeur déployée)
+    default: ''
+  healthcheck_operateur:
+    description: egal, regex ou existe
+    default: egal
+  healthcheck_delai:
+    description: Durée totale du healthcheck (s)
+    default: '300'
+  healthcheck_essais:
+    description: Nombre maximal de tentatives
+    default: '30'
+  healthcheck_intervalle:
+    description: Pause entre tentatives (s)
+    default: '10'
+  github_token:
+    description: Jeton pour les Deployments et le commentaire
+    default: ${{ github.token }}
+
+outputs:
+  deploiement_id:
+    description: Identifiant du déploiement côté proxy
+    value: ${{ steps.deployer.outputs.deploiement_id }}
+  deployment_github_id:
+    description: Identifiant du Deployment GitHub
+    value: ${{ steps.deployment.outputs.deployment_github_id }}
+  statut:
+    description: reussi, echec ou restaure
+    value: ${{ steps.deployer.outputs.statut }}
+  ancienne_valeur:
+    description: Ancienne valeur de la variable (si mémorisée)
+    value: ${{ steps.deployer.outputs.ancienne_valeur }}
+  duree:
+    description: Durée totale (s)
+    value: ${{ steps.deployer.outputs.duree }}
+  url_coolify:
+    description: Lien Coolify (si fourni par le proxy)
+    value: ${{ steps.deployer.outputs.url_coolify }}
+  sante:
+    description: Santé Coolify finale
+    value: ${{ steps.deployer.outputs.sante }}
+  healthcheck_valeur:
+    description: Valeur lue par le healthcheck (jamais d'en-tête ni de secret)
+    value: ${{ steps.deployer.outputs.healthcheck_valeur }}
+
+runs:
+  using: composite
+  steps:
+    - name: Deployment GitHub
+      id: deployment
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        DEP_RESSOURCE: ${{ inputs.ressource }}
+        DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
+      run: '"$GITHUB_ACTION_PATH/scripts/github-deployment.sh" creer'
+
+    - name: Déploiement
+      id: deployer
+      shell: bash
+      env:
+        DEP_RESSOURCE: ${{ inputs.ressource }}
+        DEP_VALEUR: ${{ inputs.valeur }}
+        DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
+        DEP_URL_PROXY: ${{ inputs.url_proxy }}
+        DEP_AUDIENCE: ${{ inputs.audience }}
+        DEP_ROLLBACK: ${{ inputs.rollback }}
+        DEP_DELAI: ${{ inputs.delai }}
+        DEP_GH_ID: ${{ steps.deployment.outputs.deployment_github_id }}
+        HC_ACTIF: ${{ inputs.healthcheck }}
+        HC_URL: ${{ inputs.healthcheck_url }}
+        HC_JSONPATH: ${{ inputs.healthcheck_jsonpath }}
+        HC_CODE: ${{ inputs.healthcheck_code }}
+        HC_ATTENDU: ${{ inputs.healthcheck_attendu }}
+        HC_OPERATEUR: ${{ inputs.healthcheck_operateur }}
+        HC_DELAI: ${{ inputs.healthcheck_delai }}
+        HC_ESSAIS: ${{ inputs.healthcheck_essais }}
+        HC_INTERVALLE: ${{ inputs.healthcheck_intervalle }}
+      run: '"$GITHUB_ACTION_PATH/scripts/deployer.sh"'
+
+    - name: Statut du Deployment et rapport
+      if: always() && !cancelled()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        DEP_GH_ID: ${{ steps.deployment.outputs.deployment_github_id }}
+        STATUT: ${{ steps.deployer.outputs.statut }}
+        MESSAGE: ${{ steps.deployer.outputs.message }}
+        RAPPORT: ${{ steps.deployer.outputs.rapport }}
+        DEP_URL_ENV: ${{ inputs.url_environnement }}
+        COMMENTER: ${{ inputs.commenter }}
+        DEP_RESSOURCE: ${{ inputs.ressource }}
+        DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
+      run: '"$GITHUB_ACTION_PATH/scripts/finaliser.sh"'
+
+    - name: Statut du Deployment (job annulé)
+      if: cancelled()
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        DEP_GH_ID: ${{ steps.deployment.outputs.deployment_github_id }}
+        ANNULE: 'true'
+        DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
+      run: '"$GITHUB_ACTION_PATH/scripts/finaliser.sh"'
