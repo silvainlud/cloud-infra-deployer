@@ -59,8 +59,8 @@ class H(BaseHTTPRequestHandler):
             nom = "statuts.txt" if id_ == "dep1" else "rollback_statuts.txt"
             lst = lire(nom, "termine").split()
             st = lst[min(compteur(nom), len(lst) - 1)]
-            return self.rep(200, {"id": id_, "ressource": "x", "statut": st, "sante": "running:healthy", "commit": "abc", "duree_s": 1,
-                                  "url_coolify": "https://coolify.example/dep", "erreur": ""})
+            return self.rep(200, {"id": id_, "ressource": "x", "statut": st, "sante": lire("sante", "running:healthy"), "etat_coolify": lire("etat_coolify", "finished"), "commit": "abc", "duree_s": 1,
+                                  "url_coolify": "https://coolify.example/dep", "erreur": lire("erreur")})
         if "/issues/" in p and p.endswith("/comments"):
             return self.rep(200, json.loads(lire("comments.json", "[]")))
         self.rep(404, {"code": "introuvable", "message": "non"})

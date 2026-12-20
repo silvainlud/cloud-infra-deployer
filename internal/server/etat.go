@@ -27,6 +27,7 @@ type Record struct {
 	DeployUUID     string    `json:"deploy_uuid,omitempty"`
 	Statut         string    `json:"statut"`
 	Sante          string    `json:"sante,omitempty"`
+	EtatCoolify    string    `json:"etat_coolify,omitempty"` // statut brut du déploiement Coolify
 	Commit         string    `json:"commit,omitempty"`
 	Erreur         string    `json:"erreur,omitempty"`
 	Debut          time.Time `json:"debut"`

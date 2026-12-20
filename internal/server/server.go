@@ -62,6 +62,9 @@ type Options struct {
 	Log     *slog.Logger
 	// Limites de débit par minute (0 = valeurs par défaut).
 	LimiteDepot, LimiteRessource int
+	// DelaiInconnu : durée après la fin du déploiement Coolify au-delà de laquelle « running:starting » / « running:unknown »
+	// vaut succès (le healthcheck de l'action confirme ensuite). 0 = 30 s.
+	DelaiInconnu time.Duration
 }
 
 type Server struct {
@@ -86,6 +89,9 @@ func New(o Options) (*Server, error) {
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.NewJSONHandler(io.Discard, nil))
+	}
+	if o.DelaiInconnu == 0 {
+		o.DelaiInconnu = 30 * time.Second
 	}
 	if o.LimiteDepot == 0 {
 		o.LimiteDepot = 20

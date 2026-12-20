@@ -473,3 +473,109 @@ func TestRejeuSansReponseRefuse(t *testing.T) {
 		t.Fatalf("%d %v", c, m)
 	}
 }
+
+func (e *env) lireEtat(id string) map[string]any {
+	e.t.Helper()
+	_, g, _ := e.do("GET", "/v1/deployments/"+id, tokOIDC, "")
+	return g
+}
+
+// Critère de succès : déploiement Coolify « finished » ET application running (healthy, ou unknown après la grâce).
+func TestSanteStartingPuisHealthy(t *testing.T) {
+	e := nouveau(t)
+	_, m := e.deployer("4.0.0", "s1")
+	id := m["id"].(string)
+	e.fake.Fixer("dep0001", "in_progress")
+	if g := e.lireEtat(id); g["statut"] != "en_cours" || g["etat_coolify"] != "in_progress" {
+		t.Fatalf("%v", g)
+	}
+	e.fake.Fixer("dep0001", "finished")
+	for _, s := range []string{"running:starting", "running:unhealthy", "running:unhealthy"} {
+		e.fake.FixerSante(app, s)
+		e.now = e.now.Add(5 * time.Second)
+		if g := e.lireEtat(id); g["statut"] != "en_cours" || g["sante"] != s || g["etat_coolify"] != "finished" {
+			t.Fatalf("%s: %v", s, g)
+		}
+	}
+	e.fake.FixerSante(app, "running:healthy")
+	if g := e.lireEtat(id); g["statut"] != "termine" {
+		t.Fatalf("%v", g)
+	}
+}
+
+// running:starting persistant (conteneur avec healthcheck lent, ou Coolify qui tarde à passer healthy) : une fois le déploiement
+// Coolify « finished » et l'application « running », le succès est déclaré après la période de grâce ; c'est le healthcheck
+// HTTP de l'action qui confirme la santé réelle. Un running:unhealthy explicite n'est jamais accepté.
+func TestSanteStartingAcceptePresGrace(t *testing.T) {
+	e := nouveau(t)
+	_, m := e.deployer("4.4.0", "s6")
+	id := m["id"].(string)
+	e.fake.Fixer("dep0001", "finished")
+	e.fake.FixerSante(app, "running:starting")
+	if g := e.lireEtat(id); g["statut"] != "en_cours" {
+		t.Fatalf("%v", g)
+	}
+	e.now = e.now.Add(31 * time.Second)
+	if g := e.lireEtat(id); g["statut"] != "termine" || g["sante"] != "running:starting" {
+		t.Fatalf("%v", g)
+	}
+	_, m = e.deployer("4.4.1", "s7")
+	e.fake.Fixer("dep0002", "finished")
+	e.fake.FixerSante(app, "running:unhealthy")
+	e.lireEtat(m["id"].(string))
+	e.now = e.now.Add(60 * time.Second)
+	if g := e.lireEtat(m["id"].(string)); g["statut"] != "en_cours" {
+		t.Fatalf("unhealthy ne doit pas être accepté: %v", g)
+	}
+}
+
+func TestSanteUnknownAcceptePresGrace(t *testing.T) {
+	e := nouveau(t)
+	_, m := e.deployer("4.1.0", "s2")
+	id := m["id"].(string)
+	e.fake.Fixer("dep0001", "finished")
+	e.fake.FixerSante(app, "running:unknown")
+	if g := e.lireEtat(id); g["statut"] != "en_cours" {
+		t.Fatalf("pas de succès avant la grâce: %v", g)
+	}
+	e.now = e.now.Add(31 * time.Second)
+	if g := e.lireEtat(id); g["statut"] != "termine" {
+		t.Fatalf("sans healthcheck : running:unknown doit être accepté après la grâce: %v", g)
+	}
+}
+
+func TestSanteExpirationMessageExplicite(t *testing.T) {
+	e := nouveau(t)
+	_, m := e.deployer("4.2.0", "s3")
+	id := m["id"].(string)
+	e.fake.Fixer("dep0001", "finished")
+	e.fake.FixerSante(app, "running:unhealthy")
+	e.lireEtat(id)
+	e.now = e.now.Add(121 * time.Second) // delai_sante = 120 s
+	g := e.lireEtat(id)
+	msg, _ := g["erreur"].(string)
+	if g["statut"] != "delai_depasse" || !strings.Contains(msg, "délai de santé dépassé") || !strings.Contains(msg, "running:unhealthy") {
+		t.Fatalf("%v", g)
+	}
+	// état exited : même traitement (on attend, puis expiration explicite)
+	_, m = e.deployer("4.2.1", "s4")
+	e.fake.Fixer("dep0002", "finished")
+	e.fake.FixerSante(app, "exited")
+	e.lireEtat(m["id"].(string))
+	e.now = e.now.Add(121 * time.Second)
+	if g := e.lireEtat(m["id"].(string)); g["statut"] != "delai_depasse" || !strings.Contains(g["erreur"].(string), "exited") {
+		t.Fatalf("%v", g)
+	}
+}
+
+func TestExpirationDelaiDeploiementCiteLesEtats(t *testing.T) {
+	e := nouveau(t)
+	_, m := e.deployer("4.3.0", "s5")
+	e.fake.Fixer("dep0001", "in_progress")
+	e.now = e.now.Add(601 * time.Second)
+	g := e.lireEtat(m["id"].(string))
+	msg, _ := g["erreur"].(string)
+	if g["statut"] != "delai_depasse" || !strings.Contains(msg, "in_progress") {
+		t.Fatalf("%v", g)
+	}
+}

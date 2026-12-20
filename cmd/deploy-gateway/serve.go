@@ -49,7 +49,7 @@ func cheminRessources(args []string) string {
 }
 
 // Variables : DEPLOY_LISTEN, DEPLOY_RESSOURCES_FILE, DEPLOY_STATE_DIR, DEPLOY_OIDC_ISSUER, DEPLOY_OIDC_JWKS_URL,
-// DEPLOY_OIDC_AUDIENCE, DEPLOY_OWNER_ID (obligatoire), DEPLOY_COOLIFY_ENVS_PATH, DEPLOY_RATE_REPO, DEPLOY_RATE_RESSOURCE,
+// DEPLOY_OIDC_AUDIENCE, DEPLOY_OWNER_ID (obligatoire), DEPLOY_COOLIFY_ENVS_PATH, DEPLOY_RATE_REPO, DEPLOY_RATE_RESSOURCE, DEPLOY_SANTE_GRACE (s, défaut 30),
 // et COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN pour chaque serveur déclaré dans ressources.yaml.
 func cmdServe(args []string) error {
 	if len(args) > 1 {
@@ -91,11 +91,15 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
+	gi, err := getenvInt("DEPLOY_SANTE_GRACE", 30)
+	if err != nil {
+		return err
+	}
 	etat := ""
 	if d := os.Getenv("DEPLOY_STATE_DIR"); d != "" {
 		etat = filepath.Join(d, "etat.json")
 	}
-	srv, err := server.New(server.Options{Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr})
+	srv, err := server.New(server.Options{Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second})
 	if err != nil {
 		return err
 	}

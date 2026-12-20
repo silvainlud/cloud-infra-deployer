@@ -130,3 +130,32 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   lancer
   [[ "$output" == *"HTTP 400 coolify_indisponible: Coolify a répondu HTTP 404"* ]]
 }
+
+@test "attente : états bruts Coolify affichés, puis healthcheck HTTP dès « termine »" {
+  echo "en_cours en_cours termine" >"$SCEN/statuts.txt"; echo in_progress >"$SCEN/etat_coolify"; echo running:starting >"$SCEN/sante"
+  echo '{"version":"1.4.2"}' >"$SCEN/health.json"
+  export HC_ACTIF=true HC_URL="$BASE/health" HC_JSONPATH='$.version' HC_ESSAIS=2 HC_INTERVALLE=0
+  lancer
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"déploiement Coolify : in_progress · santé : running:starting"* ]]
+  [[ "$output" == *"le healthcheck HTTP démarre maintenant"* ]]
+  [[ "$output" == *"tentative 1/2 : HTTP 200, valeur lue « 1.4.2 »"* ]]
+  grep -q 'Déploiement Coolify | in_progress' "$GITHUB_STEP_SUMMARY"
+}
+
+@test "expiration côté proxy : cause et dernier état brut dans le message" {
+  echo "delai_depasse" >"$SCEN/statuts.txt"
+  echo "délai de santé dépassé (120 s après la fin du déploiement) : dernier état Coolify « running:unhealthy »" >"$SCEN/erreur"
+  export HC_ACTIF=true HC_URL="$BASE/health"
+  lancer
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"délai de santé dépassé"*"running:unhealthy"* ]]
+  ! grep -q '/health' "$SCEN/appels.log"   # pas de healthcheck HTTP tant que le déploiement n'est pas terminé
+}
+
+@test "expiration côté action : dernier état brut affiché" {
+  echo "en_cours" >"$SCEN/statuts.txt"; echo in_progress >"$SCEN/etat_coolify"; echo running:starting >"$SCEN/sante"
+  export DEP_DELAI=0
+  lancer
+  [[ "$output" == *"délai de l'action dépassé"*"in_progress"*"running:starting"* ]]
+}

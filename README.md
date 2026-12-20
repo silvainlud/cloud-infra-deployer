@@ -94,7 +94,23 @@ Sous-commandes de l'image `ghcr.io/silvainlud/cloud-infra-deployer:<tag>` (priv�
 | `DEPLOY_OWNER_ID` | **obligatoire** | `repository_owner_id` attendu (id GitHub du propriétaire) |
 | `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` | **obligatoires** | un couple par serveur du fichier (`serveurs.<x>.coolify: NOM`) |
 | `DEPLOY_COOLIFY_ENVS_PATH` | `/api/v1/applications/{uuid}/envs` | route des variables (à confirmer selon la version de Coolify) |
+| `DEPLOY_SANTE_GRACE` | `30` | secondes après la fin du déploiement Coolify au-delà desquelles `running:starting` / `running:unknown` valent succès (voir ci-dessous) |
 | `DEPLOY_RATE_REPO` / `DEPLOY_RATE_RESSOURCE` | `20` / `10` | requêtes par minute et par dépôt / par ressource |
+
+### Critère de fin d'un déploiement (`termine`)
+
+Le proxy lit le déploiement Coolify (`queued`, `in_progress`, `finished`, `failed`, `cancelled-by-user`) puis, une fois `finished`,
+l'état de l'application :
+
+| État Coolify de l'application | Décision |
+|---|---|
+| `running:healthy` | `termine` tout de suite |
+| `running:starting`, `running:unknown` (healthcheck lent ou absent) | `termine` après `DEPLOY_SANTE_GRACE` s : l'application tourne, et le **healthcheck HTTP de l'action**, avec ses essais, confirme la santé réelle |
+| `running:unhealthy`, `exited`, `restarting`… | on attend (le conteneur peut se rétablir) jusqu'à `delai_sante` après la fin du déploiement, puis `delai_depasse` |
+
+`GET /v1/deployments/{id}` expose `etat_coolify` (statut brut du déploiement) et `sante` (état brut de l'application) ; à l'expiration
+(`delai_deploiement`, `delai_sante`, ou `delai` de l'action) le message `erreur` cite le dernier état observé. L'action n'exécute
+son healthcheck HTTP qu'une fois `termine` déclaré.
 
 ### Sécurité (résumé)
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -12,15 +13,16 @@ import (
 )
 
 type vue struct {
-	ID         string `json:"id"`
-	Ressource  string `json:"ressource"`
-	Statut     string `json:"statut"`
-	Sante      string `json:"sante"`
-	Commit     string `json:"commit"`
-	DureeS     int    `json:"duree_s"`
-	URLCoolify string `json:"url_coolify"`
-	Erreur     string `json:"erreur"`
-	RollbackID string `json:"rollback_id,omitempty"`
+	ID          string `json:"id"`
+	Ressource   string `json:"ressource"`
+	Statut      string `json:"statut"`
+	Sante       string `json:"sante"`
+	EtatCoolify string `json:"etat_coolify"`
+	Commit      string `json:"commit"`
+	DureeS      int    `json:"duree_s"`
+	URLCoolify  string `json:"url_coolify"`
+	Erreur      string `json:"erreur"`
+	RollbackID  string `json:"rollback_id,omitempty"`
 }
 
 func (s *Server) vue(rec Record) vue {
@@ -28,7 +30,7 @@ func (s *Server) vue(rec Record) vue {
 	if fin.IsZero() {
 		fin = s.o.Now()
 	}
-	return vue{ID: rec.ID, Ressource: rec.Alias, Statut: rec.Statut, Sante: rec.Sante, Commit: rec.Commit,
+	return vue{ID: rec.ID, Ressource: rec.Alias, Statut: rec.Statut, Sante: rec.Sante, EtatCoolify: rec.EtatCoolify, Commit: rec.Commit,
 		DureeS: int(fin.Sub(rec.Debut).Seconds()), Erreur: rec.Erreur, RollbackID: rec.RollbackID}
 }
 
@@ -84,16 +86,16 @@ func (s *Server) rafraichir(ctx context.Context, rec *Record, res *config.Ressou
 		return cp, err
 	}
 	now := s.o.Now()
-	cp.Commit = e.Commit
+	cp.Commit, cp.EtatCoolify = e.Commit, e.Statut
 	switch e.Statut {
 	case "queued":
 		cp.Statut = StatutAttente
 	case "in_progress":
 		cp.Statut = StatutCours
 	case "failed":
-		cp.terminer(StatutEchec, "le déploiement Coolify a échoué", now)
+		cp.terminer(StatutEchec, "le déploiement Coolify a échoué (état « failed »)", now)
 	case "cancelled-by-user", "cancelled":
-		cp.terminer(StatutAnnule, "déploiement annulé", now)
+		cp.terminer(StatutAnnule, "déploiement annulé dans Coolify", now)
 	case "finished":
 		sante, err := c.Sante(ctx, res.UUID)
 		if err != nil {
@@ -103,23 +105,18 @@ func (s *Server) rafraichir(ctx context.Context, rec *Record, res *config.Ressou
 		if cp.FinCoolify.IsZero() {
 			cp.FinCoolify = now
 		}
-		if sante == santeOK {
-			cp.terminer(StatutTermine, "", now)
-		} else if now.Sub(cp.FinCoolify) > time.Duration(res.DelaiSante)*time.Second {
-			cp.terminer(StatutDelai, "délai de santé dépassé", now)
-		} else {
-			cp.Statut = StatutCours
-		}
+		evaluerSante(&cp, res, now, s.o.DelaiInconnu)
 	default:
 		cp.Statut = StatutCours
 	}
 	if !cp.termine() && now.Sub(cp.Debut) > time.Duration(res.DelaiDeploiement)*time.Second {
-		cp.terminer(StatutDelai, "délai de déploiement dépassé", now)
+		cp.terminer(StatutDelai, fmt.Sprintf("délai de déploiement dépassé (%d s) : déploiement Coolify « %s », santé « %s »",
+			res.DelaiDeploiement, cp.EtatCoolify, cp.Sante), now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !rec.termine() {
-		rec.Statut, rec.Sante, rec.Commit, rec.FinCoolify, rec.Fin, rec.Erreur = cp.Statut, cp.Sante, cp.Commit, cp.FinCoolify, cp.Fin, cp.Erreur
+		rec.Statut, rec.Sante, rec.EtatCoolify, rec.Commit, rec.FinCoolify, rec.Fin, rec.Erreur = cp.Statut, cp.Sante, cp.EtatCoolify, cp.Commit, cp.FinCoolify, cp.Fin, cp.Erreur
 		if rec.Statut == StatutTermine && rec.RollbackDe != "" {
 			if parent := s.st.Records[rec.RollbackDe]; parent != nil {
 				parent.Statut = StatutRestaure
@@ -207,4 +204,25 @@ func (s *Server) rollback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(202)
 	w.Write(child.Reponse)
+}
+
+// evaluerSante applique le critère de succès une fois le déploiement Coolify « finished » :
+//   - running:healthy : succès immédiat (le conteneur a un healthcheck et il passe) ;
+//   - running:starting ou running:unknown (healthcheck lent, ou conteneur sans healthcheck) : succès une fois la période de grâce
+//     écoulée depuis la fin du déploiement. L'application tourne ; le healthcheck HTTP de l'action confirme ensuite la santé réelle ;
+//   - running:unhealthy, exited, restarting… : on attend (le conteneur peut encore se rétablir) jusqu'à delai_sante après la fin du
+//     déploiement, puis delai_depasse avec le dernier état Coolify dans le message.
+func evaluerSante(r *Record, res *config.Ressource, now time.Time, grace time.Duration) {
+	depuis := now.Sub(r.FinCoolify)
+	switch {
+	case r.Sante == santeOK:
+		r.terminer(StatutTermine, "", now)
+	case (r.Sante == "running:starting" || r.Sante == "running:unknown") && depuis >= grace:
+		r.terminer(StatutTermine, "", now)
+	case depuis > time.Duration(res.DelaiSante)*time.Second:
+		r.terminer(StatutDelai, fmt.Sprintf("délai de santé dépassé (%d s après la fin du déploiement) : dernier état Coolify « %s »",
+			res.DelaiSante, r.Sante), now)
+	default:
+		r.Statut = StatutCours
+	}
 }

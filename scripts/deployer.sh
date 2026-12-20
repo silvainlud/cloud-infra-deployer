@@ -20,7 +20,7 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 TMP="$(mktemp -d)"
 RAPPORT="${RUNNER_TEMP:-$TMP}/rapport-deploiement.md"
 
-STATUT=echec; MESSAGE=""; DEP_ID=""; ANCIENNE=""; URL_COOLIFY=""; SANTE=""; COMMIT=""; HC_RES="non demandé"; HC_VAL=""
+STATUT=echec; MESSAGE=""; DEP_ID=""; ANCIENNE=""; URL_COOLIFY=""; SANTE=""; ETAT_COOLIFY=""; ERREUR_PROXY=""; COMMIT=""; HC_RES="non demandé"; HC_VAL=""
 ROLLBACK_RES=""; T_DEPLOIEMENT=0; T_HC=0; T_ROLLBACK=0; DEBUT=$SECONDS
 ETAPES=()   # « emoji|libellé|résultat|durée en s » pour le récapitulatif et le rapport
 etape() { ETAPES+=("$1|$2|$3|$4"); }
@@ -79,6 +79,7 @@ ecrire_rapport() {
     echo "| Ancienne valeur | $([[ -n "$ANCIENNE" ]] && echo "\`$(md "$ANCIENNE")\`" || echo "inconnue") |"
     echo "| Commit | \`${GITHUB_SHA:-?}\` |"
     echo "| Déploiement (proxy) | \`${DEP_ID:-aucun}\` |"
+    echo "| Déploiement Coolify | ${ETAT_COOLIFY:-n/a} |"
     echo "| Santé Coolify | ${SANTE:-n/a} |"
     echo "| Durée du déploiement | $(duree_txt "$T_DEPLOIEMENT") |"
     echo "| Healthcheck | $(md "$HC_RES")$([[ -n "$HC_VAL" ]] && echo " (valeur lue : \`$(md "$HC_VAL")\`)") |"
@@ -145,17 +146,23 @@ attendre() {
     if proxy GET "/v1/deployments/$id"; then
       FIN_STATUT="$(jq -r '.statut' <<<"$HTTP_BODY")"
       SANTE="$(jq -r '.sante // ""' <<<"$HTTP_BODY")"
+      ETAT_COOLIFY="$(jq -r '.etat_coolify // ""' <<<"$HTTP_BODY")"
+      ERREUR_PROXY="$(jq -r '.erreur // ""' <<<"$HTTP_BODY")"
       COMMIT="$(jq -r '.commit // ""' <<<"$HTTP_BODY")"
       local u; u="$(jq -r '.url_coolify // ""' <<<"$HTTP_BODY")"; [[ -n "$u" ]] && URL_COOLIFY="$u"
       [[ "$FIN_STATUT" =~ ^($NONTERMINAUX)$ ]] || return 0
       if [[ "$FIN_STATUT" != "$DERNIER_STATUT" || $((SECONDS - DERNIER_LOG)) -ge 60 ]]; then
-        info "⏳ [$(chrono $((SECONDS - debut)))] $FIN_STATUT · santé Coolify : ${SANTE:-n/a}"
+        info "⏳ [$(chrono $((SECONDS - debut)))] $FIN_STATUT · déploiement Coolify : ${ETAT_COOLIFY:-n/a} · santé : ${SANTE:-n/a}"
         DERNIER_STATUT="$FIN_STATUT"; DERNIER_LOG=$SECONDS
       fi
     elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 ]]; then
       MESSAGE="Lecture du déploiement $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
     fi
-    if (( SECONDS - debut >= DEP_DELAI )); then FIN_STATUT=delai_depasse; return 0; fi
+    if (( SECONDS - debut >= DEP_DELAI )); then
+      FIN_STATUT=delai_depasse
+      ERREUR_PROXY="délai de l'action dépassé (${DEP_DELAI} s) : dernier état du proxy « ${DERNIER_STATUT:-?} », déploiement Coolify « ${ETAT_COOLIFY:-?} », santé « ${SANTE:-?} »"
+      return 0
+    fi
     sleep "$DEP_POLL"
   done
 }
@@ -243,12 +250,13 @@ main() {
   T_DEPLOIEMENT=$((SECONDS - t0))
   local echec=""
   if [[ "$FIN_STATUT" != termine ]]; then
-    echec="Déploiement Coolify : ${FIN_STATUT:-inconnu}"
+    echec="Déploiement Coolify : ${FIN_STATUT:-inconnu}${ERREUR_PROXY:+ (${ERREUR_PROXY})}"
     [[ "$FIN_STATUT" == erreur ]] && echec="$MESSAGE"
     info "❌ $echec"
     fin_groupe; etape "⏳" "Déploiement Coolify" "❌ ${FIN_STATUT:-inconnu}" "$T_DEPLOIEMENT"
   else
-    info "✅ déploiement terminé · santé Coolify : ${SANTE:-n/a}${COMMIT:+ · commit ${COMMIT:0:7}}"
+    info "✅ déploiement terminé · déploiement Coolify : ${ETAT_COOLIFY:-n/a} · santé : ${SANTE:-n/a}${COMMIT:+ · commit ${COMMIT:0:7}}"
+    [[ "$HC_ACTIF" == true ]] && info "🩺 le healthcheck HTTP démarre maintenant"
     fin_groupe; etape "⏳" "Déploiement Coolify" "✅ terminé" "$T_DEPLOIEMENT"
     if [[ "$HC_ACTIF" == true ]]; then
       local attendu="${HC_ATTENDU:-$DEP_VALEUR}"
