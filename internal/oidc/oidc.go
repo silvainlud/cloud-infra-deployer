@@ -48,7 +48,7 @@ type KeySource interface {
 type Verifier struct {
 	Issuer   string
 	Audience string
-	OwnerID  string // repository_owner_id attendu
+	OwnerIDs []string // repository_owner_id acceptés (compte personnel, organisations de confiance)
 	Keys     KeySource
 	Now      func() time.Time
 }
@@ -150,14 +150,27 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	if b.Nbf != nil && now.Add(leeway).Before(time.Unix(int64(*b.Nbf), 0)) {
 		return fail("pas encore valide (nbf=%s, heure du serveur %s : décalage d'horloge ?)", time.Unix(int64(*b.Nbf), 0).UTC().Format(time.RFC3339), now.UTC().Format(time.RFC3339))
 	}
-	if b.Owner == "" || b.Owner != v.OwnerID {
-		return fail("repository_owner_id différent (attendu %s, obtenu %q, repository=%s) : propriétaire du dépôt appelant ≠ DEPLOY_OWNER_ID",
-			v.OwnerID, court(b.Owner), court(b.Repo))
+	if !v.ownerOK(b.Owner) {
+		// raison pour le journal d'audit uniquement (le client reçoit une réponse uniforme)
+		return fail("repository_owner_id non autorisé (obtenu %q, repository=%s ; acceptés : %s) : à ajouter à DEPLOY_OWNER_IDS si ce propriétaire est de confiance",
+			court(b.Owner), court(b.Repo), strings.Join(v.OwnerIDs, ", "))
 	}
 	return &Claims{
 		Issuer: b.Iss, Subject: b.Sub, Repository: b.Repo, RepositoryOwnerID: b.Owner, Ref: b.Ref,
 		Environment: b.Env, JobWorkflowRef: b.JWR, Actor: b.Actor, SHA: b.SHA, RunID: b.Run,
 	}, nil
+}
+
+func (v *Verifier) ownerOK(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, o := range v.OwnerIDs {
+		if o == id {
+			return true
+		}
+	}
+	return false
 }
 
 // court borne une valeur issue du jeton avant de la journaliser.
@@ -283,4 +296,18 @@ func (j *JWKS) charger(ctx context.Context) error {
 	}
 	j.keys = keys
 	return nil
+}
+
+// proprietaireOK : l'identifiant du jeton doit figurer dans la liste configurée (identifiants séparés par des virgules,
+// espaces tolérés, éléments vides ignorés). Liste vide ou identifiant absent : refus (jamais d'ouverture par défaut).
+func proprietaireOK(id, liste string) bool {
+	if id == "" {
+		return false
+	}
+	for _, o := range strings.Split(liste, ",") {
+		if o = strings.TrimSpace(o); o != "" && o == id {
+			return true
+		}
+	}
+	return false
 }

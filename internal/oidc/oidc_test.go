@@ -76,7 +76,7 @@ func claimsValides() map[string]any {
 
 func (e *emetteur) verificateur() *Verifier {
 	return &Verifier{
-		Issuer: iss, Audience: aud, OwnerID: "37145433",
+		Issuer: iss, Audience: aud, OwnerIDs: []string{"37145433", "362718870"},
 		Keys: NewJWKS(e.srv.URL, e.srv.Client()),
 		Now:  func() time.Time { return maintenant },
 	}
@@ -175,13 +175,19 @@ func TestRaisonsDeRefus(t *testing.T) {
 		c["repository_owner_id"] = id
 		return e.signer(t, hdr("k1"), c)
 	}
-	// propriétaire différent : raison précise (attendu vs obtenu)
+	// compte personnel ET organisation acceptés
+	for _, id := range []string{"37145433", "362718870"} {
+		if _, err := v.Verify(context.Background(), avecOwner(id)); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	// autre propriétaire : refusé, raison précise (obtenu, dépôt, acceptés) pour l'audit
 	_, err := v.Verify(context.Background(), avecOwner("555"))
-	if err == nil || !strings.Contains(err.Error(), `repository_owner_id différent (attendu 37145433, obtenu "555", repository=silvainlud/riftbound-api)`) {
+	if err == nil || !strings.Contains(err.Error(), `repository_owner_id non autorisé (obtenu "555", repository=silvainlud/riftbound-api ; acceptés : 37145433, 362718870)`) {
 		t.Fatalf("raison propriétaire: %v", err)
 	}
-	// pas de propriétaire configuré : tout est refusé (jamais d'ouverture par défaut)
-	v.OwnerID = ""
+	// aucun propriétaire configuré : tout est refusé (jamais d'ouverture par défaut)
+	v.OwnerIDs = nil
 	if _, err := v.Verify(context.Background(), avecOwner("37145433")); err == nil {
 		t.Fatal("sans propriétaire configuré, tout doit être refusé")
 	}

@@ -91,11 +91,20 @@ Sous-commandes de l'image `ghcr.io/silvainlud/cloud-infra-deployer:<tag>` (priv�
 | `DEPLOY_OIDC_ISSUER` | `https://token.actions.githubusercontent.com` | émetteur attendu |
 | `DEPLOY_OIDC_JWKS_URL` | `<émetteur>/.well-known/jwks` | clés publiques |
 | `DEPLOY_OIDC_AUDIENCE` | `deploy-gateway` | audience attendue |
-| `DEPLOY_OWNER_ID` | **obligatoire** | `repository_owner_id` attendu (id GitHub du propriétaire) |
+| `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` | **au moins un** | `repository_owner_id` acceptés : ids GitHub numériques, `DEPLOY_OWNER_IDS` est une liste séparée par des virgules ; les deux variables se cumulent. Ex. `37145433,362718870` (compte `silvainlud` + organisation `Silvain-EU-Riftbound-Tracker`). Id d'une organisation : `gh api orgs/<org> --jq .id` |
 | `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` | **obligatoires** | un couple par serveur du fichier (`serveurs.<x>.coolify: NOM`) |
 | `DEPLOY_COOLIFY_ENVS_PATH` | `/api/v1/applications/{uuid}/envs` | route des variables (à confirmer selon la version de Coolify) |
 | `DEPLOY_SANTE_GRACE` | `30` | secondes après la fin du déploiement Coolify au-delà desquelles `running:starting` / `running:unknown` valent succès (voir ci-dessous) |
 | `DEPLOY_RATE_REPO` / `DEPLOY_RATE_RESSOURCE` | `20` / `10` | requêtes par minute et par dépôt / par ressource |
+
+### Pourquoi un jeton est refusé (journal d'audit)
+
+Le client reçoit toujours `401 jeton_invalide` (ou `403 non_autorise`), mais le champ `detail` du journal d'audit donne la raison
+exacte, sans jamais contenir le jeton : jeton absent ou sans `Bearer`, format, algorithme ou `kid`, clé inconnue, signature, émetteur
+(attendu / obtenu), audience (attendue / obtenue), expiré ou pas encore valide (avec l'heure du serveur), `repository_owner_id`
+non autorisé (obtenu, dépôt, acceptés), puis pour le 403 : alias inconnu, dépôt non listé, ref ou environnement non autorisés.
+Si le JWKS de GitHub est injoignable (réseau, DNS, certificats), le proxy répond `503 service_indisponible` (réessayé par l'action)
+et journalise l'erreur réseau. Au démarrage il journalise la configuration OIDC effective et sonde le JWKS.
 
 ### Critère de fin d'un déploiement (`termine`)
 

@@ -59,7 +59,7 @@ func (a stubAuth) Verify(_ context.Context, t string) (*oidc.Claims, error) {
 	case "jwks-down":
 		return nil, fmt.Errorf("%w : https://token.actions.githubusercontent.com/.well-known/jwks : dial tcp: lookup: no such host", oidc.ErrJWKS)
 	case "mauvais-owner":
-		return nil, fmt.Errorf("%w: repository_owner_id différent (attendu 37145433, obtenu \"555\", repository=org/x)", oidc.ErrJeton)
+		return nil, fmt.Errorf("%w: repository_owner_id non autorisé (obtenu \"555\", repository=org/x ; acceptés : 37145433)", oidc.ErrJeton)
 	}
 	return nil, errors.New("rejeté")
 }
@@ -605,7 +605,7 @@ func TestRaisonsDansLAuditSeulement(t *testing.T) {
 	}
 	l := e.logs.String()
 	for _, attendu := range []string{
-		"repository_owner_id différent (attendu 37145433, obtenu",
+		"repository_owner_id non autorisé (obtenu",
 		"jeton absent : en-tête Authorization manquant",
 		"dépôt non listé pour cette ressource : evil/repo",
 		"alias inconnu : inconnu",

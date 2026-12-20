@@ -49,7 +49,7 @@ func cheminRessources(args []string) string {
 }
 
 // Variables : DEPLOY_LISTEN, DEPLOY_RESSOURCES_FILE, DEPLOY_STATE_DIR, DEPLOY_OIDC_ISSUER, DEPLOY_OIDC_JWKS_URL,
-// DEPLOY_OIDC_AUDIENCE, DEPLOY_OWNER_ID (obligatoire), DEPLOY_COOLIFY_ENVS_PATH, DEPLOY_RATE_REPO, DEPLOY_RATE_RESSOURCE, DEPLOY_SANTE_GRACE (s, défaut 30),
+// DEPLOY_OIDC_AUDIENCE, DEPLOY_OWNER_ID (obligatoire, liste d'ids séparés par des virgules), DEPLOY_COOLIFY_ENVS_PATH, DEPLOY_RATE_REPO, DEPLOY_RATE_RESSOURCE, DEPLOY_SANTE_GRACE (s, défaut 30),
 // et COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN pour chaque serveur déclaré dans ressources.yaml.
 func cmdServe(args []string) error {
 	if len(args) > 1 {
@@ -61,15 +61,15 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("fichier d'autorisation invalide ou absent (refus de démarrer): %w", err)
 	}
-	owner := os.Getenv("DEPLOY_OWNER_ID")
-	if owner == "" {
-		return errors.New("DEPLOY_OWNER_ID est obligatoire (en local : make dev puis make run)")
+	owners, err := proprietaires(os.Getenv("DEPLOY_OWNER_ID"), os.Getenv("DEPLOY_OWNER_IDS"))
+	if err != nil {
+		return fmt.Errorf("%w (en local : make dev puis make run)", err)
 	}
 	issuer := getenv("DEPLOY_OIDC_ISSUER", oidc.Issuer)
 	jwksURL := getenv("DEPLOY_OIDC_JWKS_URL", strings.TrimRight(issuer, "/")+"/.well-known/jwks")
 	jwks := oidc.NewJWKS(jwksURL, nil)
-	ver := &oidc.Verifier{Issuer: issuer, Audience: getenv("DEPLOY_OIDC_AUDIENCE", "deploy-gateway"), OwnerID: owner, Keys: jwks}
-	log.Info("configuration OIDC", "emetteur", ver.Issuer, "audience", ver.Audience, "repository_owner_id_attendu", owner, "jwks", jwksURL)
+	ver := &oidc.Verifier{Issuer: issuer, Audience: getenv("DEPLOY_OIDC_AUDIENCE", "deploy-gateway"), OwnerIDs: owners, Keys: jwks}
+	log.Info("configuration OIDC", "emetteur", ver.Issuer, "audience", ver.Audience, "repository_owner_ids_acceptes", strings.Join(owners, ","), "jwks", jwksURL)
 	clients := map[string]server.Coolify{}
 	for nom, s := range cfg.Serveurs {
 		if !cfg.ServeurUtilise(nom) {
@@ -154,4 +154,26 @@ func sondeJWKS(ctx context.Context, j *oidc.JWKS, log *slog.Logger) {
 		return
 	}
 	log.Info("sonde au démarrage : JWKS joint", "cles", n)
+}
+
+// proprietaires fusionne DEPLOY_OWNER_ID et DEPLOY_OWNER_IDS (liste séparée par des virgules), sans doublon.
+// Au moins un identifiant numérique est obligatoire : jamais d'ouverture par défaut.
+func proprietaires(un, liste string) ([]string, error) {
+	var out []string
+	vus := map[string]bool{}
+	for _, brut := range append([]string{un}, strings.Split(liste, ",")...) {
+		id := strings.TrimSpace(brut)
+		if id == "" || vus[id] {
+			continue
+		}
+		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
+			return nil, fmt.Errorf("propriétaire %q invalide : un identifiant GitHub numérique est attendu (DEPLOY_OWNER_ID / DEPLOY_OWNER_IDS)", id)
+		}
+		vus[id] = true
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("DEPLOY_OWNER_ID ou DEPLOY_OWNER_IDS est obligatoire (identifiants GitHub numériques)")
+	}
+	return out, nil
 }
