@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
@@ -75,6 +76,26 @@ func TestAutoriser(t *testing.T) {
 		}
 		if !k.ok && err != ErrNonAutorise {
 			t.Errorf("%s: l'erreur doit être uniforme, reçu %v", k.nom, err)
+		}
+	}
+}
+
+func TestRaisonsDuRefus(t *testing.T) {
+	c := cfg(t)
+	for nom, k := range map[string]struct {
+		alias  string
+		claims *oidc.Claims
+		want   string
+	}{
+		"alias": {"inconnu", cl("silvainlud/riftbound-api", "refs/heads/main", "production"), "alias inconnu"},
+		"dépôt": {"riftbound-api", cl("evil/x", "refs/heads/main", "production"), "dépôt non listé pour cette ressource : evil/x"},
+		"ref":   {"riftbound-api", cl("silvainlud/riftbound-api", "refs/heads/dev", "production"), "ref non autorisée : refs/heads/dev (autorisées : refs/heads/main, refs/heads/master)"},
+		"env":   {"riftbound-api", cl("silvainlud/riftbound-api", "refs/heads/main", "staging"), "environnement non autorisé : staging (autorisés : production)"},
+		"wf":    {"riftbound-api", &oidc.Claims{Repository: "silvainlud/riftbound-api", Ref: "refs/heads/main", Environment: "production", JobWorkflowRef: "evil/x/.github/workflows/d.yml@r"}, "job_workflow_ref d'un autre propriétaire"},
+	} {
+		_, raison, err := AutoriserDetail(c, k.claims, k.alias)
+		if err != ErrNonAutorise || !strings.Contains(raison, k.want) {
+			t.Errorf("%s: %q %v", nom, raison, err)
 		}
 	}
 }

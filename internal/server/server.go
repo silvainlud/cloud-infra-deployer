@@ -144,13 +144,24 @@ func (s *Server) authentifier(w http.ResponseWriter, r *http.Request) *oidc.Clai
 	h := r.Header.Get("Authorization")
 	tok, ok := strings.CutPrefix(h, "Bearer ")
 	if !ok || strings.TrimSpace(tok) == "" {
-		s.audit(r, nil, "", "", "refus", 401, "jeton absent")
+		d := "jeton absent : en-tête Authorization manquant"
+		if h != "" {
+			d = "en-tête Authorization sans schéma « Bearer »"
+		}
+		s.audit(r, nil, "", "", "refus", 401, d)
 		erreur(w, 401, "jeton_invalide", "jeton absent ou invalide")
 		return nil
 	}
 	cl, err := s.o.Auth.Verify(r.Context(), strings.TrimSpace(tok))
+	if errors.Is(err, oidc.ErrJWKS) {
+		// Défaut d'infrastructure (réseau, DNS, certificats), pas du jeton : 503, réessayable par l'action.
+		s.audit(r, nil, "", "", "echec", 503, err.Error())
+		erreur(w, 503, "service_indisponible", "vérification du jeton momentanément indisponible")
+		return nil
+	}
 	if err != nil {
-		s.audit(r, nil, "", "", "refus", 401, "jeton rejeté")
+		// La raison exacte reste dans le journal d'audit ; le client reçoit toujours la même réponse.
+		s.audit(r, nil, "", "", "refus", 401, err.Error())
 		erreur(w, 401, "jeton_invalide", "jeton absent ou invalide")
 		return nil
 	}
@@ -198,9 +209,9 @@ func (s *Server) creer(w http.ResponseWriter, r *http.Request) {
 		erreur(w, 400, "requete_invalide", "corps JSON invalide ou champ manquant")
 		return
 	}
-	res, err := authz.Autoriser(s.o.Cfg, cl, d.Ressource)
+	res, raison, err := authz.AutoriserDetail(s.o.Cfg, cl, d.Ressource)
 	if err != nil {
-		s.audit(r, cl, d.Ressource, "", "refus", 403, "non autorisé")
+		s.audit(r, cl, d.Ressource, "", "refus", 403, raison)
 		erreur(w, 403, "non_autorise", "non autorisé")
 		return
 	}

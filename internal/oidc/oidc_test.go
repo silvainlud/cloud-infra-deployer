@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -163,5 +164,96 @@ func TestJWKS_RotationEtLimiteDeRechargement(t *testing.T) {
 	}
 	if e.hits.Load()-avant > 1 {
 		t.Fatalf("trop de rechargements JWKS: %d", e.hits.Load()-avant)
+	}
+}
+
+func TestRaisonsDeRefus(t *testing.T) {
+	e := nouvelEmetteur(t, "k1")
+	v := e.verificateur()
+	avecOwner := func(id string) string {
+		c := claimsValides()
+		c["repository_owner_id"] = id
+		return e.signer(t, hdr("k1"), c)
+	}
+	// propriétaire différent : raison précise (attendu vs obtenu)
+	_, err := v.Verify(context.Background(), avecOwner("555"))
+	if err == nil || !strings.Contains(err.Error(), `repository_owner_id différent (attendu 37145433, obtenu "555", repository=silvainlud/riftbound-api)`) {
+		t.Fatalf("raison propriétaire: %v", err)
+	}
+	// pas de propriétaire configuré : tout est refusé (jamais d'ouverture par défaut)
+	v.OwnerID = ""
+	if _, err := v.Verify(context.Background(), avecOwner("37145433")); err == nil {
+		t.Fatal("sans propriétaire configuré, tout doit être refusé")
+	}
+	v = e.verificateur()
+
+	cas := map[string]struct {
+		token string
+		want  string
+	}{
+		"émetteur": {func() string {
+			c := claimsValides()
+			c["iss"] = "https://autre.example"
+			return e.signer(t, hdr("k1"), c)
+		}(), "émetteur différent (attendu " + iss + ", obtenu https://autre.example)"},
+		"audience": {func() string { c := claimsValides(); c["aud"] = "mauvaise"; return e.signer(t, hdr("k1"), c) }(), `audience différente (attendue deploy-gateway, obtenue "mauvaise")`},
+		"expiré": {func() string {
+			c := claimsValides()
+			c["exp"] = maintenant.Add(-time.Hour).Unix()
+			return e.signer(t, hdr("k1"), c)
+		}(), "expiré (exp="},
+		"futur": {func() string {
+			c := claimsValides()
+			c["nbf"] = maintenant.Add(time.Hour).Unix()
+			return e.signer(t, hdr("k1"), c)
+		}(), "pas encore valide"},
+		"kid": {e.signer(t, hdr("inconnu"), claimsValides()), "clé inconnue"},
+		"signature": {func() string {
+			return strings.Join(strings.Split(nouvelEmetteur(t, "k1").signer(t, hdr("k1"), claimsValides()), "."), ".")
+		}(), "signature incorrecte"},
+		"vide":   {"", "jeton vide"},
+		"format": {"a.b", "format incorrect"},
+		"alg":    {e.signer(t, map[string]any{"alg": "HS256", "kid": "k1"}, claimsValides()), "algorithme ou kid non accepté (alg=HS256"},
+	}
+	for nom, c := range cas {
+		_, err := v.Verify(context.Background(), c.token)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v (attendu « %s »)", nom, err, c.want)
+			continue
+		}
+		if c.token != "" && strings.Contains(err.Error(), c.token) {
+			t.Errorf("%s: le jeton figure dans l'erreur", nom)
+		}
+	}
+}
+
+func TestJWKSInjoignableDistinctDuJetonInvalide(t *testing.T) {
+	e := nouvelEmetteur(t, "k1")
+	tok := e.signer(t, hdr("k1"), claimsValides())
+	e.srv.Close() // le serveur de clés ne répond plus (réseau, DNS, certificats…)
+	v := e.verificateur()
+	_, err := v.Verify(context.Background(), tok)
+	if !errors.Is(err, ErrJWKS) || errors.Is(err, ErrJeton) {
+		t.Fatalf("doit être ErrJWKS et non ErrJeton: %v", err)
+	}
+	if strings.Contains(err.Error(), tok) {
+		t.Fatal("jeton dans l'erreur")
+	}
+	// HTTP 500 du JWKS
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "x", 500) }))
+	defer srv.Close()
+	v.Keys = NewJWKS(srv.URL, srv.Client())
+	if _, err := v.Verify(context.Background(), tok); !errors.Is(err, ErrJWKS) || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("%v", err)
+	}
+	if n, err := NewJWKS(srv.URL, srv.Client()).Sonder(context.Background()); err == nil || n != 0 {
+		t.Fatal("la sonde doit signaler l'erreur")
+	}
+}
+
+func TestSonderJWKS(t *testing.T) {
+	e := nouvelEmetteur(t, "k1")
+	if n, err := NewJWKS(e.srv.URL, e.srv.Client()).Sonder(context.Background()); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
 	}
 }

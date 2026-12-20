@@ -49,9 +49,9 @@ func (s *Server) retrouver(w http.ResponseWriter, r *http.Request) (*oidc.Claims
 		erreur(w, 404, "introuvable", "déploiement introuvable")
 		return nil, nil, nil
 	}
-	res, err := authz.Autoriser(s.o.Cfg, cl, rec.Alias)
+	res, raison, err := authz.AutoriserDetail(s.o.Cfg, cl, rec.Alias)
 	if err != nil {
-		s.audit(r, cl, rec.Alias, "", "refus", 403, "non autorisé", "id", id)
+		s.audit(r, cl, rec.Alias, "", "refus", 403, raison, "id", id)
 		erreur(w, 403, "non_autorise", "non autorisé")
 		return nil, nil, nil
 	}

@@ -66,10 +66,10 @@ func cmdServe(args []string) error {
 		return errors.New("DEPLOY_OWNER_ID est obligatoire (en local : make dev puis make run)")
 	}
 	issuer := getenv("DEPLOY_OIDC_ISSUER", oidc.Issuer)
-	ver := &oidc.Verifier{
-		Issuer: issuer, Audience: getenv("DEPLOY_OIDC_AUDIENCE", "deploy-gateway"), OwnerID: owner,
-		Keys: oidc.NewJWKS(getenv("DEPLOY_OIDC_JWKS_URL", strings.TrimRight(issuer, "/")+"/.well-known/jwks"), nil),
-	}
+	jwksURL := getenv("DEPLOY_OIDC_JWKS_URL", strings.TrimRight(issuer, "/")+"/.well-known/jwks")
+	jwks := oidc.NewJWKS(jwksURL, nil)
+	ver := &oidc.Verifier{Issuer: issuer, Audience: getenv("DEPLOY_OIDC_AUDIENCE", "deploy-gateway"), OwnerID: owner, Keys: jwks}
+	log.Info("configuration OIDC", "emetteur", ver.Issuer, "audience", ver.Audience, "repository_owner_id_attendu", owner, "jwks", jwksURL)
 	clients := map[string]server.Coolify{}
 	for nom, s := range cfg.Serveurs {
 		if !cfg.ServeurUtilise(nom) {
@@ -110,6 +110,7 @@ func cmdServe(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	go sondeJWKS(ctx, jwks, log)
 	go sondeRessources(ctx, cfg, clients, log)
 	errc := make(chan error, 1)
 	go func() { errc <- hs.ListenAndServe() }()
@@ -140,4 +141,17 @@ func cmdSante() error {
 		return fmt.Errorf("healthz: HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// sondeJWKS vérifie au démarrage que le conteneur joint le JWKS de l'émetteur (réseau, DNS, certificats CA de l'image).
+// Informatif : un échec est journalisé en avertissement avec l'erreur réseau, sans bloquer le démarrage.
+func sondeJWKS(ctx context.Context, j *oidc.JWKS, log *slog.Logger) {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	n, err := j.Sonder(cctx)
+	if err != nil {
+		log.Warn("sonde au démarrage : JWKS injoignable, aucun jeton ne pourra être vérifié", "erreur", err.Error())
+		return
+	}
+	log.Info("sonde au démarrage : JWKS joint", "cles", n)
 }

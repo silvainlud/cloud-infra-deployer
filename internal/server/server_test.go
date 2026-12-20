@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +54,12 @@ type stubAuth map[string]*oidc.Claims
 func (a stubAuth) Verify(_ context.Context, t string) (*oidc.Claims, error) {
 	if c, ok := a[t]; ok {
 		return c, nil
+	}
+	switch t {
+	case "jwks-down":
+		return nil, fmt.Errorf("%w : https://token.actions.githubusercontent.com/.well-known/jwks : dial tcp: lookup: no such host", oidc.ErrJWKS)
+	case "mauvais-owner":
+		return nil, fmt.Errorf("%w: repository_owner_id différent (attendu 37145433, obtenu \"555\", repository=org/x)", oidc.ErrJeton)
 	}
 	return nil, errors.New("rejeté")
 }
@@ -577,5 +584,51 @@ func TestExpirationDelaiDeploiementCiteLesEtats(t *testing.T) {
 	msg, _ := g["erreur"].(string)
 	if g["statut"] != "delai_depasse" || !strings.Contains(msg, "in_progress") {
 		t.Fatalf("%v", g)
+	}
+}
+
+// Le client reçoit toujours la même réponse ; la raison exacte n'est que dans l'audit.
+func TestRaisonsDansLAuditSeulement(t *testing.T) {
+	e := nouveau(t)
+	c, m, _ := e.do("POST", "/v1/deployments", "mauvais-owner", corps("1.0.1", "a1"))
+	if c != 401 || m["code"] != "jeton_invalide" || m["message"] != "jeton absent ou invalide" {
+		t.Fatalf("%d %v", c, m)
+	}
+	c, m, _ = e.do("POST", "/v1/deployments", "", corps("1.0.1", "a2"))
+	if c != 401 || m["message"] != "jeton absent ou invalide" {
+		t.Fatalf("%d %v", c, m)
+	}
+	e.do("POST", "/v1/deployments", tokTiers, corps("1.0.1", "a3")) // dépôt non listé
+	c, m, _ = e.do("POST", "/v1/deployments", tokOIDC, `{"ressource":"inconnu","valeur":"1","cle_idempotence":"a4"}`)
+	if c != 403 || m["message"] != "non autorisé" {
+		t.Fatalf("%d %v", c, m)
+	}
+	l := e.logs.String()
+	for _, attendu := range []string{
+		"repository_owner_id différent (attendu 37145433, obtenu",
+		"jeton absent : en-tête Authorization manquant",
+		"dépôt non listé pour cette ressource : evil/repo",
+		"alias inconnu : inconnu",
+	} {
+		if !strings.Contains(l, attendu) {
+			t.Errorf("audit sans « %s »", attendu)
+		}
+	}
+	for _, secret := range []string{"mauvais-owner", tokTiers, tokOIDC, "Bearer"} {
+		if strings.Contains(l, secret) {
+			t.Errorf("secret %q dans le journal", secret)
+		}
+	}
+}
+
+func TestJWKSInjoignableDonne503(t *testing.T) {
+	e := nouveau(t)
+	c, m, _ := e.do("POST", "/v1/deployments", "jwks-down", corps("1.0.1", "j1"))
+	if c != 503 || m["code"] != "service_indisponible" || e.fake.NbDeploiements() != 0 {
+		t.Fatalf("%d %v", c, m)
+	}
+	l := e.logs.String()
+	if !strings.Contains(l, "JWKS indisponible") || !strings.Contains(l, "no such host") || !strings.Contains(l, `"code":503`) || strings.Contains(l, "jwks-down") {
+		t.Fatalf("audit JWKS: %s", l)
 	}
 }
