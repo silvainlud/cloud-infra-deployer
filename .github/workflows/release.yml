@@ -3,10 +3,20 @@ name: Publier une version
 # Publie l'image PRIVEE ghcr.io/<proprietaire>/cloud-infra-deployer (tags vX.Y.Z et X.Y.Z), déplace les tags glissants
 # de l'action (vN, vN.M), crée la GitHub Release avec ses notes. Remplace l'ancien workflow image.yml.
 #
-# Un seul déclencheur : « Run workflow » (UI ou `gh workflow run release.yml -f niveau=patch`). Tout se passe dans le même run :
-# version, tag, image, tags glissants, release. Aucun déclencheur « push de tag » : un tag poussé avec GITHUB_TOKEN ne lancerait
-# de toute façon aucun autre workflow. La concurrence sérialise les exécutions.
+# Déclenchement : à chaque push sur main (version PATCH automatique) ou à la main (« Run workflow » / `gh workflow run release.yml
+# -f niveau=minor`) pour un minor, un major, une version exacte ou un -rc. Tout se passe dans le même run : version, tag, image,
+# tags glissants, release. Aucun déclencheur « push de tag » : un tag poussé avec GITHUB_TOKEN ne lancerait de toute façon aucun
+# autre workflow. La concurrence sérialise les exécutions. Pas de release pour un push qui ne touche que la documentation, ni si
+# le message du commit contient « [skip release] ».
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '.devcontainer/**'
+      - '.github/release.yml'
+      - '.gitignore'
+      - '.dockerignore'
   workflow_dispatch:
     inputs:
       version:
@@ -32,6 +42,7 @@ env:
 jobs:
   preparer:
     name: Calculer et valider la version
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip release]')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -50,7 +61,7 @@ jobs:
         env:
           REF: ${{ github.ref }}
           SAISIE: ${{ inputs.version }}
-          NIVEAU: ${{ inputs.niveau }}
+          NIVEAU: ${{ inputs.niveau || 'patch' }}
         run: |
           set -euo pipefail
           re='^v([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.[0-9]+)?$'

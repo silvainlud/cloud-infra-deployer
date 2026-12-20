@@ -178,7 +178,11 @@ Le workflow `ci.yml` exécute les tests, construit l'image (sans la publier) et 
 
 ## Publier une version
 
-Un seul workflow, `release.yml`, fait tout dans le même run, sans dépendre d'un autre déclencheur. Il se lance à la main depuis `main` :
+Un seul workflow, `release.yml`, fait tout dans le même run, sans dépendre d'un autre déclencheur.
+
+- **Automatique** : chaque push sur `main` publie une version **patch** (`v1.0.3` → `v1.0.4`). Un push qui ne modifie que la documentation
+  (`*.md`, `.devcontainer/`…) n'en publie pas ; ajouter `[skip release]` au message du commit l'évite aussi.
+- **À la main** (depuis `main`) pour un minor, un major, une version exacte ou une préversion :
 
 - **UI** : Actions → « Publier une version » → *Run workflow* ; choisir `niveau` (`patch`, `minor`, `major`, calculé depuis le dernier tag stable)
   ou saisir `version` (`v1.2.3`, ou `v1.3.0-rc.1` pour une préversion).
