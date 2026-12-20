@@ -1,0 +1,6 @@
+.git
+.github
+action.yml
+scripts
+tests
+*.md
