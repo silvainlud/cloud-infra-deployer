@@ -7,21 +7,75 @@
 # Dans les .yml/.yaml, {{instance}} est remplacé par le nom de la cible (ex. traefik.{{instance}}.silvain.eu).
 #
 # Variables : DOSSIER, URL_PROXY, CIBLES (liste séparée par des virgules, défaut « project,data2 »), AUDIENCE, DELAI (s), COMMIT.
-# Nécessite curl et jq. Sortie : id=<opération> dans $GITHUB_OUTPUT ; code 1 si une cible échoue.
+# Résumé : traefik-sync-summary.md et traefik-sync-summary.json dans SUMMARY_DIR (défaut ${RUNNER_TEMP}/traefik-sync-summary),
+# écrits aussi en cas d'échec ; le dossier est exposé en sortie (summary-dir) et le markdown ajouté à $GITHUB_STEP_SUMMARY.
+# Nécessite curl et jq. Sortie : id=<opération> et summary-dir dans $GITHUB_OUTPUT ; code 1 si une cible échoue.
+# Les journaux n'affichent ni jeton ni contenu de fichier (noms de fichiers seulement).
 set -euo pipefail
 
 : "${DOSSIER:?}" "${URL_PROXY:?}" "${AUDIENCE:=deploy-gateway}" "${DELAI:=600}" "${COMMIT:=inconnu}" "${CIBLES:=project,data2}"
+SUMMARY_DIR="${SUMMARY_DIR:-${RUNNER_TEMP:-/tmp}/traefik-sync-summary}"
+mkdir -p "$SUMMARY_DIR"
+echo "summary-dir=$SUMMARY_DIR" >>"${GITHUB_OUTPUT:-/dev/null}"
+RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-inconnu}/actions/runs/${GITHUB_RUN_ID:-0}"
+
+id=""
+etape="préparation"
+message=""
+reponse=""   # dernière réponse finale de la gateway (fichier), vide tant qu'il n'y en a pas
+
+echec() { message="$1"; echo "::error::❌ $1"; exit 1; }
+
+# Emoji d'état d'une cible (réussi, échec, inchangé, annulé/restauré).
+EMOJI='def emoji: if . == "reussi" then "✅" elif . == "echec" or . == "erreur" or . == "critique" then "❌" elif . == "inchange" then "⏭️" elif test("annul|restaur|rollback") then "↩️" else "•" end;'
+
+ecrire_resume() {
+  local code=$1 etat
+  [ "$code" = 0 ] && etat=reussi || etat=echec
+  local base
+  if [ -n "$reponse" ] && [ -s "$reponse" ]; then base="$(cat "$reponse")"; else base='{}'; fi
+  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" \
+    --arg e "$etape" --arg m "$message" --arg s "$etat" \
+    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u}
+     + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$SUMMARY_DIR/traefik-sync-summary.json"
+  {
+    jq -r "$EMOJI"'
+      (if .etat == "reussi" then "✅" else "❌" end) as $i
+      | "### \($i) Synchronisation Traefik" + (if .operation then " `\(.operation)`" else "" end) + " : \(.etat)",
+        "",
+        "Commit `\(.commit[0:7])` · [exécution](\(.run_url))" + (if .workflow != "" then " · \(.workflow)" else "" end),
+        (if .cibles then
+          "", "| Cible | État | ✏️ Écrits | 🗑️ Supprimés | ⏸️ Inchangés | 💾 Sauvegarde |", "|---|---|---|---|---|---|",
+          (.cibles | to_entries[] | "| \(.key) | \(.value.etat | emoji) \(.value.etat) | \((.value.resultat.ecrits // []) | join(", ")) | \((.value.resultat.supprimes // []) | join(", ")) | \((.value.resultat.inchanges // []) | length) | \(.value.resultat.sauvegarde // "-") |"),
+          (.cibles | to_entries[] | select((.value.erreur // "") != "") | "", "- ❌ **\(.key)** : \(.value.erreur)")
+        else "", "Interrompue (étape \(.etape // "?")) : \(.message // "")" end)' "$SUMMARY_DIR/traefik-sync-summary.json"
+  } >"$SUMMARY_DIR/traefik-sync-summary.md"
+  cat "$SUMMARY_DIR/traefik-sync-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+a_la_sortie() {
+  local code=$?
+  trap - EXIT
+  ecrire_resume "$code" || echo "::warning::⚠️ résumé non écrit"
+  [ -z "$reponse" ] || rm -f "$reponse"
+  exit "$code"
+}
+trap a_la_sortie EXIT
+
+command -v curl >/dev/null || echec "curl absent"
+command -v jq >/dev/null || echec "jq absent"
 : "${ACTIONS_ID_TOKEN_REQUEST_URL:?permissions: id-token: write requis}" "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}"
-for o in curl jq; do command -v "$o" >/dev/null || { echo "::error::$o absent"; exit 1; }; done
-[ -d "$DOSSIER" ] || { echo "::error::dossier introuvable : $DOSSIER"; exit 1; }
+[ -d "$DOSSIER" ] || echec "dossier introuvable : $DOSSIER"
+
+echo "::group::🔎 Préparation des lots par cible"
+echo "Commit ${COMMIT:0:7} · cibles demandées : $CIBLES · dossier : $DOSSIER"
+echo "::endgroup::"
 
 shopt -s nullglob
 cibles_json='{}'
 total=0
 for cible in $(tr ',' ' ' <<<"$CIBLES"); do
-  [[ "$cible" =~ ^[a-z0-9-]{2,32}$ ]] || { echo "::error::nom de cible invalide : $cible"; exit 1; }
+  [[ "$cible" =~ ^[a-z0-9-]{2,32}$ ]] || echec "nom de cible invalide : $cible"
   fichiers='{}'
-  n=0
   # commun/ d'abord, puis <cible>/ (le propre à la cible remplace le commun de même nom)
   for src in "$DOSSIER/commun" "$DOSSIER/$cible"; do
     [ -d "$src" ] || continue
@@ -36,19 +90,32 @@ for cible in $(tr ',' ' ' <<<"$CIBLES"); do
     done
   done
   n="$(jq 'length' <<<"$fichiers")"
-  [ "$n" -gt 0 ] || { echo "::error::aucun fichier pour la cible $cible"; exit 1; }
+  echo "::group::📦 Cible $cible : $n fichier(s)"
+  jq -r 'keys[] | "  • " + .' <<<"$fichiers"
+  echo "::endgroup::"
+  [ "$n" -gt 0 ] || echec "aucun fichier pour la cible $cible"
   total=$((total + n))
-  echo "Cible $cible : $n fichier(s) : $(jq -r 'keys | join(", ")' <<<"$fichiers")"
   cibles_json="$(jq -c --arg c "$cible" --argjson f "$fichiers" '. + {($c): {fichiers: $f}}' <<<"$cibles_json")"
 done
 corps="$(jq -cn --arg c "$COMMIT" --argjson ci "$cibles_json" '{commit: $c, cibles: $ci}')"
 
+# Jeton OIDC court : redemandé à chaque appel, masqué dans les journaux.
 jeton() {
-  curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value
+  local v
+  v="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)"
+  [ -n "$v" ] && [ "$v" != null ] || return 1
+  echo "::add-mask::$v" >&2
+  printf '%s' "$v"
 }
+etape="jeton OIDC"
+echo "::group::🔐 Jeton OIDC (audience $AUDIENCE)"
+jeton >/dev/null || { echo "::endgroup::"; echec "jeton OIDC refusé (permissions: id-token: write ?)"; }
+echo "✅ jeton obtenu"
+echo "::endgroup::"
 
 limite=$((SECONDS + DELAI))
-id=""
+etape="envoi à la gateway"
+echo "::group::🚀 Envoi à la gateway ($total fichier(s), $(jq 'length' <<<"$cibles_json") cible(s))"
 while :; do
   tmp="$(mktemp)"
   code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/v1/traefik/syncs" \
@@ -56,36 +123,38 @@ while :; do
   case "$code" in
     200|202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
     409|429|502|503|000)
-      echo "Gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
+      echo "⚠️ gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
       rm -f "$tmp"
-      [ "$SECONDS" -lt "$limite" ] || { echo "::error::délai dépassé avant de pouvoir lancer la synchronisation"; exit 1; }
-      sleep 15 ;;
-    *) echo "::error::refus de la gateway (HTTP $code) : $(jq -r '.message // empty' "$tmp" 2>/dev/null)"; rm -f "$tmp"; exit 1 ;;
+      [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer la synchronisation"; }
+      sleep "${ATTENTE_REESSAI:-15}" ;;
+    *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP $code) : $m" ;;
   esac
 done
 echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
-echo "Opération $id lancée ($total fichier(s))"
+echo "🆔 opération $id lancée"
+echo "::endgroup::"
 
+etape="attente du résultat"
+echo "::group::⏳ Attente du résultat (opération $id)"
+dernier=""
 while :; do
   tmp="$(mktemp)"
   code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/v1/traefik/syncs/$id" -H "Authorization: Bearer $(jeton)" || echo 000)"
   if [ "$code" = 200 ]; then
     etat="$(jq -r .etat "$tmp")"
+    # Affiche l'état seulement quand il change.
+    vue="$(jq -r '[.etat] + [.cibles // {} | to_entries[] | "\(.key)=\(.value.etat)"] | join(" ")' "$tmp")"
+    [ "$vue" = "$dernier" ] || { echo "⏳ $vue"; dernier="$vue"; }
     if [ "$etat" != en_cours ]; then
-      {
-        echo "### Synchronisation Traefik \`$id\` : $etat"
-        echo
-        echo "| Cible | État | Écrits | Supprimés | Inchangés | Sauvegarde |"
-        echo "|---|---|---|---|---|---|"
-        jq -r '.cibles | to_entries[] | "| \(.key) | \(.value.etat) | \((.value.resultat.ecrits // []) | join(", ")) | \((.value.resultat.supprimes // []) | join(", ")) | \((.value.resultat.inchanges // []) | length) | \(.value.resultat.sauvegarde // "-") |"' "$tmp"
-        jq -r '.cibles | to_entries[] | select(.value.erreur != null and .value.erreur != "") | "- **\(.key)** : \(.value.erreur)"' "$tmp"
-      } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-      rm -f "$tmp"
-      [ "$etat" = reussi ] || { echo "::error::synchronisation Traefik en échec"; exit 1; }
-      exit 0
+      echo "::endgroup::"
+      reponse="$tmp"
+      etape="résultat"
+      jq -r "$EMOJI"'.cibles | to_entries[] | "\(.value.etat | emoji) cible \(.key) : \(.value.etat)" + (if (.value.erreur // "") != "" then " (\(.value.erreur))" else "" end)' "$tmp"
+      if [ "$etat" = reussi ]; then echo "✅ synchronisation Traefik réussie"; exit 0; fi
+      echec "synchronisation Traefik en échec"
     fi
   fi
   rm -f "$tmp"
-  [ "$SECONDS" -lt "$limite" ] || { echo "::error::délai dépassé (l'opération $id peut encore être en cours)"; exit 1; }
-  sleep 5
+  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (l'opération $id peut encore être en cours)"; }
+  sleep "${ATTENTE_SONDAGE:-5}"
 done

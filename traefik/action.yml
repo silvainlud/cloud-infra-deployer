@@ -18,10 +18,18 @@ inputs:
   delai:
     description: Délai maximal total en secondes
     default: '600'
+  nom-artefact:
+    description: >
+      Nom de l'artefact GitHub qui contient le résumé (traefik-sync-summary.md et traefik-sync-summary.json), envoyé même en cas d'échec ; vide = pas d'envoi.
+      Le résumé est aussi ajouté au résumé du job.
+    default: 'traefik-sync-resume'
 outputs:
   id:
     description: Identifiant de l'opération
     value: ${{ steps.sync.outputs.id }}
+  summary-dir:
+    description: Dossier du résumé (traefik-sync-summary.md et traefik-sync-summary.json)
+    value: ${{ steps.sync.outputs.summary-dir }}
 runs:
   using: composite
   steps:
@@ -34,4 +42,13 @@ runs:
         AUDIENCE: ${{ inputs.audience }}
         DELAI: ${{ inputs.delai }}
         COMMIT: ${{ github.sha }}
+        SUMMARY_DIR: ${{ runner.temp }}/traefik-sync-summary
       run: ${{ github.action_path }}/../scripts/traefik-sync.sh
+    - name: Envoyer le résumé en artefact
+      if: ${{ always() && inputs.nom-artefact != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.nom-artefact }}
+        path: ${{ runner.temp }}/traefik-sync-summary
+        if-no-files-found: ignore
+        retention-days: 30

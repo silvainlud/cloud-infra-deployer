@@ -18,10 +18,18 @@ inputs:
   delai:
     description: Délai maximal total en secondes
     default: '1800'
+  nom-artefact:
+    description: >
+      Nom de l'artefact GitHub qui contient le résumé (traefik-proxy-summary.md et traefik-proxy-summary.json), envoyé même en cas d'échec ; vide = pas d'envoi.
+      Le résumé est aussi ajouté au résumé du job.
+    default: 'traefik-proxy-resume'
 outputs:
   id:
     description: Identifiant de l'opération
     value: ${{ steps.proxy.outputs.id }}
+  summary-dir:
+    description: Dossier du résumé (traefik-proxy-summary.md et traefik-proxy-summary.json)
+    value: ${{ steps.proxy.outputs.summary-dir }}
 runs:
   using: composite
   steps:
@@ -34,4 +42,13 @@ runs:
         AUDIENCE: ${{ inputs.audience }}
         DELAI: ${{ inputs.delai }}
         COMMIT: ${{ github.sha }}
+        SUMMARY_DIR: ${{ runner.temp }}/traefik-proxy-summary
       run: ${{ github.action_path }}/../scripts/traefik-proxy.sh
+    - name: Envoyer le résumé en artefact
+      if: ${{ always() && inputs.nom-artefact != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.nom-artefact }}
+        path: ${{ runner.temp }}/traefik-proxy-summary
+        if-no-files-found: ignore
+        retention-days: 30

@@ -39,6 +39,24 @@ Entrées, sorties et défauts : voir [`action.yml`](action.yml). Points à conna
 - JSONPath accepté : `$.a.b`, `$.a[0].b` (sous-ensemble, traduit en `jq`). Opérateurs : `egal`, `regex`, `existe`.
 - Dépendances sur le runner : `bash`, `curl`, `jq`. Aucune action tierce.
 
+### Actions Traefik (`traefik/` et `traefik-proxy/`)
+
+Les actions `traefik/` (fichiers dynamiques) et `traefik-proxy/` (compose du proxy) annoncent chaque sous-étape dans un groupe
+repliable avec un émoji (🔎 préparation, 📦 cible, 🔐 jeton, 🚀 envoi, ⏳ attente, ✅ / ❌ résultat). Elles n'affichent ni jeton ni
+contenu de fichier. À la fin, elles écrivent un résumé, **même en cas d'échec**, puis l'envoient en artefact (`actions/upload-artifact`,
+seule action tierce utilisée, officielle GitHub) :
+
+| | `traefik/` | `traefik-proxy/` |
+|---|---|---|
+| Fichiers | `traefik-sync-summary.md` et `.json` | `traefik-proxy-summary.md` et `.json` |
+| Entrée `nom-artefact` (défaut) | `traefik-sync-resume` | `traefik-proxy-resume` |
+| Sortie `summary-dir` | `${{ runner.temp }}/traefik-sync-summary` | `${{ runner.temp }}/traefik-proxy-summary` |
+
+- `nom-artefact` : nom de l'artefact ; vide = pas d'envoi (le résumé reste dans le résumé du job). Conservation : 30 jours.
+- `summary-dir` : dossier des deux fichiers, pour un usage dans une étape suivante.
+- Le JSON reprend la réponse complète de la gateway et ajoute `commit`, `workflow`, `run_url` (et `etape` / `message` si l'exécution
+  s'est arrêtée avant la réponse finale).
+
 ### Exemple de sortie
 
 Chaque phase est un **groupe repliable** du journal GitHub, avec émojis, annotations `::notice::` / `::error::` / `::warning::`
