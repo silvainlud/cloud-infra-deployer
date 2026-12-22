@@ -19,6 +19,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
 	"github.com/silvainlud/cloud-infra-deployer/internal/server"
+	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
 )
 
 func getenv(k, def string) string {
@@ -99,7 +100,11 @@ func cmdServe(args []string) error {
 	if d := os.Getenv("DEPLOY_STATE_DIR"); d != "" {
 		etat = filepath.Join(d, "etat.json")
 	}
-	srv, err := server.New(server.Options{Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second})
+	gestionnaire, err := gestionnaireTraefik(log)
+	if err != nil {
+		return err
+	}
+	srv, err := server.New(server.Options{Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire})
 	if err != nil {
 		return err
 	}
@@ -176,4 +181,37 @@ func proprietaires(un, liste string) ([]string, error) {
 		return nil, errors.New("DEPLOY_OWNER_ID ou DEPLOY_OWNER_IDS est obligatoire (identifiants GitHub numériques)")
 	}
 	return out, nil
+}
+
+// gestionnaireTraefik active la synchronisation Traefik si DEPLOY_TRAEFIK_FILE est défini.
+// DEPLOY_TRAEFIK_COOLIFY désigne la paire COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN (jeton de l'équipe qui porte les deux serveurs).
+func gestionnaireTraefik(log *slog.Logger) (*traefik.Manager, error) {
+	fichier := os.Getenv("DEPLOY_TRAEFIK_FILE")
+	if fichier == "" {
+		return nil, nil
+	}
+	cfg, err := traefik.Charger(fichier)
+	if err != nil {
+		return nil, fmt.Errorf("traefik.yaml invalide (refus de démarrer): %w", err)
+	}
+	nom := os.Getenv("DEPLOY_TRAEFIK_COOLIFY")
+	if nom == "" {
+		return nil, errors.New("DEPLOY_TRAEFIK_COOLIFY est obligatoire avec DEPLOY_TRAEFIK_FILE")
+	}
+	u, t := os.Getenv("COOLIFY_"+nom+"_URL"), os.Getenv("COOLIFY_"+nom+"_TOKEN")
+	if u == "" || t == "" {
+		return nil, fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires (synchronisation Traefik)", nom, nom)
+	}
+	etat := ""
+	if d := os.Getenv("DEPLOY_STATE_DIR"); d != "" {
+		etat = d
+	}
+	m := traefik.NewManager(cfg, coolify.New(u, t), etat, log)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := m.Recuperer(ctx); err != nil {
+		log.Warn("balayage des services Traefik orphelins impossible", "erreur", err.Error())
+	}
+	log.Info("synchronisation Traefik activée", "cibles", len(cfg.Cibles), "historique", cfg.Historique)
+	return m, nil
 }

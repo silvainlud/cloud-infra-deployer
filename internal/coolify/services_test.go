@@ -1,0 +1,71 @@
+package coolify
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestServicesCycleDeVie(t *testing.T) {
+	var vus []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vus = append(vus, r.Method+" "+r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(401)
+			return
+		}
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/v1/services":
+			var b map[string]any
+			json.NewDecoder(r.Body).Decode(&b)
+			raw, _ := base64.StdEncoding.DecodeString(b["docker_compose_raw"].(string))
+			if b["server_uuid"] != "srv" || b["project_uuid"] != "prj" || b["instant_deploy"] != true || !strings.Contains(string(raw), "services:") {
+				t.Errorf("corps inattendu : %v", b)
+			}
+			w.WriteHeader(201)
+			w.Write([]byte(`{"uuid":"svc1","domains":[]}`))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/services/svc1/logs":
+			if r.URL.Query().Get("sub_service_name") != "traefik-writer" || r.URL.Query().Get("lines") != "50" {
+				t.Errorf("query : %v", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"logs":"{\"ok\":true}"}`))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/services/svc1":
+			w.Write([]byte(`{"status":"exited:unhealthy"}`))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/services":
+			w.Write([]byte(`[{"uuid":"svc1","name":"traefik-sync-x"}]`))
+		case r.Method == "DELETE" && r.URL.Path == "/api/v1/services/svc1":
+			if r.URL.Query().Get("delete_volumes") != "true" {
+				t.Errorf("query suppression : %v", r.URL.RawQuery)
+			}
+			w.Write([]byte(`{"message":"ok"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+	ctx := context.Background()
+	u, err := c.CreerService(ctx, CreationService{Nom: "n", ProjetUUID: "prj", Environment: "production", ServeurUUID: "srv", Compose: "services: {}\n"})
+	if err != nil || u != "svc1" {
+		t.Fatal(u, err)
+	}
+	if l, err := c.LogsService(ctx, u, "traefik-writer", 50); err != nil || l != `{"ok":true}` {
+		t.Fatal(l, err)
+	}
+	if s, err := c.EtatService(ctx, u); err != nil || s != "exited:unhealthy" {
+		t.Fatal(s, err)
+	}
+	if l, err := c.ListerServices(ctx); err != nil || len(l) != 1 || l[0].Name != "traefik-sync-x" {
+		t.Fatal(l, err)
+	}
+	if err := c.SupprimerService(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(srv.URL, "mauvais").CreerService(ctx, CreationService{}); err == nil {
+		t.Error("401 attendu")
+	}
+}

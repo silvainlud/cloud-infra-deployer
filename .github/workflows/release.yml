@@ -39,6 +39,7 @@ permissions: {}
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/cloud-infra-deployer
+  IMAGE_WRITER: ghcr.io/${{ github.repository_owner }}/traefik-writer
 
 jobs:
   preparer:
@@ -170,6 +171,17 @@ jobs:
           digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")"
           echo "digest=${digest#*@}" >>"$GITHUB_OUTPUT"
           echo "Image publiée : \`$IMAGE:$VERSION\` (\`$IMAGE:$SANS_V\`), digest \`${digest#*@}\`" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Construction et publication de l'image traefik-writer (privée)
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -f Dockerfile.writer --build-arg VERSION="$VERSION" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            -t "$IMAGE_WRITER:$VERSION" -t "$IMAGE_WRITER:$SANS_V" .
+          docker push "$IMAGE_WRITER:$VERSION"
+          docker push "$IMAGE_WRITER:$SANS_V"
 
       - name: Attestation de provenance
         continue-on-error: true   # ne bloque pas la version si l'attestation n'est pas disponible

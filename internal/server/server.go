@@ -21,6 +21,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
 )
 
 const (
@@ -65,6 +66,8 @@ type Options struct {
 	// DelaiInconnu : durée après la fin du déploiement Coolify au-delà de laquelle « running:starting » / « running:unknown »
 	// vaut succès (le healthcheck de l'action confirme ensuite). 0 = 30 s.
 	DelaiInconnu time.Duration
+	// Traefik active la synchronisation de la configuration dynamique (routes /v1/traefik/*) ; nil = désactivée.
+	Traefik *traefik.Manager
 }
 
 type Server struct {
@@ -109,11 +112,16 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("POST /v1/deployments", s.creer)
 	s.mux.HandleFunc("GET /v1/deployments/{id}", s.lire)
 	s.mux.HandleFunc("POST /v1/deployments/{id}/rollback", s.rollback)
+	s.routesTraefik()
 	return s, nil
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, tailleCorpsMax)
+	limite := int64(tailleCorpsMax)
+	if strings.HasPrefix(r.URL.Path, "/v1/traefik/") {
+		limite = tailleCorpsTraefik
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limite)
 	w.Header().Set("Cache-Control", "no-store")
 	s.mux.ServeHTTP(w, r)
 }

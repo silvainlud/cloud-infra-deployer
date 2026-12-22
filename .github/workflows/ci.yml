@@ -35,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t cloud-infra-deployer:ci .
+      - run: docker build -f Dockerfile.writer -t traefik-writer:ci .
 
   # Exécute l'action telle qu'un dépôt appelant le ferait, contre un faux proxy local.
   # Le Deployment GitHub est réel (environnement « ci-test ») ; le jeton OIDC est celui de GitHub, mais le faux proxy ne le vérifie pas.

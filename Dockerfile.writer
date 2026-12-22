@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+# Image minimale du service éphémère qui pose la configuration dynamique de Traefik
+# (spécification : cloud-infra/docs/specs/traefik-synchronisation.md). Binaire statique, sans shell, sans réseau requis.
+FROM golang:1.23-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/traefik-writer ./cmd/traefik-writer
+
+FROM scratch
+COPY --from=build /out/traefik-writer /traefik-writer
+# Exécuté en root par le compose généré (le dossier hôte appartient à root) ; aucun privilège supplémentaire (cap_drop ALL).
+ENV CIBLE=/cible HISTORIQUE=/historique HISTORIQUE_MAX=10
+ENTRYPOINT ["/traefik-writer"]
+CMD ["appliquer"]
