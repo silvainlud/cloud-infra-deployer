@@ -2,6 +2,7 @@ package coolify
 
 import (
 	"context"
+	"errors"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -100,5 +101,37 @@ func TestProxyLectureEcritureRedemarrage(t *testing.T) {
 	}
 	if err := c.RedemarrerProxy(ctx, "srv1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestErreurServiceInclutLeMessageDeCoolify(t *testing.T) {
+	cas := map[string]struct{ corps, attendu string }{
+		"json":     {`{"message":"Project not found."}`, "HTTP 404 : Project not found."},
+		"long":     {`{"message":"` + strings.Repeat("x", 300) + `"}`, strings.Repeat("x", 200) + "…"},
+		"non json": {`<html>404</html>`, ""},
+	}
+	for nom, c := range cas {
+		t.Run(nom, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Secret", "tok")
+				w.WriteHeader(404)
+				_, _ = w.Write([]byte(c.corps))
+			}))
+			defer srv.Close()
+			_, err := New(srv.URL, "tok").CreerService(context.Background(), CreationService{Nom: "n", ProjetUUID: "p", Environment: "production", ServeurUUID: "s", Compose: "x"})
+			var h *ErreurHTTP
+			if !errors.As(err, &h) || h.Code != 404 {
+				t.Fatalf("%v", err)
+			}
+			if c.attendu == "" {
+				if h.Message != "" || err.Error() != "coolify: création du service: POST /api/v1/services: HTTP 404" {
+					t.Fatalf("format actuel attendu pour un corps non JSON : %q", err.Error())
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), c.attendu) || strings.Contains(err.Error(), "tok") {
+				t.Fatalf("%q", err.Error())
+			}
+		})
 	}
 }

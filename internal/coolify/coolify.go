@@ -51,10 +51,31 @@ type ErreurHTTP struct {
 	Op      string
 	Methode string
 	Chemin  string // sans query ni jeton
+	Message string // champ « message » du corps JSON de Coolify (200 caractères au plus), vide si le corps n'est pas du JSON
 }
 
 func (e *ErreurHTTP) Error() string {
-	return fmt.Sprintf("coolify: %s: %s %s: HTTP %d", e.Op, e.Methode, e.Chemin, e.Code)
+	s := fmt.Sprintf("coolify: %s: %s %s: HTTP %d", e.Op, e.Methode, e.Chemin, e.Code)
+	if e.Message != "" {
+		s += " : " + e.Message
+	}
+	return s
+}
+
+// messageCoolify extrait le champ « message » d'un corps d'erreur JSON (ex. {"message":"Project not found."}), tronqué ;
+// vide si le corps n'est pas du JSON. Seul ce champ est repris : jamais d'en-tête, de jeton ni le reste du corps.
+func messageCoolify(corps []byte) string {
+	var r struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(corps, &r) != nil {
+		return ""
+	}
+	m := strings.Join(strings.Fields(r.Message), " ")
+	if rs := []rune(m); len(rs) > 200 {
+		m = string(rs[:200]) + "…"
+	}
+	return m
 }
 
 // Resume : texte sans secret, destiné à l'appelant (méthode, chemin, indice).
@@ -102,7 +123,7 @@ func (c *Client) do(ctx context.Context, op, method, path string, body any, out 
 		return fmt.Errorf("%w: %s: %s %s: HTTP %d", ErrIndisponible, op, method, chemin, resp.StatusCode)
 	}
 	if resp.StatusCode >= 300 {
-		return &ErreurHTTP{Code: resp.StatusCode, Op: op, Methode: method, Chemin: chemin}
+		return &ErreurHTTP{Code: resp.StatusCode, Op: op, Methode: method, Chemin: chemin, Message: messageCoolify(data)}
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {
