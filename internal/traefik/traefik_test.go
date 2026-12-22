@@ -387,8 +387,11 @@ func TestComposeFige(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if strings.Contains(y, "CHOWN") || strings.Contains(y, "SYS_ADMIN") || !strings.Contains(y, "network_mode: none") {
+		t.Errorf("capacités ou réseau inattendus :\n%s", y)
+	}
 	for _, attendu := range []string{DossierHoteDynamique + ":/cible", DossierHoteHistorique + ":/historique", "network_mode: none",
-		"no-new-privileges:true", "ghcr.io/silvainlud/traefik-writer:v1.0.0", "read_only: true", "- ALL"} {
+		"no-new-privileges:true", "ghcr.io/silvainlud/traefik-writer:v1.0.0", "read_only: true", "- ALL", "cap_add:", "- DAC_OVERRIDE", "- FOWNER"} {
 		if !strings.Contains(y, attendu) {
 			t.Errorf("compose sans %q :\n%s", attendu, y)
 		}
