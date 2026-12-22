@@ -1,0 +1,37 @@
+name: Mettre à jour le compose du proxy Coolify
+description: >
+  Envoie les compose du proxy (un par serveur) à la gateway : sauvegarde, écriture par l'API Coolify, redémarrage,
+  contrôle de santé et rollback automatique. COUPE brièvement Traefik : à lancer à la main, avec relecteur obligatoire.
+inputs:
+  dossier:
+    description: Dossier contenant <cible>.compose.yaml
+    required: true
+  url_proxy:
+    description: URL de la gateway
+    default: https://deploy.project.silvain.eu
+  cibles:
+    description: Cibles séparées par des virgules (vide = tous les fichiers du dossier)
+    default: ''
+  audience:
+    description: Audience du jeton OIDC
+    default: deploy-gateway
+  delai:
+    description: Délai maximal total en secondes
+    default: '1800'
+outputs:
+  id:
+    description: Identifiant de l'opération
+    value: ${{ steps.proxy.outputs.id }}
+runs:
+  using: composite
+  steps:
+    - id: proxy
+      shell: bash
+      env:
+        DOSSIER: ${{ inputs.dossier }}
+        URL_PROXY: ${{ inputs.url_proxy }}
+        CIBLES: ${{ inputs.cibles }}
+        AUDIENCE: ${{ inputs.audience }}
+        DELAI: ${{ inputs.delai }}
+        COMMIT: ${{ github.sha }}
+      run: ${{ github.action_path }}/../scripts/traefik-proxy.sh

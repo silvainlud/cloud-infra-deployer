@@ -20,15 +20,22 @@ func (s *Server) routesTraefik() {
 	s.mux.HandleFunc("GET /v1/traefik/syncs/{id}", s.traefikLire)
 	s.mux.HandleFunc("POST /v1/traefik/restaurations", s.traefikRestaurer)
 	s.mux.HandleFunc("GET /v1/traefik/etat", s.traefikEtat)
+	s.mux.HandleFunc("POST /v1/traefik/proxy", s.traefikProxy)
+	s.mux.HandleFunc("GET /v1/traefik/proxy/{id}", s.traefikProxyLire)
 }
 
 // autoriserTraefik : OIDC valide + claims épinglés de traefik.yaml. Toute erreur renvoie la même réponse.
 func (s *Server) autoriserTraefik(w http.ResponseWriter, r *http.Request) *oidc.Claims {
+	return s.autoriserVolet(w, r, s.o.Traefik.Cfg.Autoriser)
+}
+
+// autoriserVolet : même contrôle pour les deux volets (fichiers dynamiques, compose du proxy), avec leurs claims propres.
+func (s *Server) autoriserVolet(w http.ResponseWriter, r *http.Request, regle func(*oidc.Claims) (string, error)) *oidc.Claims {
 	cl := s.authentifier(w, r)
 	if cl == nil {
 		return nil
 	}
-	if raison, err := s.o.Traefik.Cfg.Autoriser(cl); err != nil {
+	if raison, err := regle(cl); err != nil {
 		s.audit(r, cl, "traefik", "", "refus", 403, raison)
 		erreur(w, 403, "non_autorise", "non autorisé")
 		return nil
@@ -126,4 +133,36 @@ func (s *Server) traefikEtat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ecrire(w, 200, s.o.Traefik.EtatVerrou())
+}
+
+func (s *Server) traefikProxy(w http.ResponseWriter, r *http.Request) {
+	cl := s.autoriserVolet(w, r, s.o.Traefik.Cfg.AutoriserProxy)
+	if cl == nil {
+		return
+	}
+	var d traefik.DemandeProxy
+	if err := decoder(r, &d); err != nil {
+		s.audit(r, cl, "traefik-proxy", "", "refus", 400, "corps invalide")
+		erreur(w, 400, "requete_invalide", "corps JSON invalide")
+		return
+	}
+	op, err := s.o.Traefik.MettreAJourProxy(d)
+	if err != nil {
+		s.erreurTraefik(w, r, cl, err)
+		return
+	}
+	s.audit(r, cl, "traefik-proxy", "", "accepte", 202, "mise à jour du proxy", "id", op.ID, "commit", d.Commit)
+	ecrire(w, 202, map[string]string{"id": op.ID, "etat": op.Etat})
+}
+
+func (s *Server) traefikProxyLire(w http.ResponseWriter, r *http.Request) {
+	if cl := s.autoriserVolet(w, r, s.o.Traefik.Cfg.AutoriserProxy); cl == nil {
+		return
+	}
+	op, ok := s.o.Traefik.Lire(r.PathValue("id"))
+	if !ok || op.Type != "proxy" {
+		erreur(w, 404, "introuvable", "opération inconnue")
+		return
+	}
+	ecrire(w, 200, op)
 }

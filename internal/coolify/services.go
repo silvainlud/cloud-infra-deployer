@@ -82,3 +82,30 @@ func (c *Client) ListerServices(ctx context.Context) ([]ServiceInfo, error) {
 	err := c.do(ctx, "liste des services", http.MethodGet, "/api/v1/services", nil, &l)
 	return l, err
 }
+
+// ---- proxy d'un serveur (GET/PUT /servers/{uuid}/proxy…) ----
+
+// EtatProxy est la configuration en base et l'état du proxy d'un serveur.
+type EtatProxy struct {
+	Type          string `json:"proxy_type"`
+	Statut        string `json:"status"`
+	Configuration string `json:"configuration"`
+}
+
+// LireProxy renvoie l'état du proxy et sa configuration brute (jeton read:sensitive requis pour la configuration).
+func (c *Client) LireProxy(ctx context.Context, serveur string) (EtatProxy, error) {
+	var e EtatProxy
+	err := c.do(ctx, "lecture du proxy", http.MethodGet, "/api/v1/servers/"+url.PathEscape(serveur)+"/proxy", nil, &e)
+	return e, err
+}
+
+// EcrireConfigurationProxy remplace le docker-compose du proxy (encodé en base64 comme les autres compose de l'API).
+func (c *Client) EcrireConfigurationProxy(ctx context.Context, serveur, compose string) error {
+	body := map[string]string{"configuration": base64.StdEncoding.EncodeToString([]byte(compose))}
+	return c.do(ctx, "écriture de la configuration du proxy", http.MethodPut, "/api/v1/servers/"+url.PathEscape(serveur)+"/proxy/configuration", body, nil)
+}
+
+// RedemarrerProxy recrée le conteneur du proxy avec la configuration enregistrée.
+func (c *Client) RedemarrerProxy(ctx context.Context, serveur string) error {
+	return c.do(ctx, "redémarrage du proxy", http.MethodPost, "/api/v1/servers/"+url.PathEscape(serveur)+"/proxy/restart", nil, nil)
+}

@@ -34,6 +34,13 @@ refs: [refs/heads/main]
 environnements: [infra-traefik]
 workflows: [".github/workflows/sync-traefik.yml@refs/heads/main"]
 historique: 3
+proxy:
+  workflows: [".github/workflows/sync-proxy.yml@refs/heads/main"]
+  environnements: [infra-proxy]
+  ordre: [data2, project]
+  cibles:
+    data2: { binds_hote: ["/home/ludwig/ca-pc-perso.crt"] }
+    project: { ports: ["8080:8080"] }
 `
 
 // faux Coolify : exécute réellement traefik-writer (package writer) sur des dossiers temporaires, un par serveur.
@@ -46,6 +53,12 @@ type faux struct {
 	sansLogs  bool
 	suppr     []string
 	bloque    chan struct{} // si non nil, la création attend
+
+	proxyCfg        map[string]string
+	statut          map[string]string
+	compteEcritures map[string]int
+	ecritures       []string
+	echecEcriture   bool
 }
 
 type svc struct {
@@ -134,13 +147,42 @@ func (f *faux) ListerServices(ctx context.Context) ([]coolify.ServiceInfo, error
 	return l, nil
 }
 
+// ---- faux proxy Coolify ----
+
+func (f *faux) LireProxy(ctx context.Context, serveur string) (coolify.EtatProxy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return coolify.EtatProxy{Type: "TRAEFIK", Statut: f.statut[serveur], Configuration: f.proxyCfg[serveur]}, nil
+}
+func (f *faux) EcrireConfigurationProxy(ctx context.Context, serveur, compose string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.echecEcriture && strings.Contains(compose, "traefik:v3.9") == false && f.compteEcritures[serveur] > 0 {
+		return errors.New("PUT refusé")
+	}
+	f.compteEcritures[serveur]++
+	f.proxyCfg[serveur] = compose
+	f.ecritures = append(f.ecritures, serveur)
+	return nil
+}
+func (f *faux) RedemarrerProxy(ctx context.Context, serveur string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if strings.Contains(f.proxyCfg[serveur], "traefik:v3.9") {
+		f.statut[serveur] = "exited" // la version « cassée » ne démarre pas
+	} else {
+		f.statut[serveur] = "running"
+	}
+	return nil
+}
+
 func nouveau(t *testing.T) (*Manager, *faux) {
 	t.Helper()
 	cfg, err := Decoder([]byte(yamlCfg))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &faux{racine: t.TempDir(), services: map[string]*svc{}}
+	f := &faux{racine: t.TempDir(), services: map[string]*svc{}, proxyCfg: map[string]string{}, statut: map[string]string{}, compteEcritures: map[string]int{}}
 	m := NewManager(cfg, f, t.TempDir(), slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	m.Intervalle = time.Millisecond
 	return m, f
@@ -158,10 +200,19 @@ func attendre(t *testing.T, m *Manager, id string) Operation {
 	return Operation{}
 }
 
+// demande : mêmes fichiers pour les deux cibles (cas simple) ; demandeParCible pour des lots différents.
 func demande(commit string, f map[string]string) Demande {
-	d := Demande{Commit: commit, Fichiers: map[string][]byte{}}
-	for k, v := range f {
-		d.Fichiers[k] = []byte(v)
+	return demandeParCible(commit, map[string]map[string]string{"project": f, "data2": f})
+}
+
+func demandeParCible(commit string, parCible map[string]map[string]string) Demande {
+	d := Demande{Commit: commit, Cibles: map[string]LotCible{}}
+	for cible, f := range parCible {
+		l := LotCible{Fichiers: map[string][]byte{}}
+		for k, v := range f {
+			l.Fichiers[k] = []byte(v)
+		}
+		d.Cibles[cible] = l
 	}
 	return d
 }
@@ -276,7 +327,7 @@ func TestValidationRefuseAvantTouteCreation(t *testing.T) {
 	if !errors.As(err, &rq) {
 		t.Fatalf("400 attendu : %v", err)
 	}
-	if _, _, err := m.Synchroniser(Demande{Commit: "c", Cibles: []string{"inconnue"}, Fichiers: map[string][]byte{"a.yml": []byte("a: 1\n")}}); !errors.As(err, &rq) {
+	if _, _, err := m.Synchroniser(demandeParCible("c", map[string]map[string]string{"inconnue": {"a.yml": "a: 1\n"}})); !errors.As(err, &rq) {
 		t.Fatalf("cible inconnue acceptée : %v", err)
 	}
 	if f.n != 0 || m.EtatVerrou()["verrou"] != false {
@@ -394,5 +445,57 @@ func TestExtraireResultat(t *testing.T) {
 	}
 	if _, ok := ExtraireResultat("rien\n"); ok {
 		t.Error("résultat inventé")
+	}
+}
+
+func TestLotsDifferentsParCible(t *testing.T) {
+	m, f := nouveau(t)
+	op, _, err := m.Synchroniser(demandeParCible("c1", map[string]map[string]string{
+		"project": {"private-app.yaml": "http: {p: 1}\n", "dashboard.yaml": "http: {instance: project}\n"},
+		"data2":   {"private-app.yaml": "http: {p: 1}\n", "dashboard.yaml": "http: {instance: data2}\n", "auth.silvain.eu.yml": "http: {auth: 1}\n"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := attendre(t, m, op.ID); o.Etat != EtatReussi {
+		t.Fatalf("%+v", o.Cibles)
+	}
+	cp, _ := f.dossiers("srvproject01")
+	cd, _ := f.dossiers("srvdata2000")
+	if b, _ := os.ReadFile(filepath.Join(cp, "dashboard.yaml")); string(b) != "http: {instance: project}\n" {
+		t.Errorf("dashboard project : %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(cd, "dashboard.yaml")); string(b) != "http: {instance: data2}\n" {
+		t.Errorf("dashboard data2 : %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(cp, "auth.silvain.eu.yml")); err == nil {
+		t.Error("fichier propre à data2 posé sur project")
+	}
+	if _, err := os.Stat(filepath.Join(cd, "auth.silvain.eu.yml")); err != nil {
+		t.Error("fichier propre à data2 absent de data2")
+	}
+	// retrait d'un fichier propre à data2 du dépôt : supprimé sur data2 seulement
+	op2, _, err := m.Synchroniser(demandeParCible("c2", map[string]map[string]string{
+		"project": {"private-app.yaml": "http: {p: 1}\n", "dashboard.yaml": "http: {instance: project}\n"},
+		"data2":   {"private-app.yaml": "http: {p: 1}\n", "dashboard.yaml": "http: {instance: data2}\n"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o2 := attendre(t, m, op2.ID)
+	if len(o2.Cibles["data2"].Resultat.Supprimes) != 1 || len(o2.Cibles["project"].Resultat.Supprimes) != 0 {
+		t.Errorf("%+v / %+v", o2.Cibles["data2"].Resultat, o2.Cibles["project"].Resultat)
+	}
+	// une cible seule peut être synchronisée sans toucher l'autre
+	op3, _, err := m.Synchroniser(demandeParCible("c3", map[string]map[string]string{"project": {"private-app.yaml": "http: {p: 2}\n"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o3 := attendre(t, m, op3.ID)
+	if len(o3.Cibles) != 1 {
+		t.Errorf("cibles : %v", o3.Cibles)
+	}
+	if b, _ := os.ReadFile(filepath.Join(cd, "private-app.yaml")); string(b) != "http: {p: 1}\n" {
+		t.Error("data2 modifié par une synchronisation de project seul")
 	}
 }

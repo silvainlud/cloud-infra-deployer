@@ -44,6 +44,9 @@ type Coolify interface {
 	LogsService(ctx context.Context, uuid, sous string, lignes int) (string, error)
 	SupprimerService(ctx context.Context, uuid string) error
 	ListerServices(ctx context.Context) ([]coolify.ServiceInfo, error)
+	LireProxy(ctx context.Context, serveur string) (coolify.EtatProxy, error)
+	EcrireConfigurationProxy(ctx context.Context, serveur, compose string) error
+	RedemarrerProxy(ctx context.Context, serveur string) error
 }
 
 // ResultatCible est l'état d'une cible dans une opération.
@@ -52,6 +55,7 @@ type ResultatCible struct {
 	Resultat *writer.Resultat `json:"resultat,omitempty"`
 	Erreur   string           `json:"erreur,omitempty"`
 	Supprime bool             `json:"service_supprime"`
+	Proxy    *ResultatProxy   `json:"proxy,omitempty"`
 }
 
 // Operation est visible par l'API (GET).
@@ -82,6 +86,8 @@ type Manager struct {
 	Etat       string        // dossier d'état (traefik.lock) ; vide = mémoire seule
 	Intervalle time.Duration // période d'interrogation des logs
 	BailSync   time.Duration
+	// Surcharges pour les tests ; zéro = valeurs de traefik.yaml.
+	DelaiProxy, StabiliteProxy time.Duration
 
 	mu    sync.Mutex
 	ops   map[string]*Operation
@@ -198,73 +204,74 @@ func (m *Manager) Lire(id string) (Operation, bool) {
 	return cp, true
 }
 
-// Demande d'une synchronisation.
-type Demande struct {
-	Commit   string            `json:"commit"`
-	Cibles   []string          `json:"cibles"`
+// LotCible : les fichiers propres à une cible (le dépôt distingue fichiers communs et fichiers spécifiques ;
+// l'action assemble et rend le lot de chaque serveur avant l'envoi).
+type LotCible struct {
 	Fichiers map[string][]byte `json:"fichiers"`
+}
+
+// Demande d'une synchronisation : un lot par cible, jamais le même ensemble de fichiers imposé aux deux serveurs.
+type Demande struct {
+	Commit string              `json:"commit"`
+	Cibles map[string]LotCible `json:"cibles"`
 }
 
 func empreinte(d Demande, cibles []string) string {
 	h := sha256.New()
-	h.Write([]byte(d.Commit + "\n" + strings.Join(cibles, ",") + "\n"))
-	noms := make([]string, 0, len(d.Fichiers))
-	for n := range d.Fichiers {
-		noms = append(noms, n)
-	}
-	sort.Strings(noms)
-	for _, n := range noms {
-		s := sha256.Sum256(d.Fichiers[n])
-		h.Write([]byte(n + "\x00" + hex.EncodeToString(s[:]) + "\n"))
+	h.Write([]byte(d.Commit + "\n"))
+	for _, c := range cibles {
+		h.Write([]byte("cible:" + c + "\n"))
+		f := d.Cibles[c].Fichiers
+		noms := make([]string, 0, len(f))
+		for n := range f {
+			noms = append(noms, n)
+		}
+		sort.Strings(noms)
+		for _, n := range noms {
+			sum := sha256.Sum256(f[n])
+			h.Write([]byte(n + "\x00" + hex.EncodeToString(sum[:]) + "\n"))
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (m *Manager) choisirCibles(demandees []string) ([]string, error) {
-	var out []string
-	if len(demandees) == 0 {
-		for n := range m.Cfg.Cibles {
-			out = append(out, n)
-		}
-	} else {
-		vus := map[string]bool{}
-		for _, n := range demandees {
-			if _, ok := m.Cfg.Cibles[n]; !ok {
-				return nil, &ErrRequete{"cible inconnue : " + n}
-			}
-			if !vus[n] {
-				vus[n] = true
-				out = append(out, n)
-			}
-		}
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-// Synchroniser valide la demande, prend le verrou global et lance l'opération en arrière-plan.
-// Une demande identique (même commit et même lot) déjà connue renvoie l'opération existante (idempotence).
+// Synchroniser valide chaque lot, prend le verrou global et lance l'opération en arrière-plan.
+// Une demande identique (même commit et mêmes lots) déjà connue renvoie l'opération existante (idempotence).
 func (m *Manager) Synchroniser(d Demande) (*Operation, bool, error) {
-	cibles, err := m.choisirCibles(d.Cibles)
-	if err != nil {
-		return nil, false, err
+	if len(d.Cibles) == 0 {
+		return nil, false, &ErrRequete{"aucune cible"}
 	}
-	lot := writer.Lot{Commit: d.Commit, Fichiers: d.Fichiers}
-	if len(d.Fichiers) > m.Cfg.Limites.Fichiers {
-		return nil, false, &ErrRequete{"trop de fichiers"}
-	}
-	total := 0
-	for n, b := range d.Fichiers {
-		if len(b) > m.Cfg.Limites.OctetsFichier {
-			return nil, false, &ErrRequete{n + " : trop gros"}
+	var cibles []string
+	for n := range d.Cibles {
+		if _, ok := m.Cfg.Cibles[n]; !ok {
+			return nil, false, &ErrRequete{"cible inconnue : " + n}
 		}
-		total += len(b)
+		cibles = append(cibles, n)
 	}
-	if total > m.Cfg.Limites.OctetsTotal {
-		return nil, false, &ErrRequete{"lot trop gros"}
-	}
-	if err := writer.Valider(lot, existantsInconnus(d.Fichiers)); err != nil {
-		return nil, false, &ErrRequete{err.Error()}
+	sort.Strings(cibles)
+	lots := map[string]*writer.Lot{}
+	for _, n := range cibles {
+		f := d.Cibles[n].Fichiers
+		if len(f) > m.Cfg.Limites.Fichiers {
+			return nil, false, &ErrRequete{n + " : trop de fichiers"}
+		}
+		total := 0
+		for nom, b := range f {
+			if len(b) > m.Cfg.Limites.OctetsFichier {
+				return nil, false, &ErrRequete{n + " : " + nom + " : trop gros"}
+			}
+			total += len(b)
+		}
+		if total > m.Cfg.Limites.OctetsTotal {
+			return nil, false, &ErrRequete{n + " : lot trop gros"}
+		}
+		l := &writer.Lot{Commit: d.Commit, Fichiers: f}
+		// le contenu des dossiers distants est inconnu ici : les références caFiles doivent être satisfaites par le lot lui-même
+		// (le service éphémère revalide avec les fichiers déjà présents)
+		if err := writer.Valider(*l, nil); err != nil {
+			return nil, false, &ErrRequete{n + " : " + err.Error()}
+		}
+		lots[n] = l
 	}
 	cle := empreinte(d, cibles)
 	m.mu.Lock()
@@ -286,13 +293,9 @@ func (m *Manager) Synchroniser(d Demande) (*Operation, bool, error) {
 	m.mu.Lock()
 	m.ops[op.ID] = op
 	m.mu.Unlock()
-	go m.executer(v, op, cibles, "appliquer", nil, &lot)
+	go m.executer(v, op, cibles, "appliquer", nil, lots)
 	return op, false, nil
 }
-
-// existantsInconnus : à ce stade on ne connaît pas le contenu des dossiers distants ; les références caFiles
-// doivent donc être satisfaites par le lot lui-même (le conteneur revalide avec les fichiers présents).
-func existantsInconnus(f map[string][]byte) map[string]bool { return nil }
 
 // Restaurer remet une entrée de l'historique sur une cible.
 func (m *Manager) Restaurer(cible, entree string) (*Operation, error) {
@@ -312,7 +315,7 @@ func (m *Manager) Restaurer(cible, entree string) (*Operation, error) {
 	return op, nil
 }
 
-func (m *Manager) executer(v *verrou, op *Operation, cibles []string, commande string, args []string, lot *writer.Lot) {
+func (m *Manager) executer(v *verrou, op *Operation, cibles []string, commande string, args []string, lots map[string]*writer.Lot) {
 	defer m.liberer(v)
 	var wg sync.WaitGroup
 	for _, nom := range cibles {
@@ -321,7 +324,7 @@ func (m *Manager) executer(v *verrou, op *Operation, cibles []string, commande s
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.Cfg.Limites.DelaiSecondes)*time.Second)
 			defer cancel()
-			res, supprime, err := m.executerCible(ctx, op.ID, nom, commande, args, lot)
+			res, supprime, err := m.executerCible(ctx, op.ID, nom, commande, args, lots[nom])
 			m.mu.Lock()
 			rc := op.Cibles[nom]
 			rc.Supprime = supprime

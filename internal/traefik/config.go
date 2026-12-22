@@ -56,6 +56,7 @@ type Config struct {
 	Workflows      []string         `yaml:"workflows"`
 	Historique     int              `yaml:"historique"`
 	Limites        Limites          `yaml:"limites"`
+	Proxy          *Proxy           `yaml:"proxy"` // volet compose du proxy ; absent = désactivé
 }
 
 // Charger lit et valide le fichier (clés inconnues refusées).
@@ -146,6 +147,11 @@ func (c *Config) valider() error {
 	if c.Limites.DelaiSecondes < 10 || c.Limites.DelaiSecondes > 600 {
 		add("limites.delai : 10 à 600 secondes")
 	}
+	if c.Proxy != nil {
+		if err := c.Proxy.valider(c.Cibles); err != nil {
+			add("%v", err)
+		}
+	}
 	if len(e) > 0 {
 		return errors.New("traefik.yaml invalide : " + strings.Join(e, " ; "))
 	}
@@ -189,4 +195,27 @@ func contient(l []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// AutoriserProxy : mêmes dépôt et ref, mais workflow et environnement propres au volet proxy.
+func (c *Config) AutoriserProxy(cl *oidc.Claims) (string, error) {
+	if c.Proxy == nil {
+		return "volet proxy désactivé", ErrNonAutorise
+	}
+	if cl == nil || !contient(c.Depots, cl.Repository) || !contient(c.Refs, cl.Ref) {
+		return "dépôt ou ref non autorisés", ErrNonAutorise
+	}
+	if !contient(c.Proxy.Environnements, cl.Environment) {
+		return "environnement non autorisé pour le proxy : " + cl.Environment, ErrNonAutorise
+	}
+	suite, ok := strings.CutPrefix(strings.ToLower(cl.JobWorkflowRef), strings.ToLower(cl.Repository)+"/")
+	if !ok {
+		return "job_workflow_ref d'un autre dépôt", ErrNonAutorise
+	}
+	for _, w := range c.Proxy.Workflows {
+		if strings.ToLower(w) == suite {
+			return "", nil
+		}
+	}
+	return "workflow non autorisé pour le proxy : " + cl.JobWorkflowRef, ErrNonAutorise
 }

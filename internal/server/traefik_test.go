@@ -29,6 +29,12 @@ depots: [silvainlud/cloud-infra]
 refs: [refs/heads/main]
 environnements: [infra-traefik]
 workflows: [".github/workflows/sync-traefik.yml@refs/heads/main"]
+proxy:
+  workflows: [".github/workflows/sync-proxy.yml@refs/heads/main"]
+  environnements: [infra-proxy]
+  ordre: [project]
+  cibles:
+    project: { ports: ["8080:8080"] }
 `
 
 // Coolify muet : la création bloque jusqu'à la fermeture du canal (pour tester le 409).
@@ -45,7 +51,12 @@ func (c *coolifyBloque) EtatService(context.Context, string) (string, error) { r
 func (c *coolifyBloque) LogsService(context.Context, string, string, int) (string, error) {
 	return "", nil
 }
-func (c *coolifyBloque) SupprimerService(context.Context, string) error { return nil }
+func (c *coolifyBloque) LireProxy(context.Context, string) (coolify.EtatProxy, error) {
+	return coolify.EtatProxy{Statut: "running", Configuration: "name: coolify-proxy\n"}, nil
+}
+func (c *coolifyBloque) EcrireConfigurationProxy(context.Context, string, string) error { return nil }
+func (c *coolifyBloque) RedemarrerProxy(context.Context, string) error                  { return nil }
+func (c *coolifyBloque) SupprimerService(context.Context, string) error                 { return nil }
 func (c *coolifyBloque) ListerServices(context.Context) ([]coolify.ServiceInfo, error) {
 	return nil, nil
 }
@@ -85,7 +96,7 @@ func appel(s *Server, methode, chemin, jeton, corps string) *httptest.ResponseRe
 	return w
 }
 
-const lotJSON = `{"commit":"abc1234","fichiers":{"a.yml":"aHR0cDoge30K"}}` // « http: {} »
+const lotJSON = `{"commit":"abc1234","cibles":{"project":{"fichiers":{"a.yml":"aHR0cDoge30K"}}}}` // « http: {} »
 
 func TestTraefikRoutesAbsentesSansConfiguration(t *testing.T) {
 	e := nouveau(t)
@@ -115,7 +126,7 @@ func TestTraefik409PendantUneOperation(t *testing.T) {
 	}
 	var r map[string]string
 	json.Unmarshal(w.Body.Bytes(), &r)
-	autre := `{"commit":"def5678","fichiers":{"a.yml":"aHR0cDoge30K"}}`
+	autre := `{"commit":"def5678","cibles":{"project":{"fichiers":{"a.yml":"aHR0cDoge30K"}}}}`
 	w2 := appel(s, "POST", "/v1/traefik/syncs", "bon", autre)
 	if w2.Code != 409 || w2.Header().Get("Retry-After") == "" || !strings.Contains(w2.Body.String(), r["id"]) {
 		t.Fatalf("409 attendu : %d %s", w2.Code, w2.Body)
@@ -165,3 +176,21 @@ func (coolifyInutile) Deploiement(context.Context, string) (coolify.EtatDeploiem
 	return coolify.EtatDeploiement{}, nil
 }
 func (coolifyInutile) Sante(context.Context, string) (string, error) { return "", nil }
+
+func TestTraefikProxyClaimsPropres(t *testing.T) {
+	s, _ := serveurTraefik(t)
+	corps := `{"commit":"c","configurations":{"project":"name: x"}}`
+	// les claims du volet fichiers n'ouvrent pas le volet proxy
+	if w := appel(s, "POST", "/v1/traefik/proxy", "bon", corps); w.Code != 403 {
+		t.Errorf("claims fichiers sur la route proxy : %d", w.Code)
+	}
+	// compose invalide avec les bons claims : 400 (validé avant toute écriture)
+	s.o.Auth = stubAuth{"proxy": {Repository: "silvainlud/cloud-infra", Ref: "refs/heads/main", Environment: "infra-proxy",
+		JobWorkflowRef: "silvainlud/cloud-infra/.github/workflows/sync-proxy.yml@refs/heads/main"}}
+	if w := appel(s, "POST", "/v1/traefik/proxy", "proxy", corps); w.Code != 400 {
+		t.Errorf("compose invalide : %d %s", w.Code, w.Body)
+	}
+	if w := appel(s, "POST", "/v1/traefik/syncs", "proxy", lotJSON); w.Code != 403 {
+		t.Errorf("claims proxy sur la route fichiers : %d", w.Code)
+	}
+}

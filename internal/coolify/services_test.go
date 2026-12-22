@@ -69,3 +69,36 @@ func TestServicesCycleDeVie(t *testing.T) {
 		t.Error("401 attendu")
 	}
 }
+
+func TestProxyLectureEcritureRedemarrage(t *testing.T) {
+	var corps map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/servers/srv1/proxy":
+			w.Write([]byte(`{"proxy_type":"TRAEFIK","status":"running","configuration":"name: coolify-proxy\n"}`))
+		case r.Method == "PUT" && r.URL.Path == "/api/v1/servers/srv1/proxy/configuration":
+			json.NewDecoder(r.Body).Decode(&corps)
+			w.Write([]byte(`{"message":"Proxy configuration saved."}`))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/servers/srv1/proxy/restart":
+			w.Write([]byte(`{"message":"ok"}`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+	ctx := context.Background()
+	e, err := c.LireProxy(ctx, "srv1")
+	if err != nil || e.Statut != "running" || e.Configuration != "name: coolify-proxy\n" {
+		t.Fatal(e, err)
+	}
+	if err := c.EcrireConfigurationProxy(ctx, "srv1", "name: x\n"); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := base64.StdEncoding.DecodeString(corps["configuration"]); string(raw) != "name: x\n" {
+		t.Errorf("configuration envoyée : %q", corps)
+	}
+	if err := c.RedemarrerProxy(ctx, "srv1"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,27 +1,47 @@
 #!/usr/bin/env bash
-# Envoie un dossier de configuration Traefik à la gateway et attend le résultat (par cible).
-# Variables : DOSSIER, URL_PROXY, CIBLES (facultatif), AUDIENCE, DELAI (s), COMMIT. Nécessite curl et jq.
-# Sortie : id=<opération> dans $GITHUB_OUTPUT ; code 1 si une cible échoue.
+# Envoie à la gateway la configuration dynamique de Traefik, UN JEU DE FICHIERS PAR SERVEUR, et attend le résultat.
+#
+# Organisation du dossier (DOSSIER) :
+#   commun/    fichiers posés sur toutes les cibles (ex. private-app.yaml)
+#   <cible>/   fichiers propres à une cible (ex. data2/auth.silvain.eu.yml) ; un fichier de même nom l'emporte sur celui de commun/
+# Dans les .yml/.yaml, {{instance}} est remplacé par le nom de la cible (ex. traefik.{{instance}}.silvain.eu).
+#
+# Variables : DOSSIER, URL_PROXY, CIBLES (liste séparée par des virgules, défaut « project,data2 »), AUDIENCE, DELAI (s), COMMIT.
+# Nécessite curl et jq. Sortie : id=<opération> dans $GITHUB_OUTPUT ; code 1 si une cible échoue.
 set -euo pipefail
 
-: "${DOSSIER:?}" "${URL_PROXY:?}" "${AUDIENCE:=deploy-gateway}" "${DELAI:=600}" "${COMMIT:=inconnu}"
+: "${DOSSIER:?}" "${URL_PROXY:?}" "${AUDIENCE:=deploy-gateway}" "${DELAI:=600}" "${COMMIT:=inconnu}" "${CIBLES:=project,data2}"
 : "${ACTIONS_ID_TOKEN_REQUEST_URL:?permissions: id-token: write requis}" "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}"
 for o in curl jq; do command -v "$o" >/dev/null || { echo "::error::$o absent"; exit 1; }; done
 [ -d "$DOSSIER" ] || { echo "::error::dossier introuvable : $DOSSIER"; exit 1; }
 
-# lot JSON : {commit, cibles, fichiers:{nom: base64}}
-fichiers='{}'
-n=0
 shopt -s nullglob
-for f in "$DOSSIER"/*.yml "$DOSSIER"/*.yaml "$DOSSIER"/*.crt; do
-  [ -f "$f" ] || continue
-  fichiers="$(jq -c --arg k "$(basename "$f")" --rawfile v "$f" '. + {($k): ($v | @base64)}' <<<"$fichiers")"
-  n=$((n + 1))
+cibles_json='{}'
+total=0
+for cible in $(tr ',' ' ' <<<"$CIBLES"); do
+  [[ "$cible" =~ ^[a-z0-9-]{2,32}$ ]] || { echo "::error::nom de cible invalide : $cible"; exit 1; }
+  fichiers='{}'
+  n=0
+  # commun/ d'abord, puis <cible>/ (le propre à la cible remplace le commun de même nom)
+  for src in "$DOSSIER/commun" "$DOSSIER/$cible"; do
+    [ -d "$src" ] || continue
+    for f in "$src"/*.yml "$src"/*.yaml "$src"/*.crt; do
+      [ -f "$f" ] || continue
+      nom="$(basename "$f")"
+      case "$nom" in
+        *.crt) contenu="$(base64 -w0 <"$f")" ;;
+        *) contenu="$(sed "s/{{instance}}/$cible/g" "$f" | base64 -w0)" ;;
+      esac
+      fichiers="$(jq -c --arg k "$nom" --arg v "$contenu" '. + {($k): $v}' <<<"$fichiers")"
+    done
+  done
+  n="$(jq 'length' <<<"$fichiers")"
+  [ "$n" -gt 0 ] || { echo "::error::aucun fichier pour la cible $cible"; exit 1; }
+  total=$((total + n))
+  echo "Cible $cible : $n fichier(s) : $(jq -r 'keys | join(", ")' <<<"$fichiers")"
+  cibles_json="$(jq -c --arg c "$cible" --argjson f "$fichiers" '. + {($c): {fichiers: $f}}' <<<"$cibles_json")"
 done
-[ "$n" -gt 0 ] || { echo "::error::aucun fichier à synchroniser dans $DOSSIER"; exit 1; }
-cibles='[]'
-if [ -n "${CIBLES:-}" ]; then cibles="$(jq -cn --arg c "$CIBLES" '$c | split(",") | map(gsub("^ +| +$"; ""))')"; fi
-corps="$(jq -cn --arg c "$COMMIT" --argjson ci "$cibles" --argjson f "$fichiers" '{commit: $c, cibles: $ci, fichiers: $f}')"
+corps="$(jq -cn --arg c "$COMMIT" --argjson ci "$cibles_json" '{commit: $c, cibles: $ci}')"
 
 jeton() {
   curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value
@@ -44,7 +64,7 @@ while :; do
   esac
 done
 echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
-echo "Opération $id lancée ($n fichier(s))"
+echo "Opération $id lancée ($total fichier(s))"
 
 while :; do
   tmp="$(mktemp)"
