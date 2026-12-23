@@ -241,7 +241,7 @@
   ],
   "echecs": 0,
   "avertissements": [
-   "dépôt Zerobyte \"s3-test\" : pas de préfixe S3 possible, le dépôt restic occupe la RACINE du bucket databasus (cohabitation avec les objets de Databasus : prévoir un bucket ou un préfixe Databasus distinct)"
+   "non synchronisé : volume cloud-infra/project/app-data, job(s) Headscale : base SQLite : liste des machines Zerobyte indisponible (HTTP 503) : activez ENABLE_REMOTE_AGENTS=true sur Zerobyte (data2) puis redéployez, puis enrôlez la machine \"project\""
   ],
   "identifiants_bases": [
    {

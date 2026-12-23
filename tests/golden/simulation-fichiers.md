@@ -6,8 +6,8 @@ commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/7
 
 ## 🛠️ À traiter
 
-#### ⚠️ Zerobyte : pas de préfixe S3 (dépôt restic à la racine du bucket) — 1 dépôt(s)
-- dépôt Zerobyte "s3-test" : pas de préfixe S3 possible, le dépôt restic occupe la RACINE du bucket databasus (cohabitation avec les objets de Databasus : prévoir un bucket ou un préfixe Databasus distinct)
+#### ⚠️ Jobs Zerobyte NON synchronisés (agent distant indisponible) — 1 job(s)
+- non synchronisé : volume cloud-infra/project/app-data, job(s) Headscale : base SQLite : liste des machines Zerobyte indisponible (HTTP 503) : activez ENABLE_REMOTE_AGENTS=true sur Zerobyte (data2) puis redéployez, puis enrôlez la machine "project"
 
 ## 📦 Jobs par namespace
 
