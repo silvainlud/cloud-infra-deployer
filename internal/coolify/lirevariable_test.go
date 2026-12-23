@@ -56,3 +56,27 @@ func TestLireVariableCasReels(t *testing.T) {
 		t.Errorf("guillemets conservés hors littérale : %+v", v)
 	}
 }
+
+func TestLirePartageeRoutes(t *testing.T) {
+	var vus []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vus = append(vus, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"key":"X","value":"v-brute","real_value":"v-reelle"},{"key":"Y","value":"direct"}]`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "jeton")
+	for _, cas := range []struct{ portee, chemin string }{
+		{"team", "/api/v1/team/envs"},
+		{"project", "/api/v1/projects/p1/envs"},
+		{"environment", "/api/v1/projects/p1/environments/e1/envs"},
+	} {
+		v, ok, err := c.LirePartagee(context.Background(), cas.portee, "p1", "e1", "X")
+		if err != nil || !ok || v != "v-reelle" || vus[len(vus)-1] != cas.chemin {
+			t.Errorf("%s : %q %v %v (chemin %v)", cas.portee, v, ok, err, vus)
+		}
+	}
+	if _, _, err := c.LirePartagee(context.Background(), "environment", "", "", "X"); err == nil {
+		t.Error("environnement sans projet accepté")
+	}
+}

@@ -105,47 +105,62 @@ sauvegardes:
   # equipe : équipe Coolify qui possède la ressource = paire COOLIFY_<NOM>_URL / _TOKEN de la gateway (INFRA ou PROJECT). Le serveur
   # (data2/project) n'a pas d'importance et n'est donné qu'à titre indicatif : seule l'équipe choisit le jeton. Elle se lit dans
   # « coolify: » du .coolify.yaml de la stack (infra → INFRA, projet → PROJECT) ; avec un mauvais jeton Coolify répond 404 « Application
-  # not found ». Diagnostic local : deploy-gateway diagnostic-sauvegardes ressources.yaml.
+  # not found ». projet / environnement : uuid lus dans le .coolify.yaml de la stack ; ils servent à résoudre les références de variables
+  # partagées {{project.X}} / {{environment.X}} (variables_partagees : noms supplémentaires lisibles). Diagnostic local : deploy-gateway diagnostic-sauvegardes ressources.yaml.
   ressources:
     keycloak-data2-database:
       equipe: INFRA
       serveur: data2
+      projet: ry1kphzqv99qp9ulaamuborl
+      environnement: 2wo2iqdmqzojhlukxwhcgjah
       uuid: sauzxqgxemwyjdd0blovklpe
       type: application
       variables: [KEYCLOAK_DB_PASSWORD]
     keycloak-project-database:
       equipe: INFRA
       serveur: project
+      projet: ry1kphzqv99qp9ulaamuborl
+      environnement: vr7kyyyfuykqtspvulfc2sjc
       uuid: lowuijo3e1eytif3fhyrqffr
       type: application
       variables: [KEYCLOAK_DB_PASSWORD]
     healthcheck-io:
       equipe: INFRA
       serveur: data2
+      projet: gznhuz4w6fpfopvtc0rfz9xb
+      environnement: psmby6u4hhuttholayxyjuka
       uuid: sxnu1w8j2s8dwz1deis1glk1
       type: application
       variables: [DB_PASSWORD]
     immich:
       equipe: INFRA
       serveur: data2
+      projet: te6hgj1vhg9l3gtsyidqbau8
+      environnement: j3rxev3bzl5dhjkrr7vlrg18
       uuid: nbwg3pgawe6jivmv6zgwuftw
       type: application
       variables: [DB_PASSWORD]
     paperless:
       equipe: INFRA
       serveur: data2
+      projet: te6hgj1vhg9l3gtsyidqbau8
+      environnement: j3rxev3bzl5dhjkrr7vlrg18
       uuid: 1kgpm486golc0hbwuu2vo9pc
       type: application
       variables: [DB_PASSWORD]
     pelican:
       equipe: INFRA
       serveur: data2
+      projet: yql7g9woq9utzidfq80bhrt1
+      environnement: kv1sj9hxe4yyobbvqqaixkmp
       uuid: ysiajy4grsjcf9dfgs3scf1l
       type: application
       variables: [DB_PASSWORD]
     riftbound-mongodb:
       equipe: PROJECT
       serveur: project
+      projet: qzojzxwwyqzn69f5wxzrav1x
+      environnement: njpcu2vleiukmnw5eylms4wh
       uuid: 46hbuworsaacdgvvubbpzscd
       type: application
       variables: [MONGO_INITDB_ROOT_USERNAME, MONGO_INITDB_ROOT_PASSWORD]

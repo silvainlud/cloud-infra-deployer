@@ -303,6 +303,17 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 			}
 			vd, ok, err := l.lireVariable(ctx, c, alias, r, nom)
 			v := vd.Valeur
+			// Référence {{team|project|environment.X}} que Coolify n'a pas résolue (real_value absente) : lecture de la variable partagée.
+			if err == nil && ok && !valeurMasquee(v) && reRefPartagee.MatchString(v) {
+				nv, portees, e2 := ResoudreReferences(ctx, c, r, v)
+				if e2 != nil {
+					return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : la valeur est une référence de variable partagée que la gateway n'a pas pu résoudre (équipe %s) : %w ; repli : une variable littérale propre à la ressource, nommée dans sauvegardes.ressources.%s.variables et dans identifiants du job (jobs.yaml)", nom, alias, r.Equipe, e2, alias)
+				}
+				v, vd.Source, vd.Reference = nv, "variable partagée ("+strings.Join(portees, ", ")+")", true
+				if l.log != nil {
+					l.log.Info("🔗 référence de variable partagée résolue", "operation", l.op, "ressource", alias, "variable", nom, "portees", strings.Join(portees, ","), "longueur", len([]rune(v)))
+				}
+			}
 			switch {
 			case err != nil:
 				return Valeur{}, fmt.Errorf("lecture de %s dans la ressource Coolify %s : %w", nom, alias, err)
@@ -332,3 +343,82 @@ var reVarPartagee = regexp.MustCompile(`\{\{[^}]*\}\}|\$\{[^}]*\}`)
 
 // variablePartagee : la valeur lue est encore une référence de variable partagée Coolify ({{team.X}}) : ce n'est pas le vrai mot de passe.
 func variablePartagee(v string) bool { return reVarPartagee.MatchString(v) }
+
+var reRefPartagee = regexp.MustCompile(`\{\{\s*(team|project|environment)\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}`)
+
+// ResoudreReferences remplace les références {{team|project|environment.NOM}} d'une valeur par celles des variables partagées Coolify
+// (API publique : /team/envs, /projects/{uuid}/envs, /projects/{uuid}/environments/{env}/envs). Profondeur maximale 3, cycles détectés ;
+// seules les variables partagées nommées dans `variables` ou `variables_partagees` de la ressource sont lues. Renvoie les portées utilisées.
+// Les messages d'erreur ne contiennent jamais de valeur.
+func ResoudreReferences(ctx context.Context, c LecteurCoolify, r config.RessourceCoolify, v string) (string, []string, error) {
+	lp, ok := c.(interface {
+		LirePartagee(ctx context.Context, portee, projet, environnement, nom string) (string, bool, error)
+	})
+	if !ok {
+		return "", nil, errors.New("ce client Coolify ne sait pas lire les variables partagées")
+	}
+	permis := map[string]bool{}
+	for _, n := range append(append([]string{}, r.Variables...), r.VariablesPartagees...) {
+		permis[n] = true
+	}
+	vues := map[string]bool{}
+	var portees []string
+	var res func(s string, prof int) (string, error)
+	res = func(s string, prof int) (string, error) {
+		var erreur error
+		out := reRefPartagee.ReplaceAllStringFunc(s, func(m string) string {
+			if erreur != nil {
+				return m
+			}
+			g := reRefPartagee.FindStringSubmatch(m)
+			portee, nom := g[1], g[2]
+			cle := portee + "." + nom
+			switch {
+			case prof >= 3:
+				erreur = fmt.Errorf("références imbriquées sur plus de 3 niveaux ({{%s}})", cle)
+				return m
+			case vues[cle]:
+				erreur = fmt.Errorf("référence circulaire ({{%s}})", cle)
+				return m
+			case !permis[nom]:
+				erreur = fmt.Errorf("variable partagée %s non autorisée : ajoutez-la à sauvegardes.ressources.<ressource>.variables_partagees", nom)
+				return m
+			}
+			vues[cle] = true
+			val, trouve, err := lp.LirePartagee(ctx, portee, r.Projet, r.Environnement, nom)
+			switch {
+			case err != nil:
+				erreur = fmt.Errorf("lecture de la variable partagée {{%s}} : %w", cle, err)
+				return m
+			case !trouve:
+				erreur = fmt.Errorf("variable partagée {{%s}} introuvable (portée %s)", cle, portee)
+				return m
+			case valeurMasquee(val):
+				erreur = fmt.Errorf("variable partagée {{%s}} : valeur vide ou masquée (jeton sans read:sensitive ?)", cle)
+				return m
+			}
+			portees = append(portees, portee)
+			sub, err := res(val, prof+1)
+			delete(vues, cle)
+			if err != nil {
+				erreur = err
+				return m
+			}
+			return sub
+		})
+		return out, erreur
+	}
+	out, err := res(v, 0)
+	if err != nil {
+		return "", nil, err
+	}
+	seen := map[string]bool{}
+	var uniques []string
+	for _, p := range portees {
+		if !seen[p] {
+			seen[p] = true
+			uniques = append(uniques, p)
+		}
+	}
+	return out, uniques, nil
+}

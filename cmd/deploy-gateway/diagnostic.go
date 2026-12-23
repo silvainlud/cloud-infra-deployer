@@ -172,7 +172,12 @@ func diagnostiquerSauvegardes(ctx context.Context, w io.Writer, res map[string]c
 					if det.Reference && det.Source == "real_value" {
 						nature = "référence partagée résolue par Coolify (real_value)"
 					} else if det.Reference {
-						nature = "référence NON résolue"
+						if nv, portees, e := syncsauv.ResoudreReferences(ctx, c, r, det.Valeur); e != nil {
+							nature = "référence NON résolue : " + e.Error()
+						} else {
+							nature = "référence partagée résolue (portée " + strings.Join(portees, ", ") + ")"
+							v = nv
+						}
 					}
 					meta = fmt.Sprintf(" (%s, source %s, longueur %d, caractères spéciaux : %s%s)", nature, det.Source, len([]rune(v)), map[bool]string{true: "oui", false: "non"}[syncsauv.CaracteresSpeciaux(v)],
 						map[bool]string{true: ", guillemets englobants retirés", false: ""}[det.Entouree])

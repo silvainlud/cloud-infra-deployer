@@ -279,3 +279,39 @@ func (c *Client) Sante(ctx context.Context, uuid string) (string, error) {
 	err := c.do(ctx, "santé", http.MethodGet, "/api/v1/applications/"+url.PathEscape(uuid), nil, &r)
 	return r.Status, err
 }
+
+// LirePartagee lit une variable partagée Coolify. Portées de l'API publique : team (GET /team/envs), project
+// (GET /projects/{uuid}/envs) et environment (GET /projects/{uuid}/environments/{nom ou uuid}/envs). Le schéma de réponse n'étant pas
+// documenté, on lit une liste d'objets {key, value, real_value} ; `real_value` est préférée si elle est renseignée.
+func (c *Client) LirePartagee(ctx context.Context, portee, projet, environnement, nom string) (string, bool, error) {
+	var chemin string
+	switch portee {
+	case "team":
+		chemin = "/api/v1/team/envs"
+	case "project":
+		if projet == "" {
+			return "", false, errors.New("portée project : uuid du projet inconnu (champ projet de la ressource dans sauvegardes.ressources)")
+		}
+		chemin = "/api/v1/projects/" + url.PathEscape(projet) + "/envs"
+	case "environment":
+		if projet == "" || environnement == "" {
+			return "", false, errors.New("portée environment : uuid du projet et environnement inconnus (champs projet et environnement de la ressource dans sauvegardes.ressources)")
+		}
+		chemin = "/api/v1/projects/" + url.PathEscape(projet) + "/environments/" + url.PathEscape(environnement) + "/envs"
+	default:
+		return "", false, fmt.Errorf("portée %q inconnue", portee)
+	}
+	var l []envVar
+	if err := c.do(ctx, "lecture variable partagée", http.MethodGet, chemin, nil, &l); err != nil {
+		return "", false, err
+	}
+	for _, e := range l {
+		if e.Key == nom {
+			if e.RealValue != "" {
+				return e.RealValue, true, nil
+			}
+			return e.Value, true, nil
+		}
+	}
+	return "", false, nil
+}

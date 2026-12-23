@@ -41,17 +41,26 @@ type RessourceCoolify struct {
 	UUID      string   `yaml:"uuid"`
 	Type      string   `yaml:"type"` // application | service
 	Variables []string `yaml:"variables"`
+	// Projet et Environnement (uuid, ou nom pour l'environnement) : portées des variables partagées {{project.X}} et {{environment.X}}
+	// référencées par les variables ci-dessus (lus dans le .coolify.yaml de la stack). Inutiles si aucune référence n'est utilisée.
+	Projet        string `yaml:"projet"`
+	Environnement string `yaml:"environnement"`
+	// VariablesPartagees : noms de variables partagées que la gateway peut lire en plus de `variables` (par défaut : les mêmes noms).
+	VariablesPartagees []string `yaml:"variables_partagees"`
 }
 
 // UnmarshalYAML accepte « coolify » comme ancien nom de « equipe ».
 func (r *RessourceCoolify) UnmarshalYAML(n *yaml.Node) error {
 	var aux struct {
-		Serveur   string   `yaml:"serveur"`
-		Equipe    string   `yaml:"equipe"`
-		Coolify   string   `yaml:"coolify"`
-		UUID      string   `yaml:"uuid"`
-		Type      string   `yaml:"type"`
-		Variables []string `yaml:"variables"`
+		Serveur            string   `yaml:"serveur"`
+		Equipe             string   `yaml:"equipe"`
+		Coolify            string   `yaml:"coolify"`
+		UUID               string   `yaml:"uuid"`
+		Type               string   `yaml:"type"`
+		Variables          []string `yaml:"variables"`
+		Projet             string   `yaml:"projet"`
+		Environnement      string   `yaml:"environnement"`
+		VariablesPartagees []string `yaml:"variables_partagees"`
 	}
 	if err := n.Decode(&aux); err != nil {
 		return err
@@ -62,7 +71,8 @@ func (r *RessourceCoolify) UnmarshalYAML(n *yaml.Node) error {
 	if aux.Equipe == "" {
 		aux.Equipe = aux.Coolify
 	}
-	*r = RessourceCoolify{Serveur: aux.Serveur, Equipe: NormaliserEquipe(aux.Equipe), UUID: aux.UUID, Type: aux.Type, Variables: aux.Variables}
+	*r = RessourceCoolify{Serveur: aux.Serveur, Equipe: NormaliserEquipe(aux.Equipe), UUID: aux.UUID, Type: aux.Type, Variables: aux.Variables,
+		Projet: aux.Projet, Environnement: aux.Environnement, VariablesPartagees: aux.VariablesPartagees}
 	return nil
 }
 
