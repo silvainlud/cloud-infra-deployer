@@ -1,0 +1,645 @@
+// Package syncsauv réconcilie un plan de sauvegardes (internal/sauvegardes) avec Databasus et Healthchecks.io :
+// idempotent (lit, compare, n'écrit que ce qui diffère), simulation par défaut, rapport créé / mis à jour / inchangé / orphelin.
+// Les secrets viennent de l'environnement (jamais du plan) et ne sont jamais journalisés ni placés dans le rapport.
+package syncsauv
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
+	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
+	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
+)
+
+// Actions d'un élément du rapport.
+const (
+	Cree      = "cree"
+	MisAJour  = "mis_a_jour"
+	Inchange  = "inchange"
+	Orphelin  = "orphelin"
+	Supprime  = "supprime"
+	Echec     = "echec"
+	SimuleCre = "cree (simulation)"
+	SimuleMaj = "mis_a_jour (simulation)"
+)
+
+// Réglages fixés dans le code : choix de conception documentés dans le README.
+const (
+	chiffrement      = "NONE"
+	nbEssais         = 3
+	modeSSL          = "disable" // réseau Docker interne ou tunnel Tailscale (WireGuard) ; à durcir par base si besoin
+	periodeRetention = "THREE_MONTHS"
+	baseAuthMongo    = "admin"
+)
+
+var declencheurs = []string{"BACKUP_FAILED", "BACKUP_SUCCESS"}
+
+type Element struct {
+	Type      string `json:"type"` // espace | stockage | notifier | check | base | planning
+	Cle       string `json:"cle"`
+	Namespace string `json:"namespace,omitempty"`
+	Action    string `json:"action"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+type Rapport struct {
+	DryRun   bool      `json:"dry_run"`
+	SHA256   string    `json:"jobs_sha256"`
+	Version  string    `json:"version_databasus,omitempty"`
+	Elements []Element `json:"elements"`
+	Echecs   int       `json:"echecs"`
+	Avertir  []string  `json:"avertissements,omitempty"`
+}
+
+func (r *Rapport) add(e Element) {
+	if e.Action == Echec {
+		r.Echecs++
+	}
+	r.Elements = append(r.Elements, e)
+}
+
+// Compte renvoie le nombre d'éléments par action.
+func (r *Rapport) Compte() map[string]int {
+	m := map[string]int{}
+	for _, e := range r.Elements {
+		m[e.Action]++
+	}
+	return m
+}
+
+// Dependances : clients des deux outils (injectables pour les tests).
+type Dependances struct {
+	Databasus *databasus.Client
+	// HC renvoie le client Healthchecks d'un projet d'après sa clé d'API.
+	HC func(cleAPI string) *healthchecks.Client
+}
+
+type Options struct {
+	DryRun             bool
+	SupprimerOrphelins bool // seulement les checks Healthchecks portant la marque du deployer
+	Env                func(string) (string, bool)
+}
+
+func (o Options) env(k string) string {
+	f := o.Env
+	if f == nil {
+		f = os.LookupEnv
+	}
+	v, _ := f(k)
+	return v
+}
+
+// SecretsManquants liste les variables d'environnement absentes (noms seulement) pour ce plan.
+func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []string {
+	if env == nil {
+		env = os.LookupEnv
+	}
+	vus := map[string]bool{}
+	var m []string
+	exiger := func(n string) {
+		if v, _ := env(n); v == "" && !vus[n] {
+			vus[n] = true
+			m = append(m, n)
+		}
+	}
+	exiger(sauvegardes.VarDatabasusEmail)
+	exiger(sauvegardes.VarDatabasusMdp)
+	for _, j := range p.Jobs {
+		exiger(sauvegardes.VarAPIHC(j.Namespace))
+		exiger(sauvegardes.VarPingHC(j.Namespace))
+		exiger(sauvegardes.VarS3Acces(j.Stockage))
+		exiger(sauvegardes.VarS3Secret(j.Stockage))
+		exiger(sauvegardes.VarAdminUser(j.Cle))
+		exiger(sauvegardes.VarAdminMdp(j.Cle))
+		if j.Base == "" {
+			exiger(sauvegardes.VarBase(j.Cle))
+		}
+	}
+	sort.Strings(m)
+	return m
+}
+
+type synchro struct {
+	p   *sauvegardes.Plan
+	d   Dependances
+	o   Options
+	r   *Rapport
+	ctx context.Context
+}
+
+// Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).
+func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Options) (*Rapport, error) {
+	r := &Rapport{DryRun: o.DryRun, SHA256: p.SHA256}
+	if manquants := SecretsManquants(p, o.Env); len(manquants) > 0 {
+		return r, fmt.Errorf("variables d'environnement absentes : %s", strings.Join(manquants, ", "))
+	}
+	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx}
+	if err := d.Databasus.Connexion(ctx, o.env(sauvegardes.VarDatabasusEmail), o.env(sauvegardes.VarDatabasusMdp)); err != nil {
+		return r, err
+	}
+	if v, err := d.Databasus.Version(ctx); err == nil {
+		r.Version = v
+		if v != databasus.VersionCiblee {
+			r.Avertir = append(r.Avertir, fmt.Sprintf("Databasus %s : le contrat de l'API est figé sur %s (vérifier les tests de contrat avant de monter de version)", v, databasus.VersionCiblee))
+		}
+	}
+	espaces, err := d.Databasus.ListerEspaces(ctx)
+	if err != nil {
+		return r, err
+	}
+	for _, ns := range p.Namespaces {
+		jobs := s.jobsDe(ns.Cle)
+		if len(jobs) == 0 {
+			continue
+		}
+		s.checks(ns, jobs)
+		s.databasus(ns, jobs, espaces)
+	}
+	if r.Echecs > 0 {
+		return r, fmt.Errorf("%d élément(s) en échec", r.Echecs)
+	}
+	return r, nil
+}
+
+func (s *synchro) jobsDe(ns string) []sauvegardes.JobPlan {
+	var o []sauvegardes.JobPlan
+	for _, j := range s.p.Jobs {
+		if j.Namespace == ns {
+			o = append(o, j)
+		}
+	}
+	return o
+}
+
+func (s *synchro) echec(typ, cle, ns string, err error) {
+	// Les erreurs des clients ne contiennent ni corps de requête ni secret.
+	s.r.add(Element{Type: typ, Cle: cle, Namespace: ns, Action: Echec, Detail: err.Error()})
+}
+
+func (s *synchro) simule(cree bool) string {
+	switch {
+	case cree && s.o.DryRun:
+		return SimuleCre
+	case cree:
+		return Cree
+	case s.o.DryRun:
+		return SimuleMaj
+	}
+	return MisAJour
+}
+
+// ---- Healthchecks.io ----
+
+func nomCheck(j sauvegardes.JobPlan) string { return "Sauvegarde " + j.Cle }
+
+func specCheck(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan) healthchecks.Spec {
+	return healthchecks.Spec{
+		Name: nomCheck(j), Slug: j.Slug,
+		Tags:     healthchecks.TagGere + " databasus " + ns.Cle,
+		Desc:     "Géré par cloud-infra-deployer d'après jobs.yaml : ne pas modifier à la main",
+		Schedule: j.Cron, Tz: "UTC", GraceSec: j.GraceSec, Methods: "POST",
+		FilterHTTPBody: true, SuccessKw: healthchecks.MotSucces, FailureKw: healthchecks.MotEchec,
+	}
+}
+
+func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPlan) {
+	hc := s.d.HC(s.o.env(sauvegardes.VarAPIHC(ns.Cle)))
+	voulus := map[string]bool{}
+	for _, j := range jobs {
+		voulus[j.Slug] = true
+		spec := specCheck(ns, j)
+		ck, err := hc.Lire(s.ctx, j.Slug)
+		if err != nil {
+			s.echec("check", j.Slug, ns.Cle, err)
+			continue
+		}
+		switch {
+		case ck == nil:
+			if !s.o.DryRun {
+				if _, _, err := hc.Upsert(s.ctx, spec); err != nil {
+					s.echec("check", j.Slug, ns.Cle, err)
+					continue
+				}
+			}
+			s.r.add(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
+		default:
+			if d := spec.Differences(*ck); len(d) > 0 {
+				if !s.o.DryRun {
+					if _, _, err := hc.Upsert(s.ctx, spec); err != nil {
+						s.echec("check", j.Slug, ns.Cle, err)
+						continue
+					}
+				}
+				s.r.add(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+			} else {
+				s.r.add(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: Inchange})
+			}
+		}
+	}
+	tous, err := hc.Lister(s.ctx)
+	if err != nil {
+		s.echec("check", "(liste)", ns.Cle, err)
+		return
+	}
+	for _, ck := range tous {
+		if voulus[ck.Slug] || !ck.Gere() {
+			continue
+		}
+		e := Element{Type: "check", Cle: ck.Slug, Namespace: ns.Cle, Action: Orphelin, Detail: "marqué cloud-infra-deployer, absent de jobs.yaml"}
+		if s.o.SupprimerOrphelins && !s.o.DryRun {
+			if err := hc.Supprimer(s.ctx, ck.UUID); err != nil {
+				s.echec("check", ck.Slug, ns.Cle, err)
+				continue
+			}
+			e.Action = Supprime
+		}
+		s.r.add(e)
+	}
+}
+
+// ---- Databasus ----
+
+func prefixeS3(st sauvegardes.StockagePlan, ns string) string {
+	return strings.Trim(strings.Trim(st.Prefix, "/")+"/"+ns, "/")
+}
+
+func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, liste []databasus.Stockage) (id string, ok bool) {
+	var plan *sauvegardes.StockagePlan
+	for i := range s.p.Stockages {
+		if s.p.Stockages[i].Cle == cle {
+			plan = &s.p.Stockages[i]
+		}
+	}
+	if plan == nil {
+		s.echec("stockage", cle, ns.Cle, errors.New("stockage absent du plan"))
+		return "", false
+	}
+	voulu := databasus.StockageS3{Type: "S3", S3Bucket: plan.Bucket, S3Region: plan.Region, S3Endpoint: plan.Endpoint,
+		S3Prefix: prefixeS3(*plan, ns.Cle), IsVirtualHostedStyle: !plan.PathStyle}
+	var existant *databasus.Stockage
+	for i := range liste {
+		if liste[i].Name == cle {
+			existant = &liste[i]
+		}
+	}
+	avecCles := voulu
+	avecCles.S3AccessKey, avecCles.S3SecretKey = s.o.env(sauvegardes.VarS3Acces(cle)), s.o.env(sauvegardes.VarS3Secret(cle))
+	if existant == nil {
+		id = "(à créer)"
+		if !s.o.DryRun && ws != "" {
+			st, err := s.d.Databasus.CreerStockage(s.ctx, ws, cle, avecCles)
+			if err != nil {
+				s.echec("stockage", cle, ns.Cle, err)
+				return "", false
+			}
+			id = st.ID
+		}
+		s.r.add(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: s.simule(true)})
+		return id, true
+	}
+	got := existant.Settings
+	var d []string
+	for _, c := range []struct {
+		n    string
+		a, b any
+	}{{"bucket", got.S3Bucket, voulu.S3Bucket}, {"region", got.S3Region, voulu.S3Region}, {"endpoint", got.S3Endpoint, voulu.S3Endpoint},
+		{"prefix", got.S3Prefix, voulu.S3Prefix}, {"virtual-hosted", got.IsVirtualHostedStyle, voulu.IsVirtualHostedStyle}} {
+		if c.a != c.b {
+			d = append(d, c.n)
+		}
+	}
+	if len(d) == 0 {
+		s.r.add(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: Inchange})
+		return existant.ID, true
+	}
+	if !s.o.DryRun {
+		if _, err := s.d.Databasus.MajStockage(s.ctx, existant.ID, cle, avecCles); err != nil {
+			s.echec("stockage", cle, ns.Cle, err)
+			return "", false
+		}
+	}
+	s.r.add(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+	return existant.ID, true
+}
+
+func nomNotifier(j sauvegardes.JobPlan) string { return "ping-" + j.Slug }
+
+func (s *synchro) urlPing(j sauvegardes.JobPlan) string {
+	return s.p.HCPingURL + "/" + s.o.env(sauvegardes.VarPingHC(j.Namespace)) + "/" + j.Slug
+}
+
+func webhookVoulu(url string) databasus.Webhook {
+	cats := []string{"BACKUP_FAILED", "BACKUP_SUCCESS"}
+	return databasus.Webhook{Type: "WEBHOOK", WebhookURL: url, WebhookMethod: "POST",
+		BodyTemplate: `{"heading":"{{heading}}","message":"{{message}}"}`, Headers: []databasus.EnteteWebhook{}, AcceptedCategories: cats}
+}
+
+func memesChaines(a, b []string) bool {
+	a, b = append([]string{}, a...), append([]string{}, b...)
+	sort.Strings(a)
+	sort.Strings(b)
+	return strings.Join(a, "\x00") == strings.Join(b, "\x00")
+}
+
+func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.JobPlan, liste []databasus.Notifier) (id string, ok bool) {
+	nom := nomNotifier(j)
+	voulu := webhookVoulu(s.urlPing(j))
+	var ex *databasus.Notifier
+	for i := range liste {
+		if liste[i].Name == nom {
+			ex = &liste[i]
+		}
+	}
+	if ex == nil {
+		id = "(à créer)"
+		if !s.o.DryRun && ws != "" {
+			n, err := s.d.Databasus.CreerNotifier(s.ctx, ws, nom, voulu)
+			if err != nil {
+				s.echec("notifier", nom, ns.Cle, err)
+				return "", false
+			}
+			id = n.ID
+		}
+		s.r.add(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: s.simule(true)})
+		return id, true
+	}
+	g := ex.Settings
+	var d []string
+	if g.WebhookURL != voulu.WebhookURL {
+		d = append(d, "url") // jamais la valeur : elle contient la clé de ping
+	}
+	if g.WebhookMethod != voulu.WebhookMethod {
+		d = append(d, "méthode")
+	}
+	if g.BodyTemplate != voulu.BodyTemplate {
+		d = append(d, "corps")
+	}
+	if len(g.Headers) != 0 {
+		d = append(d, "en-têtes")
+	}
+	if !memesChaines(g.AcceptedCategories, voulu.AcceptedCategories) {
+		d = append(d, "catégories")
+	}
+	if len(d) == 0 {
+		s.r.add(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: Inchange})
+		return ex.ID, true
+	}
+	if !s.o.DryRun {
+		if _, err := s.d.Databasus.MajNotifier(s.ctx, ex.ID, nom, voulu); err != nil {
+			s.echec("notifier", nom, ns.Cle, err)
+			return "", false
+		}
+	}
+	s.r.add(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+	return ex.ID, true
+}
+
+func (s *synchro) nomBase(j sauvegardes.JobPlan) string {
+	if j.Base != "" {
+		return j.Base
+	}
+	return s.o.env(sauvegardes.VarBase(j.Cle))
+}
+
+func reglagesBase(j sauvegardes.JobPlan, base, user, mdp string) databasus.ReglagesBase {
+	r := databasus.ReglagesBase{Host: j.Hote, Port: j.Port, Username: user, Password: mdp, Database: base, CPUCount: 1}
+	if j.Type == "mongodb" {
+		r.Type, r.AuthDatabase, r.IsDirectConnection = "MONGODB", baseAuthMongo, true
+	} else {
+		r.Type, r.SSLMode = "POSTGRES_LOGICAL", modeSSL
+	}
+	return r
+}
+
+func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.JobPlan, notifierID string, liste []databasus.Base) (id string, existe, ok bool) {
+	base := s.nomBase(j)
+	var ex *databasus.Base
+	for i := range liste {
+		if liste[i].Name == j.Cle {
+			ex = &liste[i]
+		}
+	}
+	compteLimite := func() (string, string, string, error) {
+		admin := reglagesBase(j, base, s.o.env(sauvegardes.VarAdminUser(j.Cle)), s.o.env(sauvegardes.VarAdminMdp(j.Cle)))
+		if j.CompteLectureSeule != "creer" {
+			return admin.Username, admin.Password, "compte administrateur conservé (compte_lecture_seule: aucun)", nil
+		}
+		v, err := s.d.Databasus.VerifierCompteLimite(s.ctx, ws, admin)
+		if err != nil {
+			return "", "", "", err
+		}
+		if !v.IsAdvisable {
+			return admin.Username, admin.Password, "le compte fourni est déjà limité", nil
+		}
+		c, err := s.d.Databasus.CreerCompteLimite(s.ctx, ws, admin)
+		if err != nil {
+			return "", "", "", err
+		}
+		return c.Username, c.Password, "compte en lecture seule créé", nil
+	}
+	notifiers := []string{}
+	if notifierID != "" && !strings.HasPrefix(notifierID, "(") {
+		notifiers = []string{notifierID}
+	}
+	if ex == nil {
+		id = "(à créer)"
+		detail := "compte en lecture seule à créer"
+		if !s.o.DryRun && ws != "" && !strings.HasPrefix(ws, "(") && (notifierID == "" || !strings.HasPrefix(notifierID, "(")) {
+			u, m, d, err := compteLimite()
+			if err != nil {
+				s.echec("base", j.Cle, ns.Cle, err)
+				return "", false, false
+			}
+			b, err := s.d.Databasus.CreerBase(s.ctx, ws, j.Cle, reglagesBase(j, base, u, m), notifiers)
+			if err != nil {
+				s.echec("base", j.Cle, ns.Cle, err)
+				return "", false, false
+			}
+			id, detail = b.ID, d
+		}
+		s.r.add(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(true), Detail: detail})
+		return id, false, true
+	}
+	g := ex.Settings
+	var d []string
+	if g.Host != j.Hote {
+		d = append(d, "hôte")
+	}
+	if g.Port != j.Port {
+		d = append(d, "port")
+	}
+	if g.Database != base {
+		d = append(d, "base")
+	}
+	if !memesChaines(ex.NotifierIDs, notifiers) {
+		d = append(d, "notifiers")
+	}
+	if len(d) == 0 {
+		s.r.add(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: Inchange})
+		return ex.ID, true, true
+	}
+	if !s.o.DryRun {
+		user, mdp := g.Username, "" // même adresse : le serveur conserve le mot de passe stocké
+		if g.Host != j.Hote || g.Port != j.Port {
+			u, m, _, err := compteLimite() // autre adresse : le secret doit être renvoyé, donc un nouveau compte
+			if err != nil {
+				s.echec("base", j.Cle, ns.Cle, err)
+				return "", true, false
+			}
+			user, mdp = u, m
+		}
+		if _, err := s.d.Databasus.MajBase(s.ctx, ex.ID, j.Cle, reglagesBase(j, base, user, mdp), notifiers); err != nil {
+			s.echec("base", j.Cle, ns.Cle, err)
+			return "", true, false
+		}
+	}
+	s.r.add(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+	return ex.ID, true, true
+}
+
+func configVoulue(j sauvegardes.JobPlan, storageID string) databasus.ConfigSauvegarde {
+	r := j.Retention
+	return databasus.ConfigSauvegarde{IsBackupsEnabled: true, StorageID: &storageID, Encryption: chiffrement,
+		Settings: databasus.ReglagesSauvegarde{Type: "LOGICAL", Schedule: databasus.Planning{Type: "CRON", CronExpression: j.Cron},
+			IsRetryIfFailed: true, MaxFailedTriesCount: nbEssais, NotificationTriggers: declencheurs,
+			Retention: databasus.RetentionGFS{Policy: "GFS", Period: periodeRetention, Count: 7,
+				GFSHours: r.Horaires, GFSDays: r.Quotidiennes, GFSWeeks: r.Hebdomadaires, GFSMonths: r.Mensuelles, GFSYears: r.Annuelles}}}
+}
+
+func differencesConfig(g, v databasus.ConfigSauvegarde) []string {
+	var d []string
+	if g.IsBackupsEnabled != v.IsBackupsEnabled {
+		d = append(d, "activation")
+	}
+	if g.StorageID == nil || v.StorageID == nil || *g.StorageID != *v.StorageID {
+		d = append(d, "stockage")
+	}
+	if g.Encryption != v.Encryption {
+		d = append(d, "chiffrement")
+	}
+	gs, vs := g.Settings, v.Settings
+	if gs.Type != vs.Type || gs.Schedule.Type != vs.Schedule.Type || gs.Schedule.CronExpression != vs.Schedule.CronExpression {
+		d = append(d, "planning")
+	}
+	gr, vr := gs.Retention, vs.Retention
+	if gr.Policy != vr.Policy || gr.GFSHours != vr.GFSHours || gr.GFSDays != vr.GFSDays || gr.GFSWeeks != vr.GFSWeeks || gr.GFSMonths != vr.GFSMonths || gr.GFSYears != vr.GFSYears {
+		d = append(d, "rétention")
+	}
+	if gs.IsRetryIfFailed != vs.IsRetryIfFailed || gs.MaxFailedTriesCount != vs.MaxFailedTriesCount {
+		d = append(d, "reprises")
+	}
+	if !memesChaines(gs.NotificationTriggers, vs.NotificationTriggers) {
+		d = append(d, "notifications")
+	}
+	return d
+}
+
+func (s *synchro) planning(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan, baseID, storageID string, baseExistait bool) {
+	voulu := configVoulue(j, storageID)
+	var differences []string
+	if baseExistait && !strings.HasPrefix(baseID, "(") && !strings.HasPrefix(storageID, "(") {
+		g, err := s.d.Databasus.LireConfigSauvegarde(s.ctx, baseID)
+		if err != nil {
+			s.echec("planning", j.Cle, ns.Cle, err)
+			return
+		}
+		differences = differencesConfig(g, voulu)
+		if len(differences) == 0 {
+			s.r.add(Element{Type: "planning", Cle: j.Cle, Namespace: ns.Cle, Action: Inchange})
+			return
+		}
+	}
+	creation := !baseExistait
+	if baseExistait && strings.HasPrefix(storageID, "(") {
+		differences = []string{"stockage"}
+	}
+	if !s.o.DryRun && !strings.HasPrefix(baseID, "(") && !strings.HasPrefix(storageID, "(") {
+		if _, err := s.d.Databasus.EnregistrerConfigSauvegarde(s.ctx, baseID, voulu); err != nil {
+			s.echec("planning", j.Cle, ns.Cle, err)
+			return
+		}
+	}
+	s.r.add(Element{Type: "planning", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(creation), Detail: strings.Join(differences, ", ")})
+}
+
+func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPlan, espaces []databasus.Espace) {
+	ws := ""
+	for _, e := range espaces {
+		if e.Name == ns.Nom {
+			ws = e.ID
+		}
+	}
+	if ws == "" {
+		ws = "(à créer)"
+		if !s.o.DryRun {
+			e, err := s.d.Databasus.CreerEspace(s.ctx, ns.Nom)
+			if err != nil {
+				s.echec("espace", ns.Nom, ns.Cle, err)
+				return
+			}
+			ws = e.ID
+		}
+		s.r.add(Element{Type: "espace", Cle: ns.Nom, Namespace: ns.Cle, Action: s.simule(true)})
+	} else {
+		s.r.add(Element{Type: "espace", Cle: ns.Nom, Namespace: ns.Cle, Action: Inchange})
+	}
+	var stockages []databasus.Stockage
+	var notifiers []databasus.Notifier
+	var bases []databasus.Base
+	if !strings.HasPrefix(ws, "(") {
+		var err error
+		if stockages, err = s.d.Databasus.ListerStockages(s.ctx, ws); err != nil {
+			s.echec("stockage", "(liste)", ns.Cle, err)
+			return
+		}
+		if notifiers, err = s.d.Databasus.ListerNotifiers(s.ctx, ws); err != nil {
+			s.echec("notifier", "(liste)", ns.Cle, err)
+			return
+		}
+		if bases, err = s.d.Databasus.ListerBases(s.ctx, ws); err != nil {
+			s.echec("base", "(liste)", ns.Cle, err)
+			return
+		}
+	}
+	idStock := map[string]string{}
+	for _, j := range jobs {
+		if _, vu := idStock[j.Stockage]; !vu {
+			if id, ok := s.stockage(ns, ws, j.Stockage, stockages); ok {
+				idStock[j.Stockage] = id
+			} else {
+				idStock[j.Stockage] = ""
+			}
+		}
+	}
+	voulus := map[string]bool{}
+	for _, j := range jobs {
+		voulus[j.Cle] = true
+		if s.nomBase(j) == "" {
+			s.echec("base", j.Cle, ns.Cle, fmt.Errorf("nom de la base inconnu : définissez %s ou base: dans jobs.yaml", sauvegardes.VarBase(j.Cle)))
+			continue
+		}
+		nid, ok := s.notifier(ns, ws, j, notifiers)
+		if !ok {
+			continue
+		}
+		bid, existait, ok := s.base(ns, ws, j, nid, bases)
+		if !ok {
+			continue
+		}
+		if sid := idStock[j.Stockage]; sid == "" {
+			s.echec("planning", j.Cle, ns.Cle, errors.New("stockage indisponible"))
+		} else {
+			s.planning(ns, j, bid, sid, existait)
+		}
+	}
+	for _, b := range bases {
+		if !voulus[b.Name] {
+			s.r.add(Element{Type: "base", Cle: b.Name, Namespace: ns.Cle, Action: Orphelin, Detail: "présente dans l'espace Databasus, absente de jobs.yaml (jamais supprimée par le deployer)"})
+		}
+	}
+}
