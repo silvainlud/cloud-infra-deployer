@@ -3,6 +3,4 @@ services:
     image: example/gateway:1.0.0
     environment:
       HC_API_KEY_INFRA: ${HC_API_KEY_INFRA:-}
-      HC_PING_KEY_INFRA: ${HC_PING_KEY_INFRA:-}
       HC_API_KEY_MEDIA: ${HC_API_KEY_MEDIA:-}
-      HC_PING_KEY_MEDIA: ${HC_PING_KEY_MEDIA:-}

@@ -20,8 +20,6 @@ const (
 	motDePasseTech = "MDP-TECHNIQUE-SECRET"
 	cleAPIInfra    = "HCAPI-INFRA-SECRET"
 	cleAPIMedia    = "HCAPI-MEDIA-SECRET"
-	clePingInfra   = "PING-INFRA-SECRET"
-	clePingMedia   = "PING-MEDIA-SECRET"
 	s3Acces        = "S3-ACCES-SECRET"
 	s3Secret       = "S3-SECRET-SECRET"
 	mdpAdmin       = "ADMIN-DB-SECRET"
@@ -44,7 +42,7 @@ func nouveauBanc(t *testing.T) *banc {
 	}
 	env := map[string]string{
 		"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": motDePasseTech,
-		"HC_API_KEY_INFRA": cleAPIInfra, "HC_PING_KEY_INFRA": clePingInfra, "HC_API_KEY_MEDIA": cleAPIMedia, "HC_PING_KEY_MEDIA": clePingMedia,
+		"HC_API_KEY_INFRA": cleAPIInfra, "HC_API_KEY_MEDIA": cleAPIMedia,
 		"S3_S3_TEST_ACCESS_KEY": s3Acces, "S3_S3_TEST_SECRET_KEY": s3Secret,
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
@@ -164,8 +162,15 @@ func TestApplicationPuisIdempotence(t *testing.T) {
 			n = x
 		}
 	}
-	if u := n["settings"].(map[string]any)["webhookUrl"]; u != "https://ping.example.test/ping/"+clePingInfra+"/db-keycloak-primary" {
-		t.Errorf("webhook : %v", u)
+	// le webhook appelle <domaine de ping>/<uuid du check> : aucune clé de ping
+	uuid := ""
+	for _, c := range b.hc.Checks(cleAPIInfra) {
+		if c.Slug == "db-keycloak-primary" {
+			uuid = c.UUID
+		}
+	}
+	if u := n["settings"].(map[string]any)["webhookUrl"]; uuid == "" || u != "https://ping.example.test/ping/"+uuid {
+		t.Errorf("webhook : %v (uuid du check %q)", u, uuid)
 	}
 	var base fakedatabasus.Objet
 	for _, x := range b.db.Bases {
@@ -199,7 +204,7 @@ func TestApplicationPuisIdempotence(t *testing.T) {
 	}
 	// aucun secret dans le rapport
 	rapport, _ := json.Marshal(r)
-	for _, secret := range []string{motDePasseTech, cleAPIInfra, cleAPIMedia, clePingInfra, clePingMedia, s3Acces, s3Secret, mdpAdmin, "mdp-genere"} {
+	for _, secret := range []string{motDePasseTech, cleAPIInfra, cleAPIMedia, s3Acces, s3Secret, mdpAdmin, "mdp-genere"} {
 		if strings.Contains(string(rapport), secret) {
 			t.Errorf("le rapport contient un secret : %s", secret)
 		}
@@ -331,9 +336,9 @@ func TestEchecIsoleEtAutresPoursuivent(t *testing.T) {
 
 func TestVariablesAbsentes(t *testing.T) {
 	b := nouveauBanc(t)
-	delete(b.env, "HC_PING_KEY_MEDIA")
+	delete(b.env, "HC_API_KEY_MEDIA")
 	r, err := b.lancer(false, false)
-	if err == nil || !strings.Contains(err.Error(), "HC_PING_KEY_MEDIA") {
+	if err == nil || !strings.Contains(err.Error(), "HC_API_KEY_MEDIA") {
 		t.Fatalf("%v", err)
 	}
 	if len(r.Elements) != 0 || len(b.db.Appels) != 0 {
@@ -687,5 +692,35 @@ func TestListeBlancheRessourcesCoolify(t *testing.T) {
 	// absente
 	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{app}, []string{"POSTGRES_PASSWORD"}); !errors.Is(err, ErrAbsente) {
 		t.Errorf("absente : %v", err)
+	}
+}
+
+func webhookDe(b *banc, nom string) string {
+	for _, x := range b.db.Notifiers {
+		if x["name"] == nom {
+			return x["settings"].(map[string]any)["webhookUrl"].(string)
+		}
+	}
+	return ""
+}
+
+// Un check recréé change d'uuid : le webhook est mis à jour à la synchronisation suivante.
+func TestWebhookSuitLUUIDDuCheck(t *testing.T) {
+	b := nouveauBanc(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	avant := webhookDe(b, "ping-db-keycloak-primary")
+	// simulation sur un état complet : aucune différence, pas d'écriture
+	if r, err := b.lancer(true, false); err != nil || r.Compte()[SimuleMaj] != 0 || r.Compte()[SimuleCre] != 0 {
+		t.Fatalf("%v %v", err, r.Compte())
+	}
+	b.hc.Projets[cleAPIInfra] = nil // check supprimé à la main
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	apres := webhookDe(b, "ping-db-keycloak-primary")
+	if apres == "" || apres == avant || !strings.HasPrefix(apres, "https://ping.example.test/ping/") {
+		t.Errorf("webhook non mis à jour : %q → %q", avant, apres)
 	}
 }

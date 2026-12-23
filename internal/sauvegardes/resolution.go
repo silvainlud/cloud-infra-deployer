@@ -582,7 +582,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		}
 		// secrets
 		if o.VerifierSecrets {
-			noms := []string{VarAdminUser(cle), VarAdminMdp(cle), VarAPIHC(j.Namespace), VarPingHC(j.Namespace)}
+			noms := []string{VarAPIHC(j.Namespace)} // DBADMIN_* : repli facultatif
 			if st, ok := f.Stockages[jp.Stockage]; ok && st.Type == "s3" {
 				noms = append(noms, VarS3Acces(jp.Stockage), VarS3Secret(jp.Stockage))
 			}
@@ -788,7 +788,7 @@ func lireServe(chemin string) map[int]string {
 	return out
 }
 
-// controlerVariablesGateway : chaque namespace doit avoir ses deux variables HC_API_KEY_<NS> et HC_PING_KEY_<NS> déclarées
+// controlerVariablesGateway : chaque namespace doit avoir sa variable HC_API_KEY_<NS> déclarée
 // (clés de « environment ») dans le compose de la gateway, sinon Coolify ne les passerait pas au conteneur. Affiche aussi, une
 // ligne par namespace, les variables attendues et leur présence dans l'environnement du processus (jamais les valeurs).
 func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(string) (string, bool)) {
@@ -809,7 +809,7 @@ func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(stri
 		declarees = svc.Environment
 	}
 	for _, k := range sortedKeys(f.Namespaces) {
-		attendues := []string{VarAPIHC(k), VarPingHC(k)}
+		attendues := []string{VarAPIHC(k)}
 		var etat []string
 		for _, v := range attendues {
 			s := v

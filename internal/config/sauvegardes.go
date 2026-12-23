@@ -21,7 +21,7 @@ type Sauvegardes struct {
 	DatabasusURL   string   `yaml:"databasus_url"`
 	HCURL          string   `yaml:"healthchecks_url"`
 	HCSiteURL      string   `yaml:"healthchecks_site_url"` // facultatif : interface web de Healthchecks, pour les liens du rapport
-	HCPingURL      string   `yaml:"healthchecks_ping_url"` // domaine de ping vu par Databasus (contient la clé de ping dans le webhook)
+	HCPingURL      string   `yaml:"healthchecks_ping_url"` // domaine de ping vu par Databasus (le webhook appelle <domaine>/<uuid du check>)
 	DelaiMinutes   int      `yaml:"delai_minutes"`
 	// Coolify : liste blanche des ressources Coolify dont la gateway peut lire des variables, par alias libre. Le plan fournit l'uuid
 	// (issu de coolify.yaml de la stack) ; il doit figurer ici avec le même serveur et le même type, et seules les variables listées

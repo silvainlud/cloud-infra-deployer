@@ -109,7 +109,7 @@ func cmdServe(args []string) error {
 	}
 	var sauv *syncsauv.Manager
 	if cfg.Sauvegardes != nil {
-		// Secrets (DATABASUS_EMAIL, DATABASUS_PASSWORD, HC_API_KEY_<NS>, HC_PING_KEY_<NS>, S3_<STOCKAGE>_ACCESS_KEY / _SECRET_KEY,
+		// Secrets (DATABASUS_EMAIL, DATABASUS_PASSWORD, HC_API_KEY_<NS>, S3_<STOCKAGE>_ACCESS_KEY / _SECRET_KEY,
 		// DBADMIN_<JOB>_USER / _PASSWORD) : variables d'environnement de la gateway, vérifiées à chaque demande.
 		sauv = &syncsauv.Manager{Cfg: cfg.Sauvegardes, Log: log, Coolify: lecteurs}
 		log.Info("synchronisation des sauvegardes activée", "namespaces", len(cfg.Sauvegardes.Namespaces), "databasus", cfg.Sauvegardes.DatabasusURL)

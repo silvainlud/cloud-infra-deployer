@@ -70,7 +70,6 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	t.Setenv("S3_S3_TEST_SECRET_KEY", "b")
 	for _, ns := range []string{"INFRA", "MEDIA"} {
 		t.Setenv("HC_API_KEY_"+ns, "cle-api")
-		t.Setenv("HC_PING_KEY_"+ns, "cle-ping")
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		t.Setenv("DBADMIN_"+j+"_USER", "adm")
@@ -99,8 +98,8 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 		t.Errorf("bases %d, checks %d", len(db.Bases), len(hc.Checks("cle-api")))
 	}
 	// secret manquant : refus avant tout appel
-	t.Setenv("HC_PING_KEY_MEDIA", "")
-	if err := cmdSyncSauvegardes([]string{jobs, "--depot", depot}); err == nil || !strings.Contains(err.Error(), "HC_PING_KEY_MEDIA") {
+	t.Setenv("HC_API_KEY_MEDIA", "")
+	if err := cmdSyncSauvegardes([]string{jobs, "--depot", depot}); err == nil || !strings.Contains(err.Error(), "HC_API_KEY_MEDIA") {
 		t.Errorf("%v", err)
 	}
 }

@@ -248,7 +248,6 @@ func MajusculesEnv(s string) string {
 
 // Variables d'environnement secrètes attendues.
 func VarAPIHC(ns string) string      { return "HC_API_KEY_" + MajusculesEnv(ns) }
-func VarPingHC(ns string) string     { return "HC_PING_KEY_" + MajusculesEnv(ns) }
 func VarS3Acces(st string) string    { return "S3_" + MajusculesEnv(st) + "_ACCESS_KEY" }
 func VarS3Secret(st string) string   { return "S3_" + MajusculesEnv(st) + "_SECRET_KEY" }
 func VarAdminUser(job string) string { return "DBADMIN_" + MajusculesEnv(job) + "_USER" }

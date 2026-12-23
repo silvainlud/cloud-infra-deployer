@@ -150,14 +150,14 @@ func TestDirectEtAvertissementDetour(t *testing.T) {
 func TestSecrets(t *testing.T) {
 	f := jobsTest(t)
 	r := analyser(t, f, nil, true)
-	for _, v := range []string{"DATABASUS_EMAIL", "DBADMIN_KEYCLOAK_PRIMARY_PASSWORD", "HC_API_KEY_INFRA", "HC_PING_KEY_MEDIA", "S3_S3_TEST_ACCESS_KEY", "S3_S3_TEST_SECRET_KEY"} {
+	for _, v := range []string{"DATABASUS_EMAIL", "HC_API_KEY_INFRA", "HC_API_KEY_MEDIA", "S3_S3_TEST_ACCESS_KEY", "S3_S3_TEST_SECRET_KEY"} {
 		if !contient(r, Erreur, v+" absente") {
 			t.Errorf("%s doit être signalée : %v", v, r.Erreurs())
 		}
 	}
 	env := map[string]string{"DATABASUS_EMAIL": "x", "DATABASUS_PASSWORD": "x", "S3_S3_TEST_ACCESS_KEY": "x", "S3_S3_TEST_SECRET_KEY": "x"}
 	for _, ns := range []string{"INFRA", "MEDIA"} {
-		env["HC_API_KEY_"+ns], env["HC_PING_KEY_"+ns] = "x", "x"
+		env["HC_API_KEY_"+ns] = "x"
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "x", "x"
@@ -268,13 +268,13 @@ func TestNamespacesExplicitesEtCanaux(t *testing.T) {
 			t.Errorf("%s : canaux %v, attendu %v", j.Cle, j.Canaux, want)
 		}
 	}
-	if !contient(r, Info, "variables attendues : HC_API_KEY_MEDIA ; HC_PING_KEY_MEDIA ; canaux d'alerte : « Astreinte » (email)") {
+	if !contient(r, Info, "variables attendues : HC_API_KEY_MEDIA ; canaux d'alerte : « Astreinte » (email)") {
 		t.Errorf("ligne par namespace : %v", r.Diagnostics)
 	}
 	// avec --secrets : présence indiquée, jamais la valeur
 	env := map[string]string{"HC_API_KEY_MEDIA": "valeur-secrete"}
 	r = analyser(t, f, env, true)
-	if !contient(r, Info, "HC_API_KEY_MEDIA : définie ; HC_PING_KEY_MEDIA : absente") {
+	if !contient(r, Info, "HC_API_KEY_INFRA : absente") {
 		t.Errorf("présence : %v", r.Diagnostics)
 	}
 	for _, d := range r.Diagnostics {

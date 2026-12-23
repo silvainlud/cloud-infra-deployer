@@ -149,7 +149,6 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 	exiger(sauvegardes.VarDatabasusMdp)
 	for _, j := range p.Jobs {
 		exiger(sauvegardes.VarAPIHC(j.Namespace))
-		exiger(sauvegardes.VarPingHC(j.Namespace))
 		exiger(sauvegardes.VarS3Acces(j.Stockage))
 		exiger(sauvegardes.VarS3Secret(j.Stockage))
 		// DBADMIN_<JOB>_* : repli facultatif (les identifiants viennent de Coolify) ; leur absence est signalée à l'usage.
@@ -192,6 +191,8 @@ type synchro struct {
 	ctx context.Context
 	// cacheIdent : identifiants déjà lus, par groupe (les jobs qui partagent un serveur ne lisent qu'une fois)
 	cacheIdent map[string]paire
+	// uuids : uuid du check Healthchecks de chaque job (clé du job)
+	uuids map[string]string
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).
@@ -320,6 +321,16 @@ func resoudreCanaux(voulus []sauvegardes.CanalAlerte, dispo []healthchecks.Canal
 	return strings.Join(ids, ","), nil
 }
 
+func (s *synchro) noterUUID(j sauvegardes.JobPlan, uuid string) {
+	if uuid == "" {
+		return
+	}
+	if s.uuids == nil {
+		s.uuids = map[string]string{}
+	}
+	s.uuids[j.Cle] = uuid
+}
+
 func specCheck(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan) healthchecks.Spec {
 	return healthchecks.Spec{
 		Name: nomCheck(j), Slug: j.Slug,
@@ -367,13 +378,16 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 		switch {
 		case ck == nil:
 			if !s.o.DryRun {
-				if _, _, err := hc.Upsert(s.ctx, spec); err != nil {
+				nouveau, _, err := hc.Upsert(s.ctx, spec)
+				if err != nil {
 					s.echec("check", j.Slug, ns.Cle, err)
 					continue
 				}
+				s.noterUUID(j, nouveau.UUID)
 			}
 			s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
 		default:
+			s.noterUUID(j, ck.UUID)
 			if d := spec.Differences(*ck); len(d) > 0 {
 				if !s.o.DryRun {
 					if _, _, err := hc.Upsert(s.ctx, spec); err != nil {
@@ -475,8 +489,15 @@ func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, 
 
 func nomNotifier(j sauvegardes.JobPlan) string { return "ping-" + j.Slug }
 
+// urlPing : <domaine de ping>/<uuid du check>. L'uuid est renvoyé par Healthchecks (création ou lecture du check) : aucune clé de
+// ping n'est nécessaire. L'URL reste valable tant que le check existe ; un check recréé change d'uuid et le webhook est mis à jour à la
+// synchronisation suivante. Vide si le check n'existe pas encore (simulation).
 func (s *synchro) urlPing(j sauvegardes.JobPlan) string {
-	return s.p.HCPingURL + "/" + s.o.env(sauvegardes.VarPingHC(j.Namespace)) + "/" + j.Slug
+	u := s.uuids[j.Cle]
+	if u == "" {
+		return ""
+	}
+	return s.p.HCPingURL + "/" + u
 }
 
 func webhookVoulu(url string) databasus.Webhook {
@@ -494,7 +515,12 @@ func memesChaines(a, b []string) bool {
 
 func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.JobPlan, liste []databasus.Notifier) (id string, ok bool) {
 	nom := nomNotifier(j)
-	voulu := webhookVoulu(s.urlPing(j))
+	url := s.urlPing(j)
+	if url == "" && !s.o.DryRun {
+		s.echec("notifier", nom, ns.Cle, errors.New("uuid du check Healthchecks inconnu : le check n'a pas pu être créé ou lu (voir l'élément check)"))
+		return "", false
+	}
+	voulu := webhookVoulu(url)
 	var ex *databasus.Notifier
 	for i := range liste {
 		if liste[i].Name == nom {
@@ -516,8 +542,8 @@ func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegarde
 	}
 	g := ex.Settings
 	var d []string
-	if g.WebhookURL != voulu.WebhookURL {
-		d = append(d, "url") // jamais la valeur : elle contient la clé de ping
+	if url != "" && g.WebhookURL != voulu.WebhookURL {
+		d = append(d, "url")
 	}
 	if g.WebhookMethod != voulu.WebhookMethod {
 		d = append(d, "méthode")
