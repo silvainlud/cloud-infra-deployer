@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Faux proxy + faux API GitHub + faux application, pour les tests bats.
 Usage: fake_server.py PORT SCENARIO_DIR
+Volet sauvegardes : POST /v1/sauvegardes/syncs (sauv_post_code, défaut 202 ; sauv_busy = nombre de 409 avant d'accepter),
+GET /v1/sauvegardes/syncs/sv1 (corps = sauv_reponse.json).
 Fichiers de SCENARIO_DIR : statuts.txt (un statut par GET /v1/deployments/dep1, le dernier se répète),
 rollback_statuts.txt, post_code (code du POST /v1/deployments, défaut 202), health.json (corps de /health), appels.log.
 """
@@ -52,6 +54,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/health":
             code = int(lire("health_code", "200"))
             return self.rep(code, brut=lire("health.json", "{}").encode())
+        if p == "/v1/sauvegardes/syncs/sv1":
+            return self.rep(200, brut=lire("sauv_reponse.json", '{"id":"sv1","etat":"reussi","rapport":{"dry_run":true,"elements":[]}}').encode())
         if p.startswith("/v1/deployments/") and lire("get_raw"):
             return self.rep(int(lire("get_code", "404")), brut=lire("get_raw").encode())
         if p.startswith("/v1/deployments/"):
@@ -69,6 +73,13 @@ class H(BaseHTTPRequestHandler):
         c = self.corps()
         self.noter(c)
         p = self.path
+        if p == "/v1/sauvegardes/syncs":
+            if compteur("sauv_busy") < int(lire("sauv_busy", "0")):
+                return self.rep(409, {"code": "conflit", "message": "occupée"})
+            code = int(lire("sauv_post_code", "202"))
+            if code == 202:
+                return self.rep(202, {"id": "sv1", "etat": "en_cours"})
+            return self.rep(code, {"code": "requete_invalide", "message": "plan refusé"})
         if p == "/v1/deployments" and os.path.exists(os.path.join(d, "post_raw")):
             return self.rep(int(lire("post_code", "200")), brut=lire("post_raw").encode())
         if p == "/v1/deployments":

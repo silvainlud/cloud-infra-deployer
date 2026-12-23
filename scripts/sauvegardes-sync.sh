@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# Envoie à la gateway le plan des sauvegardes (jobs.yaml résolu, sans secret) et attend le résultat.
+# La gateway synchronise Databasus et Healthchecks.io avec SES secrets et SES URL : le plan n'en porte aucun.
+#
+# Variables : PLAN (fichier JSON produit par « deploy-gateway valider-sauvegardes --plan »), URL_PROXY, AUDIENCE, DELAI (s), COMMIT,
+# APPLIQUER (true = écrire ; défaut false = simulation), SUPPRIMER_ORPHELINS (true : supprime les checks marqués absents de jobs.yaml).
+# Résumé : sauvegardes-sync-summary.md et .json dans SUMMARY_DIR (défaut ${RUNNER_TEMP}/sauvegardes-sync-summary), écrits aussi en cas d'échec.
+# Nécessite curl et jq. Code 1 si la synchronisation échoue. Les journaux n'affichent ni jeton ni contenu du plan.
+set -euo pipefail
+
+: "${PLAN:?}" "${URL_PROXY:?}" "${AUDIENCE:=deploy-gateway}" "${DELAI:=900}" "${COMMIT:=inconnu}" "${APPLIQUER:=false}" "${SUPPRIMER_ORPHELINS:=false}"
+SUMMARY_DIR="${SUMMARY_DIR:-${RUNNER_TEMP:-/tmp}/sauvegardes-sync-summary}"
+mkdir -p "$SUMMARY_DIR"
+echo "summary-dir=$SUMMARY_DIR" >>"${GITHUB_OUTPUT:-/dev/null}"
+RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-inconnu}/actions/runs/${GITHUB_RUN_ID:-0}"
+
+id=""
+etape="préparation"
+message=""
+reponse=""
+
+echec() { message="$1"; echo "::error::❌ $1"; exit 1; }
+
+EMOJI='def emoji: if . == "simulation" then "📝" elif . == "cree" or . == "mis_a_jour" then "✅" elif . == "inchange" then "⏭️" elif . == "echec" then "❌" elif . == "orphelin" then "👻" elif . == "supprime" then "🗑️" else "📝" end;'
+
+ecrire_resume() {
+  local code=$1 etat
+  [ "$code" = 0 ] && etat=reussi || etat=echec
+  local base='{}'
+  if [ -n "$reponse" ] && [ -s "$reponse" ]; then base="$(cat "$reponse")"; fi
+  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" \
+    --arg e "$etape" --arg m "$message" --arg s "$etat" \
+    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u}
+     + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$SUMMARY_DIR/sauvegardes-sync-summary.json"
+  {
+    jq -r "$EMOJI"'
+      (if .etat == "reussi" then "✅" else "❌" end) as $i
+      | "### \($i) Synchronisation des sauvegardes" + (if .rapport.dry_run then " (simulation)" else "" end) + (if .operation then " `\(.operation)`" else "" end) + " : \(.etat)",
+        "",
+        "Commit `\(.commit[0:7])` · [exécution](\(.run_url))" + (if .workflow != "" then " · \(.workflow)" else "" end),
+        (if .rapport then
+          "", "| Type | Élément | Namespace | Action | Détail |", "|---|---|---|---|---|",
+          (.rapport.elements[] | "| \(.type) | `\(.cle)` | \(.namespace // "") | \(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.action) | \(.detail // "") |"),
+          (.rapport.avertissements // [] | .[] | "", "⚠️ \(.)"),
+          (if (.erreur // "") != "" then "", "❌ \(.erreur)" else empty end)
+        else "", "Interrompue (étape \(.etape // "?")) : \(.message // "")" end)' "$SUMMARY_DIR/sauvegardes-sync-summary.json"
+  } >"$SUMMARY_DIR/sauvegardes-sync-summary.md"
+  cat "$SUMMARY_DIR/sauvegardes-sync-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+a_la_sortie() {
+  local code=$?
+  trap - EXIT
+  ecrire_resume "$code" || echo "::warning::⚠️ résumé non écrit"
+  [ -z "$reponse" ] || rm -f "$reponse"
+  exit "$code"
+}
+trap a_la_sortie EXIT
+
+command -v curl >/dev/null || echec "curl absent"
+command -v jq >/dev/null || echec "jq absent"
+: "${ACTIONS_ID_TOKEN_REQUEST_URL:?permissions: id-token: write requis}" "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}"
+[ -s "$PLAN" ] || echec "plan introuvable ou vide : $PLAN"
+jq -e '.jobs | length > 0' "$PLAN" >/dev/null || echec "plan sans job"
+
+dry=true
+[ "$APPLIQUER" = true ] && dry=false
+orph=false
+[ "$SUPPRIMER_ORPHELINS" = true ] && orph=true
+echo "::group::🔎 Plan"
+echo "Commit ${COMMIT:0:7} · $(jq '.jobs | length' "$PLAN") job(s) · $(jq '.namespaces | length' "$PLAN") namespace(s) · mode : $([ "$dry" = true ] && echo simulation || echo application)"
+jq -r '.jobs[] | "  • \(.cle) → \(.namespace) (\(.chemin))"' "$PLAN"
+echo "::endgroup::"
+corps="$(jq -c --arg c "$COMMIT" --argjson d "$dry" --argjson o "$orph" '{commit: $c, dry_run: $d, supprimer_orphelins: $o, plan: .}' "$PLAN")"
+
+jeton() {
+  local v
+  v="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)"
+  [ -n "$v" ] && [ "$v" != null ] || return 1
+  echo "::add-mask::$v" >&2
+  printf '%s' "$v"
+}
+etape="jeton OIDC"
+echo "::group::🔐 Jeton OIDC (audience $AUDIENCE)"
+jeton >/dev/null || { echo "::endgroup::"; echec "jeton OIDC refusé (permissions: id-token: write ?)"; }
+echo "✅ jeton obtenu"
+echo "::endgroup::"
+
+limite=$((SECONDS + DELAI))
+etape="envoi à la gateway"
+echo "::group::🚀 Envoi à la gateway"
+while :; do
+  tmp="$(mktemp)"
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/v1/sauvegardes/syncs" \
+    -H "Authorization: Bearer $(jeton)" -H 'Content-Type: application/json' --data-binary "$corps" || echo 000)"
+  case "$code" in
+    200|202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
+    409|429|502|503|000)
+      echo "⚠️ gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
+      rm -f "$tmp"
+      [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer la synchronisation"; }
+      sleep "${ATTENTE_REESSAI:-15}" ;;
+    *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP $code) : $m" ;;
+  esac
+done
+echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
+echo "🆔 opération $id lancée"
+echo "::endgroup::"
+
+etape="attente du résultat"
+echo "::group::⏳ Attente du résultat (opération $id)"
+while :; do
+  tmp="$(mktemp)"
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/v1/sauvegardes/syncs/$id" -H "Authorization: Bearer $(jeton)" || echo 000)"
+  if [ "$code" = 200 ]; then
+    etat="$(jq -r .etat "$tmp")"
+    if [ "$etat" != en_cours ]; then
+      echo "::endgroup::"
+      # Le résumé attend le rapport sous .rapport
+      reponse="$(mktemp)"
+      jq '{etat, erreur, rapport}' "$tmp" >"$reponse"
+      rm -f "$tmp"
+      etape="résultat"
+      jq -r "$EMOJI"'.rapport.elements[]? | "\(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.type) \(.cle) : \(.action)" + (if (.detail // "") != "" then " (\(.detail))" else "" end)' "$reponse"
+      if [ "$etat" = reussi ]; then echo "✅ synchronisation des sauvegardes réussie"; exit 0; fi
+      echec "synchronisation des sauvegardes en échec : $(jq -r '.erreur // ""' "$reponse")"
+    fi
+  fi
+  rm -f "$tmp"
+  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (l'opération $id peut encore être en cours)"; }
+  sleep "${ATTENTE_SONDAGE:-5}"
+done

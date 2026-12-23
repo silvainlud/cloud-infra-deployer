@@ -1,0 +1,78 @@
+name: Synchroniser les sauvegardes (Databasus + Healthchecks.io)
+description: >
+  Valide jobs.yaml contre le dépôt cloud-infra, puis envoie le plan résolu (sans secret) à la gateway, qui configure
+  Databasus et Healthchecks.io avec ses propres secrets. Simulation par défaut : « appliquer: true » pour écrire.
+inputs:
+  jobs:
+    description: Chemin de jobs.yaml (relatif au dépôt appelant)
+    default: src/data2/backups/jobs.yaml
+  depot:
+    description: Racine du dépôt cloud-infra (contient src/)
+    default: '.'
+  appliquer:
+    description: "true = écrire dans Databasus et Healthchecks.io ; false = simulation (aucune écriture)"
+    default: 'false'
+  supprimer_orphelins:
+    description: "true = supprime les checks Healthchecks marqués cloud-infra-deployer et absents de jobs.yaml (jamais rien dans Databasus)"
+    default: 'false'
+  url_proxy:
+    description: URL de la gateway
+    default: https://deploy.project.silvain.eu
+  audience:
+    description: Audience du jeton OIDC
+    default: deploy-gateway
+  delai:
+    description: Délai maximal total en secondes
+    default: '900'
+  nom-artefact:
+    description: >
+      Nom de l'artefact GitHub qui contient le résumé (sauvegardes-sync-summary.md et .json), envoyé même en cas d'échec ; vide = pas d'envoi.
+      Le résumé est aussi ajouté au résumé du job.
+    default: 'sauvegardes-sync-resume'
+outputs:
+  id:
+    description: Identifiant de l'opération
+    value: ${{ steps.sync.outputs.id }}
+  summary-dir:
+    description: Dossier du résumé (sauvegardes-sync-summary.md et .json)
+    value: ${{ steps.sync.outputs.summary-dir }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/../go.mod
+        cache: false
+    - id: plan
+      name: 🔎 Valider jobs.yaml et résoudre le plan
+      shell: bash
+      working-directory: ${{ github.action_path }}/..
+      env:
+        JOBS: ${{ inputs.jobs }}
+        DEPOT: ${{ inputs.depot }}
+        PLAN: ${{ runner.temp }}/sauvegardes-plan.json
+      run: |
+        set -euo pipefail
+        jobs="$(realpath "$GITHUB_WORKSPACE/$JOBS")"
+        depot="$(realpath "$GITHUB_WORKSPACE/$DEPOT")"
+        go run ./cmd/deploy-gateway valider-sauvegardes "$jobs" --depot "$depot" --plan "$PLAN"
+    - id: sync
+      shell: bash
+      env:
+        PLAN: ${{ runner.temp }}/sauvegardes-plan.json
+        URL_PROXY: ${{ inputs.url_proxy }}
+        AUDIENCE: ${{ inputs.audience }}
+        DELAI: ${{ inputs.delai }}
+        APPLIQUER: ${{ inputs.appliquer }}
+        SUPPRIMER_ORPHELINS: ${{ inputs.supprimer_orphelins }}
+        COMMIT: ${{ github.sha }}
+        SUMMARY_DIR: ${{ runner.temp }}/sauvegardes-sync-summary
+      run: ${{ github.action_path }}/../scripts/sauvegardes-sync.sh
+    - name: Envoyer le résumé en artefact
+      if: ${{ always() && inputs.nom-artefact != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.nom-artefact }}
+        path: ${{ runner.temp }}/sauvegardes-sync-summary
+        if-no-files-found: ignore
+        retention-days: 30
