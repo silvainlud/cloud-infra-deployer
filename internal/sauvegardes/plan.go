@@ -63,14 +63,29 @@ func (p *Plan) Controler() error {
 		controlerCanaux(add, "job "+j.Cle, j.Canaux, j.CanauxDefinis)
 	}
 	st := map[string]bool{}
+	bk := map[string]StockagePlan{}
 	for _, s := range p.Stockages {
 		if s.Compression != "" && s.Compression != "off" && s.Compression != "auto" && s.Compression != "max" {
 			add("stockage %q : compression invalide", s.Cle)
 		}
-		if !reCle.MatchString(s.Cle) || s.Type != "s3" || !reTexte.MatchString(s.Endpoint) || !reTexte.MatchString(s.Bucket) || s.Bucket == "" || !reTexte.MatchString(s.Region) || !reTexte.MatchString(s.Prefix) {
+		if !reCle.MatchString(s.Cle) || s.Type != "s3" || !reTexte.MatchString(s.Endpoint) || !reTexte.MatchString(s.Bucket) || !reTexte.MatchString(s.BucketFiles) || !reTexte.MatchString(s.Region) || !reTexte.MatchString(s.Prefix) {
 			add("stockage %q invalide", s.Cle)
 		}
+		if s.Bucket != "" && s.Bucket == s.BucketFiles {
+			add("stockage %q : Databasus et Zerobyte doivent avoir chacun leur bucket", s.Cle)
+		}
+		bk[s.Cle] = s
 		st[s.Cle] = true
+	}
+	for _, j := range p.Jobs {
+		if s, ok := bk[j.Stockage]; ok && s.Bucket == "" {
+			add("job %q : le stockage %q n'a pas de bucket Databasus", j.Cle, j.Stockage)
+		}
+	}
+	for _, fp := range p.Fichiers {
+		if s, ok := bk[fp.Stockage]; ok && s.BucketFiles == "" {
+			add("job files %q : le stockage %q n'a pas de bucket Zerobyte (buckets.files)", fp.Cle, fp.Stockage)
+		}
 	}
 	vus, slugs := map[string]bool{}, map[string]bool{}
 	for _, j := range p.Jobs {

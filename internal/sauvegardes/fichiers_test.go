@@ -45,8 +45,11 @@ func TestPlanFichiers(t *testing.T) {
 	if !contient(r, Avertissement, "backups-agent n'existe pas") && !contient(r, Avertissement, "project/backups-agent") {
 		t.Errorf("stack de l'agent absente à signaler : %v", r.Diagnostics)
 	}
-	if !contient(r, Avertissement, "RACINE du bucket") {
-		t.Errorf("avertissement préfixe S3 attendu : %v", r.Diagnostics)
+	if contient(r, Avertissement, "RACINE du bucket") {
+		t.Errorf("plus d'avertissement sur la racine du bucket (un bucket par outil) : %v", r.Diagnostics)
+	}
+	if st := r.Plan.Stockages[0]; st.Bucket != "databasus" || st.BucketFiles != "zerobyte" {
+		t.Errorf("buckets par outil : %+v", st)
 	}
 	// Plan relu par la gateway : valide.
 	if err := r.Plan.Controler(); err != nil {
@@ -300,5 +303,62 @@ func TestDefautsParType(t *testing.T) {
 	r = analyser(t, f, nil, false)
 	if r.OK() || !contient(r, Erreur, "rétention") {
 		t.Errorf("sans defauts.files, les jobs sans rétention sont refusés : %v", r.Diagnostics)
+	}
+}
+
+func TestInterrupteurAdopterDepot(t *testing.T) {
+	r := analyser(t, jobsTest(t), map[string]string{VarAdopterDepot: "oui"}, false)
+	if r.OK() || !contient(r, Erreur, VarAdopterDepot) {
+		t.Errorf("valeur invalide : %v", r.Diagnostics)
+	}
+	r = analyser(t, jobsTest(t), map[string]string{VarAdopterDepot: "true"}, false)
+	if !r.OK() || !contient(r, Avertissement, "déjà un dépôt restic") {
+		t.Errorf("true : avertissement attendu, sans erreur : %v", r.Diagnostics)
+	}
+	r = analyser(t, jobsTest(t), nil, false)
+	if contient(r, Avertissement, "déjà un dépôt restic") {
+		t.Error("absente : aucun avertissement")
+	}
+}
+
+func TestBucketsParOutil(t *testing.T) {
+	cas := []struct{ nom, de, vers, attendu string }{
+		{"ancien champ bucket", "buckets: { database: databasus, files: zerobyte }", "bucket: databasus", "buckets"},
+		{"même bucket", "files: zerobyte }", "files: databasus }", "chacun leur bucket"},
+		{"files manquant", ", files: zerobyte }", " }", "buckets.files"},
+		{"files à confirmer", "files: zerobyte }", "files: A_CONFIRMER }", "A_CONFIRMER"},
+		{"database manquant", "database: databasus, ", "", "buckets.database"},
+	}
+	for _, c := range cas {
+		b, _ := os.ReadFile("testdata/jobs.yaml")
+		if !strings.Contains(string(b), c.de) {
+			t.Fatalf("%s : motif absent", c.nom)
+		}
+		f, err := Decoder([]byte(strings.Replace(string(b), c.de, c.vers, 1)))
+		if err != nil {
+			if !strings.Contains(err.Error(), c.attendu) {
+				t.Errorf("%s : %v", c.nom, err)
+			}
+			continue
+		}
+		r := analyser(t, f, nil, false)
+		if r.OK() || !contient(r, Erreur, c.attendu) {
+			t.Errorf("%s : erreur %q attendue : %v", c.nom, c.attendu, r.Diagnostics)
+		}
+	}
+}
+
+func TestClesS3ParOutil(t *testing.T) {
+	env := map[string]string{"S3_S3_TEST_ACCESS_KEY": "commune-a", "S3_S3_TEST_SECRET_KEY": "commune-s", "S3_S3_TEST_FILES_ACCESS_KEY": "files-a"}
+	lire := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	if S3Valeur(lire, "s3-test", OutilFiles, false) != "files-a" || S3Valeur(lire, "s3-test", OutilFiles, true) != "commune-s" || S3Valeur(lire, "s3-test", OutilDatabase, false) != "commune-a" {
+		t.Error("clé propre à l'outil, repli sur la commune")
+	}
+	if m := S3Manquantes(lire, "s3-test", OutilFiles); len(m) != 0 {
+		t.Errorf("manquantes : %v", m)
+	}
+	delete(env, "S3_S3_TEST_SECRET_KEY")
+	if m := S3Manquantes(lire, "s3-test", OutilFiles); len(m) != 1 || m[0] != "S3_S3_TEST_SECRET_KEY" {
+		t.Errorf("manquantes : %v", m)
 	}
 }

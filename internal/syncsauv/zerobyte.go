@@ -118,32 +118,47 @@ func (s *synchro) zbDepots(fichiers []sauvegardes.FichierPlan, existants []zerob
 			s.echec("depot", cle, f.Namespace, errors.New("stockage absent du plan"))
 			continue
 		}
-		if plan.Prefix != "" {
-			s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("dépôt Zerobyte %q : le préfixe S3 %q ne s'applique qu'à Databasus ; Zerobyte (restic) n'a pas de préfixe et occupe la racine du bucket %s", cle, plan.Prefix, plan.Bucket))
-		} else {
-			s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("dépôt Zerobyte %q : pas de préfixe S3 possible, le dépôt restic occupe la RACINE du bucket %s (cohabitation avec les objets de Databasus : prévoir un bucket ou un préfixe Databasus distinct)", cle, plan.Bucket))
+		if plan.BucketFiles == "" {
+			s.echec("depot", cle, f.Namespace, fmt.Errorf("stockage %q : buckets.files non défini : aucun dépôt Zerobyte n'est créé tant que le bucket de Zerobyte n'est pas défini", cle))
+			continue
 		}
-		var ex *zerobyte.Depot
-		for i := range existants {
-			if existants[i].Name == cle {
-				ex = &existants[i]
+		// Garde-fou : jamais le bucket d'un dépôt Databasus déclaré (Zerobyte n'a pas de préfixe S3 : son dépôt restic occuperait sa racine).
+		if conflit := s.bucketDeDatabasus(plan.Endpoint, plan.BucketFiles); conflit != "" {
+			s.echec("depot", cle, f.Namespace, fmt.Errorf("le bucket %s est celui de Databasus (stockage %q) : Databasus et Zerobyte doivent avoir chacun leur bucket ; aucun dépôt Zerobyte n'est initialisé dedans", plan.BucketFiles, conflit))
+			continue
+		}
+		ex := trouverDepot(existants, cle, plan)
+		if ex != nil && ex.Name != cle {
+			// Dépôt trouvé par un autre nom (casse, espaces) ou, en secours, par son bucket : utilisé tel quel, jamais modifié (pas même la
+			// compression : seul le dépôt portant exactement le nom du stockage est géré).
+			if strings.EqualFold(strings.TrimSpace(ex.Name), cle) {
+				s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("dépôt Zerobyte %q : trouvé sous le nom %q (casse ou espaces) : utilisé tel quel, jamais modifié ; renommez-le %q dans Zerobyte pour que le deployer le gère", cle, ex.Name, cle))
+			} else {
+				s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("dépôt Zerobyte %q : le dépôt existant %q pointe déjà vers ce bucket (%s) : utilisé tel quel, jamais modifié ; renommez-le %q dans Zerobyte pour que le deployer le gère (compression comprise)", cle, ex.Name, plan.BucketFiles, cle))
 			}
+			ids[cle] = ex.ShortID
+			s.ajoute(Element{Type: "depot", Cle: cle, Action: Inchange, Detail: "dépôt existant « " + ex.Name + " » réutilisé"})
+			continue
 		}
 		if ex == nil {
 			id := aCreer
+			creation := "dépôt restic S3 " + plan.BucketFiles + " (mot de passe : " + sauvegardes.VarResticMdp(cle) + ")"
 			if !s.o.DryRun {
-				d, err := s.d.Zerobyte.CreerDepot(s.ctx, zerobyte.CreationDepot{Name: cle, CompressionMode: plan.Compression, Config: zerobyte.ConfigDepot{
-					Backend: "s3", Endpoint: plan.Endpoint, Bucket: plan.Bucket, Region: plan.Region,
-					AccessKeyID: s.o.env(sauvegardes.VarS3Acces(cle)), SecretAccessKey: s.o.env(sauvegardes.VarS3Secret(cle)),
-					CustomPassword: s.o.env(sauvegardes.VarResticMdp(cle))}})
+				d, avert, adopte, err := s.creerDepot(cle, plan)
 				if err != nil {
 					s.echec("depot", cle, f.Namespace, err)
 					continue
 				}
+				if avert != "" {
+					s.r.Avertir = append(s.r.Avertir, avert)
+				}
+				if adopte {
+					creation = "dépôt restic existant adopté (" + sauvegardes.VarAdopterDepot + "=true)"
+				}
 				id = d.ShortID
 			}
 			ids[cle] = id
-			s.ajoute(Element{Type: "depot", Cle: cle, Action: s.simule(true), Detail: "dépôt restic S3 " + plan.Bucket + " (mot de passe : " + sauvegardes.VarResticMdp(cle) + ")"})
+			s.ajoute(Element{Type: "depot", Cle: cle, Action: s.simule(true), Detail: creation})
 			continue
 		}
 		ids[cle] = ex.ShortID
@@ -154,7 +169,7 @@ func (s *synchro) zbDepots(fichiers []sauvegardes.FichierPlan, existants []zerob
 		if strings.TrimRight(ex.Config.Endpoint, "/") != strings.TrimRight(plan.Endpoint, "/") {
 			d = append(d, "endpoint")
 		}
-		if ex.Config.Bucket != plan.Bucket {
+		if ex.Config.Bucket != plan.BucketFiles {
 			d = append(d, "bucket")
 		}
 		if plan.Region != "" && ex.Config.Region != plan.Region {
@@ -561,4 +576,79 @@ func (s *synchro) orphelin(typ, cle, ns string, supprimer bool, f func() error) 
 		e.Action = Supprime
 	}
 	s.ajoute(e)
+}
+
+// trouverDepot : dépôt de ce stockage par nom exact, puis par nom à la casse et aux espaces près, puis (secours) par backend, endpoint et bucket.
+func trouverDepot(existants []zerobyte.Depot, cle string, plan *sauvegardes.StockagePlan) *zerobyte.Depot {
+	for i := range existants {
+		if existants[i].Name == cle {
+			return &existants[i]
+		}
+	}
+	for i := range existants {
+		if strings.EqualFold(strings.TrimSpace(existants[i].Name), cle) {
+			return &existants[i]
+		}
+	}
+	for i := range existants {
+		d := existants[i]
+		if d.Type == "s3" && strings.TrimRight(d.Config.Endpoint, "/") == strings.TrimRight(plan.Endpoint, "/") && d.Config.Bucket == plan.BucketFiles {
+			return &existants[i]
+		}
+	}
+	return nil
+}
+
+// dejaInitialise : restic refuse d'initialiser un dépôt déjà présent (« repository master key and config already initialized »).
+func dejaInitialise(err error) bool {
+	var h *zerobyte.ErreurAPI
+	if !errors.As(err, &h) {
+		return false
+	}
+	m := strings.ToLower(h.Message)
+	return strings.Contains(m, "already initialized") || strings.Contains(m, "config already exists")
+}
+
+// creerDepot crée le dépôt Zerobyte. Si le bucket contient déjà un dépôt restic : échec explicite, ou adoption (isExistingRepository, même
+// mot de passe) quand ZEROBYTE_ADOPTER_DEPOT_EXISTANT=true. Après une erreur de création, la liste est relue : Zerobyte peut avoir enregistré
+// l'entrée malgré la réponse (état ambigu rapporté, jamais ignoré). Rien n'est supprimé, ni dans le bucket ni dans Zerobyte.
+func (s *synchro) creerDepot(cle string, plan *sauvegardes.StockagePlan) (zerobyte.Depot, string, bool, error) {
+	nouveau := func(existant bool) (zerobyte.Depot, error) {
+		return s.d.Zerobyte.CreerDepot(s.ctx, zerobyte.CreationDepot{Name: cle, CompressionMode: plan.Compression, Config: zerobyte.ConfigDepot{
+			Backend: "s3", Endpoint: plan.Endpoint, Bucket: plan.BucketFiles, Region: plan.Region,
+			AccessKeyID: sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilFiles, false), SecretAccessKey: sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilFiles, true),
+			CustomPassword: s.o.env(sauvegardes.VarResticMdp(cle)), IsExisting: existant}})
+	}
+	d, err := nouveau(false)
+	if err == nil {
+		return d, "", false, nil
+	}
+	if dejaInitialise(err) {
+		if !s.adopterDepot {
+			return zerobyte.Depot{}, "", false, fmt.Errorf("le bucket %s contient déjà un dépôt restic (config et clés à la racine) : Zerobyte ne peut pas l'initialiser une seconde fois. Trois issues : (1) vider le contenu restic du bucket (fichier config, dossiers keys, data, index, snapshots, locks) puis relancer — le deployer ne supprime jamais rien dans le bucket ; (2) adopter le dépôt existant : %s=true, avec %s égal au MÊME mot de passe que celui qui l'a initialisé (un autre mot de passe fait échouer l'adoption) ; (3) donner un bucket propre à Zerobyte (il n'a pas de préfixe S3). Aucune entrée n'a été créée dans Zerobyte", plan.BucketFiles, sauvegardes.VarAdopterDepot, sauvegardes.VarResticMdp(cle))
+		}
+		d, err = nouveau(true)
+		if err != nil {
+			return zerobyte.Depot{}, "", false, fmt.Errorf("adoption du dépôt restic existant du bucket %s impossible (mot de passe %s différent de celui du dépôt, ou clés S3 sans droit de lecture ?) : %w", plan.BucketFiles, sauvegardes.VarResticMdp(cle), err)
+		}
+		return d, fmt.Sprintf("dépôt Zerobyte %q : un dépôt restic existait déjà dans le bucket %s : adopté tel quel (isExistingRepository, %s=true) ; repasser la variable à false ensuite", cle, plan.BucketFiles, sauvegardes.VarAdopterDepot), true, nil
+	}
+	if l, e := s.d.Zerobyte.Depots(s.ctx); e == nil {
+		for i := range l {
+			if l[i].Name == cle {
+				return l[i], fmt.Sprintf("dépôt Zerobyte %q : la création a renvoyé une erreur (%s) mais l'entrée existe maintenant : utilisée telle quelle, à vérifier dans Zerobyte", cle, err), false, nil
+			}
+		}
+	}
+	return zerobyte.Depot{}, "", false, err
+}
+
+// bucketDeDatabasus : nom du stockage dont le bucket Databasus (même endpoint) est ce bucket, ou "".
+func (s *synchro) bucketDeDatabasus(endpoint, bucket string) string {
+	for _, st := range s.p.Stockages {
+		if st.Bucket != "" && st.Bucket == bucket && strings.TrimRight(st.Endpoint, "/") == strings.TrimRight(endpoint, "/") {
+			return st.Cle
+		}
+	}
+	return ""
 }

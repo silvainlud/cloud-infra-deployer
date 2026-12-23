@@ -165,14 +165,16 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 	}
 	for _, f := range p.Fichiers {
 		exiger(sauvegardes.VarAPIHC(f.Namespace))
-		exiger(sauvegardes.VarS3Acces(f.Stockage))
-		exiger(sauvegardes.VarS3Secret(f.Stockage))
+		for _, n := range sauvegardes.S3Manquantes(env, f.Stockage, sauvegardes.OutilFiles) {
+			exiger(n)
+		}
 		exiger(sauvegardes.VarResticMdp(f.Stockage))
 	}
 	for _, j := range p.Jobs {
 		exiger(sauvegardes.VarAPIHC(j.Namespace))
-		exiger(sauvegardes.VarS3Acces(j.Stockage))
-		exiger(sauvegardes.VarS3Secret(j.Stockage))
+		for _, n := range sauvegardes.S3Manquantes(env, j.Stockage, sauvegardes.OutilDatabase) {
+			exiger(n)
+		}
 		// DBADMIN_<JOB>_* : repli facultatif (les identifiants viennent de Coolify) ; leur absence est signalée à l'usage.
 	}
 	sort.Strings(m)
@@ -222,6 +224,8 @@ type synchro struct {
 	creerPlannings bool
 	// retirerAnciens : ZEROBYTE_RETIRER_ANCIENS (migration : désactive, dénotifie et renomme les plannings non gérés).
 	retirerAnciens bool
+	// adopterDepot : ZEROBYTE_ADOPTER_DEPOT_EXISTANT.
+	adopterDepot bool
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).
@@ -256,7 +260,14 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 			return r, fmt.Errorf("%s=true avec %s=false refusé : on couperait les anciennes sauvegardes sans que les nouvelles existent", sauvegardes.VarRetirerAnciens, sauvegardes.VarCreerPlannings)
 		}
 	}
-	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx, creerPlannings: creer, retirerAnciens: retirer}
+	adopter := false
+	if len(p.Fichiers) > 0 {
+		var err error
+		if adopter, err = sauvegardes.AdopterDepotExistant(o.Env); err != nil {
+			return r, err
+		}
+	}
+	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx, creerPlannings: creer, retirerAnciens: retirer, adopterDepot: adopter}
 	lg := o.journal()
 	mode := "application"
 	if o.DryRun {
@@ -633,7 +644,7 @@ func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, 
 		}
 	}
 	avecCles := voulu
-	avecCles.S3AccessKey, avecCles.S3SecretKey = s.o.env(sauvegardes.VarS3Acces(cle)), s.o.env(sauvegardes.VarS3Secret(cle))
+	avecCles.S3AccessKey, avecCles.S3SecretKey = sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilDatabase, false), sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilDatabase, true)
 	if existant == nil {
 		id = "(à créer)"
 		if !s.o.DryRun && ws != "" {

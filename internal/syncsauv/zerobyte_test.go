@@ -46,7 +46,7 @@ func TestZerobyteApplicationPuisIdempotence(t *testing.T) {
 		t.Fatal("création du dépôt non reçue")
 	}
 	cfg := b.zb.SecretsRecus[0]["config"].(map[string]any)
-	if cfg["accessKeyId"] != s3Acces || cfg["secretAccessKey"] != s3Secret || cfg["customPassword"] != mdpRestic || cfg["endpoint"] != "https://s3.example.test" || cfg["bucket"] != "databasus" {
+	if cfg["accessKeyId"] != s3Acces || cfg["secretAccessKey"] != s3Secret || cfg["customPassword"] != mdpRestic || cfg["endpoint"] != "https://s3.example.test" || cfg["bucket"] != "zerobyte" {
 		t.Errorf("dépôt envoyé : %v", cfg)
 	}
 	rapport, _ := json.Marshal(r)
@@ -133,13 +133,11 @@ func TestZerobyteApplicationPuisIdempotence(t *testing.T) {
 			t.Errorf("aucun backupWebhooks (pre) attendu : %v", p["backupWebhooks"])
 		}
 	}
-	// Avertissement : pas de préfixe S3 chez Zerobyte.
-	trouve := false
+	// Plus d'avertissement sur la racine du bucket : Zerobyte a son propre bucket.
 	for _, a := range r.Avertir {
-		trouve = trouve || strings.Contains(a, "RACINE du bucket")
-	}
-	if !trouve {
-		t.Errorf("avertissement sur la racine du bucket attendu : %v", r.Avertir)
+		if strings.Contains(a, "RACINE du bucket") {
+			t.Errorf("avertissement obsolète : %s", a)
+		}
 	}
 	// Rejeu : rien ne change.
 	b.zb.Appels = nil
@@ -740,5 +738,162 @@ func TestNomAncien(t *testing.T) {
 	n, tr := nomAncien(strings.Repeat("x", 200))
 	if !tr || longueurUTF16(n) != 128 {
 		t.Errorf("%d %v", longueurUTF16(n), tr)
+	}
+}
+
+func TestDepotResticDejaInitialiseSansAdoption(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.ResticDansLeBucket = true
+	r, err := b.lancer(false, false)
+	if err == nil && r.Echecs == 0 {
+		t.Fatal("échec attendu")
+	}
+	var msg string
+	for _, e := range r.Elements {
+		if e.Type == "depot" && e.Action == Echec {
+			msg = e.Detail
+		}
+	}
+	for _, m := range []string{"contient déjà un dépôt restic", "(1)", "(2)", "(3)", "ZEROBYTE_ADOPTER_DEPOT_EXISTANT", "MÊME mot de passe", "ne supprime jamais"} {
+		if !strings.Contains(msg, m) {
+			t.Errorf("message actionnable : %q absent de %q", m, msg)
+		}
+	}
+	if dp, _, _, _ := b.zb.Compteurs(); dp != 0 {
+		t.Errorf("aucune entrée ne doit être créée : %d", dp)
+	}
+	for _, a := range b.zb.Appels {
+		if strings.HasPrefix(a, "DELETE") {
+			t.Errorf("jamais de suppression : %s", a)
+		}
+	}
+	if strings.Contains(msg, mdpRestic) {
+		t.Error("le mot de passe ne doit pas figurer dans le message")
+	}
+}
+
+func TestDepotResticDejaInitialiseAvecAdoption(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.ResticDansLeBucket = true
+	b.zb.MotDePasseRestic = mdpRestic
+	b.env["ZEROBYTE_ADOPTER_DEPOT_EXISTANT"] = "true"
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%+v", err, r.Elements)
+	}
+	cfg := b.zb.SecretsRecus[0]["config"].(map[string]any)
+	if cfg["isExistingRepository"] != true || cfg["customPassword"] != mdpRestic {
+		t.Errorf("adoption : config envoyée %v", cfg)
+	}
+	if !strings.Contains(strings.Join(r.Avertir, "\n"), "adopté tel quel") {
+		t.Errorf("avertissement d'adoption : %v", r.Avertir)
+	}
+	if _, _, _, dpl := b.zb.Compteurs(); dpl != 3 {
+		t.Errorf("les plannings suivent l'adoption : %d", dpl)
+	}
+	// rejeu : le dépôt existe, plus d'adoption
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err != nil || len(b.ecrituresZB()) != 0 {
+		t.Errorf("rejeu : %v %v", err, b.ecrituresZB())
+	}
+}
+
+func TestAdoptionMauvaisMotDePasse(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.ResticDansLeBucket = true
+	b.zb.MotDePasseRestic = "un-autre-mot-de-passe"
+	b.env["ZEROBYTE_ADOPTER_DEPOT_EXISTANT"] = "true"
+	r, err := b.lancer(false, false)
+	if err == nil && r.Echecs == 0 {
+		t.Fatal("échec attendu")
+	}
+	rapport, _ := json.Marshal(r)
+	if !strings.Contains(string(rapport), "adoption du dépôt restic existant") || strings.Contains(string(rapport), mdpRestic) || strings.Contains(string(rapport), "un-autre-mot-de-passe") {
+		t.Errorf("message d'adoption sans secret attendu : %s", rapport)
+	}
+	if dp, _, _, _ := b.zb.Compteurs(); dp != 0 {
+		t.Error("aucune entrée créée")
+	}
+}
+
+func TestAdoptionDesactiveeParDefautEtValeurInvalide(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.ResticDansLeBucket = true
+	for _, v := range []string{"", "false", "0"} {
+		b.env["ZEROBYTE_ADOPTER_DEPOT_EXISTANT"] = v
+		if r, err := b.lancer(false, false); err == nil && r.Echecs == 0 {
+			t.Errorf("%q : l'adoption doit être désactivée", v)
+		}
+	}
+	b.env["ZEROBYTE_ADOPTER_DEPOT_EXISTANT"] = "peut-être"
+	if _, err := b.lancer(false, false); err == nil || !strings.Contains(err.Error(), "ZEROBYTE_ADOPTER_DEPOT_EXISTANT") {
+		t.Errorf("valeur invalide : %v", err)
+	}
+}
+
+func TestDepotCree500ApresEnregistrement(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.Echec500ApresCreation = true
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%+v", err, r.Elements)
+	}
+	if !strings.Contains(strings.Join(r.Avertir, "\n"), "l'entrée existe maintenant") {
+		t.Errorf("état ambigu à rapporter : %v", r.Avertir)
+	}
+	if dp, _, _, dpl := b.zb.Compteurs(); dp != 1 || dpl != 3 {
+		t.Errorf("dépôts %d, plannings %d", dp, dpl)
+	}
+}
+
+func TestDepotTrouveParCasseOuParBucket(t *testing.T) {
+	for _, c := range []struct{ nom, endpoint string }{{" S3-Test ", "https://s3.example.test"}, {"ancien-depot", "https://s3.example.test/"}} {
+		b := nouveauBancComplet(t)
+		b.zb.Depots = append(b.zb.Depots, map[string]any{"id": "x", "shortId": "histo", "name": c.nom, "type": "s3", "compressionMode": "off",
+			"config": map[string]any{"backend": "s3", "endpoint": c.endpoint, "bucket": "zerobyte"}})
+		r, err := b.lancer(false, false)
+		if err != nil {
+			t.Fatalf("%s : %v\n%+v", c.nom, err, r.Elements)
+		}
+		if len(b.zb.Depots) != 1 || len(b.zb.SecretsRecus) != 0 || b.zb.Depots[0]["compressionMode"] != "off" {
+			t.Errorf("%s : dépôt réutilisé sans modification attendu", c.nom)
+		}
+		if _, _, _, dpl := b.zb.Compteurs(); dpl != 3 {
+			t.Errorf("%s : plannings %d", c.nom, dpl)
+		}
+	}
+}
+
+func TestZerobyteJamaisDansLeBucketDeDatabasus(t *testing.T) {
+	b := nouveauBancComplet(t)
+	for i := range b.plan.Stockages {
+		b.plan.Stockages[i].BucketFiles = b.plan.Stockages[i].Bucket // plan forgé : même bucket
+	}
+	r, err := b.lancer(false, false)
+	if err == nil && r.Echecs == 0 {
+		t.Fatal("échec attendu")
+	}
+	if dp, _, _, _ := b.zb.Compteurs(); dp != 0 {
+		t.Error("aucun dépôt Zerobyte dans le bucket de Databasus")
+	}
+	// bucket Zerobyte non défini : aucune création
+	b2 := nouveauBancComplet(t)
+	for i := range b2.plan.Stockages {
+		b2.plan.Stockages[i].BucketFiles = ""
+	}
+	if r, err := b2.lancer(false, false); (err == nil && r.Echecs == 0) || len(b2.zb.Depots) != 0 {
+		t.Error("bucket files absent : échec et aucune création attendus")
+	}
+}
+
+func TestCleS3PropreAZerobyte(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.env["S3_S3_TEST_FILES_ACCESS_KEY"], b.env["S3_S3_TEST_FILES_SECRET_KEY"] = "files-acces", "files-secret"
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg := b.zb.SecretsRecus[0]["config"].(map[string]any)
+	if cfg["accessKeyId"] != "files-acces" || cfg["secretAccessKey"] != "files-secret" {
+		t.Errorf("clés propres à Zerobyte attendues : %v", cfg)
 	}
 }

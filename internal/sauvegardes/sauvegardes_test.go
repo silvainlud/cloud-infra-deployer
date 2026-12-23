@@ -104,7 +104,7 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [{ nom: \"Email\" }] } }"}}, "UUID attendu"},
 		{"canal A_FOURNIR", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: A_FOURNIR }] } }"}}, "nom exact de l'intégration à fournir"},
 		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"\" }] } }"}}, "canal : nom d'intégration vide"},
-		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
+		{"A_FOURNIR", [][2]string{{"database: databasus", "database: A_FOURNIR"}}, "A_FOURNIR"},
 	}
 	for _, c := range cas {
 		t.Run(c.nom, func(t *testing.T) {

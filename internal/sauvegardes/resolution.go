@@ -48,13 +48,15 @@ type NamespacePlan struct {
 }
 
 type StockagePlan struct {
-	Cle       string `json:"cle"`
-	Type      string `json:"type"`
-	Endpoint  string `json:"endpoint"`
-	Region    string `json:"region"`
-	Bucket    string `json:"bucket"`
-	Prefix    string `json:"prefix"`
-	PathStyle bool   `json:"path_style"` // true = style path ; Databasus : isVirtualHostedStyle = !path_style
+	Cle      string `json:"cle"`
+	Type     string `json:"type"`
+	Endpoint string `json:"endpoint"`
+	Region   string `json:"region"`
+	// Bucket : bucket de Databasus ; BucketFiles : bucket de Zerobyte (jamais le même).
+	Bucket      string `json:"bucket,omitempty"`
+	BucketFiles string `json:"bucket_files,omitempty"`
+	Prefix      string `json:"prefix"`
+	PathStyle   bool   `json:"path_style"` // true = style path ; Databasus : isVirtualHostedStyle = !path_style
 	// Compression : mode de compression du dépôt restic de Zerobyte (off, auto, max).
 	Compression string `json:"compression,omitempty"`
 }
@@ -362,24 +364,47 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		plan.Namespaces = append(plan.Namespaces, NamespacePlan{Cle: k, Nom: n.Nom, Description: n.Description, Workspace: ws, ProjetHC: strings.TrimSpace(n.Healthchecks.Projet), ProjetHCID: strings.TrimSpace(n.Healthchecks.ProjetID)})
 	}
 	controlerVariablesGateway(f, o, r, env)
+	utiliseDB, utiliseFiles := map[string]bool{}, map[string]bool{}
+	for _, j := range f.Jobs.Database {
+		utiliseDB[firstNonVide(j.Stockage, f.Defauts.Stockage)] = true
+	}
+	for _, j := range f.Jobs.Files {
+		if j.EstActif() {
+			utiliseFiles[firstNonVide(j.Stockage, f.Defauts.Stockage)] = true
+		}
+	}
 	for _, k := range sortedKeys(f.Stockages) {
 		s := f.Stockages[k]
 		if s.Type != "s3" {
 			r.add(Erreur, "", "stockage %q : seul le type s3 est pris en charge", k)
 		}
-		if s.Bucket == "" || s.Endpoint == "" {
-			r.add(Erreur, "", "stockage %q : endpoint et bucket sont obligatoires", k)
+		if s.Endpoint == "" {
+			r.add(Erreur, "", "stockage %q : endpoint obligatoire", k)
+		}
+		if utiliseDB[k] && s.Buckets.Database == "" {
+			r.add(Erreur, "", "stockage %q : buckets.database obligatoire (bucket de Databasus)", k)
+		}
+		if utiliseFiles[k] && s.Buckets.Files == "" {
+			r.add(Erreur, "", "stockage %q : buckets.files obligatoire (bucket propre à Zerobyte) : aucun dépôt Zerobyte n'est créé tant qu'il n'est pas défini", k)
+		}
+		if s.Buckets.Database != "" && s.Buckets.Database == s.Buckets.Files {
+			r.add(Erreur, "", "stockage %q : Databasus et Zerobyte doivent avoir chacun leur bucket (%q est donné aux deux ; Zerobyte n'a pas de préfixe S3 et occupe la racine du sien)", k, s.Buckets.Files)
+		}
+		for nom, v := range map[string]string{"buckets.database": s.Buckets.Database, "buckets.files": s.Buckets.Files} {
+			if strings.Contains(v, "A_FOURNIR") || strings.Contains(v, "A_CONFIRMER") {
+				r.add(Erreur, "", "stockage %q : %s = %q : valeur à fournir (nom réel du bucket)", k, nom, v)
+			}
 		}
 		if c := s.CompressionZerobyte(); c != "off" && c != "auto" && c != "max" {
 			r.add(Erreur, "", "stockage %q : compression %q invalide (off, auto ou max)", k, s.Compression)
 		}
-		for _, v := range []string{s.Endpoint, s.Region, s.Bucket} {
+		for _, v := range []string{s.Endpoint, s.Region} {
 			if strings.Contains(v, "A_FOURNIR") {
 				r.add(Erreur, "", "stockage %q : valeur à fournir (A_FOURNIR)", k)
 			}
 		}
 		plan.Stockages = append(plan.Stockages, StockagePlan{Cle: k, Type: s.Type, Endpoint: s.Endpoint, Region: s.Region,
-			Bucket: s.Bucket, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.StylePath(), Compression: s.CompressionZerobyte()})
+			Bucket: s.Buckets.Database, BucketFiles: s.Buckets.Files, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.StylePath(), Compression: s.CompressionZerobyte()})
 	}
 	if f.Defauts.Stockage != "" {
 		if _, ok := f.Stockages[f.Defauts.Stockage]; !ok {
@@ -697,9 +722,13 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if o.VerifierSecrets {
 			noms := []string{VarAPIHC(j.Namespace)} // DBADMIN_* : repli facultatif
 			if st, ok := f.Stockages[jp.Stockage]; ok && st.Type == "s3" {
-				noms = append(noms, VarS3Acces(jp.Stockage), VarS3Secret(jp.Stockage))
+				noms = append(noms, S3Manquantes(env, jp.Stockage, OutilDatabase)...)
 			}
 			for _, n := range noms {
+				if strings.HasPrefix(n, "S3_") {
+					r.add(Erreur, cle, "variable d'environnement %s absente (ou %s / %s propres à Databasus)", n, VarS3AccesOutil(jp.Stockage, OutilDatabase), VarS3SecretOutil(jp.Stockage, OutilDatabase))
+					continue
+				}
 				if v, ok := env(n); !ok || v == "" {
 					r.add(Erreur, cle, "variable d'environnement %s absente", n)
 				}
@@ -1122,4 +1151,11 @@ func ipNoeudTailnet(depot, cle string) (netip.Addr, error) {
 func HoteTailnetValide(h string) bool {
 	ip, err := netip.ParseAddr(h)
 	return err == nil && ip.Is4() && reseauTailnet.Contains(ip)
+}
+
+func firstNonVide(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

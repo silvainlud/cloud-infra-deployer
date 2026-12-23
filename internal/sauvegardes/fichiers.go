@@ -210,6 +210,11 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 	ou := r.analyserOutilZerobyte(f, o, plan)
 	creer, errCreer := CreerPlannings(env)
 	retirer, errRetirer := RetirerAnciens(env)
+	if adopter, err := AdopterDepotExistant(env); err != nil {
+		r.add(Erreur, "", "%v", err)
+	} else if adopter {
+		r.add(Avertissement, "", "%s=true : si le bucket contient déjà un dépôt restic, il sera enregistré dans Zerobyte tel quel (mot de passe RESTIC_<STOCKAGE>_PASSWORD identique à celui qui l'a initialisé) au lieu d'être initialisé ; à repasser à false ensuite", VarAdopterDepot)
+	}
 	if errRetirer != nil {
 		r.add(Erreur, "", "%v", errRetirer)
 	}
@@ -351,7 +356,10 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		if o.VerifierSecrets && j.EstActif() {
 			noms := []string{VarAPIHC(j.Namespace), VarZerobyteAPI}
 			if st, ok := f.Stockages[fp.Stockage]; ok && st.Type == "s3" {
-				noms = append(noms, VarS3Acces(fp.Stockage), VarS3Secret(fp.Stockage), VarResticMdp(fp.Stockage))
+				noms = append(noms, VarResticMdp(fp.Stockage))
+				for _, n := range S3Manquantes(env, fp.Stockage, OutilFiles) {
+					r.add(Erreur, cle, "variable d'environnement %s absente (ou %s / %s propres à Zerobyte)", n, VarS3AccesOutil(fp.Stockage, OutilFiles), VarS3SecretOutil(fp.Stockage, OutilFiles))
+				}
 			}
 			for _, n := range noms {
 				if v, ok := env(n); !ok || v == "" {
@@ -499,20 +507,6 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 	for _, k := range sortedKeys(vols) {
 		plan.Volumes = append(plan.Volumes, vols[k])
 	}
-	// Zerobyte n'a pas de préfixe S3 : le dépôt restic occupe la racine du bucket.
-	vusSt := map[string]bool{}
-	for _, fp := range plan.Fichiers {
-		if vusSt[fp.Stockage] {
-			continue
-		}
-		vusSt[fp.Stockage] = true
-		st := f.Stockages[fp.Stockage]
-		if strings.Trim(st.Prefix, "/") == "" {
-			r.add(Avertissement, "", "stockage %q : Zerobyte n'a pas de préfixe S3, son dépôt restic occupe la RACINE du bucket %s (s3:%s/%s) alors que Databasus y écrit aussi (<namespace>/…, sans prefix) : cohabitation possible mais mélangée ; mettre prefix: databasus/ au stockage (côté Databasus) pour séparer, ou donner un bucket propre aux fichiers", fp.Stockage, st.Bucket, strings.TrimRight(st.Endpoint, "/"), st.Bucket)
-		} else {
-			r.add(Info, "", "stockage %q : le dépôt restic de Zerobyte occupe la racine du bucket %s (pas de préfixe côté Zerobyte) ; Databasus écrit sous %s/ : les deux outils sont séparés", fp.Stockage, st.Bucket, strings.Trim(st.Prefix, "/"))
-		}
-	}
 	if len(plan.Fichiers) > 0 && plan.ZerobyteURL == "" {
 		r.add(Avertissement, "", "zerobyte : URL de l'API introuvable (endpoint.md de la stack, ligne « | %s | » avec un domaine https) : la gateway utilise zerobyte_url de sa configuration", f.Zerobyte.Service)
 	}
@@ -555,7 +549,7 @@ func controlerVariablesFichiers(f *Fichier, o Options, r *Resultat, plan *Plan) 
 		return
 	}
 	vus := map[string]bool{}
-	attendues := []string{VarZerobyteAPI, VarCreerPlannings, VarRetirerAnciens}
+	attendues := []string{VarZerobyteAPI, VarCreerPlannings, VarRetirerAnciens, VarAdopterDepot}
 	for _, fp := range plan.Fichiers {
 		if !vus[fp.Stockage] {
 			vus[fp.Stockage] = true

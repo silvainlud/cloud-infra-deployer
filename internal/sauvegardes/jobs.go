@@ -85,6 +85,12 @@ type NamespaceDB struct {
 	Workspace string `yaml:"workspace"`
 }
 
+// Buckets : bucket de Databasus (database) et bucket de Zerobyte (files).
+type Buckets struct {
+	Database string `yaml:"database"`
+	Files    string `yaml:"files"`
+}
+
 // Outil désigne un service du dépôt (stack = « serveur/stack »).
 type Outil struct {
 	Stack   string `yaml:"stack"`
@@ -114,8 +120,10 @@ type Stockage struct {
 	Type     string `yaml:"type"`
 	Endpoint string `yaml:"endpoint"`
 	Region   string `yaml:"region"`
-	Bucket   string `yaml:"bucket"`
-	Prefix   string `yaml:"prefix"`
+	// Buckets : un bucket PAR OUTIL. Databasus et Zerobyte (restic) ne partagent jamais un bucket : Zerobyte n'a pas de préfixe S3 et occupe la
+	// racine du sien. L'ancien champ `bucket` à plat est refusé.
+	Buckets Buckets `yaml:"buckets"`
+	Prefix  string  `yaml:"prefix"`
 	// PathStyle : style « path » (https://endpoint/bucket/clé). Absent = true : on n'utilise PAS le style virtual-hosted
 	// (isVirtualHostedStyle=false côté Databasus). `path_style: false` l'active explicitement.
 	PathStyle *bool `yaml:"path_style"`
@@ -308,6 +316,9 @@ func Decoder(b []byte) (*Fichier, error) {
 	if err := verifierAnciensDefauts(b); err != nil {
 		return nil, err
 	}
+	if err := verifierAncienBucket(b); err != nil {
+		return nil, err
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var f Fichier
@@ -385,7 +396,49 @@ func MajusculesEnv(s string) string {
 }
 
 // Variables d'environnement secrètes attendues.
-func VarAPIHC(ns string) string      { return "HC_API_KEY_" + MajusculesEnv(ns) }
+func VarAPIHC(ns string) string { return "HC_API_KEY_" + MajusculesEnv(ns) }
+
+// Outils pour les variables S3 propres à un outil : S3_<STOCKAGE>_<OUTIL>_ACCESS_KEY / _SECRET_KEY, avec repli sur les variables communes.
+const (
+	OutilDatabase = "DATABASE"
+	OutilFiles    = "FILES"
+)
+
+func VarS3AccesOutil(st, outil string) string {
+	return "S3_" + MajusculesEnv(st) + "_" + outil + "_ACCESS_KEY"
+}
+func VarS3SecretOutil(st, outil string) string {
+	return "S3_" + MajusculesEnv(st) + "_" + outil + "_SECRET_KEY"
+}
+
+// S3Valeur : valeur de la clé S3 d'un outil (variable propre à l'outil, sinon variable commune du stockage).
+func S3Valeur(env func(string) (string, bool), st, outil string, secret bool) string {
+	if env == nil {
+		env = os.LookupEnv
+	}
+	propre, commune := VarS3AccesOutil(st, outil), VarS3Acces(st)
+	if secret {
+		propre, commune = VarS3SecretOutil(st, outil), VarS3Secret(st)
+	}
+	if v, _ := env(propre); v != "" {
+		return v
+	}
+	v, _ := env(commune)
+	return v
+}
+
+// S3Manquantes : variables communes à signaler quand ni la variable de l'outil ni la commune n'est renseignée.
+func S3Manquantes(env func(string) (string, bool), st, outil string) []string {
+	var m []string
+	if S3Valeur(env, st, outil, false) == "" {
+		m = append(m, VarS3Acces(st))
+	}
+	if S3Valeur(env, st, outil, true) == "" {
+		m = append(m, VarS3Secret(st))
+	}
+	return m
+}
+
 func VarS3Acces(st string) string    { return "S3_" + MajusculesEnv(st) + "_ACCESS_KEY" }
 func VarS3Secret(st string) string   { return "S3_" + MajusculesEnv(st) + "_SECRET_KEY" }
 func VarAdminUser(job string) string { return "DBADMIN_" + MajusculesEnv(job) + "_USER" }
@@ -404,11 +457,19 @@ const (
 	// VarRetirerAnciens : interrupteur de migration. À true ET à l'application (pas en simulation), les plannings Zerobyte qui ne sont pas
 	// gérés par le deployer sont désactivés, privés de leurs notifications puis renommés « [OLD] … ». Défaut false.
 	VarRetirerAnciens = "ZEROBYTE_RETIRER_ANCIENS"
+	// VarAdopterDepot : si le bucket contient déjà un dépôt restic (« already initialized »), l'enregistrer dans Zerobyte (isExistingRepository)
+	// avec le MÊME mot de passe au lieu de l'initialiser. Défaut false : sinon la création échoue avec les issues possibles.
+	VarAdopterDepot = "ZEROBYTE_ADOPTER_DEPOT_EXISTANT"
 )
 
 // CreerPlannings lit l'interrupteur : absent ou vide = false ; true/false (1/0 aussi, casse libre) ; toute autre valeur est une erreur.
 func CreerPlannings(env func(string) (string, bool)) (bool, error) {
 	return interrupteur(env, VarCreerPlannings)
+}
+
+// AdopterDepotExistant lit ZEROBYTE_ADOPTER_DEPOT_EXISTANT (mêmes valeurs que CreerPlannings).
+func AdopterDepotExistant(env func(string) (string, bool)) (bool, error) {
+	return interrupteur(env, VarAdopterDepot)
 }
 
 // RetirerAnciens lit ZEROBYTE_RETIRER_ANCIENS (mêmes valeurs que CreerPlannings).
@@ -460,4 +521,27 @@ func verifierAnciensDefauts(b []byte) error {
 		return nil
 	}
 	return fmt.Errorf("jobs.yaml : ancien agencement de `defauts` refusé (la racine ne garde que stockage et fuseau, communs aux deux types ; le reste est sous defauts.database et defauts.files) :\n  - %s", strings.Join(m, "\n  - "))
+}
+
+// verifierAncienBucket refuse le champ `bucket` à plat des stockages (un seul bucket partagé) avec la correction à faire.
+func verifierAncienBucket(b []byte) error {
+	var d struct {
+		Stockages map[string]struct {
+			Bucket string `yaml:"bucket"`
+		} `yaml:"stockages"`
+	}
+	if err := yaml.Unmarshal(b, &d); err != nil {
+		return nil
+	}
+	var m []string
+	for k, s := range d.Stockages {
+		if s.Bucket != "" {
+			m = append(m, fmt.Sprintf("stockages.%s.bucket : remplacer par « buckets: { database: %s, files: <bucket propre à Zerobyte> } » (Databasus et Zerobyte ont chacun leur bucket)", k, s.Bucket))
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	sort.Strings(m)
+	return fmt.Errorf("jobs.yaml : ancien champ `bucket` refusé :\n  - %s", strings.Join(m, "\n  - "))
 }

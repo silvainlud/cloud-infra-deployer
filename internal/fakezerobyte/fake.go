@@ -29,6 +29,13 @@ type Fake struct {
 	Plannings    []map[string]any
 	Affectations map[int][]map[string]any // id planning → rattachements
 
+	// ResticDansLeBucket : le bucket contient déjà un dépôt restic : l'initialisation échoue (HTTP 500 « already initialized »), l'enregistrement
+	// d'un dépôt existant (isExistingRepository) n'est accepté qu'avec MotDePasseRestic (s'il est défini).
+	ResticDansLeBucket bool
+	MotDePasseRestic   string
+	// Echec500ApresCreation : la prochaine création de dépôt enregistre la ligne puis répond 500 (état ambigu).
+	Echec500ApresCreation bool
+
 	Appels []string // « METHODE chemin » dans l'ordre
 	// SecretsRecus : corps des créations de dépôts, pour que les tests vérifient ce qui est envoyé (jamais exposé en lecture).
 	SecretsRecus []map[string]any
@@ -146,6 +153,15 @@ func (f *Fake) depots(w http.ResponseWriter, r *http.Request, p []string, c map[
 			erreur(w, 409, "Repository with this name already exists")
 			return
 		}
+		existant := cfg["isExistingRepository"] == true
+		if f.ResticDansLeBucket && !existant {
+			erreur(w, 500, `Failed to initialize repository: {"message_type":"exit_error","code":1,"message":"Fatal: Fatal: create key in repository at s3:`+fmt.Sprint(cfg["endpoint"])+`/`+fmt.Sprint(cfg["bucket"])+` failed: repository master key and config already initialized"}`)
+			return
+		}
+		if existant && f.MotDePasseRestic != "" && cfg["customPassword"] != f.MotDePasseRestic {
+			erreur(w, 500, "Failed to initialize repository: Fatal: wrong password or no key found")
+			return
+		}
 		f.SecretsRecus = append(f.SecretsRecus, c)
 		pub := map[string]any{}
 		for k, v := range cfg {
@@ -156,6 +172,11 @@ func (f *Fake) depots(w http.ResponseWriter, r *http.Request, p []string, c map[
 		id := f.id("r")
 		d := map[string]any{"id": "uuid-" + id, "shortId": id, "name": nom, "type": "s3", "config": pub, "compressionMode": compression(c), "status": "unknown"}
 		f.Depots = append(f.Depots, d)
+		if f.Echec500ApresCreation {
+			f.Echec500ApresCreation = false
+			erreur(w, 500, "Failed to initialize repository: timeout")
+			return
+		}
 		ecrire(w, 201, map[string]any{"message": "Repository created", "repository": map[string]any{"id": d["id"], "shortId": id, "name": nom}})
 	default:
 		erreur(w, 404, "Not found")
