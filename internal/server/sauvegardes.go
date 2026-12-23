@@ -34,9 +34,9 @@ func (s *Server) sauvegardesSync(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tl *http.MaxBytesError
 		if errors.As(err, &tl) {
-			s.o.Log.Error("❌ corps de la requête de synchronisation trop volumineux", "limite_octets", tailleCorpsSauvegardes, "chemin", r.URL.Path)
+			s.o.Log.Error("❌ corps de la requête de synchronisation trop volumineux", "limite_octets", tl.Limit, "taille_annoncee_octets", r.ContentLength, "chemin", r.URL.Path)
 			s.audit(r, cl, "sauvegardes", "", "refus", 413, "corps trop volumineux")
-			erreur(w, 413, "corps_trop_volumineux", fmt.Sprintf("corps trop volumineux (limite %d Ko)", tailleCorpsSauvegardes>>10))
+			erreur(w, 413, "corps_trop_volumineux", fmt.Sprintf("corps trop volumineux (%d octets annoncés, limite %d octets)", r.ContentLength, tl.Limit))
 			return
 		}
 		s.o.Log.Error("❌ lecture du corps de la requête de synchronisation impossible", "erreur", err.Error())

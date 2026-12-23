@@ -66,3 +66,11 @@ JSON
   [ "$status" -eq 1 ]
   ! grep -q 'sauvegardes' "$SCEN/appels.log"
 }
+
+@test "refus 413 : l'action indique la taille du plan envoyé" {
+  echo 413 >"$SCEN/sauv_post_code"
+  lancer
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"HTTP 413"* ]]
+  [[ "$output" == *"plan envoyé : "*" octets"* ]]
+}

@@ -319,3 +319,31 @@ func TestPlanDeLActionDecodeParLaGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Non-régression : la limite globale (8 Ko) coupait le plan réel (~8,3 Ko) avant celle du handler (512 Ko), avec un 413 annonçant « 512 Ko ».
+func TestSauvegardesCorpsAuDessusDe8Ko(t *testing.T) {
+	b := nouveauSauv(t)
+	grand := strings.TrimSuffix(b.corps(nil, nil), "}") + `,"remplissage":"` + strings.Repeat("x", 40<<10) + `"}`
+	if len(grand) < 40<<10 {
+		t.Fatal("corps trop petit pour le test")
+	}
+	w := appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", grand)
+	if w.Code != 202 {
+		t.Fatalf("un corps de %d octets doit passer (champ inconnu ignoré) : %d %s", len(grand), w.Code, w.Body)
+	}
+	if len(b.corps(nil, nil)) >= 64<<10 {
+		t.Errorf("le plan de test dépasse 64 Ko : %d", len(b.corps(nil, nil)))
+	}
+}
+
+func TestSauvegardesCorpsTropVolumineux(t *testing.T) {
+	b := nouveauSauv(t)
+	enorme := strings.TrimSuffix(b.corps(nil, nil), "}") + `,"remplissage":"` + strings.Repeat("x", tailleCorpsSauvegardes) + `"}`
+	w := appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", enorme)
+	if w.Code != 413 || !strings.Contains(w.Body.String(), "524288") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(b.journaux.String(), "limite_octets") || !strings.Contains(b.journaux.String(), "taille_annoncee_octets") {
+		t.Errorf("journaux sans taille : %s", b.journaux.String())
+	}
+}

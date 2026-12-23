@@ -100,6 +100,7 @@ while :; do
       rm -f "$tmp"
       [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer la synchronisation (HTTP $code) — voir les logs de la gateway"; }
       sleep "${ATTENTE_REESSAI:-15}" ;;
+    413) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP 413) : $m ; plan envoyé : ${#corps} octets — voir les logs de la gateway" ;;
     *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP $code) : $m — voir les logs de la gateway" ;;
   esac
 done

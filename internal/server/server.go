@@ -126,8 +126,13 @@ func New(o Options) (*Server, error) {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	limite := int64(tailleCorpsMax)
-	if strings.HasPrefix(r.URL.Path, "/v1/traefik/") {
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/v1/traefik/"):
 		limite = tailleCorpsTraefik
+	case strings.HasPrefix(r.URL.Path, "/v1/sauvegardes/"):
+		// Le plan de sauvegardes (jobs, namespaces, passerelles) dépasse 8 Ko : sans cette branche, la limite globale ci-dessus
+		// coupait le corps AVANT celle du handler (512 Ko) et la réponse annonçait pourtant « limite 512 Ko ».
+		limite = tailleCorpsSauvegardes
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limite)
 	w.Header().Set("Cache-Control", "no-store")
