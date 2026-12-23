@@ -61,6 +61,8 @@ type Options struct {
 	Now     func() time.Time
 	Etat    string // chemin du fichier d'état ; vide = mémoire seule
 	Log     *slog.Logger
+	// Version : version publiée du binaire, exposée par /healthz (confirme un redéploiement automatique). Vide = omise.
+	Version string
 	// Limites de débit par minute (0 = valeurs par défaut).
 	LimiteDepot, LimiteRessource int
 	// DelaiInconnu : durée après la fin du déploiement Coolify au-delà de laquelle « running:starting » / « running:unknown »
@@ -143,7 +145,11 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 		erreur(w, 503, "indisponible", "non prêt")
 		return
 	}
-	ecrire(w, 200, map[string]string{"statut": "ok"})
+	rep := map[string]string{"statut": "ok"}
+	if s.o.Version != "" {
+		rep["version"] = s.o.Version
+	}
+	ecrire(w, 200, rep)
 }
 
 // ---- authentification ----

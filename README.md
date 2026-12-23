@@ -139,6 +139,14 @@ l'état de l'application :
 (`delai_deploiement`, `delai_sante`, ou `delai` de l'action) le message `erreur` cite le dernier état observé. L'action n'exécute
 son healthcheck HTTP qu'une fois `termine` déclaré.
 
+### Auto-redéploiement de la gateway
+
+Le workflow `release.yml` redéploie la gateway avec sa propre action (job `redeployer`, versions stables seulement, environnement
+`production`) : ressource `deploy-gateway`, valeur = la version publiée. Pendant le remplacement du conteneur, Traefik répond
+`404` : l'entrée `tolerer_coupure: 'true'` traite alors ce `404` (en plus des `502`-`504` et des erreurs réseau) comme une coupure
+transitoire et continue d'attendre. `GET /healthz` expose la version en cours (`{"version": "..."}`) : l'action la compare à la
+version attendue (`healthcheck_jsonpath: $.version`) pour confirmer que le nouveau conteneur sert bien le trafic.
+
 ### Sécurité (résumé)
 
 Signature RS256 vérifiée sur le JWKS GitHub (cache, rechargement limité), `iss`, `aud`, `exp`/`nbf` (tolérance 60 s),

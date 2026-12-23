@@ -104,7 +104,7 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(server.Options{Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire})
+	srv, err := server.New(server.Options{Version: version, Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire})
 	if err != nil {
 		return err
 	}

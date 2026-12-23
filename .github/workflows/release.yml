@@ -228,3 +228,32 @@ jobs:
           [[ -n "$precedent" ]] && args+=(--notes-start-tag "$precedent")
           [[ "$PRERELEASE" == true ]] && args+=(--prerelease) || args+=(--latest)
           gh release create "$VERSION" "${args[@]}"
+
+  redeployer:
+    name: Redéployer la gateway avec sa propre action
+    needs: [preparer, publier]
+    if: needs.preparer.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write       # jeton OIDC pour le proxy
+      deployments: write    # Deployments GitHub
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.preparer.outputs.version }}
+      - name: Déployer la nouvelle version
+        uses: ./
+        with:
+          ressource: deploy-gateway
+          valeur: ${{ needs.preparer.outputs.version }}
+          environnement: production
+          url_environnement: https://deploy.project.silvain.eu
+          rollback: 'false'
+          tolerer_coupure: 'true'
+          healthcheck: 'true'
+          healthcheck_url: https://deploy.project.silvain.eu/healthz
+          healthcheck_jsonpath: $.version
+          healthcheck_attendu: ${{ needs.preparer.outputs.version }}
+          healthcheck_delai: '300'

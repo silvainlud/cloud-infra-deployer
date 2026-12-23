@@ -60,6 +60,11 @@ inputs:
   healthcheck_intervalle:
     description: Pause entre tentatives (s)
     default: '10'
+  tolerer_coupure:
+    description: >-
+      Considérer une réponse 404 pendant l'attente comme une coupure transitoire (en plus des 502-504 et des erreurs réseau).
+      À activer quand la ressource déployée est le proxy lui-même (Traefik répond 404 pendant le remplacement du conteneur)
+    default: 'false'
   github_token:
     description: Jeton pour les Deployments et le commentaire
     default: ${{ github.token }}
@@ -113,6 +118,7 @@ runs:
         DEP_AUDIENCE: ${{ inputs.audience }}
         DEP_ROLLBACK: ${{ inputs.rollback }}
         DEP_DELAI: ${{ inputs.delai }}
+        DEP_TOLERER_COUPURE: ${{ inputs.tolerer_coupure }}
         DEP_GH_ID: ${{ steps.deployment.outputs.deployment_github_id }}
         HC_ACTIF: ${{ inputs.healthcheck }}
         HC_URL: ${{ inputs.healthcheck_url }}

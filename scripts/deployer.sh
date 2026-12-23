@@ -4,6 +4,7 @@
 #   DEP_RESSOURCE DEP_VALEUR DEP_ENVIRONNEMENT DEP_URL_PROXY DEP_AUDIENCE DEP_ROLLBACK DEP_DELAI
 #   HC_ACTIF HC_URL HC_JSONPATH HC_CODE HC_ATTENDU HC_OPERATEUR HC_DELAI HC_ESSAIS HC_INTERVALLE
 #   DEP_GH_ID DEP_POLL (secondes entre deux interrogations, défaut 10)
+#   DEP_TOLERER_COUPURE (true : une réponse 404 pendant l'attente est une coupure transitoire, pour la gateway qui se redéploie elle-même)
 # shellcheck disable=SC2034
 set -uo pipefail
 # shellcheck source=lib.sh
@@ -14,6 +15,7 @@ DEP_URL_PROXY="${DEP_URL_PROXY%/}"
 DEP_AUDIENCE="${DEP_AUDIENCE:-deploy-gateway}"
 DEP_DELAI="${DEP_DELAI:-1800}"
 DEP_POLL="${DEP_POLL:-10}"
+DEP_TOLERER_COUPURE="${DEP_TOLERER_COUPURE:-false}"
 HC_ACTIF="${HC_ACTIF:-false}"
 OUT="${GITHUB_OUTPUT:-/dev/null}"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -155,7 +157,8 @@ attendre() {
         info "⏳ [$(chrono $((SECONDS - debut)))] $FIN_STATUT · déploiement Coolify : ${ETAT_COOLIFY:-n/a} · santé : ${SANTE:-n/a}"
         DERNIER_STATUT="$FIN_STATUT"; DERNIER_LOG=$SECONDS
       fi
-    elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 ]]; then
+    elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 \
+      && ! ( "$DEP_TOLERER_COUPURE" == true && "$HTTP_CODE" == 404 ) ]]; then
       MESSAGE="Lecture du déploiement $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
     fi
     if (( SECONDS - debut >= DEP_DELAI )); then
