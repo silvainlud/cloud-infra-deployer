@@ -26,6 +26,9 @@ func (r *Rapport) Texte() string {
 	for _, p := range r.Projets {
 		fmt.Fprintf(&b, "  🩺 projet Healthchecks %s (%s) : %s %s\n", p.Nom, p.Namespace, p.ID, p.Lien)
 	}
+	for _, o := range r.Identifiants {
+		fmt.Fprintf(&b, "  🔑 %s : %s\n", o.Job, o.Origine)
+	}
 	for _, a := range r.Avertir {
 		fmt.Fprintf(&b, "  ⚠️ %s\n", a)
 	}
@@ -60,6 +63,9 @@ func (r *Rapport) Markdown() string {
 		} else {
 			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : `%s`\n", p.Nom, p.Namespace, p.ID)
 		}
+	}
+	for _, o := range r.Identifiants {
+		fmt.Fprintf(&b, "\n🔑 `%s` : %s\n", o.Job, o.Origine)
 	}
 	for _, a := range r.Avertir {
 		fmt.Fprintf(&b, "\n⚠️ %s\n", a)

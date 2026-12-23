@@ -126,6 +126,14 @@ type Defauts struct {
 	Check              *CheckDefaut `yaml:"check"`
 }
 
+// Identifiants : noms de variables lus dans la ressource Coolify de la stack de la source (chacun facultatif).
+type Identifiants struct {
+	Utilisateur string `yaml:"utilisateur" json:"utilisateur"`
+	MotDePasse  string `yaml:"mot_de_passe" json:"mot_de_passe"`
+	// Aussi : stacks sœurs « <serveur>/<stack> » (même famille) dont la ressource Coolify est cherchée ensuite (ex. data2/keycloak/keycloak).
+	Aussi []string `yaml:"aussi" json:"aussi"`
+}
+
 type CheckJob struct {
 	Slug   string        `yaml:"slug"`
 	Grace  *Duree        `yaml:"grace"`
@@ -140,7 +148,9 @@ type Job struct {
 	Cron      string     `yaml:"cron"`
 	Retention *Retention `yaml:"retention"`
 	Check     CheckJob   `yaml:"check"`
-	Stockage  string     `yaml:"stockage"`
+	// Identifiants : surcharge facultative des noms de variables Coolify (la convention par moteur suffit en général) ; jamais de valeur.
+	Identifiants *Identifiants `yaml:"identifiants"`
+	Stockage     string        `yaml:"stockage"`
 	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (obligatoire pour MongoDB, défaut « postgres » pour PostgreSQL ; comparé à POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE du compose).
 	Base string `yaml:"base"`
 }

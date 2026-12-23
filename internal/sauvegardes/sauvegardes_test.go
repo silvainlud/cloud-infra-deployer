@@ -298,3 +298,98 @@ func TestBasePostgresParDefaut(t *testing.T) {
 		t.Errorf("le compose indique une autre base : %v", r.Diagnostics)
 	}
 }
+
+func TestIdentifiantsParConvention(t *testing.T) {
+	res := analyser(t, jobsTest(t), nil, false)
+	if !res.OK() {
+		t.Fatalf("%v", res.Erreurs())
+	}
+	for _, j := range res.Plan.Jobs {
+		id := j.Identifiants
+		if len(id.MotDePasse) == 0 || len(id.Utilisateur) == 0 {
+			t.Errorf("%s : candidats vides %+v", j.Cle, id)
+		}
+		switch j.Type {
+		case "postgres":
+			if id.Utilisateur[0] != "POSTGRES_USER" || id.UtilisateurDeclare == "" {
+				t.Errorf("%s : %+v", j.Cle, id)
+			}
+		case "mongodb":
+			if id.Utilisateur[0] != "MONGO_INITDB_ROOT_USERNAME" || id.MotDePasse[0] != "MONGO_INITDB_ROOT_PASSWORD" {
+				t.Errorf("%s : %+v", j.Cle, id)
+			}
+		}
+	}
+}
+
+func TestIdentifiantsSurcharge(t *testing.T) {
+	f := jobsTest(t)
+	j := f.Jobs["immich"]
+	j.Identifiants = &Identifiants{Utilisateur: "MON_USER", MotDePasse: "MON_MDP"}
+	f.Jobs["immich"] = j
+	res := analyser(t, f, nil, false)
+	for _, p := range res.Plan.Jobs {
+		if p.Cle == "immich" && (len(p.Identifiants.Utilisateur) != 1 || p.Identifiants.Utilisateur[0] != "MON_USER" || p.Identifiants.MotDePasse[0] != "MON_MDP") {
+			t.Errorf("surcharge ignorée : %+v", p.Identifiants)
+		}
+	}
+	j.Identifiants = &Identifiants{Utilisateur: "mauvais nom"}
+	f.Jobs["immich"] = j
+	if res := analyser(t, f, nil, false); res.OK() {
+		t.Error("nom de variable invalide accepté")
+	}
+}
+
+func TestLienCoolify(t *testing.T) {
+	res := analyser(t, jobsTest(t), nil, false)
+	if !res.OK() {
+		t.Fatalf("%v", res.Erreurs())
+	}
+	for _, j := range res.Plan.Jobs {
+		if len(j.Identifiants.Ressources) != 1 || !strings.HasPrefix(j.Identifiants.Ressources[0].UUID, "test-uuid-") {
+			t.Errorf("%s : %+v", j.Cle, j.Identifiants.Ressources)
+		}
+	}
+	// lien absent : message clair
+	d := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(d, "src", "data2", "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LireLien(d, "data2", "a/b"); err == nil || !strings.Contains(err.Error(), "lancez l'outil local") {
+		t.Errorf("%v", err)
+	}
+	ecrire := func(rel, contenu string) {
+		if err := os.WriteFile(filepath.Join(d, "src", "data2", filepath.FromSlash(rel), NomLienCoolify), []byte(contenu), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entete := "version: 1\nserveur: data2\ncoolify: data2\nprojet: { nom: P, uuid: proj-0001 }\nenvironnement: { nom: production, uuid: env-00001 }\n"
+	// lien dans le dossier parent, clé = chemin relatif
+	ecrire("a", entete+"ressources:\n  b: { uuid: abcdef123, type: service, nom: b }\n")
+	if r, err := LireLien(d, "data2", "a/b"); err != nil || r.UUID != "abcdef123" || r.Type != "service" {
+		t.Errorf("%+v %v", r, err)
+	}
+	if _, err := LireLien(d, "data2", "a/c"); err == nil || !strings.Contains(err.Error(), "sans entrée") {
+		t.Errorf("entrée manquante : %v", err)
+	}
+	for nom, contenu := range map[string]string{
+		"version": strings.Replace(entete, "version: 1", "version: 2", 1) + "ressources:\n  b: { uuid: abcdef123, type: service, nom: b }\n",
+		"type":    entete + "ressources:\n  b: { uuid: abcdef123, type: x, nom: b }\n",
+		"uuid":    entete + "ressources:\n  b: { uuid: a b, type: service, nom: b }\n",
+		"secret":  entete + "token: secret\nressources:\n  b: { uuid: abcdef123, type: service, nom: b }\n",
+		"serveur": strings.Replace(entete, "serveur: data2", "serveur: project", 1) + "ressources:\n  b: { uuid: abcdef123, type: service, nom: b }\n",
+		"cle":     entete + "ressources:\n  ../b: { uuid: abcdef123, type: service, nom: b }\n",
+	} {
+		ecrire("a", contenu)
+		if _, err := LireLien(d, "data2", "a/b"); err == nil {
+			t.Errorf("%s accepté", nom)
+		}
+	}
+}
+
+func TestExempleDeLienCoolify(t *testing.T) {
+	l, err := lireFichierLien("../../docs/exemples/coolify-lien.yaml")
+	if err != nil || len(l.Ressources) != 2 {
+		t.Fatalf("%+v %v", l, err)
+	}
+}

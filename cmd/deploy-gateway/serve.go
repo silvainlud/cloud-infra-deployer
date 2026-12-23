@@ -73,6 +73,7 @@ func cmdServe(args []string) error {
 	ver := &oidc.Verifier{Issuer: issuer, Audience: getenv("DEPLOY_OIDC_AUDIENCE", "deploy-gateway"), OwnerIDs: owners, Keys: jwks}
 	log.Info("configuration OIDC", "emetteur", ver.Issuer, "audience", ver.Audience, "repository_owner_ids_acceptes", strings.Join(owners, ","), "jwks", jwksURL)
 	clients := map[string]server.Coolify{}
+	lecteurs := map[string]syncsauv.LecteurCoolify{}
 	for nom, s := range cfg.Serveurs {
 		if !cfg.ServeurUtilise(nom) {
 			continue // un serveur déclaré mais sans ressource n'exige pas de jeton
@@ -84,6 +85,7 @@ func cmdServe(args []string) error {
 		c := coolify.New(u, t)
 		c.CheminEnv = getenv("DEPLOY_COOLIFY_ENVS_PATH", coolify.CheminEnvsDefaut)
 		clients[nom] = c
+		lecteurs[nom] = c
 	}
 	rd, err := getenvInt("DEPLOY_RATE_REPO", 20)
 	if err != nil {
@@ -109,7 +111,7 @@ func cmdServe(args []string) error {
 	if cfg.Sauvegardes != nil {
 		// Secrets (DATABASUS_EMAIL, DATABASUS_PASSWORD, HC_API_KEY_<NS>, HC_PING_KEY_<NS>, S3_<STOCKAGE>_ACCESS_KEY / _SECRET_KEY,
 		// DBADMIN_<JOB>_USER / _PASSWORD) : variables d'environnement de la gateway, vérifiées à chaque demande.
-		sauv = &syncsauv.Manager{Cfg: cfg.Sauvegardes, Log: log}
+		sauv = &syncsauv.Manager{Cfg: cfg.Sauvegardes, Log: log, Coolify: lecteurs}
 		log.Info("synchronisation des sauvegardes activée", "namespaces", len(cfg.Sauvegardes.Namespaces), "databasus", cfg.Sauvegardes.DatabasusURL)
 	}
 	srv, err := server.New(server.Options{Version: version, Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire, Sauvegardes: sauv})

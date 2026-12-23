@@ -57,6 +57,13 @@ type Rapport struct {
 	Echecs   int       `json:"echecs"`
 	Avertir  []string  `json:"avertissements,omitempty"`
 	Projets  []Projet  `json:"projets_healthchecks,omitempty"`
+	// Identifiants : d'où viennent les comptes administrateurs des bases (noms de variables et de ressources, jamais de valeur).
+	Identifiants []Origine `json:"identifiants_bases,omitempty"`
+}
+
+type Origine struct {
+	Job     string `json:"job"`
+	Origine string `json:"origine"`
 }
 
 // Projet Healthchecks d'un namespace (identifiant déclaré dans jobs.yaml, lien si le site est connu).
@@ -86,9 +93,27 @@ func (r *Rapport) Compte() map[string]int {
 // Dependances : clients des deux outils (injectables pour les tests).
 type Dependances struct {
 	Databasus *databasus.Client
+	// Variables lit les identifiants dans Coolify (nil = seulement les variables d'environnement DBADMIN_*).
+	Variables LecteurVariables
 	// HC renvoie le client Healthchecks d'un projet d'après sa clé d'API.
 	HC func(cleAPI string) *healthchecks.Client
 }
+
+// Valeur lue dans Coolify ; seuls Variable et Ressource (des noms) peuvent être affichés, jamais Valeur.
+type Valeur struct {
+	Valeur    string
+	Variable  string
+	Ressource string
+}
+
+// LecteurVariables cherche, pour la stack d'une source, la première variable candidate présente dans la ressource Coolify
+// correspondante (puis dans ses ressources associées). ErrAbsente : aucune ; une valeur masquée est une erreur explicite.
+type LecteurVariables interface {
+	Lire(ctx context.Context, ressources []sauvegardes.RessourceLien, candidats []string) (Valeur, error)
+}
+
+// ErrAbsente : aucune variable candidate trouvée dans les ressources Coolify de la stack.
+var ErrAbsente = errors.New("variable absente")
 
 type Options struct {
 	DryRun             bool
@@ -127,8 +152,7 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 		exiger(sauvegardes.VarPingHC(j.Namespace))
 		exiger(sauvegardes.VarS3Acces(j.Stockage))
 		exiger(sauvegardes.VarS3Secret(j.Stockage))
-		exiger(sauvegardes.VarAdminUser(j.Cle))
-		exiger(sauvegardes.VarAdminMdp(j.Cle))
+		// DBADMIN_<JOB>_* : repli facultatif (les identifiants viennent de Coolify) ; leur absence est signalée à l'usage.
 	}
 	sort.Strings(m)
 	return m
@@ -166,6 +190,8 @@ type synchro struct {
 	o   Options
 	r   *Rapport
 	ctx context.Context
+	// cacheIdent : identifiants déjà lus, par groupe (les jobs qui partagent un serveur ne lisent qu'une fois)
+	cacheIdent map[string]paire
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).
@@ -540,7 +566,11 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 		}
 	}
 	compteLimite := func() (string, string, string, error) {
-		admin := reglagesBase(j, base, s.o.env(sauvegardes.VarAdminUser(j.Cle)), s.o.env(sauvegardes.VarAdminMdp(j.Cle)))
+		user, mdp, err := s.identifiants(j)
+		if err != nil {
+			return "", "", "", err
+		}
+		admin := reglagesBase(j, base, user, mdp)
 		if j.CompteLectureSeule != "creer" {
 			return admin.Username, admin.Password, "compte administrateur conservé (compte_lecture_seule: aucun)", nil
 		}
@@ -765,4 +795,66 @@ func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.Job
 			s.ajoute(Element{Type: "base", Cle: b.Name, Namespace: ns.Cle, Action: Orphelin, Detail: "présente dans l'espace Databasus, absente de jobs.yaml (jamais supprimée par le deployer)"})
 		}
 	}
+}
+
+type paire struct{ user, mdp, origine string }
+
+// identifiants renvoie le compte administrateur du job : variables d'environnement DBADMIN_<JOB>_* si elles sont toutes les deux
+// présentes (repli), sinon variables de la ressource Coolify de la stack de la source (convention par moteur), sinon erreur.
+// Une valeur lue n'est jamais journalisée ; seule l'origine (noms de variables et de ressources) l'est.
+func (s *synchro) identifiants(j sauvegardes.JobPlan) (string, string, error) {
+	lg := s.o.journal()
+	if u, m := s.o.env(sauvegardes.VarAdminUser(j.Cle)), s.o.env(sauvegardes.VarAdminMdp(j.Cle)); u != "" && m != "" {
+		s.origine(j, "variables DBADMIN_"+strings.ToUpper(strings.NewReplacer("-", "_").Replace(j.Cle))+"_* de la gateway (repli)", "")
+		return u, m, nil
+	}
+	if s.d.Variables == nil {
+		return "", "", fmt.Errorf("identifiants de la base absents : aucune lecture Coolify configurée (sauvegardes.ressources de ressources.yaml) ; repli : %s et %s", sauvegardes.VarAdminUser(j.Cle), sauvegardes.VarAdminMdp(j.Cle))
+	}
+	ress := j.Identifiants.Ressources
+	cle := fmt.Sprint(ress) + "|" + strings.Join(j.Identifiants.Utilisateur, ",") + "|" + strings.Join(j.Identifiants.MotDePasse, ",")
+	if p, ok := s.cacheIdent[cle]; ok {
+		s.origine(j, p.origine, "")
+		return p.user, p.mdp, nil
+	}
+	var ou, om string
+	u, err := s.d.Variables.Lire(s.ctx, ress, j.Identifiants.Utilisateur)
+	switch {
+	case err == nil:
+		ou = fmt.Sprintf("%s (ressource %s)", u.Variable, u.Ressource)
+	case errors.Is(err, ErrAbsente) && j.Identifiants.UtilisateurDeclare != "":
+		u = Valeur{Valeur: j.Identifiants.UtilisateurDeclare}
+		ou = "déclaré dans le dépôt (compose, stack.env) ou défaut de l'image"
+	default:
+		return "", "", fmt.Errorf("utilisateur de la base : %w", err)
+	}
+	m, err := s.d.Variables.Lire(s.ctx, ress, j.Identifiants.MotDePasse)
+	if err != nil {
+		return "", "", fmt.Errorf("mot de passe de la base : %w", err)
+	}
+	om = fmt.Sprintf("%s (ressource %s)", m.Variable, m.Ressource)
+	orig := "utilisateur ← " + ou + " ; mot de passe ← " + om
+	if s.cacheIdent == nil {
+		s.cacheIdent = map[string]paire{}
+	}
+	s.cacheIdent[cle] = paire{u.Valeur, m.Valeur, orig}
+	s.origine(j, orig, "")
+	lg.Info("🔑 identifiants de la base lus dans Coolify", "job", j.Cle, "origine", orig)
+	return u.Valeur, m.Valeur, nil
+}
+
+func (s *synchro) origine(j sauvegardes.JobPlan, orig, _ string) {
+	for _, o := range s.r.Identifiants {
+		if o.Job == j.Cle {
+			return
+		}
+	}
+	s.r.Identifiants = append(s.r.Identifiants, Origine{Job: j.Cle, Origine: orig})
+}
+
+// valeurMasquee : valeur vide, ou faite uniquement d'astérisques ou « <hidden> » (formes de masquage possibles : à confirmer sur la
+// version de Coolify installée).
+func valeurMasquee(v string) bool {
+	t := strings.TrimSpace(v)
+	return t == "" || strings.Trim(t, "*•") == "" || strings.EqualFold(t, "<hidden>") || strings.EqualFold(t, "hidden")
 }

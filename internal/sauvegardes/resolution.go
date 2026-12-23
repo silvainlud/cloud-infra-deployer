@@ -56,24 +56,38 @@ type StockagePlan struct {
 }
 
 type JobPlan struct {
-	Cle                string        `json:"cle"`
-	Namespace          string        `json:"namespace"`
-	Stockage           string        `json:"stockage"`
-	Slug               string        `json:"slug"`
-	Type               string        `json:"type"` // postgres | mongodb
-	Source             string        `json:"source"`
-	Chemin             string        `json:"chemin"` // reseau | passerelle | direct
-	Passerelle         string        `json:"passerelle,omitempty"`
-	Hote               string        `json:"hote"`
-	Port               int           `json:"port"`
-	Base               string        `json:"base"`
-	Cron               string        `json:"cron"`
-	Fuseau             string        `json:"fuseau"`
-	GraceSec           int           `json:"grace_secondes"`
-	Canaux             []CanalAlerte `json:"canaux"` // intégrations Healthchecks (nom exact et type)
-	Retention          Retention     `json:"retention"`
-	CompteLectureSeule string        `json:"compte_lecture_seule"` // creer | aucun
+	Cle                string           `json:"cle"`
+	Namespace          string           `json:"namespace"`
+	Stockage           string           `json:"stockage"`
+	Slug               string           `json:"slug"`
+	Type               string           `json:"type"` // postgres | mongodb
+	Source             string           `json:"source"`
+	Chemin             string           `json:"chemin"` // reseau | passerelle | direct
+	Passerelle         string           `json:"passerelle,omitempty"`
+	Hote               string           `json:"hote"`
+	Port               int              `json:"port"`
+	Base               string           `json:"base"`
+	Cron               string           `json:"cron"`
+	Fuseau             string           `json:"fuseau"`
+	GraceSec           int              `json:"grace_secondes"`
+	Identifiants       IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
+	Canaux             []CanalAlerte    `json:"canaux"`       // intégrations Healthchecks (nom exact et type)
+	Retention          Retention        `json:"retention"`
+	CompteLectureSeule string           `json:"compte_lecture_seule"` // creer | aucun
 }
+
+// IdentifiantsPlan : noms de variables candidats, par ordre de préférence, pour lire le compte administrateur dans la ressource
+// Coolify de la stack de la source (jamais de valeur). UtilisateurDeclare : utilisateur écrit en clair dans le compose ou stack.env
+// du dépôt (non secret), utilisé si aucune variable candidate n'existe dans Coolify.
+type IdentifiantsPlan struct {
+	Utilisateur        []string `json:"utilisateur"`
+	MotDePasse         []string `json:"mot_de_passe"`
+	UtilisateurDeclare string   `json:"utilisateur_declare,omitempty"`
+	// Ressources : ressources Coolify (uuid lus dans coolify.yaml) de la stack de la source puis des stacks associées.
+	Ressources []RessourceLien `json:"ressources"`
+}
+
+var reVarCoolify = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,99}$`)
 
 type Redirection struct {
 	Port  int    `json:"port"`
@@ -487,6 +501,9 @@ func Analyser(f *Fichier, o Options) *Resultat {
 				r.add(Avertissement, cle, "base: %q diffère du nom déduit de POSTGRES_USER (%q, POSTGRES_DB absent du compose) : à vérifier", jp.Base, trouvee)
 			}
 		}
+		jp.Identifiants = deduireIdentifiants(r, cle, j, c, svc, o.Depot)
+		r.add(Info, cle, "identifiants (lus dans la ressource Coolify de %s) : utilisateur ∈ [%s]%s ; mot de passe ∈ [%s]", stackDe(j.Source), strings.Join(jp.Identifiants.Utilisateur, ", "),
+			map[bool]string{true: " (repli : utilisateur déclaré dans le dépôt)", false: ""}[jp.Identifiants.UtilisateurDeclare != ""], strings.Join(jp.Identifiants.MotDePasse, ", "))
 		aliasSauv := ""
 		if owner != nil {
 			if rs, ok := owner.Networks[NomReseauSauvegarde]; ok && len(rs.Aliases) > 0 {
@@ -825,4 +842,92 @@ func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(stri
 		}
 		r.add(Info, k, "variables attendues : %s ; canaux d'alerte : %s", strings.Join(etat, " ; "), canaux)
 	}
+}
+
+// Convention par moteur : variables de l'image (ou d'applications courantes) où se trouvent le compte administrateur.
+var variablesIdentifiants = map[string]struct{ utilisateur, motDePasse []string }{
+	"postgres": {
+		utilisateur: []string{"POSTGRES_USER", "DB_USERNAME", "KC_DB_USERNAME", "PGUSER"},
+		motDePasse:  []string{"POSTGRES_PASSWORD", "DB_PASSWORD", "KC_DB_PASSWORD", "PGPASSWORD"},
+	},
+	"mongodb": {
+		utilisateur: []string{"MONGO_INITDB_ROOT_USERNAME"},
+		motDePasse:  []string{"MONGO_INITDB_ROOT_PASSWORD"},
+	},
+}
+
+// deduireIdentifiants construit la liste de variables candidates d'un job : la surcharge de jobs.yaml d'abord, puis pour chaque variable
+// de la convention du moteur, les références ${X} qu'elle contient dans le compose de la source (c'est X qui existe dans Coolify), puis
+// son propre nom.
+func deduireIdentifiants(r *Resultat, cle string, j Job, c *Compose, svc *ServiceCompose, depot string) IdentifiantsPlan {
+	conv := variablesIdentifiants[j.Type]
+	brut := c.EnvBrut(svc)
+	resolu := c.Env(svc)
+	candidats := func(surcharge string, noms []string) []string {
+		var l []string
+		vu := map[string]bool{}
+		ajoute := func(n string) {
+			if n != "" && !vu[n] {
+				vu[n] = true
+				l = append(l, n)
+			}
+		}
+		if surcharge != "" {
+			if !reVarCoolify.MatchString(surcharge) {
+				r.add(Erreur, cle, "identifiants : nom de variable %q invalide (MAJUSCULES_ET_TIRETS_BAS)", surcharge)
+			}
+			ajoute(surcharge)
+			return l
+		}
+		for _, n := range noms {
+			for _, m := range reInterp.FindAllStringSubmatch(brut[n], -1) {
+				ajoute(m[1])
+			}
+			ajoute(n)
+		}
+		return l
+	}
+	var surU, surM string
+	if j.Identifiants != nil {
+		surU, surM = j.Identifiants.Utilisateur, j.Identifiants.MotDePasse
+	}
+	p := IdentifiantsPlan{Utilisateur: candidats(surU, conv.utilisateur), MotDePasse: candidats(surM, conv.motDePasse)}
+	for _, n := range conv.utilisateur {
+		if v := resolu[n]; v != "" {
+			p.UtilisateurDeclare = v
+			break
+		}
+	}
+	stacks := []string{stackDe(j.Source)}
+	if j.Identifiants != nil {
+		stacks = append(stacks, j.Identifiants.Aussi...)
+	}
+	vus := map[string]bool{}
+	for _, st := range stacks {
+		if vus[st] {
+			continue
+		}
+		vus[st] = true
+		srv, stack, err := ParserStack(st)
+		if err != nil {
+			r.add(Erreur, cle, "identifiants.aussi : %v", err)
+			continue
+		}
+		rl, err := LireLien(depot, srv, stack)
+		if err != nil {
+			r.add(Erreur, cle, "stack %s : %v", st, err)
+			continue
+		}
+		p.Ressources = append(p.Ressources, rl)
+	}
+	if p.UtilisateurDeclare == "" && j.Type == "postgres" && surU == "" {
+		p.UtilisateurDeclare = "postgres" // utilisateur par défaut de l'image officielle
+	}
+	return p
+}
+
+// stackDe : « <serveur>/<stack> » d'une source « <serveur>/<stack>#<service> ».
+func stackDe(source string) string {
+	st, _, _ := strings.Cut(source, "#")
+	return st
 }

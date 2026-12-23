@@ -42,6 +42,22 @@ func (p *Plan) Controler() error {
 		ns[n.Cle] = true
 	}
 	for _, j := range p.Jobs {
+		if len(j.Identifiants.Ressources) == 0 || len(j.Identifiants.Ressources) > 6 {
+			add("job %q : ressources Coolify (coolify.yaml) obligatoires", j.Cle)
+		}
+		for _, rl := range j.Identifiants.Ressources {
+			if !reLienSrv.MatchString(rl.Serveur) || !reLienUUID.MatchString(rl.UUID) || (rl.Type != "application" && rl.Type != "service" && rl.Type != "database") {
+				add("job %q : ressource Coolify invalide", j.Cle)
+			}
+		}
+		if len(j.Identifiants.Utilisateur) > 12 || len(j.Identifiants.MotDePasse) > 12 || !reTexte.MatchString(j.Identifiants.UtilisateurDeclare) {
+			add("job %q : identifiants invalides", j.Cle)
+		}
+		for _, n := range append(append([]string{}, j.Identifiants.Utilisateur...), j.Identifiants.MotDePasse...) {
+			if !reVarCoolify.MatchString(n) {
+				add("job %q : nom de variable d'identifiants invalide", j.Cle)
+			}
+		}
 		if len(j.Canaux) == 0 || len(j.Canaux) > 20 {
 			add("job %q : canaux (1 à 20) attendus", j.Cle)
 		}

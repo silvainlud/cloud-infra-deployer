@@ -1,0 +1,7 @@
+version: 1
+serveur: data2
+coolify: data2
+projet: { nom: Infra, uuid: proj-uuid-0001 }
+environnement: { nom: production, uuid: env-uuid-0001 }
+ressources:
+  .: { uuid: test-uuid-1-aaaaaaaa, type: service, nom: racine }

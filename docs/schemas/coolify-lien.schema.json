@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "coolify-lien.schema.json",
+  "title": "Fichier de liaison d'une stack cloud-infra avec Coolify (.coolify.yaml)",
+  "description": "Écrit par l'outil local de liaison, lu par valider-sauvegardes et sync-sauvegardes. Emplacement : src/<serveur>/<stack>/.coolify.yaml, ou dans un dossier parent d'une famille de sous-stacks (ex. src/data2/keycloak/.coolify.yaml pour database et keycloak). Aucun secret. Le deployer rejette toute clé inconnue.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "serveur", "coolify", "projet", "environnement", "ressources"],
+  "properties": {
+    "version": { "const": 1 },
+    "serveur": { "type": "string", "pattern": "^[a-z0-9-]{1,32}$", "description": "Clé de « serveurs » de ressources.yaml (data2, project) ; doit être le serveur du dossier." },
+    "coolify": { "type": "string", "pattern": "^[a-z0-9-]{1,32}$", "description": "Alias de l'instance Coolify." },
+    "projet": { "$ref": "#/$defs/nomUuid" },
+    "environnement": { "$ref": "#/$defs/nomUuid" },
+    "ressources": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "Clé = chemin relatif de la sous-stack par rapport au dossier du fichier (« . » : la stack qui contient le fichier).",
+      "propertyNames": { "pattern": "^(\\.|[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["uuid", "type", "nom"],
+        "properties": {
+          "uuid": { "type": "string", "pattern": "^[A-Za-z0-9-]{8,64}$" },
+          "type": { "enum": ["application", "service", "database"] },
+          "nom": { "type": "string", "pattern": "^[A-Za-z0-9 ._:/@()+-]{1,100}$" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "nomUuid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nom", "uuid"],
+      "properties": {
+        "nom": { "type": "string", "pattern": "^[A-Za-z0-9 ._:/@()+-]{1,100}$" },
+        "uuid": { "type": "string", "pattern": "^[A-Za-z0-9-]{8,64}$" }
+      }
+    }
+  }
+}

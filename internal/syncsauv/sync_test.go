@@ -3,10 +3,12 @@ package syncsauv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakedatabasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakehc"
@@ -330,9 +332,8 @@ func TestEchecIsoleEtAutresPoursuivent(t *testing.T) {
 func TestVariablesAbsentes(t *testing.T) {
 	b := nouveauBanc(t)
 	delete(b.env, "HC_PING_KEY_MEDIA")
-	delete(b.env, "DBADMIN_IMMICH_PASSWORD")
 	r, err := b.lancer(false, false)
-	if err == nil || !strings.Contains(err.Error(), "HC_PING_KEY_MEDIA") || !strings.Contains(err.Error(), "DBADMIN_IMMICH_PASSWORD") {
+	if err == nil || !strings.Contains(err.Error(), "HC_PING_KEY_MEDIA") {
 		t.Fatalf("%v", err)
 	}
 	if len(r.Elements) != 0 || len(b.db.Appels) != 0 {
@@ -483,5 +484,208 @@ func TestProjetHealthchecksAffiche(t *testing.T) {
 	lien := "https://hc.example.test/projects/" + id + "/checks/"
 	if len(r.Projets) != 1 || r.Projets[0].Lien != lien || !strings.Contains(r.Texte(), lien) || !strings.Contains(r.Markdown(), "("+lien+")") {
 		t.Errorf("%+v", r.Projets)
+	}
+}
+
+// fauxCoolify : variables de la ressource Coolify d'une stack, avec compteur de lectures.
+type fauxCoolify struct {
+	vars   map[string]string // nom de variable → valeur
+	res    string
+	lectes []string
+	err    error
+}
+
+func (f *fauxCoolify) Lire(_ context.Context, ress []sauvegardes.RessourceLien, candidats []string) (Valeur, error) {
+	f.lectes = append(f.lectes, ress[0].Stack)
+	if f.err != nil {
+		return Valeur{}, f.err
+	}
+	for _, c := range candidats {
+		if v, ok := f.vars[c]; ok {
+			return Valeur{Valeur: v, Variable: c, Ressource: f.res}, nil
+		}
+	}
+	return Valeur{}, ErrAbsente
+}
+
+// sansRepli retire les variables DBADMIN_* de la gateway : les identifiants viennent de Coolify.
+func sansRepli(b *banc, vars map[string]string) *fauxCoolify {
+	for k := range b.env {
+		if strings.HasPrefix(k, "DBADMIN_") {
+			delete(b.env, k)
+		}
+	}
+	fc := &fauxCoolify{vars: vars, res: "ressource-test"}
+	b.dep.Variables = fc
+	return fc
+}
+
+func TestIdentifiantsLusDansCoolify(t *testing.T) {
+	b := nouveauBanc(t)
+	fc := sansRepli(b, map[string]string{
+		"POSTGRES_USER": "u-coolify", "POSTGRES_PASSWORD": "MDP-COOLIFY-SECRET",
+		"MONGO_INITDB_ROOT_USERNAME": "root-coolify", "MONGO_INITDB_ROOT_PASSWORD": "MDP-COOLIFY-SECRET",
+	})
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, r.Texte())
+	}
+	if len(fc.lectes) == 0 || len(r.Identifiants) != 4 {
+		t.Errorf("lectures %v, origines %+v", fc.lectes, r.Identifiants)
+	}
+	if !strings.Contains(r.Texte(), "utilisateur ← POSTGRES_USER (ressource ressource-test)") {
+		t.Errorf("l'origine (nom de variable) doit être rapportée : %s", r.Texte())
+	}
+	for _, sec := range []string{"MDP-COOLIFY-SECRET", "u-coolify", "root-coolify"} {
+		if strings.Contains(r.Texte(), sec) || strings.Contains(r.Markdown(), sec) {
+			t.Errorf("valeur lue dans Coolify présente dans le rapport : %s", sec)
+		}
+	}
+}
+
+func TestIdentifiantsCoolifyErreurs(t *testing.T) {
+	cas := []struct {
+		nom     string
+		prep    func(*fauxCoolify)
+		attendu string
+	}{
+		{"masquée", func(f *fauxCoolify) {
+			f.err = errors.New("valeur vide ou masquée : le jeton Coolify du serveur x doit avoir la permission read:sensitive")
+		}, "read:sensitive"},
+		{"absente", func(f *fauxCoolify) { f.vars = map[string]string{} }, "mot de passe de la base"},
+	}
+	for _, c := range cas {
+		b := nouveauBanc(t)
+		fc := sansRepli(b, map[string]string{"POSTGRES_USER": "u", "POSTGRES_PASSWORD": "p", "MONGO_INITDB_ROOT_USERNAME": "u", "MONGO_INITDB_ROOT_PASSWORD": "p"})
+		c.prep(fc)
+		r, err := b.lancer(false, false)
+		if err == nil || !strings.Contains(r.Texte(), c.attendu) {
+			t.Errorf("%s : %v\n%s", c.nom, err, r.Texte())
+		}
+	}
+	// ni repli ni lecteur : erreur claire
+	b := nouveauBanc(t)
+	sansRepli(b, nil)
+	b.dep.Variables = nil
+	if r, err := b.lancer(false, false); err == nil || !strings.Contains(r.Texte(), "identifiants de la base absents") {
+		t.Errorf("aucune source : %v", err)
+	}
+}
+
+func TestEnvironnementPrioritaireSurCoolify(t *testing.T) {
+	b := nouveauBanc(t)
+	fc := &fauxCoolify{vars: map[string]string{"POSTGRES_USER": "autre"}, res: "r"}
+	b.dep.Variables = fc // les DBADMIN_* du banc restent définis : ils priment
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(fc.lectes) != 0 {
+		t.Errorf("l'environnement prime, Coolify ne doit pas être lu : %v", fc.lectes)
+	}
+}
+
+func TestUtilisateurDeclareEnRepli(t *testing.T) {
+	b := nouveauBanc(t)
+	fc := sansRepli(b, map[string]string{"POSTGRES_PASSWORD": "p", "MONGO_INITDB_ROOT_PASSWORD": "p"})
+	for i := range b.plan.Jobs {
+		b.plan.Jobs[i].Identifiants.UtilisateurDeclare = "admin-depot"
+	}
+	r, err := b.lancer(false, false)
+	if err != nil || !strings.Contains(r.Texte(), "utilisateur ← déclaré dans le dépôt") {
+		t.Fatalf("%v\n%s", err, r.Texte())
+	}
+	_ = fc
+}
+
+func TestLectureCacheParStack(t *testing.T) {
+	b := nouveauBanc(t)
+	fc := sansRepli(b, map[string]string{"MONGO_INITDB_ROOT_USERNAME": "u", "MONGO_INITDB_ROOT_PASSWORD": "p", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "p"})
+	var copie sauvegardes.JobPlan
+	for _, j := range b.plan.Jobs {
+		if j.Cle == "riftbound-mongodb" {
+			copie = j
+		}
+	}
+	copie.Cle, copie.Slug, copie.Base = "riftbound-mongodb-batch", "db-riftbound-batch", "riftbound-batch"
+	b.plan.Jobs = append(b.plan.Jobs, copie)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range fc.lectes {
+		if s == "project/riftbound/mongodb" {
+			n++
+		}
+	}
+	if n != 2 { // utilisateur + mot de passe, une fois pour les deux jobs de la stack
+		t.Errorf("lectures pour la stack riftbound/mongodb : %d (%v)", n, fc.lectes)
+	}
+}
+
+func TestSecretsManquantsSansDBADMIN(t *testing.T) {
+	b := nouveauBanc(t)
+	sansRepli(b, nil)
+	m := SecretsManquants(b.plan, func(k string) (string, bool) { v, ok := b.env[k]; return v, ok })
+	for _, n := range m {
+		if strings.HasPrefix(n, "DBADMIN_") {
+			t.Errorf("DBADMIN_* n'est qu'un repli facultatif : %v", m)
+		}
+	}
+}
+
+type clientCoolifyFaux struct {
+	vars  map[string]string
+	appel []string
+}
+
+func (c *clientCoolifyFaux) LireVariable(_ context.Context, typ, uuid, nom string) (string, bool, error) {
+	c.appel = append(c.appel, typ+"/"+uuid+"/"+nom)
+	v, ok := c.vars[nom]
+	return v, ok, nil
+}
+
+func TestListeBlancheRessourcesCoolify(t *testing.T) {
+	cl := &clientCoolifyFaux{vars: map[string]string{"POSTGRES_PASSWORD": "mdp-secret", "KC_DB_USERNAME": "admin", "MASQUE": "********"}}
+	cfg := &config.Sauvegardes{Coolify: map[string]config.RessourceCoolify{
+		"kc-db":  {Serveur: "data2", UUID: "uuid-db-1111", Type: "service", Variables: []string{"POSTGRES_PASSWORD"}},
+		"kc-app": {Serveur: "data2", UUID: "uuid-app-2222", Type: "service", Variables: []string{"KC_DB_USERNAME"}},
+	}}
+	l := &lecteurAlias{cfg: cfg, clients: map[string]LecteurCoolify{"data2": cl}}
+	db := sauvegardes.RessourceLien{Stack: "data2/keycloak/database", Serveur: "data2", Type: "service", UUID: "uuid-db-1111"}
+	app := sauvegardes.RessourceLien{Stack: "data2/keycloak/keycloak", Serveur: "data2", Type: "service", UUID: "uuid-app-2222"}
+	ctx := context.Background()
+
+	// l'utilisateur est trouvé dans la ressource sœur ; la variable hors liste blanche n'est jamais lue
+	v, err := l.Lire(ctx, []sauvegardes.RessourceLien{db, app}, []string{"POSTGRES_USER", "KC_DB_USERNAME"})
+	if err != nil || v.Variable != "KC_DB_USERNAME" || v.Ressource != "kc-app" || v.Valeur != "admin" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	for _, a := range cl.appel {
+		if strings.HasSuffix(a, "/POSTGRES_USER") {
+			t.Errorf("variable hors liste blanche lue : %s", a)
+		}
+	}
+	// uuid inconnu, mauvais type ou mauvais serveur : refus avant tout appel
+	cl.appel = nil
+	for _, mauvais := range []sauvegardes.RessourceLien{
+		{Stack: "x/y", Serveur: "data2", Type: "service", UUID: "autre-uuid-3333"},
+		{Stack: "x/y", Serveur: "data2", Type: "application", UUID: "uuid-db-1111"},
+		{Stack: "x/y", Serveur: "project", Type: "service", UUID: "uuid-db-1111"},
+	} {
+		if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{mauvais}, []string{"POSTGRES_PASSWORD"}); err == nil || !strings.Contains(err.Error(), "absente de sauvegardes.ressources") {
+			t.Errorf("%+v : %v", mauvais, err)
+		}
+	}
+	if len(cl.appel) != 0 {
+		t.Errorf("aucun appel Coolify avant le contrôle : %v", cl.appel)
+	}
+	// valeur masquée (jeton sans read:sensitive)
+	cfg.Coolify["kc-db"] = config.RessourceCoolify{Serveur: "data2", UUID: "uuid-db-1111", Type: "service", Variables: []string{"MASQUE"}}
+	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{db}, []string{"MASQUE"}); err == nil || !strings.Contains(err.Error(), "read:sensitive") || strings.Contains(err.Error(), "********") {
+		t.Errorf("masquée : %v", err)
+	}
+	// absente
+	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{app}, []string{"POSTGRES_PASSWORD"}); !errors.Is(err, ErrAbsente) {
+		t.Errorf("absente : %v", err)
 	}
 }

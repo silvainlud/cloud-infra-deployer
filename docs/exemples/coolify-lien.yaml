@@ -1,0 +1,10 @@
+# src/data2/keycloak/.coolify.yaml : un seul fichier pour la famille keycloak (sous-stacks database et keycloak).
+# Pour une stack simple (src/data2/immich/.coolify.yaml), la clé est « . ». UUID fictifs ; aucun secret.
+version: 1
+serveur: data2
+coolify: data2
+projet: { nom: Infrastructure, uuid: 0a1b2c3d4e5f }
+environnement: { nom: production, uuid: 1b2c3d4e5f6a }
+ressources:
+  database: { uuid: k0c0w4s8kkgw4g0s0c8c0wsk, type: service, nom: keycloak-database }
+  keycloak: { uuid: s4wc4s8g8kk0ocggswwgwk0s, type: service, nom: keycloak }

@@ -23,7 +23,21 @@ type Sauvegardes struct {
 	HCSiteURL      string   `yaml:"healthchecks_site_url"` // facultatif : interface web de Healthchecks, pour les liens du rapport
 	HCPingURL      string   `yaml:"healthchecks_ping_url"` // domaine de ping vu par Databasus (contient la clé de ping dans le webhook)
 	DelaiMinutes   int      `yaml:"delai_minutes"`
+	// Coolify : liste blanche des ressources Coolify dont la gateway peut lire des variables, par alias libre. Le plan fournit l'uuid
+	// (issu de coolify.yaml de la stack) ; il doit figurer ici avec le même serveur et le même type, et seules les variables listées
+	// sont lues.
+	Coolify map[string]RessourceCoolify `yaml:"ressources"`
 }
+
+// RessourceCoolify : une application ou un service Docker Compose de Coolify.
+type RessourceCoolify struct {
+	Serveur   string   `yaml:"serveur"` // clé de « serveurs » (paire COOLIFY_<NOM>_URL / _TOKEN)
+	UUID      string   `yaml:"uuid"`
+	Type      string   `yaml:"type"` // application | service
+	Variables []string `yaml:"variables"`
+}
+
+var reVarNom = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,99}$`)
 
 var reNamespace = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 
@@ -60,6 +74,26 @@ func (s *Sauvegardes) valider() []string {
 	}
 	if s.HCSiteURL != "" && !urlHTTPS(s.HCSiteURL) {
 		add("healthchecks_site_url : URL http(s) sans identifiants attendue")
+	}
+	for alias, r := range s.Coolify {
+		if !reNamespace.MatchString(alias) {
+			add("coolify %q : alias invalide", alias)
+		}
+		if !reUUID.MatchString(r.UUID) {
+			add("coolify %q : uuid mal formé", alias)
+		}
+		if r.Type != "application" && r.Type != "service" {
+			add("coolify %q : type application ou service attendu", alias)
+		}
+		if len(r.Variables) == 0 {
+			add("coolify %q : liste blanche de variables obligatoire", alias)
+		}
+
+		for _, v := range r.Variables {
+			if !reVarNom.MatchString(v) {
+				add("coolify %q : nom de variable %q invalide", alias, v)
+			}
+		}
 	}
 	if s.DelaiMinutes == 0 {
 		s.DelaiMinutes = 20

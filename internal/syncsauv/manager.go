@@ -58,6 +58,8 @@ type Manager struct {
 	Cfg *config.Sauvegardes
 	Env func(string) (string, bool) // nil = os.LookupEnv
 	Log *slog.Logger
+	// Coolify : lecteurs de variables par serveur (clé de « serveurs » de ressources.yaml) ; nil = aucune lecture dans Coolify.
+	Coolify map[string]LecteurCoolify
 	// Deps remplace la construction des clients (tests) ; nil = clients HTTP vers les URL de Cfg.
 	Deps func(plan *sauvegardes.Plan) Dependances
 
@@ -130,6 +132,9 @@ func (m *Manager) executer(op *Op, plan *sauvegardes.Plan, dry, supprimer bool) 
 	} else {
 		deps = Dependances{Databasus: databasus.New(plan.DatabasusURL),
 			HC: func(cle string) *healthchecks.Client { return healthchecks.New(plan.HCURL, cle) }}
+		if m.Coolify != nil {
+			deps.Variables = &lecteurAlias{cfg: m.Cfg, clients: m.Coolify}
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.Cfg.DelaiMinutes)*time.Minute)
 	defer cancel()
@@ -178,4 +183,82 @@ func (m *Manager) Identifiants() []string {
 	o := append([]string{}, m.ordre...)
 	sort.Strings(o)
 	return o
+}
+
+// LecteurCoolify : client Coolify d'un serveur (implémenté par *coolify.Client).
+type LecteurCoolify interface {
+	LireVariable(ctx context.Context, typ, uuid, nom string) (string, bool, error)
+}
+
+// lecteurAlias lit les variables des ressources Coolify désignées par le plan (uuid issus de coolify.yaml), à condition que chaque
+// uuid figure dans la liste blanche sauvegardes.ressources avec le même serveur et le même type ; seules les variables listées
+// sont lues. Le plan reçu ne peut donc rien faire lire d'autre.
+type lecteurAlias struct {
+	cfg     *config.Sauvegardes
+	clients map[string]LecteurCoolify
+}
+
+func (l *lecteurAlias) autorisee(rl sauvegardes.RessourceLien) (string, config.RessourceCoolify, bool) {
+	for alias, r := range l.cfg.Coolify {
+		if r.UUID == rl.UUID && r.Serveur == rl.Serveur && r.Type == rl.Type {
+			return alias, r, true
+		}
+	}
+	return "", config.RessourceCoolify{}, false
+}
+
+// Verifier contrôle, avant tout appel, que toutes les ressources du plan sont dans la liste blanche.
+func (l *lecteurAlias) Verifier(ressources []sauvegardes.RessourceLien) error {
+	for _, rl := range ressources {
+		if _, _, ok := l.autorisee(rl); !ok {
+			return fmt.Errorf("ressource Coolify %s (%s %s, stack %s) absente de sauvegardes.ressources de ressources.yaml de la gateway : ajoutez-la (alias libre, même serveur, même type, liste de variables)", rl.UUID, rl.Type, rl.Serveur, rl.Stack)
+		}
+	}
+	return nil
+}
+
+func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.RessourceLien, candidats []string) (Valeur, error) {
+	if err := l.Verifier(ressources); err != nil {
+		return Valeur{}, err
+	}
+	refuses := map[string]bool{}
+	var noms []string
+	for _, rl := range ressources {
+		alias, r, _ := l.autorisee(rl)
+		noms = append(noms, alias)
+		c := l.clients[r.Serveur]
+		if c == nil {
+			return Valeur{}, fmt.Errorf("pas de client Coolify pour le serveur %q (ressource %s)", r.Serveur, alias)
+		}
+		for _, nom := range candidats {
+			permis := false
+			for _, v := range r.Variables {
+				permis = permis || v == nom
+			}
+			if !permis {
+				refuses[nom] = true
+				continue
+			}
+			v, ok, err := c.LireVariable(ctx, r.Type, r.UUID, nom)
+			switch {
+			case err != nil:
+				return Valeur{}, fmt.Errorf("lecture de %s dans la ressource Coolify %s : %w", nom, alias, err)
+			case !ok:
+				continue
+			case valeurMasquee(v):
+				return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : valeur vide ou masquée : le jeton Coolify du serveur %s doit avoir la permission read:sensitive", nom, alias, r.Serveur)
+			}
+			return Valeur{Valeur: v, Variable: nom, Ressource: alias}, nil
+		}
+	}
+	msg := fmt.Sprintf("aucune des variables candidates (%s) trouvée dans les ressources Coolify %s", strings.Join(candidats, ", "), strings.Join(noms, ", "))
+	if len(refuses) > 0 {
+		var n []string
+		for k := range refuses {
+			n = append(n, k)
+		}
+		sort.Strings(n)
+		msg += " ; non autorisées par la liste blanche (à ajouter à sauvegardes.ressources.<alias>.variables si besoin) : " + strings.Join(n, ", ")
+	}
+	return Valeur{}, fmt.Errorf("%w : %s", ErrAbsente, msg)
 }

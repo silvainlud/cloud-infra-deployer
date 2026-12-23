@@ -199,7 +199,7 @@ Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/sauvegardes@v
 | `DATABASUS_EMAIL`, `DATABASUS_PASSWORD` | compte technique Databasus (administrateur de l'instance, sans 2FA ni Turnstile) |
 | `HC_API_KEY_<NS>`, `HC_PING_KEY_<NS>` | clé d'API et clé de ping du projet Healthchecks du namespace |
 | `S3_<STOCKAGE>_ACCESS_KEY`, `S3_<STOCKAGE>_SECRET_KEY` | stockage S3 (la partie non sensible est dans `jobs.yaml`) |
-| `DBADMIN_<JOB>_USER`, `DBADMIN_<JOB>_PASSWORD` | compte capable de créer le compte en lecture seule (`compte_lecture_seule: creer`) |
+| `DBADMIN_<JOB>_USER`, `DBADMIN_<JOB>_PASSWORD` | **repli facultatif** : compte administrateur de la base. Normalement inutile : la gateway le lit dans Coolify (ci-dessous). S'ils sont définis tous les deux, ils priment |
 
 Aucun secret n'apparaît dans les journaux, rapports, plans ni messages d'erreur.
 
@@ -220,6 +220,23 @@ Aucun secret n'apparaît dans les journaux, rapports, plans ni messages d'erreur
 - Adresses : aucune dans `jobs.yaml` ; déduites des compose. Les bases d'un autre serveur passent par la passerelle Tailscale
   (ports attribués dès 5440, stables via `jobs.lock.yaml`, `serve.json` existant préservé, redirections non gérées conservées avec avertissement).
 - Pas de dépendance à l'opérateur Kubernetes tiers archivé.
+
+### Comptes administrateurs des bases : lus dans Coolify
+
+Aucun secret de base à saisir. Pour chaque job, `valider-sauvegardes` / `sync-sauvegardes` retrouvent la ressource Coolify de la stack de la `source` dans le fichier de liaison **`.coolify.yaml`** (écrit par un outil local interactif, sans secret ; schéma : [docs/schemas/coolify-lien.schema.json](docs/schemas/coolify-lien.schema.json), exemple : [docs/exemples/coolify-lien.yaml](docs/exemples/coolify-lien.yaml)). Le fichier se trouve dans `src/<serveur>/<stack>/` (clé `.`) ou dans un dossier parent d'une famille de sous-stacks (`src/data2/keycloak/.coolify.yaml`, clés `database` et `keycloak`) ; fichier absent ou sans entrée pour la stack : erreur « lancez l'outil local de liaison Coolify ». Le plan transmis à la gateway contient l'uuid, le type et le serveur de la ressource, jamais de valeur.
+
+La gateway ne lit une ressource que si son uuid figure, avec le même serveur et le même type, dans la liste blanche **`sauvegardes.ressources`** de `ressources.yaml` (alias libre) ; seules les variables nommées dans `variables:` sont lues (jeton Coolify du serveur, `COOLIFY_<NOM>_URL/_TOKEN`, déjà configuré) :
+
+```yaml
+sauvegardes:
+  ressources:
+    keycloak-db:  { serveur: data2, uuid: <uuid de .coolify.yaml>, type: service, variables: [POSTGRES_PASSWORD, KEYCLOAK_DB_PASSWORD] }
+    keycloak-app: { serveur: data2, uuid: <uuid>, type: service, variables: [KC_DB_USERNAME] }
+```
+
+Résolution par convention selon le moteur, première variable présente : PostgreSQL utilisateur `POSTGRES_USER`, `DB_USERNAME`, `KC_DB_USERNAME`, `PGUSER` ; mot de passe `POSTGRES_PASSWORD`, `DB_PASSWORD`, `KC_DB_PASSWORD`, `PGPASSWORD` ; MongoDB `MONGO_INITDB_ROOT_USERNAME` / `MONGO_INITDB_ROOT_PASSWORD`. Quand le compose écrit `POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}`, la variable référencée (`KEYCLOAK_DB_PASSWORD`, celle qui existe dans Coolify) est essayée d'abord. Un utilisateur non secret écrit en clair dans le dépôt (`stack.env`, compose) ou le défaut `postgres` sert de repli quand Coolify n'a aucune variable d'utilisateur. Surcharge facultative par job : `identifiants: { utilisateur: VAR, mot_de_passe: VAR, aussi: [data2/keycloak/keycloak] }` (`aussi` : stacks sœurs, par ex. celle qui porte `KC_DB_USERNAME`). Le rapport indique, sans valeur, la variable utilisée (« utilisateur ← KC_DB_USERNAME (ressource keycloak-app) »). Deux jobs d'une même ressource (Riftbound) lisent les mêmes identifiants. Erreurs explicites : ressource absente de la liste blanche, variable introuvable, valeur vide ou masquée (jeton sans `read:sensitive`).
+
+Droits : le jeton Coolify du serveur doit pouvoir **lire** les variables, y compris sensibles (`read:sensitive`), ce qui élargit ce que la gateway peut voir ; la liste blanche (uuid + noms de variables) borne l'usage, mais un jeton dédié en lecture seule est préférable. **Non vérifié ici** (pas d'instance Coolify) : les routes `/api/v1/applications/{uuid}/envs` et `/api/v1/services/{uuid}/envs`, la forme du masquage ; le type `database` n'est pas lisible.
 
 ### À tester sur de vraies instances (non faits ici)
 

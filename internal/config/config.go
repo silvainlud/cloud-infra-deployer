@@ -191,6 +191,11 @@ func (c *Config) valider() error {
 	}
 	if c.Sauvegardes != nil {
 		errs = append(errs, c.Sauvegardes.valider()...)
+		for alias, r := range c.Sauvegardes.Coolify {
+			if _, ok := c.Serveurs[r.Serveur]; !ok {
+				errs = append(errs, fmt.Sprintf("sauvegardes : coolify %q : serveur %q non déclaré", alias, r.Serveur))
+			}
+		}
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "\n"))
@@ -261,6 +266,13 @@ func (c *Config) ServeurUtilise(nom string) bool {
 	for _, r := range c.Ressources {
 		if r.Serveur == nom {
 			return true
+		}
+	}
+	if c.Sauvegardes != nil {
+		for _, r := range c.Sauvegardes.Coolify {
+			if r.Serveur == nom {
+				return true
+			}
 		}
 	}
 	return false

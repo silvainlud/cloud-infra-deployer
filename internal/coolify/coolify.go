@@ -158,6 +158,28 @@ func (c *Client) GetEnv(ctx context.Context, uuid, nom string) (string, bool, er
 	return "", false, nil
 }
 
+// LireVariable lit la valeur d'une variable d'une application ou d'un service Docker Compose (typ : application | service).
+// Sans la permission read:sensitive du jeton, Coolify peut renvoyer une valeur masquée : le contrôle est fait par l'appelant.
+func (c *Client) LireVariable(ctx context.Context, typ, uuid, nom string) (string, bool, error) {
+	chemin := c.envPath(uuid)
+	if typ == "database" {
+		return "", false, errors.New("lecture des variables d'une base de données Coolify non prise en charge (type database)")
+	}
+	if typ == "service" {
+		chemin = "/api/v1/services/" + url.PathEscape(uuid) + "/envs"
+	}
+	var l []envVar
+	if err := c.do(ctx, "lecture variable", http.MethodGet, chemin, nil, &l); err != nil {
+		return "", false, err
+	}
+	for _, e := range l {
+		if e.Key == nom && !e.IsPreview {
+			return e.Value, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // SetEnv écrit la variable : PATCH si elle existe, POST sinon.
 func (c *Client) SetEnv(ctx context.Context, uuid, nom, valeur string, existe bool) error {
 	body := map[string]any{"key": nom, "value": valeur, "is_preview": false}

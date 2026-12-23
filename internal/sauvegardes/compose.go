@@ -194,6 +194,18 @@ func (c *Compose) Env(s *ServiceCompose) map[string]string {
 	return out
 }
 
+// EnvBrut : variables du service sans interpolation (env_file puis environment), pour retrouver les références ${X}.
+func (c *Compose) EnvBrut(s *ServiceCompose) map[string]string {
+	env := map[string]string{}
+	for _, f := range s.EnvFile {
+		lireEnvFile(filepath.Join(c.Dossier, f), env)
+	}
+	for k, v := range s.Environment {
+		env[k] = v
+	}
+	return env
+}
+
 func interpoler(v string, base map[string]string) (string, bool) {
 	ok := true
 	r := reInterp.ReplaceAllStringFunc(v, func(m string) string {
