@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"sort"
 	"strings"
@@ -83,6 +85,8 @@ type Options struct {
 	DryRun             bool
 	SupprimerOrphelins bool // seulement les checks Healthchecks portant la marque du deployer
 	Env                func(string) (string, bool)
+	Log                *slog.Logger // suivi pas à pas (jamais de secret) ; nil = silencieux
+	Op                 string       // identifiant d'opération ajouté à chaque ligne
 }
 
 func (o Options) env(k string) string {
@@ -124,6 +128,32 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 	return m
 }
 
+// journal renvoie le logger de l'opération (jamais nil).
+func (o Options) journal() *slog.Logger {
+	l := o.Log
+	if l == nil {
+		l = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if o.Op != "" {
+		l = l.With("op", o.Op)
+	}
+	return l
+}
+
+// ajoute enregistre un élément dans le rapport et le journalise (erreur pour un échec, info sinon).
+func (s *synchro) ajoute(e Element) {
+	s.r.add(e)
+	l := s.o.journal().With("type", e.Type, "cle", e.Cle, "namespace", e.Namespace, "action", e.Action)
+	if e.Detail != "" {
+		l = l.With("detail", e.Detail)
+	}
+	if e.Action == Echec {
+		l.Error(emoji[e.Action] + " " + e.Type + " " + e.Cle + " en échec")
+		return
+	}
+	l.Info(emoji[e.Action] + " " + e.Type + " " + e.Cle + " : " + e.Action)
+}
+
 type synchro struct {
 	p   *sauvegardes.Plan
 	d   Dependances
@@ -139,11 +169,19 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 		return r, fmt.Errorf("variables d'environnement absentes : %s", strings.Join(manquants, ", "))
 	}
 	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx}
+	lg := o.journal()
+	mode := "application"
+	if o.DryRun {
+		mode = "simulation"
+	}
+	lg.Info("🚀 synchronisation des sauvegardes", "mode", mode, "jobs", len(p.Jobs), "namespaces", len(p.Namespaces), "orphelins_supprimes", o.SupprimerOrphelins)
+	lg.Info("🔐 connexion à Databasus", "url", p.DatabasusURL)
 	if err := d.Databasus.Connexion(ctx, o.env(sauvegardes.VarDatabasusEmail), o.env(sauvegardes.VarDatabasusMdp)); err != nil {
 		return r, err
 	}
 	if v, err := d.Databasus.Version(ctx); err == nil {
 		r.Version = v
+		lg.Info("🗄️ Databasus joint", "version", v)
 		if v != databasus.VersionCiblee {
 			r.Avertir = append(r.Avertir, fmt.Sprintf("Databasus %s : le contrat de l'API est figé sur %s (vérifier les tests de contrat avant de monter de version)", v, databasus.VersionCiblee))
 		}
@@ -157,9 +195,13 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 		if len(jobs) == 0 {
 			continue
 		}
+		lg.Info("📦 namespace "+ns.Cle, "jobs", len(jobs))
+		lg.Info("🩺 Healthchecks.io", "namespace", ns.Cle)
 		s.checks(ns, jobs)
+		lg.Info("🗄️ Databasus", "namespace", ns.Cle)
 		s.databasus(ns, jobs, espaces)
 	}
+	lg.Info("🏁 synchronisation terminée", "bilan", r.Compte(), "echecs", r.Echecs)
 	if r.Echecs > 0 {
 		return r, fmt.Errorf("%d élément(s) en échec", r.Echecs)
 	}
@@ -178,7 +220,7 @@ func (s *synchro) jobsDe(ns string) []sauvegardes.JobPlan {
 
 func (s *synchro) echec(typ, cle, ns string, err error) {
 	// Les erreurs des clients ne contiennent ni corps de requête ni secret.
-	s.r.add(Element{Type: typ, Cle: cle, Namespace: ns, Action: Echec, Detail: err.Error()})
+	s.ajoute(Element{Type: typ, Cle: cle, Namespace: ns, Action: Echec, Detail: err.Error()})
 }
 
 func (s *synchro) simule(cree bool) string {
@@ -226,7 +268,7 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 					continue
 				}
 			}
-			s.r.add(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
+			s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
 		default:
 			if d := spec.Differences(*ck); len(d) > 0 {
 				if !s.o.DryRun {
@@ -235,9 +277,9 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 						continue
 					}
 				}
-				s.r.add(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+				s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
 			} else {
-				s.r.add(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: Inchange})
+				s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: Inchange})
 			}
 		}
 	}
@@ -258,7 +300,7 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 			}
 			e.Action = Supprime
 		}
-		s.r.add(e)
+		s.ajoute(e)
 	}
 }
 
@@ -299,7 +341,7 @@ func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, 
 			}
 			id = st.ID
 		}
-		s.r.add(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: s.simule(true)})
+		s.ajoute(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: s.simule(true)})
 		return id, true
 	}
 	got := existant.Settings
@@ -314,7 +356,7 @@ func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, 
 		}
 	}
 	if len(d) == 0 {
-		s.r.add(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: Inchange})
+		s.ajoute(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: Inchange})
 		return existant.ID, true
 	}
 	if !s.o.DryRun {
@@ -323,7 +365,7 @@ func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, 
 			return "", false
 		}
 	}
-	s.r.add(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+	s.ajoute(Element{Type: "stockage", Cle: cle, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
 	return existant.ID, true
 }
 
@@ -365,7 +407,7 @@ func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegarde
 			}
 			id = n.ID
 		}
-		s.r.add(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: s.simule(true)})
+		s.ajoute(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: s.simule(true)})
 		return id, true
 	}
 	g := ex.Settings
@@ -386,7 +428,7 @@ func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegarde
 		d = append(d, "catégories")
 	}
 	if len(d) == 0 {
-		s.r.add(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: Inchange})
+		s.ajoute(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: Inchange})
 		return ex.ID, true
 	}
 	if !s.o.DryRun {
@@ -395,7 +437,7 @@ func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegarde
 			return "", false
 		}
 	}
-	s.r.add(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+	s.ajoute(Element{Type: "notifier", Cle: nom, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
 	return ex.ID, true
 }
 
@@ -462,7 +504,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 			}
 			id, detail = b.ID, d
 		}
-		s.r.add(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(true), Detail: detail})
+		s.ajoute(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(true), Detail: detail})
 		return id, false, true
 	}
 	g := ex.Settings
@@ -480,7 +522,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 		d = append(d, "notifiers")
 	}
 	if len(d) == 0 {
-		s.r.add(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: Inchange})
+		s.ajoute(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: Inchange})
 		return ex.ID, true, true
 	}
 	if !s.o.DryRun {
@@ -498,7 +540,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 			return "", true, false
 		}
 	}
-	s.r.add(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+	s.ajoute(Element{Type: "base", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
 	return ex.ID, true, true
 }
 
@@ -550,7 +592,7 @@ func (s *synchro) planning(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan, 
 		}
 		differences = differencesConfig(g, voulu)
 		if len(differences) == 0 {
-			s.r.add(Element{Type: "planning", Cle: j.Cle, Namespace: ns.Cle, Action: Inchange})
+			s.ajoute(Element{Type: "planning", Cle: j.Cle, Namespace: ns.Cle, Action: Inchange})
 			return
 		}
 	}
@@ -564,7 +606,7 @@ func (s *synchro) planning(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan, 
 			return
 		}
 	}
-	s.r.add(Element{Type: "planning", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(creation), Detail: strings.Join(differences, ", ")})
+	s.ajoute(Element{Type: "planning", Cle: j.Cle, Namespace: ns.Cle, Action: s.simule(creation), Detail: strings.Join(differences, ", ")})
 }
 
 func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPlan, espaces []databasus.Espace) {
@@ -584,9 +626,9 @@ func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.Job
 			}
 			ws = e.ID
 		}
-		s.r.add(Element{Type: "espace", Cle: ns.Nom, Namespace: ns.Cle, Action: s.simule(true)})
+		s.ajoute(Element{Type: "espace", Cle: ns.Nom, Namespace: ns.Cle, Action: s.simule(true)})
 	} else {
-		s.r.add(Element{Type: "espace", Cle: ns.Nom, Namespace: ns.Cle, Action: Inchange})
+		s.ajoute(Element{Type: "espace", Cle: ns.Nom, Namespace: ns.Cle, Action: Inchange})
 	}
 	var stockages []databasus.Stockage
 	var notifiers []databasus.Notifier
@@ -639,7 +681,7 @@ func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.Job
 	}
 	for _, b := range bases {
 		if !voulus[b.Name] {
-			s.r.add(Element{Type: "base", Cle: b.Name, Namespace: ns.Cle, Action: Orphelin, Detail: "présente dans l'espace Databasus, absente de jobs.yaml (jamais supprimée par le deployer)"})
+			s.ajoute(Element{Type: "base", Cle: b.Name, Namespace: ns.Cle, Action: Orphelin, Detail: "présente dans l'espace Databasus, absente de jobs.yaml (jamais supprimée par le deployer)"})
 		}
 	}
 }

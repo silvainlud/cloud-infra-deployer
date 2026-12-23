@@ -115,6 +115,9 @@ func (m *Manager) Lancer(d Demande) (*Op, error) {
 	}
 	m.actif = op.ID
 	m.mu.Unlock()
+	if m.Log != nil {
+		m.Log.Info("📥 synchronisation des sauvegardes acceptée", "id", op.ID, "dry_run", dry, "commit", d.Commit, "jobs", len(plan.Jobs))
+	}
 	go m.executer(op, &plan, dry, d.SupprimerOrphelins)
 	return m.copie(op), nil
 }
@@ -129,7 +132,7 @@ func (m *Manager) executer(op *Op, plan *sauvegardes.Plan, dry, supprimer bool) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.Cfg.DelaiMinutes)*time.Minute)
 	defer cancel()
-	rap, err := Synchroniser(ctx, plan, deps, Options{DryRun: dry, SupprimerOrphelins: supprimer, Env: m.env})
+	rap, err := Synchroniser(ctx, plan, deps, Options{DryRun: dry, SupprimerOrphelins: supprimer, Env: m.env, Log: m.Log, Op: op.ID})
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	op.Fin = time.Now().UTC()
@@ -140,7 +143,7 @@ func (m *Manager) executer(op *Op, plan *sauvegardes.Plan, dry, supprimer bool) 
 	}
 	m.actif = ""
 	if m.Log != nil {
-		m.Log.Info("synchronisation des sauvegardes terminée", "id", op.ID, "etat", op.Etat, "dry_run", dry, "commit", op.Commit, "bilan", rap.Compte())
+		m.Log.Info("🏁 synchronisation des sauvegardes terminée", "id", op.ID, "etat", op.Etat, "dry_run", dry, "commit", op.Commit, "bilan", rap.Compte())
 	}
 }
 

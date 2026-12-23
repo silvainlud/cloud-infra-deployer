@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -136,7 +137,12 @@ func cmdSyncSauvegardes(args []string) error {
 	}
 	deps := syncsauv.Dependances{Databasus: databasus.New(plan.DatabasusURL),
 		HC: func(cle string) *healthchecks.Client { return healthchecks.New(plan.HCURL, cle) }}
-	rap, err := syncsauv.Synchroniser(context.Background(), plan, deps, syncsauv.Options{DryRun: *dry, SupprimerOrphelins: *orph})
+	rap, err := syncsauv.Synchroniser(context.Background(), plan, deps, syncsauv.Options{DryRun: *dry, SupprimerOrphelins: *orph, Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))})
 	if rap != nil {
 		fmt.Print(rap.Texte())
 		if *rapport != "" {

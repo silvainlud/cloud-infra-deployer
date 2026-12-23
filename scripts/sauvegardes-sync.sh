@@ -121,6 +121,9 @@ while :; do
       rm -f "$tmp"
       etape="résultat"
       jq -r "$EMOJI"'.rapport.elements[]? | "\(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.type) \(.cle) : \(.action)" + (if (.detail // "") != "" then " (\(.detail))" else "" end)' "$reponse"
+      jq -r '.rapport.avertissements[]? | "::warning::⚠️ \(.)"' "$reponse"
+      jq -r '.rapport.elements // [] | group_by(.action) | map("\(.[0].action) : \(length)") | "📊 bilan : " + (join(" · ") | if . == "" then "aucun élément" else . end)' "$reponse"
+      echo "📎 résumé complet : artefact « ${NOM_ARTEFACT:-sauvegardes-sync-resume} » et résumé du job"
       if [ "$etat" = reussi ]; then echo "✅ synchronisation des sauvegardes réussie"; exit 0; fi
       echec "synchronisation des sauvegardes en échec : $(jq -r '.erreur // ""' "$reponse")"
     fi

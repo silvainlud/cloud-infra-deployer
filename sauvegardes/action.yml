@@ -67,6 +67,7 @@ runs:
         SUPPRIMER_ORPHELINS: ${{ inputs.supprimer_orphelins }}
         COMMIT: ${{ github.sha }}
         SUMMARY_DIR: ${{ runner.temp }}/sauvegardes-sync-summary
+        NOM_ARTEFACT: ${{ inputs.nom-artefact }}
       run: ${{ github.action_path }}/../scripts/sauvegardes-sync.sh
     - name: Envoyer le résumé en artefact
       if: ${{ always() && inputs.nom-artefact != '' }}
