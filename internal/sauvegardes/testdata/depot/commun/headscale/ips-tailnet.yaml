@@ -1,0 +1,6 @@
+serveurs:
+  data2: 100.64.0.23
+  project: 100.64.0.13
+noeuds:
+  git-db: 100.64.0.42
+domaines: {}

@@ -5,7 +5,7 @@ namespaces:
 databasus: { stack: data2/backups/databasus, service: databasus }
 healthchecks: { stack: data2/healthcheck-io, service: app }
 passerelles:
-  tailscale-db-backup: { stack: project/headscale, service: tailscale-db-backup, serveur: project }
+  tailscale-db-backup: { stack: project/headscale, service: tailscale-db-backup, serveur: project, ip_cle: git-db }
 stockages:
   s3-test: { type: s3, endpoint: "https://s3.example.test", region: us-east-1, bucket: databasus, prefix: "", path_style: false }
 defauts:

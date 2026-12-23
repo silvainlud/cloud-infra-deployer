@@ -203,7 +203,7 @@ func TestApplicationPuisIdempotence(t *testing.T) {
 	for _, x := range b.db.Bases {
 		if x["name"] == "riftbound-mongodb" {
 			s := x["settings"].(map[string]any)
-			if s["type"] != "MONGODB" || s["host"] != "git-db" || s["port"] != 5441.0 || s["database"] != "riftbound" || s["authDatabase"] != "admin" {
+			if s["type"] != "MONGODB" || s["host"] != "100.64.0.42" || s["port"] != 5441.0 || s["database"] != "riftbound" || s["authDatabase"] != "admin" {
 				t.Errorf("mongodb : %v", s)
 			}
 		}

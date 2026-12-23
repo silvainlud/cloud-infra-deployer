@@ -91,6 +91,8 @@ func (p *Plan) Controler() error {
 			add("%stype %q inconnu", l, j.Type)
 		case !reHote.MatchString(j.Hote):
 			add("%shôte invalide", l)
+		case j.Chemin == "passerelle" && !HoteTailnetValide(j.Hote):
+			add("%shôte de passerelle : une IP tailnet (100.64.0.0/10) est exigée, pas un nom", l)
 		case j.Port < 1 || j.Port > 65535:
 			add("%sport invalide", l)
 		case !reBase.MatchString(j.Base):

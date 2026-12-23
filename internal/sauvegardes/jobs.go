@@ -97,6 +97,10 @@ type Passerelle struct {
 	Serveur string `yaml:"serveur"`
 	// Hote : nom ou adresse sous lequel Databasus joint le nœud Tailscale ; défaut = « hostname » du service dans le compose.
 	Hote string `yaml:"hote"`
+	// IPCle : clé du nœud dans commun/headscale/ips-tailnet.yaml (section « noeuds »). Databasus (réseau Docker, DNS 127.0.0.11) ne
+	// résout pas les noms MagicDNS : l'hôte fourni à Databasus est cette ADRESSE IP tailnet (100.64.0.0/10). Sans ip_cle, repli par nom
+	// (le conteneur doit alors le résoudre, ex. extra_hosts).
+	IPCle string `yaml:"ip_cle"`
 }
 
 type ServeurHote struct {

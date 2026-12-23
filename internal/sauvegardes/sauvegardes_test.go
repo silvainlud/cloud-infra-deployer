@@ -61,7 +61,7 @@ func TestFichierValideEtPlan(t *testing.T) {
 		t.Errorf("immich (défauts) : %+v", im)
 	}
 	ks := jobs["keycloak-secondary"]
-	if ks.Chemin != "passerelle" || ks.Hote != "git-db" || ks.Port != 5440 || ks.GraceSec != 7200 {
+	if ks.Chemin != "passerelle" || ks.Hote != "100.64.0.42" || ks.Port != 5440 || ks.GraceSec != 7200 {
 		t.Errorf("keycloak-secondary : %+v", ks)
 	}
 	rb := jobs["riftbound-mongodb"]

@@ -206,6 +206,20 @@ func TestSauvegardesPlansRefuses(t *testing.T) {
 		},
 		"nom de job piégé": func(p *sauvegardes.Plan) { p.Jobs[0].Cle = "x;DBADMIN" },
 		"hôte invalide":    func(p *sauvegardes.Plan) { p.Jobs[0].Hote = "h ost\nautre" },
+		"hôte de passerelle par nom": func(p *sauvegardes.Plan) {
+			for i := range p.Jobs {
+				if p.Jobs[i].Chemin == "passerelle" {
+					p.Jobs[i].Hote = "git-db"
+				}
+			}
+		},
+		"hôte de passerelle hors tailnet": func(p *sauvegardes.Plan) {
+			for i := range p.Jobs {
+				if p.Jobs[i].Chemin == "passerelle" {
+					p.Jobs[i].Hote = "192.168.1.5"
+				}
+			}
+		},
 		"port invalide":    func(p *sauvegardes.Plan) { p.Jobs[0].Port = 70000 },
 		"cron invalide":    func(p *sauvegardes.Plan) { p.Jobs[0].Cron = "pas un cron" },
 		"rétention vide":   func(p *sauvegardes.Plan) { p.Jobs[0].Retention = sauvegardes.Retention{} },

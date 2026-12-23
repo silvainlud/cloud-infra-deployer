@@ -3,6 +3,8 @@ package sauvegardes
 import (
 	"encoding/json"
 	"fmt"
+	"gopkg.in/yaml.v3"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -383,6 +385,18 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		}
 		if res.hote == "" {
 			r.add(Erreur, "", "passerelle %q : aucun nom d'hôte (hostname du service ou passerelles.%s.hote)", k, k)
+		}
+		if p.IPCle != "" {
+			ip, e := ipNoeudTailnet(o.Depot, p.IPCle)
+			if e != nil {
+				r.add(Erreur, "", "passerelle %q : %v", k, e)
+				res.ok = false
+				continue
+			}
+			res.hote = ip.String()
+			r.add(Info, "", "passerelle %q : Databasus joint le nœud %s par son IP tailnet %s (commun/headscale/ips-tailnet.yaml)", k, res.svc.Hostname, res.hote)
+		} else {
+			r.add(Avertissement, "", "passerelle %q : sans ip_cle, Databasus joint le nœud par son nom %q, que le DNS Docker ne résout pas (database_connection_failed) : déclarez le nœud dans commun/headscale/ips-tailnet.yaml (noeuds) et ip_cle", k, res.hote)
 		}
 	}
 
@@ -959,4 +973,61 @@ func maintenant(o Options) time.Time {
 		return o.Maintenant()
 	}
 	return time.Now()
+}
+
+const (
+	fichierIPsTailnet = "commun/headscale/ips-tailnet.yaml"
+	ipAFournir        = "A_FOURNIR"
+)
+
+var reseauTailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+type ipsTailnet struct {
+	Serveurs map[string]string `yaml:"serveurs"`
+	Noeuds   map[string]string `yaml:"noeuds"`
+}
+
+// ipNoeudTailnet lit l'IP tailnet d'un nœud dans la source unique des IP et la contrôle : présente (pas A_FOURNIR), valide,
+// dans 100.64.0.0/10, distincte des IP des serveurs et des autres nœuds.
+func ipNoeudTailnet(depot, cle string) (netip.Addr, error) {
+	chemin := filepath.Join(depot, filepath.FromSlash(fichierIPsTailnet))
+	b, err := os.ReadFile(chemin)
+	if err != nil {
+		return netip.Addr{}, fmt.Errorf("ip_cle %q : %s illisible : %v", cle, fichierIPsTailnet, err)
+	}
+	var f ipsTailnet
+	if err := yaml.Unmarshal(b, &f); err != nil {
+		return netip.Addr{}, fmt.Errorf("%s : %v", fichierIPsTailnet, err)
+	}
+	brute, ok := f.Noeuds[cle]
+	if !ok || strings.TrimSpace(brute) == "" {
+		return netip.Addr{}, fmt.Errorf("nœud %q absent de la section noeuds de %s : ajoutez « %s: <IP tailnet du nœud> »", cle, fichierIPsTailnet, cle)
+	}
+	if strings.TrimSpace(brute) == ipAFournir {
+		return netip.Addr{}, fmt.Errorf("IP du nœud %q à fournir : remplacez %s par l'adresse tailnet du nœud (headscale nodes list) dans noeuds.%s de %s", cle, ipAFournir, cle, fichierIPsTailnet)
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(brute))
+	if err != nil || !ip.Is4() {
+		return netip.Addr{}, fmt.Errorf("noeuds.%s de %s : %q n'est pas une adresse IPv4", cle, fichierIPsTailnet, brute)
+	}
+	if !reseauTailnet.Contains(ip) {
+		return netip.Addr{}, fmt.Errorf("noeuds.%s de %s : %s n'est pas dans %s", cle, fichierIPsTailnet, ip, reseauTailnet)
+	}
+	for nom, v := range f.Serveurs {
+		if strings.TrimSpace(v) == ip.String() {
+			return netip.Addr{}, fmt.Errorf("noeuds.%s : %s est déjà l'IP du serveur %s", cle, ip, nom)
+		}
+	}
+	for nom, v := range f.Noeuds {
+		if nom != cle && strings.TrimSpace(v) == ip.String() {
+			return netip.Addr{}, fmt.Errorf("noeuds.%s : %s est déjà l'IP du nœud %s", cle, ip, nom)
+		}
+	}
+	return ip, nil
+}
+
+// HoteTailnetValide : un hôte de passerelle envoyé à la gateway doit être une IP tailnet (jamais un nom).
+func HoteTailnetValide(h string) bool {
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.Is4() && reseauTailnet.Contains(ip)
 }

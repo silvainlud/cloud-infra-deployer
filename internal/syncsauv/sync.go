@@ -659,6 +659,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 		if err != nil {
 			return "", "", "", err
 		}
+		s.o.journal().Info("🗄️ base "+j.Cle+" : hôte fourni à Databasus", "hote_port", fmt.Sprintf("%s:%d", j.Hote, j.Port), "chemin", j.Chemin, "namespace", j.Namespace)
 		admin := reglagesBase(j, base, user, mdp)
 		if j.CompteLectureSeule != "creer" {
 			return admin.Username, admin.Password, "compte administrateur conservé (compte_lecture_seule: aucun)", nil
