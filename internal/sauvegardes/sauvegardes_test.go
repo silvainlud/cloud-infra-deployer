@@ -203,7 +203,7 @@ func TestVerrouEtServeStables(t *testing.T) {
 	if string(a) != string(b) {
 		t.Errorf("rendu non idempotent :\n%s\n%s", a, b)
 	}
-	for _, v := range []string{`"5440": {"TCPForward":"keycloak-postgres:5432"}`, `"5441": {"TCPForward":"riftbound-database:27017"}`, `"5499": {"TCPForward":"autre:1234"}`} {
+	for _, v := range []string{`"5440": { "TCPForward": "keycloak-postgres:5432" }`, `"5441": { "TCPForward": "riftbound-database:27017" }`, `"5499": { "TCPForward": "autre:1234" }`} {
 		if !strings.Contains(string(a), v) {
 			t.Errorf("%s absent de :\n%s", v, a)
 		}

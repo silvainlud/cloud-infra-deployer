@@ -69,7 +69,7 @@ func RendreServe(existant []byte, p PasserellePlan) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString("{\n  \"TCP\": {\n")
 	for i, n := range ports {
-		ligne, _ := json.Marshal(tcp[strconv.Itoa(n)])
+		ligne := ligneRedirection(tcp[strconv.Itoa(n)])
 		sep := ","
 		if i == len(ports)-1 {
 			sep = ""
@@ -137,4 +137,16 @@ func Generer(r *Resultat, depot, cheminVerrou string, ecrire bool) ([]FichierGen
 		}
 	}
 	return out, nil
+}
+
+// ligneRedirection : « { "TCPForward": "hote:port" } » (style du serve.json existant) ; autre forme : JSON compact.
+func ligneRedirection(v any) string {
+	if m, ok := v.(map[string]any); ok && len(m) == 1 {
+		if f, ok := m["TCPForward"].(string); ok {
+			b, _ := json.Marshal(f)
+			return `{ "TCPForward": ` + string(b) + ` }`
+		}
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
 }
