@@ -22,6 +22,7 @@ defauts:
     stockage: s3-test
     retention: { quotidiennes: 7, hebdomadaires: 4, mensuelles: 3 }
     check: { grace: 3h }
+    ping: { debut: true }
 jobs:
   database:
     keycloak-primary:
@@ -77,6 +78,7 @@ jobs:
       cron: "30 4 * * *"
       retention: { quotidiennes: 14 }
       exclure: ["*.tmp"]
+      ping: { debut: false }
       check: { slug: files-paperless, grace: 4h }
     headscale:
       nom: "Headscale : base SQLite"

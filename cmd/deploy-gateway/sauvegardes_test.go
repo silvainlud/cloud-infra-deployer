@@ -74,6 +74,7 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	t.Setenv("ZEROBYTE_URL", szb.URL)
 	t.Setenv("ZEROBYTE_API_KEY", "cle-zb")
 	t.Setenv("RESTIC_S3_TEST_PASSWORD", "mdp-restic")
+	t.Setenv("ZEROBYTE_CREER_PLANNINGS", "true")
 	t.Setenv("DATABASUS_EMAIL", "tech@example.test")
 	t.Setenv("DATABASUS_PASSWORD", "mdp")
 	t.Setenv("S3_S3_TEST_ACCESS_KEY", "a")
@@ -107,7 +108,7 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	if len(db.Bases) != 4 || len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")) != 7 {
 		t.Errorf("bases %d, checks %d (4 bases + 3 jobs files)", len(db.Bases), len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")))
 	}
-	if dp, dv, dd, dpl := zb.Compteurs(); dp != 1 || dv != 2 || dd != 6 || dpl != 3 {
+	if dp, dv, dd, dpl := zb.Compteurs(); dp != 1 || dv != 2 || dd != 8 || dpl != 3 {
 		t.Errorf("Zerobyte : %d dépôt, %d volumes, %d destinations, %d plannings", dp, dv, dd, dpl)
 	}
 	// secret manquant : refus avant tout appel

@@ -65,7 +65,7 @@ func nouveauBancComplet(t *testing.T) *banc {
 		"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": motDePasseTech,
 		"HC_API_KEY_INFRA": cleAPIInfra, "HC_API_KEY_MEDIA": cleAPIMedia,
 		"S3_S3_TEST_ACCESS_KEY": s3Acces, "S3_S3_TEST_SECRET_KEY": s3Secret,
-		"ZEROBYTE_API_KEY": cleZerobyte, "RESTIC_S3_TEST_PASSWORD": mdpRestic,
+		"ZEROBYTE_API_KEY": cleZerobyte, "RESTIC_S3_TEST_PASSWORD": mdpRestic, "ZEROBYTE_CREER_PLANNINGS": "true",
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "admin-"+strings.ToLower(j), mdpAdmin

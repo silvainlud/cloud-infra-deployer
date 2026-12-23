@@ -60,6 +60,8 @@ type FichierPlan struct {
 	Retention     Retention       `json:"retention"`
 	AChaud        bool            `json:"a_chaud,omitempty"`
 	Avant         string          `json:"avant,omitempty"`
+	// PingDebut : ping Healthchecks /start par une destination de notification Zerobyte (événement start), jamais par un webhook pre.
+	PingDebut bool `json:"ping_debut,omitempty"`
 }
 
 var (
@@ -206,8 +208,10 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		return
 	}
 	ou := r.analyserOutilZerobyte(f, o, plan)
-	if f.Defauts.Fichiers.Ping != nil && f.Defauts.Fichiers.Ping.Debut {
-		r.add(Erreur, "", "defauts.fichiers.ping.debut: true refusé : le ping /start passerait par un webhook « pre » de Zerobyte, et un webhook pre en échec annule la sauvegarde (une panne de Healthchecks bloquerait les sauvegardes)")
+	if _, err := CreerPlannings(env); err != nil {
+		r.add(Erreur, "", "%v", err)
+	} else if v, _ := CreerPlannings(env); !v {
+		r.add(Info, "", "%s=false (ou absente) : première étape, la synchronisation ne créera que le dépôt restic et les checks Healthchecks des jobs `files` ; aucun volume, planning ni destination Zerobyte", VarCreerPlannings)
 	}
 	if rt := f.Defauts.Fichiers.Retention; rt != nil && (rt.Vide() || rt.negatif()) {
 		r.add(Erreur, "", "defauts.fichiers.retention : au moins un niveau positif est obligatoire")
@@ -297,6 +301,7 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 			r.add(Erreur, cle, "namespace %q non défini", j.Namespace)
 		}
 		fp.Planning = j.Namespace + "/" + fp.Nom
+		fp.PingDebut = PingDebut(j, f.Defauts.Fichiers)
 		if len([]rune(fp.Planning)) > 128 {
 			r.add(Erreur, cle, "nom du planning %q trop long (128 caractères au plus pour <namespace>/<nom>)", fp.Planning)
 		}
@@ -543,7 +548,7 @@ func controlerVariablesFichiers(f *Fichier, o Options, r *Resultat, plan *Plan) 
 		return
 	}
 	vus := map[string]bool{}
-	attendues := []string{VarZerobyteAPI}
+	attendues := []string{VarZerobyteAPI, VarCreerPlannings}
 	for _, fp := range plan.Fichiers {
 		if !vus[fp.Stockage] {
 			vus[fp.Stockage] = true

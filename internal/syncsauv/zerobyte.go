@@ -41,6 +41,15 @@ func (s *synchro) zerobyte() {
 		s.echec("depot", "(liste)", "", err)
 		return
 	}
+	fichiers := slices.Clone(s.p.Fichiers)
+	sort.Slice(fichiers, func(i, j int) bool { return fichiers[i].Cle < fichiers[j].Cle })
+	if !s.creerPlannings {
+		// Première étape : seul le dépôt restic est lu et éventuellement créé. Rien d'autre n'est lu ni écrit côté Zerobyte (aucune suppression).
+		s.zbDepots(fichiers, depots)
+		s.zbPremiereEtape(fichiers)
+		lg.Info("📁 Zerobyte terminé (plannings non créés : " + sauvegardes.VarCreerPlannings + "=false)")
+		return
+	}
 	volumes, err := zc.Volumes(s.ctx)
 	if err != nil {
 		s.echec("volume", "(liste)", "", err)
@@ -56,8 +65,6 @@ func (s *synchro) zerobyte() {
 		s.echec("tache", "(liste)", "", err)
 		return
 	}
-	fichiers := slices.Clone(s.p.Fichiers)
-	sort.Slice(fichiers, func(i, j int) bool { return fichiers[i].Cle < fichiers[j].Cle })
 
 	idDepot := s.zbDepots(fichiers, depots)
 	idVolume := s.zbVolumes(volumes)
@@ -65,6 +72,25 @@ func (s *synchro) zerobyte() {
 	voulus := s.zbPlannings(fichiers, plannings, dests, idDepot, idVolume, idDest)
 	s.zbOrphelins(plannings, volumes, dests, voulus, idVolume, idDest)
 	lg.Info("📁 Zerobyte terminé")
+}
+
+// zbPremiereEtape : rapport de ce qui serait créé avec ZEROBYTE_CREER_PLANNINGS=true (rien n'est lu ni écrit).
+func (s *synchro) zbPremiereEtape(fichiers []sauvegardes.FichierPlan) {
+	s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("plannings non créés (%s=false) : seuls le dépôt restic et les checks Healthchecks sont synchronisés ; passer la variable à true pour créer les volumes, plannings et destinations de ping", sauvegardes.VarCreerPlannings))
+	for _, v := range s.p.Volumes {
+		s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("plannings non créés (%s=false) : créerait le volume %s", sauvegardes.VarCreerPlannings, v.Nom))
+	}
+	for _, f := range fichiers {
+		ping := "(uuid du check à créer)"
+		if u := s.uuidFichier(f); u != "" {
+			ping = s.p.HCPingURL + "/" + u
+		}
+		suff := "/fail"
+		if f.PingDebut {
+			suff = "/start, /fail"
+		}
+		s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("plannings non créés (%s=false) : créerait le planning %s (cron %s, volume %s) ; pings %s + %s", sauvegardes.VarCreerPlannings, f.Planning, f.Cron, f.Volume, ping, suff))
+	}
 }
 
 // ---- dépôts ----
@@ -253,12 +279,17 @@ func (s *synchro) zbDestinations(fichiers []sauvegardes.FichierPlan, existantes 
 		if u := s.uuidFichier(f); u != "" {
 			base = s.p.HCPingURL + "/" + u
 		}
-		for _, d := range []struct{ suffixe, url string }{{"ok", base}, {"fail", func() string {
+		avec := func(suffixe string) string {
 			if base == "" {
 				return ""
 			}
-			return base + "/fail"
-		}()}} {
+			return base + suffixe
+		}
+		pings := []struct{ suffixe, url string }{{"ok", base}, {"fail", avec("/fail")}}
+		if f.PingDebut {
+			pings = append(pings, struct{ suffixe, url string }{"start", avec("/start")})
+		}
+		for _, d := range pings {
 			nom := nomDestination(f, d.suffixe)
 			cfg := zerobyte.ConfigDestination{Type: "generic", URL: d.url, Method: "POST"}
 			var ex *zerobyte.Destination
@@ -421,12 +452,17 @@ func (s *synchro) zbPlannings(fichiers []sauvegardes.FichierPlan, existants []ze
 	return voulus
 }
 
-// affectationsVoulues : le ping de succès (succès et avertissement) et celui d'échec ; jamais de ping de début.
+// affectationsVoulues : le ping de succès (succès et avertissement), celui d'échec et, si voulu, celui de début (événement start d'une
+// destination de notification : jamais un webhook pre, dont l'échec annulerait la sauvegarde).
 func (s *synchro) affectationsVoulues(f sauvegardes.FichierPlan, idDest map[string]int) []zerobyte.Affectation {
-	return []zerobyte.Affectation{
+	a := []zerobyte.Affectation{
 		{DestinationID: idDest[nomDestination(f, "ok")], NotifierSucces: true, NotifierAlerte: true},
 		{DestinationID: idDest[nomDestination(f, "fail")], NotifierEchec: true},
 	}
+	if f.PingDebut {
+		a = append(a, zerobyte.Affectation{DestinationID: idDest[nomDestination(f, "start")], NotifierDebut: true})
+	}
+	return a
 }
 
 func memesAffectations(a, b []zerobyte.Affectation) bool {
@@ -462,6 +498,9 @@ func (s *synchro) zbOrphelins(plannings []zerobyte.Planning, volumes []zerobyte.
 	voulusDest := map[string]bool{}
 	for _, f := range s.p.Fichiers {
 		voulusDest[nomDestination(f, "ok")], voulusDest[nomDestination(f, "fail")] = true, true
+		if f.PingDebut {
+			voulusDest[nomDestination(f, "start")] = true
+		}
 	}
 	voulusVol := map[string]bool{}
 	for _, v := range s.p.Volumes {

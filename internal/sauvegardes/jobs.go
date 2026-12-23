@@ -128,10 +128,22 @@ type CheckDefaut struct {
 	Grace Duree `yaml:"grace"`
 }
 
-// PingDefaut : réglages du ping Healthchecks des jobs `files`. `debut: true` (ping /start via un webhook « pre » de Zerobyte) est refusé :
-// un webhook pre en échec annule la sauvegarde.
+// PingDefaut : réglages du ping Healthchecks des jobs `files`. `debut` (défaut : true) envoie aussi un ping /start, par une destination de
+// notification Zerobyte « generic » (événement start). Ce n'est jamais un webhook « pre » (un pre en échec annulerait la sauvegarde) ; dans
+// Zerobyte 0.47.1, l'échec d'envoi d'une notification est seulement journalisé et n'affecte pas la sauvegarde.
 type PingDefaut struct {
-	Debut bool `yaml:"debut"`
+	Debut *bool `yaml:"debut"`
+}
+
+// PingDebut : le ping /start est-il voulu pour ce job ? Job, puis défauts, puis oui.
+func PingDebut(j JobFichiers, d DefautsFichiers) bool {
+	if j.Ping != nil && j.Ping.Debut != nil {
+		return *j.Ping.Debut
+	}
+	if d.Ping != nil && d.Ping.Debut != nil {
+		return *d.Ping.Debut
+	}
+	return true
 }
 
 // DefautsFichiers : valeurs par défaut de `jobs.files` (Zerobyte).
@@ -213,6 +225,8 @@ type JobFichiers struct {
 	Exclure []string `yaml:"exclure"`
 	// Actif : false = job décrit mais ni validé en profondeur ni synchronisé (par exemple en attendant un sidecar d'instantané). Défaut : true.
 	Actif *bool `yaml:"actif"`
+	// Ping : surcharge de defauts.fichiers.ping (ping /start).
+	Ping *PingDefaut `yaml:"ping"`
 }
 
 // EstActif : le job est synchronisé (défaut : oui).
@@ -365,4 +379,22 @@ const (
 	VarDatabasusEmail = "DATABASUS_EMAIL"
 	VarDatabasusMdp   = "DATABASUS_PASSWORD"
 	VarZerobyteAPI    = "ZEROBYTE_API_KEY"
+	// VarCreerPlannings : interrupteur « première étape » de la gateway. Absent ou false : la synchronisation des jobs `files` ne crée que le
+	// dépôt restic et les checks Healthchecks (ni volume, ni planning, ni destination, aucune suppression côté Zerobyte). true : tout.
+	VarCreerPlannings = "ZEROBYTE_CREER_PLANNINGS"
 )
+
+// CreerPlannings lit l'interrupteur : absent ou vide = false ; true/false (1/0 aussi, casse libre) ; toute autre valeur est une erreur.
+func CreerPlannings(env func(string) (string, bool)) (bool, error) {
+	if env == nil {
+		env = os.LookupEnv
+	}
+	v, _ := env(VarCreerPlannings)
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "false", "0":
+		return false, nil
+	case "true", "1":
+		return true, nil
+	}
+	return false, fmt.Errorf("%s : valeur %q invalide (attendu true ou false ; absente = false)", VarCreerPlannings, v)
+}

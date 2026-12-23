@@ -218,6 +218,8 @@ type synchro struct {
 	cacheIdent map[string]paire
 	// uuids : uuid du check Healthchecks de chaque job (clé du job)
 	uuids map[string]string
+	// creerPlannings : ZEROBYTE_CREER_PLANNINGS. false = « première étape » : dépôt restic et checks Healthchecks seulement.
+	creerPlannings bool
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).
@@ -239,7 +241,14 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 		}
 		vues[v] = nom
 	}
-	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx}
+	creer := true
+	if len(p.Fichiers) > 0 {
+		var err error
+		if creer, err = sauvegardes.CreerPlannings(o.Env); err != nil {
+			return r, err
+		}
+	}
+	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx, creerPlannings: creer}
 	lg := o.journal()
 	mode := "application"
 	if o.DryRun {
