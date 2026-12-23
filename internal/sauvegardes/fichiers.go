@@ -208,13 +208,23 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		return
 	}
 	ou := r.analyserOutilZerobyte(f, o, plan)
-	if _, err := CreerPlannings(env); err != nil {
-		r.add(Erreur, "", "%v", err)
-	} else if v, _ := CreerPlannings(env); !v {
+	creer, errCreer := CreerPlannings(env)
+	retirer, errRetirer := RetirerAnciens(env)
+	if errRetirer != nil {
+		r.add(Erreur, "", "%v", errRetirer)
+	}
+	if errCreer == nil && errRetirer == nil && retirer && !creer {
+		r.add(Erreur, "", "%s=true avec %s=false refusé : on couperait les anciennes sauvegardes sans que les nouvelles existent (passer d'abord %s à true)", VarRetirerAnciens, VarCreerPlannings, VarCreerPlannings)
+	} else if retirer {
+		r.add(Avertissement, "", "%s=true : à l'application, les plannings Zerobyte non gérés par le deployer seront désactivés, privés de leurs notifications, renommés « [OLD] … » et leurs destinations de notification devenues inutiles supprimées (sauvegarde existante de Zerobyte conseillée)", VarRetirerAnciens)
+	}
+	if errCreer != nil {
+		r.add(Erreur, "", "%v", errCreer)
+	} else if !creer {
 		r.add(Info, "", "%s=false (ou absente) : première étape, la synchronisation ne créera que le dépôt restic et les checks Healthchecks des jobs `files` ; aucun volume, planning ni destination Zerobyte", VarCreerPlannings)
 	}
-	if rt := f.Defauts.Fichiers.Retention; rt != nil && (rt.Vide() || rt.negatif()) {
-		r.add(Erreur, "", "defauts.fichiers.retention : au moins un niveau positif est obligatoire")
+	if rt := f.Defauts.Files.Retention; rt != nil && (rt.Vide() || rt.negatif()) {
+		r.add(Erreur, "", "defauts.files.retention : au moins un niveau positif est obligatoire")
 	}
 	// Domaine de ping : les destinations de notification de Zerobyte l'exigent dans WEBHOOK_ALLOWED_ORIGINS.
 	if ou.ok && plan.HCPingURL != "" {
@@ -301,15 +311,12 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 			r.add(Erreur, cle, "namespace %q non défini", j.Namespace)
 		}
 		fp.Planning = j.Namespace + "/" + fp.Nom
-		fp.PingDebut = PingDebut(j, f.Defauts.Fichiers)
+		fp.PingDebut = PingDebut(j, f.Defauts.Files)
 		if len([]rune(fp.Planning)) > 128 {
 			r.add(Erreur, cle, "nom du planning %q trop long (128 caractères au plus pour <namespace>/<nom>)", fp.Planning)
 		}
 		// stockage
 		fp.Stockage = j.Stockage
-		if fp.Stockage == "" {
-			fp.Stockage = f.Defauts.Fichiers.Stockage
-		}
 		if fp.Stockage == "" {
 			fp.Stockage = f.Defauts.Stockage
 		}
@@ -322,16 +329,16 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		switch {
 		case j.Retention != nil:
 			fp.Retention = *j.Retention
-		case f.Defauts.Fichiers.Retention != nil:
-			fp.Retention = *f.Defauts.Fichiers.Retention
+		case f.Defauts.Files.Retention != nil:
+			fp.Retention = *f.Defauts.Files.Retention
 		}
 		if fp.Retention.Vide() || fp.Retention.negatif() {
-			r.add(Erreur, cle, "rétention absente ou vide : définissez retention ou defauts.fichiers.retention (au moins un niveau positif ; un planning sans rétention ne supprime jamais rien)")
+			r.add(Erreur, cle, "rétention absente ou vide : définissez retention ou defauts.files.retention (au moins un niveau positif ; un planning sans rétention ne supprime jamais rien)")
 		}
 		if err := ValiderCron(j.Cron); err != nil {
 			r.add(Erreur, cle, "%v", err)
 		}
-		ck := r.resoudreCheck(f, cle, j.Namespace, j.Check, f.Defauts.Fichiers.Check, slugs, canalNS)
+		ck := r.resoudreCheck(f, cle, j.Namespace, j.Check, f.Defauts.Files.Check, slugs, canalNS)
 		fp.Slug, fp.GraceSec, fp.Canaux, fp.CanauxDefinis = ck.Slug, ck.GraceSec, ck.Canaux, ck.Definis
 		if j.Avant != "" && j.Avant != "sqlite" && j.Avant != "garage-meta" {
 			r.add(Erreur, cle, "avant: %q inconnu (sqlite ou garage-meta)", j.Avant)
@@ -548,7 +555,7 @@ func controlerVariablesFichiers(f *Fichier, o Options, r *Resultat, plan *Plan) 
 		return
 	}
 	vus := map[string]bool{}
-	attendues := []string{VarZerobyteAPI, VarCreerPlannings}
+	attendues := []string{VarZerobyteAPI, VarCreerPlannings, VarRetirerAnciens}
 	for _, fp := range plan.Fichiers {
 		if !vus[fp.Stockage] {
 			vus[fp.Stockage] = true

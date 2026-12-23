@@ -1,6 +1,7 @@
 package sauvegardes
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,9 @@ func TestPlanFichiers(t *testing.T) {
 	im := par["immich-fichiers"]
 	if im.Retention.Quotidiennes != 7 || im.Retention.Hebdomadaires != 4 || im.IncludePaths[0] != "app-data/immich/library" {
 		t.Errorf("immich : défauts et chemin relatif : %+v", im)
+	}
+	if len(r.Plan.Stockages) != 1 || r.Plan.Stockages[0].Compression != "max" {
+		t.Errorf("compression du stockage : %+v", r.Plan.Stockages)
 	}
 	if !im.PingDebut || p.PingDebut {
 		t.Errorf("ping /start : défaut true (immich), surcharge false (paperless) : %v %v", im.PingDebut, p.PingDebut)
@@ -201,5 +205,100 @@ func TestInterrupteurCreerPlannings(t *testing.T) {
 		if info := contient(r, Info, "première étape"); info == c.creer {
 			t.Errorf("%q : l'information « première étape » doit apparaître seulement si les plannings ne sont pas créés (creer=%v, info=%v)", c.val, c.creer, info)
 		}
+	}
+}
+
+func TestInterrupteurRetirerAnciens(t *testing.T) {
+	cas := []struct {
+		creer, retirer string
+		erreur, avert  string
+	}{
+		{"true", "true", "", "ZEROBYTE_RETIRER_ANCIENS=true"},
+		{"false", "true", "refusé", ""},
+		{"", "true", "refusé", ""},
+		{"true", "false", "", ""},
+		{"true", "", "", ""},
+		{"true", "oui", "ZEROBYTE_RETIRER_ANCIENS", ""},
+	}
+	for _, c := range cas {
+		env := map[string]string{VarCreerPlannings: c.creer, VarRetirerAnciens: c.retirer}
+		r := analyser(t, jobsTest(t), env, false)
+		if c.erreur != "" {
+			if r.OK() || !contient(r, Erreur, c.erreur) {
+				t.Errorf("%+v : erreur %q attendue : %v", c, c.erreur, r.Diagnostics)
+			}
+			continue
+		}
+		if !r.OK() {
+			t.Errorf("%+v : %v", c, r.Erreurs())
+		}
+		if got := contient(r, Avertissement, "seront désactivés"); got != (c.avert != "") {
+			t.Errorf("%+v : avertissement de migration = %v", c, got)
+		}
+	}
+}
+
+func TestCompressionStockageInvalide(t *testing.T) {
+	f := jobsTest(t, [2]string{"compression: max", "compression: ultra"})
+	r := analyser(t, f, nil, false)
+	if r.OK() || !contient(r, Erreur, "compression") {
+		t.Errorf("compression invalide acceptée : %v", r.Diagnostics)
+	}
+}
+
+func TestAnciensDefautsRefuses(t *testing.T) {
+	base, err := os.ReadFile("testdata/jobs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cas := []struct{ nom, de, vers, attendu string }{
+		{"database à plat", "  database:\n    mode: logique\n    compte_lecture_seule: creer\n", "  mode: logique\n  compte_lecture_seule: creer\n  database:\n", "defauts.database.mode"},
+		{"retention à plat", "  files:\n    retention:", "  retention: { quotidiennes: 1 }\n  files:\n    retention:", "defauts.database.retention"},
+		{"fichiers renommé", "  files:\n    retention", "  fichiers:\n    retention", "defauts.files"},
+		{"stockage dans files", "  files:\n", "  files:\n    stockage: s3-test\n", "defauts.stockage"},
+		{"stockage dans database", "  database:\n", "  database:\n    stockage: s3-test\n", "defauts.stockage"},
+	}
+	for _, c := range cas {
+		s := string(base)
+		if !strings.Contains(s, c.de) {
+			t.Fatalf("%s : motif absent", c.nom)
+		}
+		_, err := Decoder([]byte(strings.Replace(s, c.de, c.vers, 1)))
+		if err == nil || !strings.Contains(err.Error(), c.attendu) || !strings.Contains(err.Error(), "defauts") {
+			t.Errorf("%s : refus avec correction attendu (%q) : %v", c.nom, c.attendu, err)
+		}
+	}
+}
+
+func TestDefautsParType(t *testing.T) {
+	// valeurs par défaut de files distinctes de celles de database ; surcharge par job ; defauts.files absent
+	r := analyser(t, jobsTest(t), nil, false)
+	if !r.OK() {
+		t.Fatal(r.Erreurs())
+	}
+	f := jobsTest(t, [2]string{"    check: { grace: 2h }\n  files:", "    check: { grace: 5h }\n  files:"})
+	r = analyser(t, f, nil, false)
+	nbDB := 0
+	for _, j := range r.Plan.Jobs {
+		if j.GraceSec == 5*3600 {
+			nbDB++
+		}
+	}
+	if nbDB == 0 {
+		t.Error("database : la grâce de defauts.database.check doit s'appliquer aux jobs sans surcharge")
+	}
+	for _, fp := range r.Plan.Fichiers {
+		if fp.GraceSec == 5*3600 {
+			t.Errorf("files : %s ne doit pas hériter de defauts.database.check", fp.Cle)
+		}
+		if fp.Cle == "immich-fichiers" && (fp.Retention.Annuelles != 0 || fp.GraceSec != 10800) {
+			t.Errorf("files : défauts defauts.files : %+v", fp)
+		}
+	}
+	// defauts.files absent : un job files sans rétention propre est refusé
+	f = jobsTest(t, [2]string{"  files:\n    retention: { quotidiennes: 7, hebdomadaires: 4, mensuelles: 3 }\n    check: { grace: 3h }\n    ping: { debut: true }\n", ""})
+	r = analyser(t, f, nil, false)
+	if r.OK() || !contient(r, Erreur, "rétention") {
+		t.Errorf("sans defauts.files, les jobs sans rétention sont refusés : %v", r.Diagnostics)
 	}
 }

@@ -119,6 +119,16 @@ type Stockage struct {
 	// PathStyle : style « path » (https://endpoint/bucket/clé). Absent = true : on n'utilise PAS le style virtual-hosted
 	// (isVirtualHostedStyle=false côté Databasus). `path_style: false` l'active explicitement.
 	PathStyle *bool `yaml:"path_style"`
+	// Compression : mode de compression du dépôt restic de Zerobyte (off, auto ou max ; défaut auto). Sans effet sur Databasus.
+	Compression string `yaml:"compression"`
+}
+
+// CompressionZerobyte : mode effectif (défaut auto).
+func (s Stockage) CompressionZerobyte() string {
+	if s.Compression == "" {
+		return "auto"
+	}
+	return s.Compression
 }
 
 // StylePath : style path voulu (défaut : oui).
@@ -146,22 +156,28 @@ func PingDebut(j JobFichiers, d DefautsFichiers) bool {
 	return true
 }
 
-// DefautsFichiers : valeurs par défaut de `jobs.files` (Zerobyte).
+// DefautsDatabase : valeurs par défaut de `jobs.database` (Databasus), sous `defauts.database`.
+type DefautsDatabase struct {
+	Mode               string       `yaml:"mode"`
+	CompteLectureSeule string       `yaml:"compte_lecture_seule"`
+	Retention          *Retention   `yaml:"retention"`
+	Check              *CheckDefaut `yaml:"check"`
+}
+
+// DefautsFichiers : valeurs par défaut de `jobs.files` (Zerobyte), sous `defauts.files`.
 type DefautsFichiers struct {
-	Stockage  string       `yaml:"stockage"`
 	Retention *Retention   `yaml:"retention"`
 	Check     *CheckDefaut `yaml:"check"`
 	Ping      *PingDefaut  `yaml:"ping"`
 }
 
+// Defauts : à la racine, seul ce qui est commun aux deux types (un seul stockage S3 partagé, un seul fuseau) ; le reste est sous
+// `database` (Databasus) ou `files` (Zerobyte), comme `jobs`.
 type Defauts struct {
-	Stockage           string          `yaml:"stockage"`
-	Fuseau             string          `yaml:"fuseau"`
-	Mode               string          `yaml:"mode"`
-	CompteLectureSeule string          `yaml:"compte_lecture_seule"`
-	Retention          *Retention      `yaml:"retention"`
-	Check              *CheckDefaut    `yaml:"check"`
-	Fichiers           DefautsFichiers `yaml:"fichiers"`
+	Stockage string          `yaml:"stockage"`
+	Fuseau   string          `yaml:"fuseau"`
+	Database DefautsDatabase `yaml:"database"`
+	Files    DefautsFichiers `yaml:"files"`
 }
 
 // Identifiants : noms de variables lus dans la ressource Coolify de la stack de la source (chacun facultatif).
@@ -289,6 +305,9 @@ func Decoder(b []byte) (*Fichier, error) {
 	if err := yaml.Unmarshal(b, &entete); err == nil && entete.Version == 1 {
 		return nil, errors.New(MessageMigrationV1)
 	}
+	if err := verifierAnciensDefauts(b); err != nil {
+		return nil, err
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var f Fichier
@@ -382,19 +401,63 @@ const (
 	// VarCreerPlannings : interrupteur « première étape » de la gateway. Absent ou false : la synchronisation des jobs `files` ne crée que le
 	// dépôt restic et les checks Healthchecks (ni volume, ni planning, ni destination, aucune suppression côté Zerobyte). true : tout.
 	VarCreerPlannings = "ZEROBYTE_CREER_PLANNINGS"
+	// VarRetirerAnciens : interrupteur de migration. À true ET à l'application (pas en simulation), les plannings Zerobyte qui ne sont pas
+	// gérés par le deployer sont désactivés, privés de leurs notifications puis renommés « [OLD] … ». Défaut false.
+	VarRetirerAnciens = "ZEROBYTE_RETIRER_ANCIENS"
 )
 
 // CreerPlannings lit l'interrupteur : absent ou vide = false ; true/false (1/0 aussi, casse libre) ; toute autre valeur est une erreur.
 func CreerPlannings(env func(string) (string, bool)) (bool, error) {
+	return interrupteur(env, VarCreerPlannings)
+}
+
+// RetirerAnciens lit ZEROBYTE_RETIRER_ANCIENS (mêmes valeurs que CreerPlannings).
+func RetirerAnciens(env func(string) (string, bool)) (bool, error) {
+	return interrupteur(env, VarRetirerAnciens)
+}
+
+func interrupteur(env func(string) (string, bool), nom string) (bool, error) {
 	if env == nil {
 		env = os.LookupEnv
 	}
-	v, _ := env(VarCreerPlannings)
+	v, _ := env(nom)
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "false", "0":
 		return false, nil
 	case "true", "1":
 		return true, nil
 	}
-	return false, fmt.Errorf("%s : valeur %q invalide (attendu true ou false ; absente = false)", VarCreerPlannings, v)
+	return false, fmt.Errorf("%s : valeur %q invalide (attendu true ou false ; absente = false)", nom, v)
+}
+
+// verifierAnciensDefauts refuse, avec la correction à faire, les clés de l'ancien agencement de `defauts` (database à plat à la racine,
+// `fichiers`) : sans cela un ancien fichier serait lu avec de mauvaises valeurs, ou échouerait sur un message peu parlant.
+func verifierAnciensDefauts(b []byte) error {
+	var d struct {
+		Defauts map[string]yaml.Node `yaml:"defauts"`
+	}
+	if err := yaml.Unmarshal(b, &d); err != nil {
+		return nil // l'erreur de forme sera rapportée par le décodage strict
+	}
+	var m []string
+	for _, k := range []string{"mode", "compte_lecture_seule", "retention", "check"} {
+		if _, ok := d.Defauts[k]; ok {
+			m = append(m, fmt.Sprintf("defauts.%s : clé de `jobs.database`, à déplacer dans defauts.database.%s", k, k))
+		}
+	}
+	if _, ok := d.Defauts["fichiers"]; ok {
+		m = append(m, "defauts.fichiers : renommé defauts.files (comme jobs.files)")
+	}
+	for _, t := range []string{"database", "files"} {
+		var sous struct {
+			Stockage string `yaml:"stockage"`
+		}
+		if n, ok := d.Defauts[t]; ok && n.Decode(&sous) == nil && sous.Stockage != "" {
+			m = append(m, fmt.Sprintf("defauts.%s.stockage : le stockage par défaut est unique, à placer à la racine de defauts (defauts.stockage)", t))
+		}
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return fmt.Errorf("jobs.yaml : ancien agencement de `defauts` refusé (la racine ne garde que stockage et fuseau, communs aux deux types ; le reste est sous defauts.database et defauts.files) :\n  - %s", strings.Join(m, "\n  - "))
 }

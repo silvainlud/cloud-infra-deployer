@@ -220,6 +220,8 @@ type synchro struct {
 	uuids map[string]string
 	// creerPlannings : ZEROBYTE_CREER_PLANNINGS. false = « première étape » : dépôt restic et checks Healthchecks seulement.
 	creerPlannings bool
+	// retirerAnciens : ZEROBYTE_RETIRER_ANCIENS (migration : désactive, dénotifie et renomme les plannings non gérés).
+	retirerAnciens bool
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).
@@ -241,14 +243,20 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 		}
 		vues[v] = nom
 	}
-	creer := true
+	creer, retirer := true, false
 	if len(p.Fichiers) > 0 {
 		var err error
 		if creer, err = sauvegardes.CreerPlannings(o.Env); err != nil {
 			return r, err
 		}
+		if retirer, err = sauvegardes.RetirerAnciens(o.Env); err != nil {
+			return r, err
+		}
+		if retirer && !creer {
+			return r, fmt.Errorf("%s=true avec %s=false refusé : on couperait les anciennes sauvegardes sans que les nouvelles existent", sauvegardes.VarRetirerAnciens, sauvegardes.VarCreerPlannings)
+		}
 	}
-	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx, creerPlannings: creer}
+	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx, creerPlannings: creer, retirerAnciens: retirer}
 	lg := o.journal()
 	mode := "application"
 	if o.DryRun {

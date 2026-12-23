@@ -492,3 +492,253 @@ func TestPingDebutSupprimeSiDesactive(t *testing.T) {
 		}
 	}
 }
+
+// ---- migration : ZEROBYTE_RETIRER_ANCIENS ----
+
+func lireNotifs(b *banc, id int) int { return len(b.zb.Affectations[id]) }
+
+func planningParNom(b *banc, nom string) map[string]any {
+	for _, p := range b.zb.Plannings {
+		if p["name"] == nom {
+			return p
+		}
+	}
+	return nil
+}
+
+func destParNom(b *banc, nom string) bool {
+	for _, d := range b.zb.Destinations {
+		if d["name"] == nom {
+			return true
+		}
+	}
+	return false
+}
+
+// bancAnciens : synchro complète déjà appliquée, puis des plannings « à la main ».
+func bancAnciens(t *testing.T) (*banc, map[string]int) {
+	b := nouveauBancComplet(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	depot := b.zb.Depots[0]["shortId"].(string)
+	ids := map[string]int{}
+	dPropre := b.zb.AjouterDestinationHistorique("Discord vieux A")
+	dPartagee := b.zb.AjouterDestinationHistorique("Mail partagé")
+	dGeree := b.zb.AjouterDestinationHistorique("Mail pour planning géré à la main")
+	ids["dPropre"], ids["dPartagee"] = dPropre, dPartagee
+	_, ids["a1"] = b.zb.AjouterPlanningHistorique("vieux-immich", "vol", depot, true, dPropre, dPartagee)
+	_, ids["a2"] = b.zb.AjouterPlanningHistorique("vieux-paperless", "vol", depot, true, dPartagee)
+	_, ids["deja"] = b.zb.AjouterPlanningHistorique("[OLD] déjà fait", "vol", depot, false)
+	// planning avec le préfixe d'un namespace connu mais sans destination du deployer : jamais touché ; sa destination est donc conservée
+	_, ids["main"] = b.zb.AjouterPlanningHistorique("media/fait main", "vol", depot, true, dGeree)
+	long := strings.Repeat("é", 125)
+	_, ids["long"] = b.zb.AjouterPlanningHistorique(long, "vol", depot, true)
+	return b, ids
+}
+
+func TestRetirerAnciensSimulationEtGarde(t *testing.T) {
+	b, ids := bancAnciens(t)
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "true"
+	b.zb.Appels = nil
+	r, err := b.lancer(true, true)
+	if err != nil {
+		t.Fatalf("%v\n%+v", err, r.Elements)
+	}
+	if e := b.ecrituresZB(); len(e) != 0 {
+		t.Errorf("simulation : aucune écriture attendue : %v", e)
+	}
+	if actions(r, "ancien")[SimuleMaj] != 3 || actions(r, "ancien")[Inchange] != 1 || actions(r, "ancien-destination")[SimuleMaj] != 2 {
+		t.Errorf("rapport : %+v", r.Compte())
+	}
+	if lireNotifs(b, ids["a1"]) != 2 || planningParNom(b, "vieux-immich") == nil {
+		t.Error("simulation : rien ne doit changer")
+	}
+	// variable à false : rien, même appliqué
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "false"
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	if planningParNom(b, "vieux-immich") == nil || planningParNom(b, "vieux-immich")["enabled"] != true {
+		t.Error("variable à false : les anciens plannings ne doivent pas être touchés")
+	}
+}
+
+func TestRetirerAnciensApplique(t *testing.T) {
+	b, ids := bancAnciens(t)
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "true"
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%+v", err, r.Elements)
+	}
+	p := planningParNom(b, "[OLD] vieux-immich")
+	if p == nil || p["enabled"] != false || lireNotifs(b, ids["a1"]) != 0 {
+		t.Fatalf("vieux-immich : %v", p)
+	}
+	// rétention, essais et délai conservés par le renommage
+	rp := p["retentionPolicy"].(map[string]any)
+	if rp["keepLast"] != 3.0 || rp["keepWithinDuration"] != "30d" || p["maxRetries"] != 3 || p["retryDelay"] != 20 {
+		t.Errorf("le renommage doit conserver rétention/essais/délai : %v", p)
+	}
+	if p["includePaths"] == nil || p["excludePatterns"] == nil {
+		t.Errorf("chemins perdus : %v", p)
+	}
+	if planningParNom(b, "[OLD] vieux-paperless") == nil || planningParNom(b, "[OLD] [OLD] déjà fait") != nil {
+		t.Error("renommages attendus ; jamais un double préfixe")
+	}
+	// destinations : la propre supprimée, la partagée supprimée aussi (utilisée seulement par des anciens), celle d'un planning hors migration conservée
+	if destParNom(b, "Discord vieux A") || destParNom(b, "Mail partagé") {
+		t.Error("destinations d'anciens plannings inutilisées : suppression attendue")
+	}
+	if !destParNom(b, "Mail pour planning géré à la main") {
+		t.Error("destination d'un planning hors migration : à conserver")
+	}
+	if pm := planningParNom(b, "media/fait main"); pm == nil || pm["enabled"] != true {
+		t.Error("planning du namespace créé à la main : jamais touché")
+	}
+	// nom trop long : tronqué à 128 unités, avertissement
+	trouve := false
+	for _, pl := range b.zb.Plannings {
+		n := pl["name"].(string)
+		if strings.HasPrefix(n, "[OLD] éé") {
+			trouve = true
+			if longueurUTF16(n) > 128 {
+				t.Errorf("nom trop long : %d", longueurUTF16(n))
+			}
+		}
+	}
+	avert := strings.Join(r.Avertir, "\n")
+	if !trouve || !strings.Contains(avert, "tronqué") {
+		t.Errorf("nom tronqué attendu : %v", r.Avertir)
+	}
+	// les nouveaux plannings du deployer, destinations incluses, intacts
+	if _, _, dd, dpl := b.zb.Compteurs(); dpl != 3+5 || dd != 8+1 {
+		t.Errorf("plannings %d (3 gérés + 5 anciens), destinations %d (8 gérées + 1 gardée)", dpl, dd)
+	}
+	for _, p := range b.zb.Plannings {
+		if strings.HasPrefix(p["name"].(string), "media/Paperless") && p["enabled"] != true {
+			t.Error("planning géré désactivé")
+		}
+	}
+	if len(b.zb.Depots) != 1 || len(b.zb.Volumes) != 2 {
+		t.Error("dépôts et volumes ne sont jamais touchés")
+	}
+	rapport, _ := json.Marshal(r)
+	for _, secret := range []string{cleZerobyte, mdpRestic, s3Acces, s3Secret, "hooks.example.test"} {
+		if strings.Contains(string(rapport), secret) {
+			t.Errorf("secret ou URL dans le rapport : %s", secret)
+		}
+	}
+	// idempotence
+	b.zb.Appels = nil
+	r2, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := b.ecrituresZB(); len(e) != 0 {
+		t.Errorf("deuxième passe : aucune écriture attendue : %v", e)
+	}
+	for _, e := range r2.Elements {
+		if e.Action != Inchange {
+			t.Errorf("deuxième passe : %+v", e)
+		}
+	}
+}
+
+func TestRetirerAnciensRefuseSansCreation(t *testing.T) {
+	b, _ := bancAnciens(t)
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "true"
+	b.env["ZEROBYTE_CREER_PLANNINGS"] = "false"
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err == nil || !strings.Contains(err.Error(), "ZEROBYTE_RETIRER_ANCIENS") {
+		t.Fatalf("refus attendu : %v", err)
+	}
+	if len(b.ecrituresZB()) != 0 {
+		t.Error("aucune écriture avant le refus")
+	}
+	b.env["ZEROBYTE_CREER_PLANNINGS"] = "true"
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "peut-être"
+	if _, err := b.lancer(false, false); err == nil || !strings.Contains(err.Error(), "ZEROBYTE_RETIRER_ANCIENS") {
+		t.Fatalf("valeur invalide : %v", err)
+	}
+}
+
+func TestRetirerAnciensNomDejaPris(t *testing.T) {
+	b, _ := bancAnciens(t)
+	depot := b.zb.Depots[0]["shortId"].(string)
+	b.zb.AjouterPlanningHistorique("[OLD] vieux-immich", "vol", depot, false)
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "true"
+	r, err := b.lancer(false, false)
+	if err == nil && r.Echecs == 0 {
+		t.Fatal("collision de nom : échec attendu")
+	}
+	if p := planningParNom(b, "vieux-immich"); p == nil || p["enabled"] != true || len(b.zb.Affectations[p["id"].(int)]) != 2 {
+		t.Errorf("collision : le planning ne doit pas être modifié à moitié : %v", p)
+	}
+	if !destParNom(b, "Discord vieux A") || !destParNom(b, "Mail partagé") {
+		t.Error("destinations conservées : un de leurs plannings n'a pas été retiré")
+	}
+}
+
+func TestCompressionDuDepotMiseAJour(t *testing.T) {
+	b := nouveauBancComplet(t)
+	for i := range b.plan.Stockages {
+		b.plan.Stockages[i].Compression = "max"
+	}
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%+v", err, r.Elements)
+	}
+	if b.zb.Depots[0]["compressionMode"] != "max" {
+		t.Errorf("dépôt créé en compression max : %v", b.zb.Depots[0]["compressionMode"])
+	}
+	// dépôt existant en auto : seul compressionMode est modifié, config intacte
+	b.zb.Depots[0]["compressionMode"] = "auto"
+	cfgAvant, _ := json.Marshal(b.zb.Depots[0]["config"])
+	b.zb.Appels = nil
+	r, err = b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.zb.Depots[0]["compressionMode"] != "max" {
+		t.Error("compression non mise à jour")
+	}
+	if cfgApres, _ := json.Marshal(b.zb.Depots[0]["config"]); string(cfgApres) != string(cfgAvant) {
+		t.Error("la configuration du dépôt ne doit pas changer")
+	}
+	if a := actions(r, "depot"); a[MisAJour] != 1 {
+		t.Errorf("rapport dépôt : %v", a)
+	}
+	ecr := b.ecrituresZB()
+	if len(ecr) != 1 || !strings.HasPrefix(ecr[0], "PATCH /api/v1/repositories/") {
+		t.Errorf("une seule écriture attendue (PATCH du dépôt) : %v", ecr)
+	}
+	// simulation : annoncée, non appliquée
+	b.zb.Depots[0]["compressionMode"] = "auto"
+	b.zb.Appels = nil
+	r, _ = b.lancer(true, false)
+	if actions(r, "depot")[SimuleMaj] != 1 || len(b.ecrituresZB()) != 0 {
+		t.Errorf("simulation : %v %v", actions(r, "depot"), b.ecrituresZB())
+	}
+	// un dépôt historique d'un autre nom n'est jamais touché
+	b.zb.Depots = append(b.zb.Depots, map[string]any{"id": "x", "shortId": "histo", "name": "ancien-depot", "type": "s3", "compressionMode": "off", "config": map[string]any{}})
+	b.zb.Depots[0]["compressionMode"] = "max"
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err != nil || len(b.ecrituresZB()) != 0 {
+		t.Errorf("dépôt historique : aucune écriture attendue : %v %v", err, b.ecrituresZB())
+	}
+}
+
+func TestNomAncien(t *testing.T) {
+	if n, tr := nomAncien("a"); n != "[OLD] a" || tr {
+		t.Error(n)
+	}
+	if n, _ := nomAncien("[OLD] a"); n != "[OLD] a" {
+		t.Error(n)
+	}
+	n, tr := nomAncien(strings.Repeat("x", 200))
+	if !tr || longueurUTF16(n) != 128 {
+		t.Errorf("%d %v", longueurUTF16(n), tr)
+	}
+}

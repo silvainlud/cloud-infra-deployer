@@ -55,6 +55,8 @@ type StockagePlan struct {
 	Bucket    string `json:"bucket"`
 	Prefix    string `json:"prefix"`
 	PathStyle bool   `json:"path_style"` // true = style path ; Databasus : isVirtualHostedStyle = !path_style
+	// Compression : mode de compression du dépôt restic de Zerobyte (off, auto, max).
+	Compression string `json:"compression,omitempty"`
 }
 
 type JobPlan struct {
@@ -368,13 +370,16 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if s.Bucket == "" || s.Endpoint == "" {
 			r.add(Erreur, "", "stockage %q : endpoint et bucket sont obligatoires", k)
 		}
+		if c := s.CompressionZerobyte(); c != "off" && c != "auto" && c != "max" {
+			r.add(Erreur, "", "stockage %q : compression %q invalide (off, auto ou max)", k, s.Compression)
+		}
 		for _, v := range []string{s.Endpoint, s.Region, s.Bucket} {
 			if strings.Contains(v, "A_FOURNIR") {
 				r.add(Erreur, "", "stockage %q : valeur à fournir (A_FOURNIR)", k)
 			}
 		}
 		plan.Stockages = append(plan.Stockages, StockagePlan{Cle: k, Type: s.Type, Endpoint: s.Endpoint, Region: s.Region,
-			Bucket: s.Bucket, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.StylePath()})
+			Bucket: s.Bucket, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.StylePath(), Compression: s.CompressionZerobyte()})
 	}
 	if f.Defauts.Stockage != "" {
 		if _, ok := f.Stockages[f.Defauts.Stockage]; !ok {
@@ -391,12 +396,12 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	if fuseau != "UTC" {
 		r.add(Avertissement, "", "fuseau %q : Databasus évalue ses cron en UTC (le TZ du conteneur est sans effet) : le cron de jobs.yaml est converti en UTC avec le décalage actuel, et Healthchecks reçoit le cron d'origine avec tz=%s. Au changement d'heure (mars, octobre) la sauvegarde glisse d'une heure tant que la synchronisation n'a pas été relancée : la relancer après chaque changement d'heure", fuseau, fuseau)
 	}
-	switch m := f.Defauts.Mode; m {
+	switch m := f.Defauts.Database.Mode; m {
 	case "", "logique":
 	default:
-		r.add(Erreur, "", "defauts.mode %q non pris en charge (seul « logique » l'est)", m)
+		r.add(Erreur, "", "defauts.database.mode %q non pris en charge (seul « logique » l'est)", m)
 	}
-	compte := f.Defauts.CompteLectureSeule
+	compte := f.Defauts.Database.CompteLectureSeule
 	switch compte {
 	case "":
 		compte = "creer"
@@ -404,10 +409,10 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	case "utiliser_existant", "aucun":
 		compte = "utiliser_existant"
 	default:
-		r.add(Erreur, "", "defauts.compte_lecture_seule %q : « creer » ou « utiliser_existant » attendu", compte)
+		r.add(Erreur, "", "defauts.database.compte_lecture_seule %q : « creer » ou « utiliser_existant » attendu", compte)
 	}
-	if f.Defauts.Retention != nil && (f.Defauts.Retention.Vide() || f.Defauts.Retention.negatif()) {
-		r.add(Erreur, "", "defauts.retention : au moins un niveau positif est obligatoire")
+	if f.Defauts.Database.Retention != nil && (f.Defauts.Database.Retention.Vide() || f.Defauts.Database.Retention.negatif()) {
+		r.add(Erreur, "", "defauts.database.retention : au moins un niveau positif est obligatoire")
 	}
 
 	// ---- outils ----
@@ -543,11 +548,11 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		switch {
 		case j.Retention != nil:
 			jp.Retention = *j.Retention
-		case f.Defauts.Retention != nil:
-			jp.Retention = *f.Defauts.Retention
+		case f.Defauts.Database.Retention != nil:
+			jp.Retention = *f.Defauts.Database.Retention
 		}
 		if jp.Retention.Vide() || jp.Retention.negatif() {
-			r.add(Erreur, cle, "rétention absente ou vide : définissez retention ou defauts.retention (au moins un niveau positif)")
+			r.add(Erreur, cle, "rétention absente ou vide : définissez retention ou defauts.database.retention (au moins un niveau positif)")
 		}
 		// planning et check
 		if err := ValiderCron(j.Cron); err != nil {
@@ -560,7 +565,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 				r.add(Info, cle, "cron %q (%s) → %q UTC pour Databasus", j.Cron, jp.Fuseau, utc)
 			}
 		}
-		ck := r.resoudreCheck(f, cle, j.Namespace, j.Check, f.Defauts.Check, slugs, canalNS)
+		ck := r.resoudreCheck(f, cle, j.Namespace, j.Check, f.Defauts.Database.Check, slugs, canalNS)
 		jp.Slug, jp.GraceSec, jp.Canaux, jp.CanauxDefinis = ck.Slug, ck.GraceSec, ck.Canaux, ck.Definis
 		// source
 		src, err := ParserSource(j.Source)

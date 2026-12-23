@@ -126,11 +126,18 @@ type ConfigDepot struct {
 }
 
 type Depot struct {
-	ID      string      `json:"id"`
-	ShortID string      `json:"shortId"`
-	Name    string      `json:"name"`
-	Type    string      `json:"type"`
-	Config  ConfigDepot `json:"config"`
+	ID              string      `json:"id"`
+	ShortID         string      `json:"shortId"`
+	Name            string      `json:"name"`
+	Type            string      `json:"type"`
+	Config          ConfigDepot `json:"config"`
+	CompressionMode string      `json:"compressionMode"`
+}
+
+// MajCompressionDepot ne modifie QUE le mode de compression d'un dépôt (PATCH /repositories/:shortId {compressionMode} : ni la
+// configuration, ni les secrets, ni le nom ne sont envoyés).
+func (c *Client) MajCompressionDepot(ctx context.Context, shortID, mode string) error {
+	return c.do(ctx, "PATCH", "/repositories/"+url.PathEscape(shortID), map[string]string{"compressionMode": mode}, nil)
 }
 
 type CreationDepot struct {
@@ -288,9 +295,54 @@ type Planning struct {
 	ExcludePatterns []string   `json:"excludePatterns"`
 	IncludePaths    []string   `json:"includePaths"`
 	MaxRetries      int        `json:"maxRetries"`
-	Volume          *RefNom    `json:"volume"`
-	Repository      *RefNom    `json:"repository"`
-	Notifications   []Affecte  `json:"notifications"`
+	// RetryDelay : délai entre essais en minutes (la liste le convertit depuis des millisecondes).
+	RetryDelay int `json:"retryDelay"`
+	// RetentionBrute : politique de rétention telle que lue (conserve keepLast, keepWithinDuration… pour un renommage sans perte).
+	RetentionBrute json.RawMessage `json:"-"`
+	Volume         *RefNom         `json:"volume"`
+	Repository     *RefNom         `json:"repository"`
+	Notifications  []Affecte       `json:"notifications"`
+}
+
+// UnmarshalJSON conserve aussi la rétention brute.
+func (p *Planning) UnmarshalJSON(b []byte) error {
+	type alias Planning
+	var a alias
+	if err := json.Unmarshal(b, &a); err != nil {
+		return err
+	}
+	var r struct {
+		Retention json.RawMessage `json:"retentionPolicy"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return err
+	}
+	*p = Planning(a)
+	if s := strings.TrimSpace(string(r.Retention)); s != "" && s != "null" {
+		p.RetentionBrute = r.Retention
+	}
+	return nil
+}
+
+// ActiverPlanning active ou désactive un planning (PATCH /backups/:shortId/enabled : aucun autre champ n'est touché).
+func (c *Client) ActiverPlanning(ctx context.Context, shortID string, actif bool) error {
+	return c.do(ctx, "PATCH", "/backups/"+url.PathEscape(shortID)+"/enabled", map[string]bool{"enabled": actif}, nil)
+}
+
+// RenommerPlanning change le nom d'un planning existant. Zerobyte n'a pas de route dédiée : PATCH /backups/:shortId exige repositoryId et
+// cronExpression, et remplace la rétention, maxRetries et retryDelay par ceux du corps (valeurs par défaut s'ils manquent) : on renvoie donc
+// les valeurs lues, la rétention telle quelle ; les autres champs absents du corps restent inchangés.
+func (c *Client) RenommerPlanning(ctx context.Context, p Planning, nom string) error {
+	corps := struct {
+		Name           string          `json:"name"`
+		RepositoryID   string          `json:"repositoryId"`
+		Enabled        bool            `json:"enabled"`
+		CronExpression string          `json:"cronExpression"`
+		Retention      json.RawMessage `json:"retentionPolicy,omitempty"`
+		MaxRetries     int             `json:"maxRetries"`
+		RetryDelay     int             `json:"retryDelay"`
+	}{nom, p.RepositoryID, p.Enabled, p.CronExpression, p.RetentionBrute, p.MaxRetries, max(p.RetryDelay, 1)}
+	return c.do(ctx, "PATCH", "/backups/"+url.PathEscape(p.ShortID), corps, nil)
 }
 
 // Affecte : destination rattachée à un planning (dans la liste des plannings).

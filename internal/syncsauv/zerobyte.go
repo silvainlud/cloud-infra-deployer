@@ -71,6 +71,10 @@ func (s *synchro) zerobyte() {
 	idDest := s.zbDestinations(fichiers, dests)
 	voulus := s.zbPlannings(fichiers, plannings, dests, idDepot, idVolume, idDest)
 	s.zbOrphelins(plannings, volumes, dests, voulus, idVolume, idDest)
+	if s.retirerAnciens {
+		// Après la création et la mise à jour des nouveaux plannings : les anciens ne sont coupés qu'une fois les nouveaux en place.
+		s.zbAnciens(plannings, voulus)
+	}
 	lg.Info("📁 Zerobyte terminé")
 }
 
@@ -128,7 +132,7 @@ func (s *synchro) zbDepots(fichiers []sauvegardes.FichierPlan, existants []zerob
 		if ex == nil {
 			id := aCreer
 			if !s.o.DryRun {
-				d, err := s.d.Zerobyte.CreerDepot(s.ctx, zerobyte.CreationDepot{Name: cle, Config: zerobyte.ConfigDepot{
+				d, err := s.d.Zerobyte.CreerDepot(s.ctx, zerobyte.CreationDepot{Name: cle, CompressionMode: plan.Compression, Config: zerobyte.ConfigDepot{
 					Backend: "s3", Endpoint: plan.Endpoint, Bucket: plan.Bucket, Region: plan.Region,
 					AccessKeyID: s.o.env(sauvegardes.VarS3Acces(cle)), SecretAccessKey: s.o.env(sauvegardes.VarS3Secret(cle)),
 					CustomPassword: s.o.env(sauvegardes.VarResticMdp(cle))}})
@@ -158,9 +162,24 @@ func (s *synchro) zbDepots(fichiers []sauvegardes.FichierPlan, existants []zerob
 		}
 		e := Element{Type: "depot", Cle: cle, Action: Inchange}
 		if len(d) > 0 {
-			// Un dépôt n'est jamais modifié : le mot de passe restic et les snapshots y sont liés. Divergence signalée seulement.
+			// Un dépôt n'est jamais modifié (config, secrets) : le mot de passe restic et les snapshots y sont liés. Divergence signalée seulement.
 			e.Detail = "diverge de jobs.yaml (" + strings.Join(d, ", ") + ") : non modifié, à corriger dans Zerobyte"
 			s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("dépôt Zerobyte %q : %s", cle, e.Detail))
+		}
+		// Seule exception : le mode de compression, réglage sans lien avec les secrets ni les données déjà écrites (seuls les prochains
+		// snapshots sont compressés autrement). Dépôt reconnu par son nom (celui du stockage de jobs.yaml) : un dépôt historique d'un autre nom n'est jamais touché.
+		if voulu := plan.Compression; voulu != "" && ex.CompressionMode != "" && ex.CompressionMode != voulu {
+			if !s.o.DryRun {
+				if err := s.d.Zerobyte.MajCompressionDepot(s.ctx, ex.ShortID, voulu); err != nil {
+					s.echec("depot", cle, f.Namespace, err)
+					continue
+				}
+			}
+			e.Action = s.simule(false)
+			if e.Detail != "" {
+				e.Detail += " ; "
+			}
+			e.Detail += "compression " + ex.CompressionMode + " → " + voulu
 		}
 		s.ajoute(e)
 	}

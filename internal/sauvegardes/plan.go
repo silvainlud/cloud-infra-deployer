@@ -64,6 +64,9 @@ func (p *Plan) Controler() error {
 	}
 	st := map[string]bool{}
 	for _, s := range p.Stockages {
+		if s.Compression != "" && s.Compression != "off" && s.Compression != "auto" && s.Compression != "max" {
+			add("stockage %q : compression invalide", s.Cle)
+		}
 		if !reCle.MatchString(s.Cle) || s.Type != "s3" || !reTexte.MatchString(s.Endpoint) || !reTexte.MatchString(s.Bucket) || s.Bucket == "" || !reTexte.MatchString(s.Region) || !reTexte.MatchString(s.Prefix) {
 			add("stockage %q invalide", s.Cle)
 		}

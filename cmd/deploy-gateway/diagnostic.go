@@ -172,6 +172,29 @@ func diagnostiquerZerobyte(ctx context.Context, w io.Writer, c *zerobyte.Client,
 	test("GET /volumes", func() (int, error) { l, e := c.Volumes(ctx); return len(l), e })
 	test("GET /backups", func() (int, error) { l, e := c.Plannings(ctx); return len(l), e })
 	test("GET /notifications/destinations", func() (int, error) { l, e := c.Destinations(ctx); return len(l), e })
+	// Migration (ZEROBYTE_RETIRER_ANCIENS) : lecture seule, nombre de plannings que le retrait toucherait. Sans jobs.yaml, les namespaces ne sont pas
+	// connus : un planning est compté s'il n'a aucune destination « cloud-infra/… » et ne porte pas déjà « [OLD] » (estimation haute).
+	if pl, err := c.Plannings(ctx); err == nil {
+		var n, deja int
+		utilises := map[int]bool{}
+		for _, p := range pl {
+			gere := false
+			for _, a := range p.Notifications {
+				gere = gere || strings.HasPrefix(a.Name, sauvegardes.PrefixeObjetGere)
+			}
+			switch {
+			case gere:
+			case strings.HasPrefix(p.Name, "[OLD] "):
+				deja++
+			default:
+				n++
+				for _, a := range p.Notifications {
+					utilises[a.DestinationID] = true
+				}
+			}
+		}
+		fmt.Fprintf(w, "  ℹ️ migration : %d planning(s) non géré(s) seraient désactivés et renommés « [OLD] » (%d déjà « [OLD] »), %d destination(s) de notification concernée(s) (supprimées si plus utilisées)\n", n, deja, len(utilises))
+	}
 	if m, err := c.Machines(ctx); err != nil {
 		fmt.Fprintf(w, "  ⚠️ GET /volumes/source-machines : %v (ENABLE_REMOTE_AGENTS absent ? sans objet tant qu'aucun job n'a d'agent)\n", err)
 	} else {

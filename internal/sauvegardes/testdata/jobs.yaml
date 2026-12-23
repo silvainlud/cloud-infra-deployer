@@ -10,16 +10,16 @@ agents:
 passerelles:
   tailscale-db-backup: { stack: project/headscale, service: tailscale-db-backup, serveur: project, ip_cle: git-db }
 stockages:
-  s3-test: { type: s3, endpoint: "https://s3.example.test", region: us-east-1, bucket: databasus, prefix: "", path_style: false }
+  s3-test: { type: s3, endpoint: "https://s3.example.test", region: us-east-1, bucket: databasus, prefix: "", path_style: false, compression: max }
 defauts:
   stockage: s3-test
   fuseau: UTC
-  mode: logique
-  compte_lecture_seule: creer
-  retention: { horaires: 24, quotidiennes: 7, hebdomadaires: 4, mensuelles: 3, annuelles: 1 }
-  check: { grace: 2h }
-  fichiers:
-    stockage: s3-test
+  database:
+    mode: logique
+    compte_lecture_seule: creer
+    retention: { horaires: 24, quotidiennes: 7, hebdomadaires: 4, mensuelles: 3, annuelles: 1 }
+    check: { grace: 2h }
+  files:
     retention: { quotidiennes: 7, hebdomadaires: 4, mensuelles: 3 }
     check: { grace: 3h }
     ping: { debut: true }

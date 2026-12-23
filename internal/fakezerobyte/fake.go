@@ -60,6 +60,13 @@ func erreur(w http.ResponseWriter, code int, m string) {
 	ecrire(w, code, map[string]string{"message": m})
 }
 
+func compression(c map[string]any) string {
+	if m, _ := c["compressionMode"].(string); m != "" {
+		return m
+	}
+	return "auto"
+}
+
 func nomPris(l []map[string]any, nom string, sauf any) bool {
 	for _, e := range l {
 		if e["name"] == nom && e["id"] != sauf {
@@ -111,6 +118,17 @@ func (f *Fake) depots(w http.ResponseWriter, r *http.Request, p []string, c map[
 	switch {
 	case len(p) == 0 && r.Method == "GET":
 		ecrire(w, 200, f.Depots)
+	case len(p) == 1 && r.Method == "PATCH":
+		for _, d := range f.Depots {
+			if d["shortId"] == p[0] {
+				if m, ok := c["compressionMode"].(string); ok {
+					d["compressionMode"] = m
+				}
+				ecrire(w, 200, d)
+				return
+			}
+		}
+		erreur(w, 404, "Repository not found")
 	case len(p) == 0 && r.Method == "POST":
 		nom, _ := c["name"].(string)
 		cfg, _ := c["config"].(map[string]any)
@@ -136,7 +154,7 @@ func (f *Fake) depots(w http.ResponseWriter, r *http.Request, p []string, c map[
 		pub["accessKeyId"], pub["secretAccessKey"] = secretMasque, secretMasque
 		delete(pub, "customPassword")
 		id := f.id("r")
-		d := map[string]any{"id": "uuid-" + id, "shortId": id, "name": nom, "type": "s3", "config": pub, "compressionMode": "auto", "status": "unknown"}
+		d := map[string]any{"id": "uuid-" + id, "shortId": id, "name": nom, "type": "s3", "config": pub, "compressionMode": compression(c), "status": "unknown"}
 		f.Depots = append(f.Depots, d)
 		ecrire(w, 201, map[string]any{"message": "Repository created", "repository": map[string]any{"id": d["id"], "shortId": id, "name": nom}})
 	default:
@@ -398,6 +416,15 @@ func (f *Fake) plannings(w http.ResponseWriter, r *http.Request, p []string, c m
 		// c["tags"] est accepté puis ignoré, comme dans Zerobyte 0.47.1.
 		f.Plannings = append(f.Plannings, pl)
 		ecrire(w, 201, pl)
+	case len(p) == 2 && p[1] == "enabled" && r.Method == "PATCH":
+		_, pl := trouver(p[0])
+		e, ok := c["enabled"].(bool)
+		if pl == nil || !ok {
+			erreur(w, 404, "Backup schedule not found")
+			return
+		}
+		pl["enabled"] = e
+		ecrire(w, 200, map[string]bool{"success": true})
 	case len(p) == 1 && r.Method == "PATCH":
 		_, pl := trouver(p[0])
 		if pl == nil {
@@ -418,7 +445,18 @@ func (f *Fake) plannings(w http.ResponseWriter, r *http.Request, p []string, c m
 			pl["name"] = nom
 		}
 		pl["cronExpression"], pl["repositoryId"], pl["retentionPolicy"] = cron, dep, retention()
-		pl["excludePatterns"], pl["includePaths"] = c["excludePatterns"], c["includePaths"]
+		if _, ok := c["excludePatterns"]; ok {
+			pl["excludePatterns"] = c["excludePatterns"]
+		}
+		if _, ok := c["includePaths"]; ok {
+			pl["includePaths"] = c["includePaths"]
+		}
+		if m, ok := c["retentionPolicy"].(map[string]any); ok && len(m) > 0 {
+			pl["retentionPolicy"] = m // renvoyée telle quelle (keepLast, keepWithinDuration… conservés)
+		}
+		if x, ok := c["retryDelay"].(float64); ok {
+			pl["retryDelay"] = int(x)
+		}
 		if e, ok := c["enabled"].(bool); ok {
 			pl["enabled"] = e
 		}
@@ -477,4 +515,35 @@ func (f *Fake) plannings(w http.ResponseWriter, r *http.Request, p []string, c m
 	default:
 		erreur(w, 404, "Not found")
 	}
+}
+
+// AjouterDestinationHistorique crée une destination de notification « à la main » (non gérée) et renvoie son id.
+func (f *Fake) AjouterDestinationHistorique(nom string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n++
+	f.Destinations = append(f.Destinations, map[string]any{"id": f.n, "name": nom, "enabled": true, "status": "unknown", "type": "generic",
+		"config": map[string]any{"type": "generic", "url": "https://hooks.example.test/x", "method": "POST"}})
+	return f.n
+}
+
+// AjouterPlanningHistorique crée un planning « à la main » (rétention riche, 3 essais, 20 min), rattaché aux destinations données
+// (succès et échec). Renvoie son shortId et son id.
+func (f *Fake) AjouterPlanningHistorique(nom, volume, depot string, actif bool, destinations ...int) (string, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.n++
+	id := f.n
+	short := f.id("b")
+	f.Plannings = append(f.Plannings, map[string]any{
+		"id": id, "shortId": short, "name": nom, "volumeId": 1, "repositoryId": depot, "enabled": actif, "cronExpression": "0 3 * * *",
+		"retentionPolicy": map[string]any{"keepLast": 3.0, "keepDaily": 7.0, "keepWithinDuration": "30d"},
+		"excludePatterns": []any{"*.tmp"}, "includePaths": []any{"/x"}, "maxRetries": 3, "retryDelay": 20,
+		"volume": map[string]any{"name": volume}, "repository": map[string]any{"shortId": depot}})
+	var a []map[string]any
+	for _, d := range destinations {
+		a = append(a, map[string]any{"scheduleId": id, "destinationId": d, "notifyOnStart": false, "notifyOnSuccess": true, "notifyOnWarning": true, "notifyOnFailure": true})
+	}
+	f.Affectations[id] = a
+	return short, id
 }
