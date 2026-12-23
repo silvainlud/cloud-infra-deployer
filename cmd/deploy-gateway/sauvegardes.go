@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
@@ -132,6 +133,7 @@ func cmdSyncSauvegardes(args []string) error {
 	if u := os.Getenv("HC_URL"); u != "" {
 		plan.HCURL = u
 	}
+	plan.HCSiteURL = strings.TrimRight(os.Getenv("HC_SITE_URL"), "/")
 	if plan.DatabasusURL == "" || plan.HCURL == "" {
 		return errors.New("URL de Databasus ou de Healthchecks introuvable : définissez DATABASUS_URL et HC_URL")
 	}

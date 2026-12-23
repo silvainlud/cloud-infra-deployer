@@ -41,6 +41,7 @@ ecrire_resume() {
         (if .rapport then
           "", "| Type | Élément | Namespace | Action | Détail |", "|---|---|---|---|---|",
           (.rapport.elements[] | "| \(.type) | `\(.cle)` | \(.namespace // "") | \(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.action) | \(.detail // "") |"),
+          (.rapport.projets_healthchecks // [] | .[] | "", "🩺 Projet Healthchecks « \(.nom // .namespace) » (\(.namespace)) : " + (if (.lien // "") != "" then "[\(.id)](\(.lien))" else "`\(.id)`" end)),
           (.rapport.avertissements // [] | .[] | "", "⚠️ \(.)"),
           (if (.erreur // "") != "" then "", "❌ \(.erreur)" else empty end)
         else "", "Interrompue (étape \(.etape // "?")) : \(.message // "")" end)' "$SUMMARY_DIR/sauvegardes-sync-summary.json"

@@ -56,6 +56,15 @@ type Rapport struct {
 	Elements []Element `json:"elements"`
 	Echecs   int       `json:"echecs"`
 	Avertir  []string  `json:"avertissements,omitempty"`
+	Projets  []Projet  `json:"projets_healthchecks,omitempty"`
+}
+
+// Projet Healthchecks d'un namespace (identifiant déclaré dans jobs.yaml, lien si le site est connu).
+type Projet struct {
+	Namespace string `json:"namespace"`
+	Nom       string `json:"nom,omitempty"`
+	ID        string `json:"id"`
+	Lien      string `json:"lien,omitempty"`
 }
 
 func (r *Rapport) add(e Element) {
@@ -298,6 +307,14 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 	projet := ns.ProjetHC
 	if projet == "" {
 		projet = ns.Nom
+	}
+	if ns.ProjetHCID != "" {
+		p := Projet{Namespace: ns.Cle, Nom: projet, ID: ns.ProjetHCID}
+		if s.p.HCSiteURL != "" {
+			p.Lien = s.p.HCSiteURL + "/projects/" + ns.ProjetHCID + "/checks/"
+		}
+		s.r.Projets = append(s.r.Projets, p)
+		s.o.journal().Info("🩺 projet Healthchecks", "namespace", ns.Cle, "projet", projet, "id", p.ID, "lien", p.Lien)
 	}
 	canaux, err := hc.Canaux(s.ctx)
 	if err != nil {

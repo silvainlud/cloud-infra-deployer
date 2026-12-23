@@ -36,7 +36,7 @@ func (p *Plan) Controler() error {
 	}
 	ns := map[string]bool{}
 	for _, n := range p.Namespaces {
-		if !reCle.MatchString(n.Cle) || strings.TrimSpace(n.Nom) == "" || !reTexte.MatchString(n.Nom) || !reTexte.MatchString(n.Description) || !reTexte.MatchString(n.Workspace) || !reTexte.MatchString(n.ProjetHC) {
+		if !reCle.MatchString(n.Cle) || strings.TrimSpace(n.Nom) == "" || !reTexte.MatchString(n.Nom) || !reTexte.MatchString(n.Description) || !reTexte.MatchString(n.Workspace) || !reTexte.MatchString(n.ProjetHC) || (n.ProjetHCID != "" && !reUUID.MatchString(n.ProjetHCID)) {
 			add("namespace %q invalide", n.Cle)
 		}
 		ns[n.Cle] = true

@@ -64,6 +64,9 @@ type Namespace struct {
 
 type NamespaceHC struct {
 	Projet string `yaml:"projet"`
+	// ProjetID : identifiant (UUID) du projet Healthchecks, affiché dans le rapport avec un lien. L'API v3 ne l'expose pas :
+	// il ne sert qu'à l'affichage et à repérer une erreur de copie (il ne prouve pas que la clé d'API est celle de ce projet).
+	ProjetID string `yaml:"projet_id"`
 	// Canaux : intégrations Healthchecks du projet qui reçoivent les alertes de chaque check (nom, identifiant, type comme « email »,
 	// ou « * » pour toutes). Défaut : ["*"]. Surchargeable par job (check.canaux). L'API ne crée pas les intégrations.
 	Canaux []string `yaml:"canaux"`

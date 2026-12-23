@@ -91,6 +91,7 @@ func (m *Manager) Lancer(d Demande) (*Op, error) {
 	}
 	plan := *d.Plan
 	plan.DatabasusURL, plan.HCURL, plan.HCPingURL = m.Cfg.DatabasusURL, m.Cfg.HCURL, strings.TrimRight(m.Cfg.HCPingURL, "/")
+	plan.HCSiteURL = strings.TrimRight(m.Cfg.HCSiteURL, "/")
 	if manquants := SecretsManquants(&plan, m.env); len(manquants) > 0 {
 		return nil, &ErrRequete{"variables d'environnement absentes sur la gateway : " + strings.Join(manquants, ", ")}
 	}

@@ -20,6 +20,7 @@ type Sauvegardes struct {
 	Namespaces     []string `yaml:"namespaces"` // seuls ces namespaces (donc ces variables d'environnement) peuvent être traités
 	DatabasusURL   string   `yaml:"databasus_url"`
 	HCURL          string   `yaml:"healthchecks_url"`
+	HCSiteURL      string   `yaml:"healthchecks_site_url"` // facultatif : interface web de Healthchecks, pour les liens du rapport
 	HCPingURL      string   `yaml:"healthchecks_ping_url"` // domaine de ping vu par Databasus (contient la clé de ping dans le webhook)
 	DelaiMinutes   int      `yaml:"delai_minutes"`
 }
@@ -56,6 +57,9 @@ func (s *Sauvegardes) valider() []string {
 		if !urlHTTPS(u) {
 			add("%s : URL http(s) sans identifiants attendue", nom)
 		}
+	}
+	if s.HCSiteURL != "" && !urlHTTPS(s.HCSiteURL) {
+		add("healthchecks_site_url : URL http(s) sans identifiants attendue")
 	}
 	if s.DelaiMinutes == 0 {
 		s.DelaiMinutes = 20

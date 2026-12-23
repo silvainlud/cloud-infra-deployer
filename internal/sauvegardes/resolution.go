@@ -40,7 +40,8 @@ type NamespacePlan struct {
 	Cle         string `json:"cle"`
 	Nom         string `json:"nom"`
 	Description string `json:"description,omitempty"`
-	Workspace   string `json:"workspace,omitempty"`           // workspace Databasus (défaut : Nom)
+	Workspace   string `json:"workspace,omitempty"` // workspace Databasus (défaut : Nom)
+	ProjetHCID  string `json:"projet_healthchecks_id,omitempty"`
 	ProjetHC    string `json:"projet_healthchecks,omitempty"` // documentation seulement
 }
 
@@ -94,6 +95,7 @@ type Plan struct {
 	DatabasusURL string           `json:"databasus_url,omitempty"`
 	HCURL        string           `json:"healthchecks_url,omitempty"`
 	HCPingURL    string           `json:"healthchecks_ping_url,omitempty"`
+	HCSiteURL    string           `json:"-"` // interface web de Healthchecks (liens du rapport) : jamais lue de la requête
 	Namespaces   []NamespacePlan  `json:"namespaces"`
 	Stockages    []StockagePlan   `json:"stockages"`
 	Passerelles  []PasserellePlan `json:"passerelles,omitempty"`
@@ -166,6 +168,8 @@ func chargerService(depot, serveur, stack, service string) (*Compose, *ServiceCo
 	return c, s, nil
 }
 
+var reUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 var reCron = regexp.MustCompile(`^\S+(\s+\S+){4}$`)
 
 // ValiderCron : expression à cinq champs (minute heure jour-du-mois mois jour-de-semaine), formes *, N, A-B, */S, A-B/S, listes.
@@ -228,7 +232,10 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if ws == "" {
 			ws = n.Nom
 		}
-		plan.Namespaces = append(plan.Namespaces, NamespacePlan{Cle: k, Nom: n.Nom, Description: n.Description, Workspace: ws, ProjetHC: strings.TrimSpace(n.Healthchecks.Projet)})
+		if id := strings.TrimSpace(n.Healthchecks.ProjetID); id != "" && !reUUID.MatchString(id) {
+			r.add(Erreur, k, "healthchecks.projet_id %q : UUID attendu (identifiant du projet dans l'URL /projects/<uuid>/)", id)
+		}
+		plan.Namespaces = append(plan.Namespaces, NamespacePlan{Cle: k, Nom: n.Nom, Description: n.Description, Workspace: ws, ProjetHC: strings.TrimSpace(n.Healthchecks.Projet), ProjetHCID: strings.TrimSpace(n.Healthchecks.ProjetID)})
 	}
 	controlerVariablesGateway(f, o, r, env)
 	for _, k := range sortedKeys(f.Stockages) {

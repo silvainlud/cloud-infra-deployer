@@ -99,6 +99,7 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
 		{"base absente", [][2]string{{"check: { slug: db-immich, grace: 30m }\n    base: immich\n", "check: { slug: db-immich, grace: 30m }\n"}}, "base: obligatoire"},
 		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\" }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
+		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\" } }"}}, "UUID attendu"},
 		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"\"] } }"}}, "canaux : nom d'intégration vide"},
 		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
 	}

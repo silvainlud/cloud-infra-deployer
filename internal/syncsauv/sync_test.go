@@ -461,3 +461,22 @@ func TestWorkspaceSurnomme(t *testing.T) {
 		t.Errorf("espaces : %+v", b.db.Espaces)
 	}
 }
+
+func TestProjetHealthchecksAffiche(t *testing.T) {
+	b := nouveauBanc(t)
+	const id = "c4062d76-81a9-461c-bd28-ae874abc9438"
+	b.plan.HCSiteURL = "https://hc.example.test"
+	for i := range b.plan.Namespaces {
+		if b.plan.Namespaces[i].Cle == "media" {
+			b.plan.Namespaces[i].ProjetHCID = id
+		}
+	}
+	r, err := b.lancer(true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lien := "https://hc.example.test/projects/" + id + "/checks/"
+	if len(r.Projets) != 1 || r.Projets[0].Lien != lien || !strings.Contains(r.Texte(), lien) || !strings.Contains(r.Markdown(), "("+lien+")") {
+		t.Errorf("%+v", r.Projets)
+	}
+}

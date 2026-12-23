@@ -23,6 +23,9 @@ func (r *Rapport) Texte() string {
 		}
 		fmt.Fprintf(&b, "  %s %-8s %-34s %s%s\n", emoji[e.Action], e.Type, e.Cle, e.Action, d)
 	}
+	for _, p := range r.Projets {
+		fmt.Fprintf(&b, "  🩺 projet Healthchecks %s (%s) : %s %s\n", p.Nom, p.Namespace, p.ID, p.Lien)
+	}
 	for _, a := range r.Avertir {
 		fmt.Fprintf(&b, "  ⚠️ %s\n", a)
 	}
@@ -50,6 +53,13 @@ func (r *Rapport) Markdown() string {
 	fmt.Fprintf(&b, "### %s\n\n| Type | Élément | Namespace | Action | Détail |\n|---|---|---|---|---|\n", titre)
 	for _, e := range r.Elements {
 		fmt.Fprintf(&b, "| %s | `%s` | %s | %s %s | %s |\n", e.Type, e.Cle, e.Namespace, emoji[e.Action], e.Action, e.Detail)
+	}
+	for _, p := range r.Projets {
+		if p.Lien != "" {
+			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : [%s](%s)\n", p.Nom, p.Namespace, p.ID, p.Lien)
+		} else {
+			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : `%s`\n", p.Nom, p.Namespace, p.ID)
+		}
 	}
 	for _, a := range r.Avertir {
 		fmt.Fprintf(&b, "\n⚠️ %s\n", a)
