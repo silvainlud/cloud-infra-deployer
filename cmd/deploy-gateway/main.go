@@ -32,6 +32,8 @@ func main() {
 		err = cmdServe(os.Args[2:])
 	case "diagnostic":
 		err = cmdDiagnostic(os.Args[2:])
+	case "diagnostic-sauvegardes":
+		err = cmdDiagnosticSauvegardes(os.Args[2:])
 	case "sante":
 		err = cmdSante()
 	case "version":
@@ -47,5 +49,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: deploy-gateway serve [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | diagnostic <alias> [ressources.yaml] | sante | version")
+	fmt.Fprintln(os.Stderr, "usage: deploy-gateway serve [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version")
 }

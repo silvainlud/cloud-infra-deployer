@@ -244,6 +244,12 @@ Le contrat Databasus est figé par des fixtures et un faux serveur validé contr
 À vérifier : le corps exact du webhook (mots-clés lus dans le code source de Databasus), la création réelle d'un compte limité,
 l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak, le compte technique sans 2FA, l'API Healthchecks en production.
 
+### Lecture des variables dans Coolify : instance, repli, diagnostic
+
+- Chaque entrée de `sauvegardes.ressources` est lue avec la paire `COOLIFY_<NOM>` de son `serveur`, sauf si `coolify: <NOM>` est donné : à utiliser quand la ressource est gérée par une autre instance Coolify (ex. `project/keycloak` est gérée par l'instance **INFRA** : `coolify: infra` dans son `.coolify.yaml`, donc `coolify: INFRA` ici). Avec le mauvais jeton, Coolify répond `404 Application not found`.
+- Sur un 404, la gateway essaie l'autre type (application ↔ service) ; si la ressource répond ainsi, un avertissement des journaux demande de corriger `type:`. Sinon, une ligne `❌` des journaux (jamais dans l'action) donne l'instance, l'hôte Coolify, la route essayée, le code, le message de Coolify et les causes probables (mauvaise instance/jeton, uuid mal copié, ressource `database` non lisible, jeton d'une autre équipe).
+- Diagnostic local, sans valeur affichée : `deploy-gateway diagnostic-sauvegardes ressources.yaml` avec les `COOLIFY_<NOM>_URL` / `_TOKEN` locaux : pour chaque ressource, application puis service, existence de chaque variable, valeur masquée ou non.
+
 ### Répartition des checks Healthchecks (un projet par namespace)
 
 - Chaque check est lu, créé et mis à jour avec la clé `HC_API_KEY_<NS>` du namespace de son job, jamais une autre (un test sur le faux Healthchecks à trois projets le verrouille). Le rapport, le résumé et les journaux donnent pour chaque check le namespace et le `projet_id` attendu, et pour chaque projet son lien et la liste des jobs.

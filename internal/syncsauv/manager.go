@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
+	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
@@ -135,7 +136,7 @@ func (m *Manager) executer(op *Op, plan *sauvegardes.Plan, dry, supprimer bool) 
 		deps = Dependances{Databasus: databasus.New(plan.DatabasusURL),
 			HC: func(cle string) *healthchecks.Client { return healthchecks.New(plan.HCURL, cle) }}
 		if m.Coolify != nil {
-			deps.Variables = &lecteurAlias{cfg: m.Cfg, clients: m.Coolify}
+			deps.Variables = &lecteurAlias{cfg: m.Cfg, clients: m.Coolify, log: m.Log, op: op.ID}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(m.Cfg.DelaiMinutes)*time.Minute)
@@ -202,6 +203,49 @@ type LecteurCoolify interface {
 type lecteurAlias struct {
 	cfg     *config.Sauvegardes
 	clients map[string]LecteurCoolify
+	log     *slog.Logger
+	op      string
+}
+
+// CleClient : clé du client Coolify d'une ressource : l'instance désignée par « coolify » si présente, sinon celle du serveur.
+func CleClient(r config.RessourceCoolify) string {
+	if r.Coolify != "" {
+		return "coolify:" + r.Coolify
+	}
+	return r.Serveur
+}
+
+// lireVariable lit une variable ; sur un 404 (uuid inconnu de cette instance pour ce type), essaie l'autre type (application ↔ service)
+// et journalise dans la gateway la route qui répond, l'instance et son hôte (jamais le jeton).
+func (l *lecteurAlias) lireVariable(ctx context.Context, c LecteurCoolify, alias string, r config.RessourceCoolify, nom string) (string, bool, error) {
+	v, ok, err := c.LireVariable(ctx, r.Type, r.UUID, nom)
+	var h *coolify.ErreurHTTP
+	if err == nil || !errors.As(err, &h) || h.Code != 404 || (r.Type != "application" && r.Type != "service") {
+		return v, ok, err
+	}
+	hote := ""
+	if hc, y := c.(interface{ Hote() string }); y {
+		hote = hc.Hote()
+	}
+	autre := "service"
+	if r.Type == "service" {
+		autre = "application"
+	}
+	v2, ok2, err2 := c.LireVariable(ctx, autre, r.UUID, nom)
+	instance := CleClient(r)
+	if err2 == nil {
+		if l.log != nil {
+			l.log.Warn("⚠️ ressource Coolify trouvée sous un autre type", "operation", l.op, "ressource", alias, "type_declare", r.Type, "type_reel", autre,
+				"instance", instance, "hote_coolify", hote, "indice", "corrigez type: dans .coolify.yaml et dans sauvegardes.ressources")
+		}
+		return v2, ok2, nil
+	}
+	if l.log != nil {
+		l.log.Error("❌ ressource Coolify introuvable (application et service)", "operation", l.op, "ressource", alias, "uuid", r.UUID, "type_declare", r.Type,
+			"serveur", r.Serveur, "instance", instance, "hote_coolify", hote, "route_essayee", h.Chemin, "http", h.Code, "message_coolify", h.Message,
+			"indice", "uuid inconnu de cette instance : mauvaise instance/jeton (champ coolify de sauvegardes.ressources, aligné sur « coolify: » du .coolify.yaml) ? uuid mal copié ? ressource de type database (non lisible) ? jeton d'une autre équipe ?")
+	}
+	return "", false, &diag.Annotee{Err: err, Note: "ressource Coolify " + alias + " introuvable sur l'instance " + instance + " : vérifier l'uuid et l'instance (champ coolify)"}
 }
 
 func (l *lecteurAlias) autorisee(rl sauvegardes.RessourceLien) (string, config.RessourceCoolify, bool) {
@@ -232,9 +276,9 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 	for _, rl := range ressources {
 		alias, r, _ := l.autorisee(rl)
 		noms = append(noms, alias)
-		c := l.clients[r.Serveur]
+		c := l.clients[CleClient(r)]
 		if c == nil {
-			return Valeur{}, fmt.Errorf("pas de client Coolify pour le serveur %q (ressource %s)", r.Serveur, alias)
+			return Valeur{}, fmt.Errorf("pas de client Coolify %q pour la ressource %s", CleClient(r), alias)
 		}
 		for _, nom := range candidats {
 			permis := false
@@ -245,7 +289,7 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 				refuses[nom] = true
 				continue
 			}
-			v, ok, err := c.LireVariable(ctx, r.Type, r.UUID, nom)
+			v, ok, err := l.lireVariable(ctx, c, alias, r, nom)
 			switch {
 			case err != nil:
 				return Valeur{}, fmt.Errorf("lecture de %s dans la ressource Coolify %s : %w", nom, alias, err)

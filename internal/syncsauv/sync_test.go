@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"log/slog"
 	"net/http/httptest"
@@ -936,5 +937,57 @@ func TestMemeCleApiPourDeuxNamespacesRefusee(t *testing.T) {
 	}
 	if len(b.ecritures()) != 0 {
 		t.Error("écriture malgré la clé dupliquée")
+	}
+}
+
+// clientParType : répond 404 « Application not found » pour les types absents de sa table.
+type clientParType struct {
+	existe map[string]bool // type → l'uuid existe sous ce type
+	appel  []string
+}
+
+func (c *clientParType) Hote() string { return "coolify.exemple.test" }
+func (c *clientParType) LireVariable(_ context.Context, typ, uuid, nom string) (string, bool, error) {
+	c.appel = append(c.appel, typ)
+	if !c.existe[typ] {
+		return "", false, &coolify.ErreurHTTP{Code: 404, Op: "lecture variable", Methode: "GET", Chemin: "/api/v1/" + typ + "s/" + uuid + "/envs", Message: "Application not found."}
+	}
+	return "mdp-reel", true, nil
+}
+
+func TestRessourceCoolifyInstanceEtRepli404(t *testing.T) {
+	var logs bytes.Buffer
+	lg := slog.New(slog.NewJSONHandler(&logs, nil))
+	r := config.RessourceCoolify{Serveur: "project", Coolify: "INFRA", UUID: "uuid-kc-1234", Type: "application", Variables: []string{"KEYCLOAK_DB_PASSWORD"}}
+	cfg := &config.Sauvegardes{Coolify: map[string]config.RessourceCoolify{"kc": r}}
+	lien := sauvegardes.RessourceLien{Stack: "project/keycloak/database", Serveur: "project", Type: "application", UUID: "uuid-kc-1234"}
+	ctx := context.Background()
+
+	// l'instance désignée par « coolify » est utilisée, pas celle du serveur
+	infra, projet := &clientParType{existe: map[string]bool{"application": true}}, &clientParType{}
+	l := &lecteurAlias{cfg: cfg, log: lg, op: "op1", clients: map[string]LecteurCoolify{"coolify:INFRA": infra, "project": projet}}
+	v, err := l.Lire(ctx, []sauvegardes.RessourceLien{lien}, []string{"KEYCLOAK_DB_PASSWORD"})
+	if err != nil || v.Valeur != "mdp-reel" || len(projet.appel) != 0 {
+		t.Fatalf("%+v %v projet=%v", v, err, projet.appel)
+	}
+	// 404 en application, la ressource existe en service : repli et avertissement dans les journaux
+	infra.existe = map[string]bool{"service": true}
+	if v, err = l.Lire(ctx, []sauvegardes.RessourceLien{lien}, []string{"KEYCLOAK_DB_PASSWORD"}); err != nil || v.Valeur != "mdp-reel" || !strings.Contains(logs.String(), "type_reel") {
+		t.Fatalf("repli : %+v %v %s", v, err, logs.String())
+	}
+	// 404 partout : erreur journalisée avec instance et hôte, réponse réduite mais actionnable, jamais de jeton
+	logs.Reset()
+	infra.existe = nil
+	_, err = l.Lire(ctx, []sauvegardes.RessourceLien{lien}, []string{"KEYCLOAK_DB_PASSWORD"})
+	if err == nil {
+		t.Fatal("erreur attendue")
+	}
+	for _, w := range []string{"❌", "coolify:INFRA", "coolify.exemple.test", "uuid inconnu de cette instance", "op1", "Application not found."} {
+		if !strings.Contains(logs.String(), w) {
+			t.Errorf("journaux sans %q : %s", w, logs.String())
+		}
+	}
+	if red := diag.Reduit(err, "op1"); !strings.Contains(red, "instance coolify:INFRA") || strings.Contains(red, "/api/v1") || strings.Contains(red, "Application not found") {
+		t.Errorf("réponse : %q", red)
 	}
 }

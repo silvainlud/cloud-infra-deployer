@@ -943,6 +943,9 @@ func (s *synchro) origine(j sauvegardes.JobPlan, orig, _ string) {
 
 // valeurMasquee : valeur vide, ou faite uniquement d'astérisques ou « <hidden> » (formes de masquage possibles : à confirmer sur la
 // version de Coolify installée).
+// ValeurMasquee : exporté pour le diagnostic local.
+func ValeurMasquee(v string) bool { return valeurMasquee(v) }
+
 func valeurMasquee(v string) bool {
 	t := strings.TrimSpace(v)
 	return t == "" || strings.Trim(t, "*•") == "" || strings.EqualFold(t, "<hidden>") || strings.EqualFold(t, "hidden")

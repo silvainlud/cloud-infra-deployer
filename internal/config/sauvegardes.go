@@ -31,7 +31,10 @@ type Sauvegardes struct {
 
 // RessourceCoolify : une application ou un service Docker Compose de Coolify.
 type RessourceCoolify struct {
-	Serveur   string   `yaml:"serveur"` // clé de « serveurs » (paire COOLIFY_<NOM>_URL / _TOKEN)
+	Serveur string `yaml:"serveur"` // clé de « serveurs » (paire COOLIFY_<NOM>_URL / _TOKEN)
+	// Coolify : facultatif, nom de la paire COOLIFY_<NOM>_URL / _TOKEN de l'instance qui gère cette ressource, quand ce n'est pas celle
+	// de « serveur » (ex. la stack project/keycloak est gérée par l'instance INFRA : « coolify: infra » dans son .coolify.yaml).
+	Coolify   string   `yaml:"coolify"`
 	UUID      string   `yaml:"uuid"`
 	Type      string   `yaml:"type"` // application | service
 	Variables []string `yaml:"variables"`
@@ -84,6 +87,9 @@ func (s *Sauvegardes) valider() []string {
 		}
 		if r.Type != "application" && r.Type != "service" {
 			add("coolify %q : type application ou service attendu", alias)
+		}
+		if r.Coolify != "" && !reCoolify.MatchString(r.Coolify) {
+			add("coolify %q : nom de paire Coolify invalide %q (majuscules, ex. INFRA)", alias, r.Coolify)
 		}
 		if len(r.Variables) == 0 {
 			add("coolify %q : liste blanche de variables obligatoire", alias)

@@ -19,6 +19,14 @@ import (
 // (point ouvert) et surchargeable par GATEWAY_COOLIFY_ENVS_PATH.
 const CheminEnvsDefaut = "/api/v1/applications/{uuid}/envs"
 
+// Hote : hôte de l'URL Coolify (jamais le jeton), pour les journaux.
+func (c *Client) Hote() string {
+	if u, err := url.Parse(c.Base); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "(URL illisible)"
+}
+
 // ErrIndisponible couvre erreurs réseau et réponses 5xx.
 var ErrIndisponible = errors.New("coolify indisponible")
 

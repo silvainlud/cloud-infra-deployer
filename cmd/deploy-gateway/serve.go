@@ -87,6 +87,16 @@ func cmdServe(args []string) error {
 		clients[nom] = c
 		lecteurs[nom] = c
 	}
+	// Instances désignées par le champ « coolify » de sauvegardes.ressources (ex. INFRA pour project/keycloak) : clé « coolify:<NOM> ».
+	for _, nom := range cfg.PairesSauvegardes() {
+		u, t := os.Getenv("COOLIFY_"+nom+"_URL"), os.Getenv("COOLIFY_"+nom+"_TOKEN")
+		if u == "" || t == "" {
+			return fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires (sauvegardes.ressources, champ coolify)", nom, nom)
+		}
+		c := coolify.New(u, t)
+		c.CheminEnv = getenv("DEPLOY_COOLIFY_ENVS_PATH", coolify.CheminEnvsDefaut)
+		lecteurs["coolify:"+nom] = c
+	}
 	rd, err := getenvInt("DEPLOY_RATE_REPO", 20)
 	if err != nil {
 		return err

@@ -262,6 +262,22 @@ func glob(motif, s string) bool {
 }
 
 // ServeurUtilise indique si au moins une ressource cible ce serveur.
+// PairesSauvegardes : paires COOLIFY_<NOM> demandées explicitement (champ coolify) par la liste blanche des sauvegardes.
+func (c *Config) PairesSauvegardes() []string {
+	var o []string
+	seen := map[string]bool{}
+	if c.Sauvegardes != nil {
+		for _, r := range c.Sauvegardes.Coolify {
+			if r.Coolify != "" && !seen[r.Coolify] {
+				seen[r.Coolify] = true
+				o = append(o, r.Coolify)
+			}
+		}
+	}
+	sort.Strings(o)
+	return o
+}
+
 func (c *Config) ServeurUtilise(nom string) bool {
 	for _, r := range c.Ressources {
 		if r.Serveur == nom {
