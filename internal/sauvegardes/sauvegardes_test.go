@@ -97,7 +97,7 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"grâce trop courte", [][2]string{{"grace: 30m", "grace: 30s"}}, "inférieure à 1 minute"},
 		{"mode physique", [][2]string{{"mode: logique", "mode: physique"}}, "defauts.mode"},
 		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
-		{"base absente", [][2]string{{"check: { slug: db-immich, grace: 30m }\n    base: immich\n", "check: { slug: db-immich, grace: 30m }\n"}}, "base: obligatoire"},
+		{"base MongoDB absente", [][2]string{{"check: { slug: db-riftbound }\n    base: riftbound\n", "check: { slug: db-riftbound }\n"}}, "base: obligatoire pour MongoDB"},
 		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
 		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [\"email\"] } }"}}, "UUID attendu"},
 		{"canaux absents", [][2]string{{"description: \"Infra\", healthchecks: { canaux: [\"email\"] } }", "description: \"Infra\" }"}}, "canaux obligatoires"},
@@ -280,5 +280,20 @@ func TestNamespacesExplicitesEtCanaux(t *testing.T) {
 		if strings.Contains(d.Message, "valeur-secrete") {
 			t.Errorf("valeur affichée : %v", d)
 		}
+	}
+}
+
+func TestBasePostgresParDefaut(t *testing.T) {
+	r := analyser(t, jobsTest(t, [2]string{"check: { slug: db-immich, grace: 30m }\n    base: immich", "check: { slug: db-immich, grace: 30m }"}), nil, false)
+	if !r.OK() {
+		t.Fatalf("%v", r.Diagnostics)
+	}
+	for _, j := range r.Plan.Jobs {
+		if j.Cle == "immich" && j.Base != "postgres" {
+			t.Errorf("base par défaut : %q", j.Base)
+		}
+	}
+	if !contient(r, Avertissement, `base: "postgres" diffère du nom trouvé dans le compose ("immich")`) {
+		t.Errorf("le compose indique une autre base : %v", r.Diagnostics)
 	}
 }

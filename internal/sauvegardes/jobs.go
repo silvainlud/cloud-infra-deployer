@@ -134,7 +134,7 @@ type Job struct {
 	Retention *Retention `yaml:"retention"`
 	Check     CheckJob   `yaml:"check"`
 	Stockage  string     `yaml:"stockage"`
-	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (obligatoire ; comparé à POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE du compose).
+	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (obligatoire pour MongoDB, défaut « postgres » pour PostgreSQL ; comparé à POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE du compose).
 	Base string `yaml:"base"`
 }
 

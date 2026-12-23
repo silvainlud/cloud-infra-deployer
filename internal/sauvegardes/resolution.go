@@ -462,7 +462,11 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		// base à sauvegarder : toujours précisée dans jobs.yaml ; comparée à ce que dit le compose
 		jp.Base = j.Base
 		if jp.Base == "" {
-			r.add(Erreur, cle, "base: obligatoire dans jobs.yaml (nom de la base à sauvegarder)")
+			if j.Type == "postgres" {
+				jp.Base = "postgres" // base par défaut de PostgreSQL quand rien n'est précisé
+			} else {
+				r.add(Erreur, cle, "base: obligatoire pour MongoDB dans jobs.yaml (nom de la base à sauvegarder)")
+			}
 		}
 		if trouvee, sur := deduireBase(c.Env(svc), j.Type); jp.Base != "" && trouvee != "" && trouvee != jp.Base {
 			if sur {
