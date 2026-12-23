@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -722,5 +723,67 @@ func TestWebhookSuitLUUIDDuCheck(t *testing.T) {
 	apres := webhookDe(b, "ping-db-keycloak-primary")
 	if apres == "" || apres == avant || !strings.HasPrefix(apres, "https://ping.example.test/ping/") {
 		t.Errorf("webhook non mis à jour : %q → %q", avant, apres)
+	}
+}
+
+func canauxDesChecks(b *banc) map[string]string {
+	m := map[string]string{}
+	for _, cle := range []string{cleAPIInfra, cleAPIMedia} {
+		for _, c := range b.hc.Checks(cle) {
+			m[c.Slug] = c.Channels
+		}
+	}
+	return m
+}
+
+// Clé « canaux » absente : canaux d'un check existant inchangés ; liste vide explicite : canaux retirés ; avertissement sans canal.
+func TestCanauxAbsentsOuVides(t *testing.T) {
+	b := nouveauBanc(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	avant := canauxDesChecks(b)
+	for slug, c := range avant {
+		if c == "" {
+			t.Fatalf("%s : le banc doit rattacher un canal (%v)", slug, avant)
+		}
+	}
+	for i := range b.plan.Jobs {
+		b.plan.Jobs[i].Canaux, b.plan.Jobs[i].CanauxDefinis = nil, false
+	}
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, r.Texte())
+	}
+	if apres := canauxDesChecks(b); fmt.Sprint(apres) != fmt.Sprint(avant) {
+		t.Errorf("clé absente : canaux modifiés %v → %v", avant, apres)
+	}
+	if !strings.Contains(r.Texte(), "sans canal d'alerte : les échecs ne seront pas notifiés") {
+		t.Errorf("avertissement absent : %s", r.Texte())
+	}
+	// liste vide explicite : retirés
+	for i := range b.plan.Jobs {
+		b.plan.Jobs[i].CanauxDefinis = true
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	for slug, c := range canauxDesChecks(b) {
+		if c != "" {
+			t.Errorf("%s : canaux non retirés (%q)", slug, c)
+		}
+	}
+}
+
+func TestNouveauCheckSansCanal(t *testing.T) {
+	b := nouveauBanc(t)
+	for i := range b.plan.Jobs {
+		b.plan.Jobs[i].Canaux, b.plan.Jobs[i].CanauxDefinis = nil, false
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(canauxDesChecks(b)) == 0 {
+		t.Error("aucun check créé")
 	}
 }

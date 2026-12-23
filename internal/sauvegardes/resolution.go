@@ -56,24 +56,27 @@ type StockagePlan struct {
 }
 
 type JobPlan struct {
-	Cle                string           `json:"cle"`
-	Namespace          string           `json:"namespace"`
-	Stockage           string           `json:"stockage"`
-	Slug               string           `json:"slug"`
-	Type               string           `json:"type"` // postgres | mongodb
-	Source             string           `json:"source"`
-	Chemin             string           `json:"chemin"` // reseau | passerelle | direct
-	Passerelle         string           `json:"passerelle,omitempty"`
-	Hote               string           `json:"hote"`
-	Port               int              `json:"port"`
-	Base               string           `json:"base"`
-	Cron               string           `json:"cron"`
-	Fuseau             string           `json:"fuseau"`
-	GraceSec           int              `json:"grace_secondes"`
-	Identifiants       IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
-	Canaux             []CanalAlerte    `json:"canaux"`       // intégrations Healthchecks (nom exact et type)
-	Retention          Retention        `json:"retention"`
-	CompteLectureSeule string           `json:"compte_lecture_seule"` // creer | aucun
+	Cle          string           `json:"cle"`
+	Namespace    string           `json:"namespace"`
+	Stockage     string           `json:"stockage"`
+	Slug         string           `json:"slug"`
+	Type         string           `json:"type"` // postgres | mongodb
+	Source       string           `json:"source"`
+	Chemin       string           `json:"chemin"` // reseau | passerelle | direct
+	Passerelle   string           `json:"passerelle,omitempty"`
+	Hote         string           `json:"hote"`
+	Port         int              `json:"port"`
+	Base         string           `json:"base"`
+	Cron         string           `json:"cron"`
+	Fuseau       string           `json:"fuseau"`
+	GraceSec     int              `json:"grace_secondes"`
+	Identifiants IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
+	// CanauxDefinis : la clé « canaux » est présente (job ou namespace). Absente : les canaux d'un check existant ne sont pas touchés ;
+	// présente et vide : ses canaux sont retirés ; sinon appariement par nom exact et type.
+	CanauxDefinis      bool          `json:"canaux_definis"`
+	Canaux             []CanalAlerte `json:"canaux"` // intégrations Healthchecks (nom exact et type)
+	Retention          Retention     `json:"retention"`
+	CompteLectureSeule string        `json:"compte_lecture_seule"` // creer | aucun
 }
 
 // IdentifiantsPlan : noms de variables candidats, par ordre de préférence, pour lire le compte administrateur dans la ressource
@@ -433,12 +436,14 @@ func Analyser(f *Fichier, o Options) *Resultat {
 			grace = f.Defauts.Check.Grace.Duration
 		}
 		jp.GraceSec = int(grace.Seconds())
-		jp.Canaux = j.Check.Canaux
-		if len(jp.Canaux) == 0 {
+		jp.Canaux, jp.CanauxDefinis = j.Check.Canaux, j.Check.Canaux != nil
+		if !jp.CanauxDefinis {
 			jp.Canaux = f.Namespaces[j.Namespace].Healthchecks.Canaux
+			jp.CanauxDefinis = jp.Canaux != nil
 		}
 		if len(jp.Canaux) == 0 {
-			r.add(Erreur, cle, "canaux obligatoires : listez healthchecks.canaux du namespace %q (ex. [\"email\"]) ou check.canaux du job ; aucune alerte implicite", j.Namespace)
+			r.add(Avertissement, cle, "aucun canal d'alerte : les échecs ne seront pas notifiés (healthchecks.canaux du namespace %q ou check.canaux ; %s)", j.Namespace,
+				map[bool]string{true: "liste vide : les canaux du check seront retirés", false: "clé absente : les canaux d'un check existant ne sont pas modifiés"}[jp.CanauxDefinis])
 		}
 		for i, c := range jp.Canaux {
 			c.Nom, c.Type = strings.TrimSpace(c.Nom), strings.ToLower(strings.TrimSpace(c.Type))
@@ -828,7 +833,7 @@ func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(stri
 			}
 			etat = append(etat, s)
 		}
-		canaux := "(aucun : à renseigner)"
+		canaux := "(aucun : les échecs ne seront pas notifiés)"
 		if c := f.Namespaces[k].Healthchecks.Canaux; len(c) > 0 {
 			var noms []string
 			for _, x := range c {

@@ -58,8 +58,8 @@ func (p *Plan) Controler() error {
 				add("job %q : nom de variable d'identifiants invalide", j.Cle)
 			}
 		}
-		if len(j.Canaux) == 0 || len(j.Canaux) > 20 {
-			add("job %q : canaux (1 à 20) attendus", j.Cle)
+		if len(j.Canaux) > 20 || (len(j.Canaux) > 0 && !j.CanauxDefinis) {
+			add("job %q : canaux (0 à 20) attendus", j.Cle)
 		}
 		for _, c := range j.Canaux {
 			if strings.TrimSpace(c.Nom) == "" || strings.Contains(c.Nom, ",") || !reTexte.MatchString(c.Nom) || !reTypeCanal.MatchString(c.Type) {

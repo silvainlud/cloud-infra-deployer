@@ -355,21 +355,38 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 		s.r.Projets = append(s.r.Projets, p)
 		s.o.journal().Info("🩺 projet Healthchecks", "namespace", ns.Cle, "projet", projet, "id", p.ID, "lien", p.Lien)
 	}
-	canaux, err := hc.Canaux(s.ctx)
-	if err != nil {
-		s.echec("check", "(canaux)", ns.Cle, err)
-		return
+	var canaux []healthchecks.Canal
+	sansCanal := 0
+	for _, j := range jobs {
+		if len(j.Canaux) == 0 {
+			sansCanal++
+		}
+		if len(j.Canaux) > 0 {
+			var err error
+			if canaux, err = hc.Canaux(s.ctx); err != nil {
+				s.echec("check", "(canaux)", ns.Cle, err)
+				return
+			}
+			break
+		}
+	}
+	if sansCanal > 0 {
+		msg := fmt.Sprintf("namespace %s : %d job(s) sans canal d'alerte : les échecs ne seront pas notifiés", ns.Cle, sansCanal)
+		s.r.Avertir = append(s.r.Avertir, msg)
+		s.o.journal().Warn("⚠️ "+msg, "namespace", ns.Cle)
 	}
 	voulus := map[string]bool{}
 	for _, j := range jobs {
 		voulus[j.Slug] = true
 		spec := specCheck(ns, j)
-		ids, err := resoudreCanaux(j.Canaux, canaux, projet)
-		if err != nil {
-			s.echec("check", j.Slug, ns.Cle, err)
-			continue
+		if j.CanauxDefinis { // clé absente : champ « channels » non envoyé, canaux d'un check existant inchangés ; liste vide : canaux retirés
+			ids, err := resoudreCanaux(j.Canaux, canaux, projet)
+			if err != nil {
+				s.echec("check", j.Slug, ns.Cle, err)
+				continue
+			}
+			spec.Channels, spec.ChannelsSet = ids, true
 		}
-		spec.Channels, spec.ChannelsSet = ids, true
 		ck, err := hc.Lire(s.ctx, j.Slug)
 		if err != nil {
 			s.echec("check", j.Slug, ns.Cle, err)

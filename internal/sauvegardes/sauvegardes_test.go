@@ -100,7 +100,6 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"base MongoDB absente", [][2]string{{"check: { slug: db-riftbound }\n    base: riftbound\n", "check: { slug: db-riftbound }\n"}}, "base: obligatoire pour MongoDB"},
 		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
 		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [{ nom: \"Email\" }] } }"}}, "UUID attendu"},
-		{"canaux absents", [][2]string{{"description: \"Infra\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "description: \"Infra\" }"}}, "canaux obligatoires"},
 		{"canal A_FOURNIR", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: A_FOURNIR }] } }"}}, "nom exact de l'intégration à fournir"},
 		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"\" }] } }"}}, "canal : nom d'intégration vide"},
 		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
@@ -391,5 +390,33 @@ func TestExempleDeLienCoolify(t *testing.T) {
 	l, err := lireFichierLien("../../docs/exemples/coolify-lien.yaml")
 	if err != nil || len(l.Ressources) != 2 {
 		t.Fatalf("%+v %v", l, err)
+	}
+}
+
+func TestCanauxFacultatifs(t *testing.T) {
+	// clé absente : avertissement, pas d'erreur, canaux non définis (les canaux d'un check existant ne sont pas touchés)
+	f := jobsTest(t, [2]string{"description: \"Infra\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "description: \"Infra\" }"})
+	r := analyser(t, f, nil, false)
+	if !r.OK() || !contient(r, Avertissement, "aucun canal d'alerte : les échecs ne seront pas notifiés") {
+		t.Fatalf("%v", r.Diagnostics)
+	}
+	for _, j := range r.Plan.Jobs {
+		if j.Namespace == "infra" && (j.CanauxDefinis || len(j.Canaux) != 0) {
+			t.Errorf("%s : %+v", j.Cle, j)
+		}
+		if j.Namespace == "media" && (!j.CanauxDefinis || len(j.Canaux) != 1) {
+			t.Errorf("%s : canaux du namespace media perdus", j.Cle)
+		}
+	}
+	// liste vide explicite : définie, vide, avec avertissement (les canaux seront retirés)
+	f = jobsTest(t, [2]string{"description: \"Infra\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "description: \"Infra\", healthchecks: { canaux: [] } }"})
+	r = analyser(t, f, nil, false)
+	if !r.OK() || !contient(r, Avertissement, "liste vide : les canaux du check seront retirés") {
+		t.Fatalf("%v", r.Diagnostics)
+	}
+	for _, j := range r.Plan.Jobs {
+		if j.Namespace == "infra" && (!j.CanauxDefinis || len(j.Canaux) != 0) {
+			t.Errorf("%s : %+v", j.Cle, j)
+		}
 	}
 }
