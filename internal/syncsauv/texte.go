@@ -1,0 +1,58 @@
+package syncsauv
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+var emoji = map[string]string{Cree: "✅", MisAJour: "✏️", Inchange: "⏭️", Orphelin: "👻", Supprime: "🗑️", Echec: "❌", SimuleCre: "🆕", SimuleMaj: "📝"}
+
+// Texte : rapport lisible (terminal).
+func (r *Rapport) Texte() string {
+	var b strings.Builder
+	mode := "APPLICATION"
+	if r.DryRun {
+		mode = "SIMULATION (aucune écriture)"
+	}
+	fmt.Fprintf(&b, "Synchronisation des sauvegardes : %s · jobs.yaml %s\n", mode, r.SHA256[:min(12, len(r.SHA256))])
+	for _, e := range r.Elements {
+		d := ""
+		if e.Detail != "" {
+			d = " (" + e.Detail + ")"
+		}
+		fmt.Fprintf(&b, "  %s %-8s %-34s %s%s\n", emoji[e.Action], e.Type, e.Cle, e.Action, d)
+	}
+	for _, a := range r.Avertir {
+		fmt.Fprintf(&b, "  ⚠️ %s\n", a)
+	}
+	c := r.Compte()
+	var k []string
+	for a := range c {
+		k = append(k, a)
+	}
+	sort.Strings(k)
+	var parts []string
+	for _, a := range k {
+		parts = append(parts, fmt.Sprintf("%d %s", c[a], a))
+	}
+	fmt.Fprintf(&b, "Bilan : %s\n", strings.Join(parts, " · "))
+	return b.String()
+}
+
+// Markdown : résumé de job GitHub.
+func (r *Rapport) Markdown() string {
+	var b strings.Builder
+	titre := "Synchronisation des sauvegardes"
+	if r.DryRun {
+		titre += " (simulation)"
+	}
+	fmt.Fprintf(&b, "### %s\n\n| Type | Élément | Namespace | Action | Détail |\n|---|---|---|---|---|\n", titre)
+	for _, e := range r.Elements {
+		fmt.Fprintf(&b, "| %s | `%s` | %s | %s %s | %s |\n", e.Type, e.Cle, e.Namespace, emoji[e.Action], e.Action, e.Detail)
+	}
+	for _, a := range r.Avertir {
+		fmt.Fprintf(&b, "\n⚠️ %s\n", a)
+	}
+	return b.String()
+}

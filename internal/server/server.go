@@ -21,6 +21,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
 	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
 )
 
@@ -70,6 +71,8 @@ type Options struct {
 	DelaiInconnu time.Duration
 	// Traefik active la synchronisation de la configuration dynamique (routes /v1/traefik/*) ; nil = désactivée.
 	Traefik *traefik.Manager
+	// Sauvegardes active la synchronisation Databasus + Healthchecks.io (routes /v1/sauvegardes/*) ; nil = désactivée.
+	Sauvegardes *syncsauv.Manager
 }
 
 type Server struct {
@@ -115,6 +118,7 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("GET /v1/deployments/{id}", s.lire)
 	s.mux.HandleFunc("POST /v1/deployments/{id}/rollback", s.rollback)
 	s.routesTraefik()
+	s.routesSauvegardes()
 	return s, nil
 }
 

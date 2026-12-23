@@ -66,7 +66,9 @@ type Config struct {
 	Version    int                  `yaml:"version"`
 	Serveurs   map[string]Serveur   `yaml:"serveurs"`
 	Ressources map[string]Ressource `yaml:"ressources"`
-	SHA256     string               `yaml:"-"`
+	// Sauvegardes : volet « synchronisation Databasus + Healthchecks.io » ; absent = routes /v1/sauvegardes désactivées.
+	Sauvegardes *Sauvegardes `yaml:"sauvegardes"`
+	SHA256      string       `yaml:"-"`
 }
 
 // Charger lit et valide le fichier ; une erreur interdit le démarrage.
@@ -186,6 +188,9 @@ func (c *Config) valider() error {
 			add("%surl_sante doit être en https", p)
 		}
 		c.Ressources[a] = r
+	}
+	if c.Sauvegardes != nil {
+		errs = append(errs, c.Sauvegardes.valider()...)
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "\n"))

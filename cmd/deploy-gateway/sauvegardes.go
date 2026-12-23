@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,7 +10,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
+	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
+	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
 )
 
 // parserArgs accepte les options avant ou après l'argument positionnel (jobs.yaml).
@@ -94,4 +98,53 @@ func cmdValiderSauvegardes(args []string) error {
 	}
 	fmt.Printf("OK: %d job(s), %d namespace(s), jobs.yaml sha256=%s\n", len(r.Plan.Jobs), len(r.Plan.Namespaces), r.Plan.SHA256)
 	return nil
+}
+
+// cmdSyncSauvegardes : sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]
+// Exécution locale (hors gateway) : les secrets viennent de l'environnement du processus, les URL de DATABASUS_URL et
+// HC_URL (sinon déduites du dépôt). Simulation par défaut : il faut --dry-run=false pour écrire.
+func cmdSyncSauvegardes(args []string) error {
+	fs := flag.NewFlagSet("sync-sauvegardes", flag.ContinueOnError)
+	depot := fs.String("depot", "", "chemin du dépôt cloud-infra (contient src/)")
+	dry := fs.Bool("dry-run", true, "simulation : lit les deux outils sans rien écrire (défaut) ; --dry-run=false pour appliquer")
+	orph := fs.Bool("supprimer-orphelins", false, "supprime les checks Healthchecks marqués cloud-infra-deployer et absents de jobs.yaml")
+	rapport := fs.String("rapport", "", "écrit le rapport JSON dans ce fichier")
+	pos, err := parserArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || *depot == "" {
+		return errors.New("usage: deploy-gateway sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]")
+	}
+	_, r, _, err := analyserJobs(pos[0], *depot, false)
+	if err != nil {
+		return err
+	}
+	afficherDiagnostics(os.Stdout, r)
+	if !r.OK() {
+		return fmt.Errorf("%d erreur(s) de validation : synchronisation annulée", len(r.Erreurs()))
+	}
+	plan := r.Plan
+	if u := os.Getenv("DATABASUS_URL"); u != "" {
+		plan.DatabasusURL = u
+	}
+	if u := os.Getenv("HC_URL"); u != "" {
+		plan.HCURL = u
+	}
+	if plan.DatabasusURL == "" || plan.HCURL == "" {
+		return errors.New("URL de Databasus ou de Healthchecks introuvable : définissez DATABASUS_URL et HC_URL")
+	}
+	deps := syncsauv.Dependances{Databasus: databasus.New(plan.DatabasusURL),
+		HC: func(cle string) *healthchecks.Client { return healthchecks.New(plan.HCURL, cle) }}
+	rap, err := syncsauv.Synchroniser(context.Background(), plan, deps, syncsauv.Options{DryRun: *dry, SupprimerOrphelins: *orph})
+	if rap != nil {
+		fmt.Print(rap.Texte())
+		if *rapport != "" {
+			b, _ := json.MarshalIndent(rap, "", "  ")
+			if werr := os.WriteFile(*rapport, append(b, '\n'), 0o644); werr != nil {
+				return werr
+			}
+		}
+	}
+	return err
 }

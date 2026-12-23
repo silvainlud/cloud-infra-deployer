@@ -19,6 +19,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
 	"github.com/silvainlud/cloud-infra-deployer/internal/server"
+	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
 	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
 )
 
@@ -104,7 +105,14 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv, err := server.New(server.Options{Version: version, Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire})
+	var sauv *syncsauv.Manager
+	if cfg.Sauvegardes != nil {
+		// Secrets (DATABASUS_EMAIL, DATABASUS_PASSWORD, HC_API_KEY_<NS>, HC_PING_KEY_<NS>, S3_<STOCKAGE>_ACCESS_KEY / _SECRET_KEY,
+		// DBADMIN_<JOB>_USER / _PASSWORD) : variables d'environnement de la gateway, vérifiées à chaque demande.
+		sauv = &syncsauv.Manager{Cfg: cfg.Sauvegardes, Log: log}
+		log.Info("synchronisation des sauvegardes activée", "namespaces", len(cfg.Sauvegardes.Namespaces), "databasus", cfg.Sauvegardes.DatabasusURL)
+	}
+	srv, err := server.New(server.Options{Version: version, Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire, Sauvegardes: sauv})
 	if err != nil {
 		return err
 	}

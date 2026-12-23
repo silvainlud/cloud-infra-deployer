@@ -31,18 +31,23 @@ func (s *Server) autoriserTraefik(w http.ResponseWriter, r *http.Request) *oidc.
 
 // autoriserVolet : même contrôle pour les deux volets (fichiers dynamiques, compose du proxy), avec leurs claims propres.
 func (s *Server) autoriserVolet(w http.ResponseWriter, r *http.Request, regle func(*oidc.Claims) (string, error)) *oidc.Claims {
+	return s.autoriserVoletNomme(w, r, regle, "traefik")
+}
+
+// autoriserVoletNomme : le nom du volet sert au journal d'audit et à la clé de limitation de débit.
+func (s *Server) autoriserVoletNomme(w http.ResponseWriter, r *http.Request, regle func(*oidc.Claims) (string, error), volet string) *oidc.Claims {
 	cl := s.authentifier(w, r)
 	if cl == nil {
 		return nil
 	}
 	if raison, err := regle(cl); err != nil {
-		s.audit(r, cl, "traefik", "", "refus", 403, raison)
+		s.audit(r, cl, volet, "", "refus", 403, raison)
 		erreur(w, 403, "non_autorise", "non autorisé")
 		return nil
 	}
-	if retry := s.rl.autoriser(s.o.Now(), "depot:"+cl.Repository, s.o.LimiteDepot, "ressource:traefik", s.o.LimiteRessource); retry > 0 {
+	if retry := s.rl.autoriser(s.o.Now(), "depot:"+cl.Repository, s.o.LimiteDepot, "ressource:"+volet, s.o.LimiteRessource); retry > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
-		s.audit(r, cl, "traefik", "", "refus", 429, "limite de débit")
+		s.audit(r, cl, volet, "", "refus", 429, "limite de débit")
 		erreur(w, 429, "trop_de_requetes", "limite de débit atteinte")
 		return nil
 	}
