@@ -885,15 +885,3 @@ func TestZerobyteJamaisDansLeBucketDeDatabasus(t *testing.T) {
 		t.Error("bucket files absent : échec et aucune création attendus")
 	}
 }
-
-func TestCleS3PropreAZerobyte(t *testing.T) {
-	b := nouveauBancComplet(t)
-	b.env["S3_S3_TEST_FILES_ACCESS_KEY"], b.env["S3_S3_TEST_FILES_SECRET_KEY"] = "files-acces", "files-secret"
-	if _, err := b.lancer(false, false); err != nil {
-		t.Fatal(err)
-	}
-	cfg := b.zb.SecretsRecus[0]["config"].(map[string]any)
-	if cfg["accessKeyId"] != "files-acces" || cfg["secretAccessKey"] != "files-secret" {
-		t.Errorf("clés propres à Zerobyte attendues : %v", cfg)
-	}
-}

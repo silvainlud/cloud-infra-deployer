@@ -398,47 +398,6 @@ func MajusculesEnv(s string) string {
 // Variables d'environnement secrètes attendues.
 func VarAPIHC(ns string) string { return "HC_API_KEY_" + MajusculesEnv(ns) }
 
-// Outils pour les variables S3 propres à un outil : S3_<STOCKAGE>_<OUTIL>_ACCESS_KEY / _SECRET_KEY, avec repli sur les variables communes.
-const (
-	OutilDatabase = "DATABASE"
-	OutilFiles    = "FILES"
-)
-
-func VarS3AccesOutil(st, outil string) string {
-	return "S3_" + MajusculesEnv(st) + "_" + outil + "_ACCESS_KEY"
-}
-func VarS3SecretOutil(st, outil string) string {
-	return "S3_" + MajusculesEnv(st) + "_" + outil + "_SECRET_KEY"
-}
-
-// S3Valeur : valeur de la clé S3 d'un outil (variable propre à l'outil, sinon variable commune du stockage).
-func S3Valeur(env func(string) (string, bool), st, outil string, secret bool) string {
-	if env == nil {
-		env = os.LookupEnv
-	}
-	propre, commune := VarS3AccesOutil(st, outil), VarS3Acces(st)
-	if secret {
-		propre, commune = VarS3SecretOutil(st, outil), VarS3Secret(st)
-	}
-	if v, _ := env(propre); v != "" {
-		return v
-	}
-	v, _ := env(commune)
-	return v
-}
-
-// S3Manquantes : variables communes à signaler quand ni la variable de l'outil ni la commune n'est renseignée.
-func S3Manquantes(env func(string) (string, bool), st, outil string) []string {
-	var m []string
-	if S3Valeur(env, st, outil, false) == "" {
-		m = append(m, VarS3Acces(st))
-	}
-	if S3Valeur(env, st, outil, true) == "" {
-		m = append(m, VarS3Secret(st))
-	}
-	return m
-}
-
 func VarS3Acces(st string) string    { return "S3_" + MajusculesEnv(st) + "_ACCESS_KEY" }
 func VarS3Secret(st string) string   { return "S3_" + MajusculesEnv(st) + "_SECRET_KEY" }
 func VarAdminUser(job string) string { return "DBADMIN_" + MajusculesEnv(job) + "_USER" }

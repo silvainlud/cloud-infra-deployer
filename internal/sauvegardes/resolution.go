@@ -722,13 +722,9 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if o.VerifierSecrets {
 			noms := []string{VarAPIHC(j.Namespace)} // DBADMIN_* : repli facultatif
 			if st, ok := f.Stockages[jp.Stockage]; ok && st.Type == "s3" {
-				noms = append(noms, S3Manquantes(env, jp.Stockage, OutilDatabase)...)
+				noms = append(noms, VarS3Acces(jp.Stockage), VarS3Secret(jp.Stockage))
 			}
 			for _, n := range noms {
-				if strings.HasPrefix(n, "S3_") {
-					r.add(Erreur, cle, "variable d'environnement %s absente (ou %s / %s propres à Databasus)", n, VarS3AccesOutil(jp.Stockage, OutilDatabase), VarS3SecretOutil(jp.Stockage, OutilDatabase))
-					continue
-				}
 				if v, ok := env(n); !ok || v == "" {
 					r.add(Erreur, cle, "variable d'environnement %s absente", n)
 				}

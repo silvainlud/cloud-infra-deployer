@@ -347,18 +347,3 @@ func TestBucketsParOutil(t *testing.T) {
 		}
 	}
 }
-
-func TestClesS3ParOutil(t *testing.T) {
-	env := map[string]string{"S3_S3_TEST_ACCESS_KEY": "commune-a", "S3_S3_TEST_SECRET_KEY": "commune-s", "S3_S3_TEST_FILES_ACCESS_KEY": "files-a"}
-	lire := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
-	if S3Valeur(lire, "s3-test", OutilFiles, false) != "files-a" || S3Valeur(lire, "s3-test", OutilFiles, true) != "commune-s" || S3Valeur(lire, "s3-test", OutilDatabase, false) != "commune-a" {
-		t.Error("clé propre à l'outil, repli sur la commune")
-	}
-	if m := S3Manquantes(lire, "s3-test", OutilFiles); len(m) != 0 {
-		t.Errorf("manquantes : %v", m)
-	}
-	delete(env, "S3_S3_TEST_SECRET_KEY")
-	if m := S3Manquantes(lire, "s3-test", OutilFiles); len(m) != 1 || m[0] != "S3_S3_TEST_SECRET_KEY" {
-		t.Errorf("manquantes : %v", m)
-	}
-}

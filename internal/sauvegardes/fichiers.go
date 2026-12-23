@@ -356,10 +356,7 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		if o.VerifierSecrets && j.EstActif() {
 			noms := []string{VarAPIHC(j.Namespace), VarZerobyteAPI}
 			if st, ok := f.Stockages[fp.Stockage]; ok && st.Type == "s3" {
-				noms = append(noms, VarResticMdp(fp.Stockage))
-				for _, n := range S3Manquantes(env, fp.Stockage, OutilFiles) {
-					r.add(Erreur, cle, "variable d'environnement %s absente (ou %s / %s propres à Zerobyte)", n, VarS3AccesOutil(fp.Stockage, OutilFiles), VarS3SecretOutil(fp.Stockage, OutilFiles))
-				}
+				noms = append(noms, VarS3Acces(fp.Stockage), VarS3Secret(fp.Stockage), VarResticMdp(fp.Stockage))
 			}
 			for _, n := range noms {
 				if v, ok := env(n); !ok || v == "" {

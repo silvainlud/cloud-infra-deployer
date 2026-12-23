@@ -165,16 +165,14 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 	}
 	for _, f := range p.Fichiers {
 		exiger(sauvegardes.VarAPIHC(f.Namespace))
-		for _, n := range sauvegardes.S3Manquantes(env, f.Stockage, sauvegardes.OutilFiles) {
-			exiger(n)
-		}
+		exiger(sauvegardes.VarS3Acces(f.Stockage))
+		exiger(sauvegardes.VarS3Secret(f.Stockage))
 		exiger(sauvegardes.VarResticMdp(f.Stockage))
 	}
 	for _, j := range p.Jobs {
 		exiger(sauvegardes.VarAPIHC(j.Namespace))
-		for _, n := range sauvegardes.S3Manquantes(env, j.Stockage, sauvegardes.OutilDatabase) {
-			exiger(n)
-		}
+		exiger(sauvegardes.VarS3Acces(j.Stockage))
+		exiger(sauvegardes.VarS3Secret(j.Stockage))
 		// DBADMIN_<JOB>_* : repli facultatif (les identifiants viennent de Coolify) ; leur absence est signalée à l'usage.
 	}
 	sort.Strings(m)
@@ -644,7 +642,7 @@ func (s *synchro) stockage(ns sauvegardes.NamespacePlan, ws string, cle string, 
 		}
 	}
 	avecCles := voulu
-	avecCles.S3AccessKey, avecCles.S3SecretKey = sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilDatabase, false), sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilDatabase, true)
+	avecCles.S3AccessKey, avecCles.S3SecretKey = s.o.env(sauvegardes.VarS3Acces(cle)), s.o.env(sauvegardes.VarS3Secret(cle))
 	if existant == nil {
 		id = "(à créer)"
 		if !s.o.DryRun && ws != "" {

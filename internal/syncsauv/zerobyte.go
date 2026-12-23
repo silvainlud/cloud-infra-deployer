@@ -616,7 +616,7 @@ func (s *synchro) creerDepot(cle string, plan *sauvegardes.StockagePlan) (zeroby
 	nouveau := func(existant bool) (zerobyte.Depot, error) {
 		return s.d.Zerobyte.CreerDepot(s.ctx, zerobyte.CreationDepot{Name: cle, CompressionMode: plan.Compression, Config: zerobyte.ConfigDepot{
 			Backend: "s3", Endpoint: plan.Endpoint, Bucket: plan.BucketFiles, Region: plan.Region,
-			AccessKeyID: sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilFiles, false), SecretAccessKey: sauvegardes.S3Valeur(s.o.Env, cle, sauvegardes.OutilFiles, true),
+			AccessKeyID: s.o.env(sauvegardes.VarS3Acces(cle)), SecretAccessKey: s.o.env(sauvegardes.VarS3Secret(cle)),
 			CustomPassword: s.o.env(sauvegardes.VarResticMdp(cle)), IsExisting: existant}})
 	}
 	d, err := nouveau(false)
