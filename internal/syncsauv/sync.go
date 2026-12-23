@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 )
@@ -210,6 +211,7 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 	lg.Info("🚀 synchronisation des sauvegardes", "mode", mode, "jobs", len(p.Jobs), "namespaces", len(p.Namespaces), "orphelins_supprimes", o.SupprimerOrphelins)
 	lg.Info("🔐 connexion à Databasus", "url", p.DatabasusURL)
 	if err := d.Databasus.Connexion(ctx, o.env(sauvegardes.VarDatabasusEmail), o.env(sauvegardes.VarDatabasusMdp)); err != nil {
+		journaliserArret(lg, ctx, o.Op, "connexion à Databasus", err)
 		return r, err
 	}
 	if v, err := d.Databasus.Version(ctx); err == nil {
@@ -221,6 +223,7 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 	}
 	espaces, err := d.Databasus.ListerEspaces(ctx)
 	if err != nil {
+		journaliserArret(lg, ctx, o.Op, "liste des workspaces Databasus", err)
 		return r, err
 	}
 	for _, ns := range p.Namespaces {
@@ -233,6 +236,12 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 		s.checks(ns, jobs)
 		lg.Info("🗄️ Databasus", "namespace", ns.Cle)
 		s.databasus(ns, jobs, espaces)
+	}
+	for _, a := range r.Avertir {
+		lg.Warn("⚠️ " + a)
+	}
+	if ctx.Err() != nil {
+		journaliserArret(lg, ctx, o.Op, "délai global dépassé pendant la synchronisation", ctx.Err())
 	}
 	lg.Info("🏁 synchronisation terminée", "bilan", r.Compte(), "echecs", r.Echecs)
 	if r.Echecs > 0 {
@@ -253,7 +262,10 @@ func (s *synchro) jobsDe(ns string) []sauvegardes.JobPlan {
 
 func (s *synchro) echec(typ, cle, ns string, err error) {
 	// Les erreurs des clients ne contiennent ni corps de requête ni secret.
-	s.ajoute(Element{Type: typ, Cle: cle, Namespace: ns, Action: Echec, Detail: err.Error()})
+	// Cause technique (délai, réseau, réponse d'une API) : détail complet dans les journaux de la gateway, résumé court pour l'appelant.
+	// Erreur de configuration : détail conservé, il est actionnable.
+	diag.Journaliser(s.o.Log, s.o.Op, "synchronisation "+typ, cle, err, "namespace", ns, "delai_global", s.ctx.Err() != nil)
+	s.ajoute(Element{Type: typ, Cle: cle, Namespace: ns, Action: Echec, Detail: diag.Reduit(err, s.o.Op)})
 }
 
 func (s *synchro) simule(cree bool) string {
@@ -916,4 +928,10 @@ func fuseauDe(j sauvegardes.JobPlan) string {
 		return "UTC"
 	}
 	return j.Fuseau
+}
+
+// journaliserArret écrit dans les journaux du conteneur la cause d'un arrêt (y compris un délai dépassé) : ces informations ne doivent
+// pas n'apparaître que dans l'action GitHub.
+func journaliserArret(lg *slog.Logger, ctx context.Context, op, etape string, err error) {
+	diag.Journaliser(lg, op, "arrêt de la synchronisation", etape, err, "delai_global", errors.Is(ctx.Err(), context.DeadlineExceeded))
 }

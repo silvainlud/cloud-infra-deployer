@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/authz"
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
 	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
 	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
@@ -288,8 +290,9 @@ func (s *Server) creer(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.lancer(r.Context(), rec, res, valeur); err != nil {
 		s.echecLancement(rec)
+		s.journaliserCoolify(rec.ID, "lancement du déploiement", d.Ressource, err)
 		s.audit(r, cl, d.Ressource, res.Variable.Nom, "echec", 502, err.Error(), "id", rec.ID)
-		erreur(w, 502, "coolify_indisponible", resumeCoolify(err))
+		erreur(w, 502, "coolify_indisponible", resumeCoolify(err)+" (opération "+rec.ID+" : voir les logs de la gateway)")
 		return
 	}
 	s.mu.Lock()
@@ -348,14 +351,23 @@ func (s *Server) reponseInitiale(rec *Record) []byte {
 
 // resumeCoolify décrit l'échec sans détail interne ni secret (code HTTP et opération).
 func resumeCoolify(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "délai dépassé en appelant Coolify"
+	}
 	var h *coolify.ErreurHTTP
 	if errors.As(err, &h) {
-		return h.Resume()
+		return fmt.Sprintf("Coolify a répondu HTTP %d", h.Code)
 	}
 	if errors.Is(err, coolify.ErrIndisponible) {
-		return "Coolify injoignable ou en erreur 5xx (" + strings.TrimPrefix(err.Error(), coolify.ErrIndisponible.Error()+": ") + "). Indice : vérifier COOLIFY_<NOM>_URL"
+		return "Coolify injoignable ou en erreur 5xx"
 	}
 	return "Coolify a renvoyé une réponse inattendue"
+}
+
+// journaliserCoolify écrit la cause complète d'un échec d'appel à Coolify dans les journaux (⏱️ délai, ❌ sinon) ; l'appelant ne reçoit
+// que resumeCoolify et l'identifiant d'opération.
+func (s *Server) journaliserCoolify(id, phase, alias string, err error) {
+	diag.Journaliser(s.o.Log, id, phase, alias, err)
 }
 
 // echecLancement termine l'enregistrement et libère sa clé d'idempotence : un nouvel essai avec la même clé

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/writer"
 )
 
@@ -330,7 +331,8 @@ func (m *Manager) executer(v *verrou, op *Operation, cibles []string, commande s
 			rc.Supprime = supprime
 			rc.Resultat = res
 			if err != nil {
-				rc.Etat, rc.Erreur = EtatEchec, err.Error()
+				diag.Journaliser(m.Log, op.ID, "synchronisation Traefik "+commande, nom, err, "delai_secondes", m.Cfg.Limites.DelaiSecondes, "delai_global_depasse", ctx.Err() != nil)
+				rc.Etat, rc.Erreur = EtatEchec, diag.Reduit(err, op.ID)
 			} else {
 				rc.Etat = EtatReussi
 			}
@@ -390,7 +392,7 @@ func (m *Manager) executerCible(ctx context.Context, opID, cible, commande strin
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false, errors.New("délai dépassé en attendant le résultat du service")
+			return nil, false, fmt.Errorf("délai dépassé en attendant le résultat du service : %w", context.DeadlineExceeded)
 		case <-tick.C:
 		}
 	}

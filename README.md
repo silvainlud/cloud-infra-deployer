@@ -244,6 +244,16 @@ Le contrat Databasus est figé par des fixtures et un faux serveur validé contr
 À vérifier : le corps exact du webhook (mots-clés lus dans le code source de Databasus), la création réelle d'un compte limité,
 l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak, le compte technique sans 2FA, l'API Healthchecks en production.
 
+## Où voir les erreurs
+
+Règle : **le détail des erreurs techniques est dans les journaux de la gateway (conteneur), pas dans l'action GitHub.**
+
+- Journaux JSON sur la sortie standard du conteneur : une ligne `❌` (échec) ou `⏱️` (délai) par erreur, au moment où elle survient, avec `operation` (identifiant), `phase`, `ressource`, `code`, `erreur` (cause complète : délai atteint, cause réseau, code HTTP, méthode et route sans query, message court de l'API), et selon le cas `delai_secondes`, `delai_global_depasse`, `duree`, `indice`. Aucun secret ni corps de requête.
+- Couverts : synchronisation des sauvegardes (délai global, connexion et appels Databasus / Healthchecks / Coolify), déploiements Coolify (lancement, lecture de l'état, délais de déploiement et de santé, échec, annulation), synchronisation Traefik et mise à jour du proxy (dont rollback).
+- L'action et l'API ne reçoivent qu'un **code stable** (`delai_depasse`, `annule`, `reseau_indisponible`, `echec_databasus`, `echec_healthchecks`, `echec_coolify`, `echec_deploiement`), un message court et l'**identifiant d'opération** : « voir les logs de la gateway (opération <id> ) ». Cherchez cet identifiant dans les journaux du conteneur.
+- Les erreurs de **configuration** actionnables (variable introuvable, canal manquant, jeton sans `read:sensitive`…) restent détaillées dans le résumé : elles ne sont pas sensibles.
+- Le journal d'audit reste sans secret.
+
 ## Lancer en local
 
 Sans Coolify ni GitHub : un faux Coolify et un faux émetteur OIDC fournissent tout ce qu'il faut (dans le dev container ou avec Go 1.23).

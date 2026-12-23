@@ -1,13 +1,17 @@
 package syncsauv
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
@@ -821,5 +825,28 @@ func TestPlanningParisUTCEtHealthchecks(t *testing.T) {
 				t.Errorf("chiffrement : %v", cfg["encryption"])
 			}
 		}
+	}
+}
+
+// Un délai global dépassé est écrit dans les journaux de la gateway (⏱️, opération, phase) ; le rapport ne reçoit qu'un résumé court.
+func TestDelaiJournaliseEtReponseReduite(t *testing.T) {
+	b := nouveauBanc(t)
+	var logs bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	time.Sleep(2 * time.Millisecond)
+	_, err := Synchroniser(ctx, b.plan, b.dep, Options{DryRun: true, Op: "op42", Log: slog.New(slog.NewJSONHandler(&logs, nil)),
+		Env: func(k string) (string, bool) { v, ok := b.env[k]; return v, ok }})
+	if err == nil {
+		t.Fatal("erreur attendue")
+	}
+	l := logs.String()
+	for _, w := range []string{"⏱️", "op42", "delai_depasse", "connexion à Databasus"} {
+		if !strings.Contains(l, w) {
+			t.Errorf("journaux sans %q : %s", w, l)
+		}
+	}
+	if r := diag.Reduit(err, "op42"); !strings.Contains(r, "voir les logs de la gateway (opération op42)") || strings.Contains(r, "127.0.0.1") {
+		t.Errorf("réponse : %q", r)
 	}
 }

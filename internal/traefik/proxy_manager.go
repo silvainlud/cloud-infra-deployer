@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,7 +87,8 @@ func (m *Manager) executerProxy(v *verrou, op *Operation, ordre []string, d Dema
 		rc := op.Cibles[nom]
 		rc.Proxy = res
 		if err != nil {
-			rc.Etat, rc.Erreur = EtatEchec, err.Error()
+			diag.Journaliser(m.Log, op.ID, "mise à jour du proxy Traefik", nom, err)
+			rc.Etat, rc.Erreur = EtatEchec, diag.Reduit(err, op.ID)
 			arret = true
 		} else {
 			rc.Etat = EtatReussi
@@ -169,18 +171,18 @@ func (m *Manager) annulerProxy(ctx context.Context, res *ResultatProxy, serveur,
 	defer cancel()
 	if err := m.C.EcrireConfigurationProxy(rctx, serveur, ancienne); err != nil {
 		res.Etat = ProxyCritique
-		return fmt.Errorf("%v ; RESTAURATION IMPOSSIBLE (écriture) : %v", cause, err)
+		return &diag.Annotee{Err: fmt.Errorf("%w ; RESTAURATION IMPOSSIBLE (écriture) : %w", cause, err), Note: "RESTAURATION IMPOSSIBLE (écriture)"}
 	}
 	if err := m.C.RedemarrerProxy(rctx, serveur); err != nil {
 		res.Etat = ProxyCritique
-		return fmt.Errorf("%v ; RESTAURATION IMPOSSIBLE (redémarrage) : %v", cause, err)
+		return &diag.Annotee{Err: fmt.Errorf("%w ; RESTAURATION IMPOSSIBLE (redémarrage) : %w", cause, err), Note: "RESTAURATION IMPOSSIBLE (redémarrage)"}
 	}
 	if err := m.attendreProxy(rctx, serveur); err != nil {
 		res.Etat = ProxyCritique
-		return fmt.Errorf("%v ; l'ancienne configuration restaurée n'est pas saine : %v", cause, err)
+		return &diag.Annotee{Err: fmt.Errorf("%w ; l'ancienne configuration restaurée n'est pas saine : %w", cause, err), Note: "l'ancienne configuration restaurée n'est pas saine"}
 	}
 	res.Etat = ProxyAnnule
-	return fmt.Errorf("%v ; ancienne configuration restaurée", cause)
+	return &diag.Annotee{Err: cause, Note: "ancienne configuration restaurée"}
 }
 
 // attendreProxy : « running » doit être observé sans interruption pendant la durée de stabilité.
@@ -208,7 +210,7 @@ func (m *Manager) attendreProxy(ctx context.Context, serveur string) error {
 			dernier = "illisible"
 		}
 		if time.Now().After(limite) {
-			return fmt.Errorf("le proxy n'est pas revenu à « running » stable dans le délai (dernier état : %s)", dernier)
+			return fmt.Errorf("le proxy n'est pas revenu à « running » stable dans le délai (dernier état : %s) : %w", dernier, context.DeadlineExceeded)
 		}
 		select {
 		case <-ctx.Done():

@@ -98,9 +98,9 @@ while :; do
     409|429|502|503|000)
       echo "⚠️ gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
       rm -f "$tmp"
-      [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer la synchronisation"; }
+      [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer la synchronisation (HTTP $code) — voir les logs de la gateway"; }
       sleep "${ATTENTE_REESSAI:-15}" ;;
-    *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP $code) : $m" ;;
+    *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP $code) : $m — voir les logs de la gateway" ;;
   esac
 done
 echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
@@ -126,10 +126,11 @@ while :; do
       jq -r '.rapport.elements // [] | group_by(.action) | map("\(.[0].action) : \(length)") | "📊 bilan : " + (join(" · ") | if . == "" then "aucun élément" else . end)' "$reponse"
       echo "📎 résumé complet : artefact « ${NOM_ARTEFACT:-sauvegardes-sync-resume} » et résumé du job"
       if [ "$etat" = reussi ]; then echo "✅ synchronisation des sauvegardes réussie"; exit 0; fi
-      echec "synchronisation des sauvegardes en échec : $(jq -r '.erreur // ""' "$reponse")"
+      # Les causes techniques (délai, réseau, réponse des API) ne sont que dans les journaux de la gateway : on ne reçoit ici qu'un code et l'opération.
+      echec "synchronisation des sauvegardes en échec : $(jq -r '.erreur // ""' "$reponse") — détail dans les logs de la gateway (opération $id)"
     fi
   fi
   rm -f "$tmp"
-  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (l'opération $id peut encore être en cours)"; }
+  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (l'opération $id peut encore être en cours) — voir les logs de la gateway (opération $id)"; }
   sleep "${ATTENTE_SONDAGE:-5}"
 done

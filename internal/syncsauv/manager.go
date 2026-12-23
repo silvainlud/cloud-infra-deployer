@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 )
@@ -145,9 +147,13 @@ func (m *Manager) executer(op *Op, plan *sauvegardes.Plan, dry, supprimer bool) 
 	op.Rapport = rap
 	op.Etat = EtatReussi
 	if err != nil {
-		op.Etat, op.Erreur = EtatEchec, err.Error()
+		op.Etat, op.Erreur = EtatEchec, diag.Reduit(err, op.ID)
 	}
 	m.actif = ""
+	if m.Log != nil && err != nil {
+		diag.Journaliser(m.Log, op.ID, "synchronisation des sauvegardes", "opération", err, "echecs", rap.Echecs,
+			"delai_global_depasse", errors.Is(ctx.Err(), context.DeadlineExceeded), "delai_minutes", m.Cfg.DelaiMinutes, "duree", op.Fin.Sub(op.Debut).Round(time.Second).String())
+	}
 	if m.Log != nil {
 		m.Log.Info("🏁 synchronisation des sauvegardes terminée", "id", op.ID, "etat", op.Etat, "dry_run", dry, "commit", op.Commit, "bilan", rap.Compte())
 	}

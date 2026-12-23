@@ -65,8 +65,9 @@ func (s *Server) lire(w http.ResponseWriter, r *http.Request) {
 	}
 	cp, err := s.rafraichir(r.Context(), rec, res)
 	if err != nil {
+		s.journaliserCoolify(rec.ID, "lecture de l'état du déploiement", rec.Alias, err)
 		s.audit(r, cl, rec.Alias, res.Variable.Nom, "echec", 502, err.Error(), "id", rec.ID)
-		erreur(w, 502, "coolify_indisponible", resumeCoolify(err))
+		erreur(w, 502, "coolify_indisponible", resumeCoolify(err)+" (opération "+rec.ID+" : voir les logs de la gateway)")
 		return
 	}
 	ecrire(w, 200, s.vue(cp))
@@ -94,8 +95,10 @@ func (s *Server) rafraichir(ctx context.Context, rec *Record, res *config.Ressou
 		cp.Statut = StatutCours
 	case "failed":
 		cp.terminer(StatutEchec, "le déploiement Coolify a échoué (état « failed »)", now)
+		s.abreger(&cp, "echec_deploiement", "le déploiement Coolify a échoué", 0)
 	case "cancelled-by-user", "cancelled":
 		cp.terminer(StatutAnnule, "déploiement annulé dans Coolify", now)
+		s.abreger(&cp, "annule", "déploiement annulé", 0)
 	case "finished":
 		sante, err := c.Sante(ctx, res.UUID)
 		if err != nil {
@@ -106,12 +109,16 @@ func (s *Server) rafraichir(ctx context.Context, rec *Record, res *config.Ressou
 			cp.FinCoolify = now
 		}
 		evaluerSante(&cp, res, now, s.o.DelaiInconnu)
+		if cp.Statut == StatutDelai {
+			s.abreger(&cp, "delai_depasse", "délai de santé dépassé", res.DelaiSante)
+		}
 	default:
 		cp.Statut = StatutCours
 	}
 	if !cp.termine() && now.Sub(cp.Debut) > time.Duration(res.DelaiDeploiement)*time.Second {
 		cp.terminer(StatutDelai, fmt.Sprintf("délai de déploiement dépassé (%d s) : déploiement Coolify « %s », santé « %s »",
 			res.DelaiDeploiement, cp.EtatCoolify, cp.Sante), now)
+		s.abreger(&cp, "delai_depasse", "délai de déploiement dépassé", res.DelaiDeploiement)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -225,4 +232,16 @@ func evaluerSante(r *Record, res *config.Ressource, now time.Time, grace time.Du
 	default:
 		r.Statut = StatutCours
 	}
+}
+
+// abreger journalise le détail d'un échec terminal de déploiement (⏱️ délai, ❌ sinon) puis ne garde dans l'enregistrement, donc dans la
+// réponse à l'action, qu'un code et un message court avec l'identifiant de l'opération.
+func (s *Server) abreger(cp *Record, code, court string, delaiS int) {
+	em := "❌"
+	if code == "delai_depasse" {
+		em = "⏱️"
+	}
+	s.o.Log.Error(em+" déploiement "+cp.Alias+" : "+court, "operation", cp.ID, "phase", "deploiement", "ressource", cp.Alias, "code", code,
+		"detail", cp.Erreur, "delai_secondes", delaiS, "etat_coolify", cp.EtatCoolify, "sante", cp.Sante, "depuis", s.o.Now().Sub(cp.Debut).Round(time.Second).String())
+	cp.Erreur = court + " [" + code + "] : voir les logs de la gateway (opération " + cp.ID + ")"
 }

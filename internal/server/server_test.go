@@ -561,8 +561,12 @@ func TestSanteExpirationMessageExplicite(t *testing.T) {
 	e.now = e.now.Add(121 * time.Second) // delai_sante = 120 s
 	g := e.lireEtat(id)
 	msg, _ := g["erreur"].(string)
-	if g["statut"] != "delai_depasse" || !strings.Contains(msg, "délai de santé dépassé") || !strings.Contains(msg, "running:unhealthy") {
-		t.Fatalf("%v", g)
+	if g["statut"] != "delai_depasse" || !strings.Contains(msg, "délai de santé dépassé") || !strings.Contains(msg, "voir les logs") || strings.Contains(msg, "running:unhealthy") {
+		t.Fatalf("réponse réduite attendue : %v", g)
+	}
+	// le détail (délai, dernier état Coolify) est dans les journaux de la gateway, avec ⏱️ et l'identifiant d'opération
+	if l := e.logs.String(); !strings.Contains(l, "⏱️") || !strings.Contains(l, "running:unhealthy") || !strings.Contains(l, id) {
+		t.Fatalf("journaux : %s", l)
 	}
 	// état exited : même traitement (on attend, puis expiration explicite)
 	_, m = e.deployer("4.2.1", "s4")
@@ -570,7 +574,7 @@ func TestSanteExpirationMessageExplicite(t *testing.T) {
 	e.fake.FixerSante(app, "exited")
 	e.lireEtat(m["id"].(string))
 	e.now = e.now.Add(121 * time.Second)
-	if g := e.lireEtat(m["id"].(string)); g["statut"] != "delai_depasse" || !strings.Contains(g["erreur"].(string), "exited") {
+	if g := e.lireEtat(m["id"].(string)); g["statut"] != "delai_depasse" || !strings.Contains(e.logs.String(), "exited") {
 		t.Fatalf("%v", g)
 	}
 }
@@ -582,7 +586,7 @@ func TestExpirationDelaiDeploiementCiteLesEtats(t *testing.T) {
 	e.now = e.now.Add(601 * time.Second)
 	g := e.lireEtat(m["id"].(string))
 	msg, _ := g["erreur"].(string)
-	if g["statut"] != "delai_depasse" || !strings.Contains(msg, "in_progress") {
+	if g["statut"] != "delai_depasse" || strings.Contains(msg, "in_progress") || !strings.Contains(msg, "voir les logs") || !strings.Contains(e.logs.String(), "in_progress") {
 		t.Fatalf("%v", g)
 	}
 }
