@@ -227,6 +227,8 @@ type synchro struct {
 	// État du retrait des anciens plannings (deux passes : collisions de noms avant la création, le reste après).
 	anciensFaits, anciensEchoues map[int]bool
 	anciensPris                  map[string]bool
+	// volumes dont la machine (agent distant) est indisponible : leurs jobs sont signalés « non synchronisés », sans faire échouer le reste.
+	agentIndispo map[string]string
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).

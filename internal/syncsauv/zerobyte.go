@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
@@ -242,6 +243,7 @@ func (s *synchro) zbVolumes(existants []zerobyte.Volume) map[string]refVolume {
 	ids := map[string]refVolume{}
 	var machines []zerobyte.Machine
 	machinesLues := false
+	var erreurMachines error
 	vols := slices.Clone(s.p.Volumes)
 	sort.Slice(vols, func(i, j int) bool { return vols[i].Nom < vols[j].Nom })
 	for _, v := range vols {
@@ -257,11 +259,15 @@ func (s *synchro) zbVolumes(existants []zerobyte.Volume) map[string]refVolume {
 		if v.Machine != "" {
 			if !machinesLues {
 				m, err := s.d.Zerobyte.Machines(s.ctx)
-				if err != nil {
-					s.echec("volume", v.Nom, "", fmt.Errorf("liste des machines (ENABLE_REMOTE_AGENTS ?) : %w", err))
-					continue
+				machines, machinesLues, erreurMachines = m, true, err
+			}
+			if erreurMachines != nil {
+				cause := fmt.Sprintf("liste des machines Zerobyte indisponible (%s) : activez ENABLE_REMOTE_AGENTS=true sur Zerobyte (data2) puis redéployez, puis enrôlez la machine %q (Zerobyte → Settings → Machines, code à usage unique valable 15 minutes)", diag.Reduit(erreurMachines, s.o.Op), v.Machine)
+				if s.o.DryRun {
+					ids[v.Nom] = refVolume{short: aCreer}
 				}
-				machines, machinesLues = m, true
+				s.agentIndisponible(v.Nom, cause)
+				continue
 			}
 			trouvee := false
 			for _, m := range machines {
@@ -291,9 +297,16 @@ func (s *synchro) zbVolumes(existants []zerobyte.Volume) map[string]refVolume {
 						s.ajoute(Element{Type: "volume", Cle: v.Nom, Action: SimuleCre, Detail: "à créer sur la machine " + v.Machine + " ; prérequis manquant : " + cause})
 						continue
 					}
-					s.echec("volume", v.Nom, "", errors.New(cause))
+					if machine.ID == "" {
+						cause += " : enrôlez la machine " + fmt.Sprintf("%q", v.Machine) + " (code à usage unique valable 15 minutes)"
+					}
+					s.agentIndisponible(v.Nom, cause)
 					continue
 				}
+			}
+			if machine.ID != "" && machine.Status == "offline" && ex == nil {
+				s.agentIndisponible(v.Nom, fmt.Sprintf("machine %q hors ligne (état %s) : démarrez l'agent puis relancez", v.Machine, machine.Status))
+				continue
 			}
 		}
 		if ex != nil {
@@ -330,6 +343,22 @@ func (s *synchro) zbVolumes(existants []zerobyte.Volume) map[string]refVolume {
 		s.ajoute(Element{Type: "volume", Cle: v.Nom, Action: s.simule(true), Detail: detail})
 	}
 	return ids
+}
+
+// agentIndisponible : la machine distante d'un volume n'est pas prête. Les jobs qui l'utilisent ne sont pas synchronisés (avertissement visible dans
+// le rapport et le résumé, jamais un succès silencieux) ; les autres jobs continuent.
+func (s *synchro) agentIndisponible(volume, cause string) {
+	if s.agentIndispo == nil {
+		s.agentIndispo = map[string]string{}
+	}
+	s.agentIndispo[volume] = cause
+	var jobs []string
+	for _, f := range s.p.Fichiers {
+		if f.Volume == volume {
+			jobs = append(jobs, f.Planning)
+		}
+	}
+	s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("non synchronisé : volume %s, job(s) %s : %s", volume, strings.Join(jobs, ", "), cause))
 }
 
 // ---- destinations (pings Healthchecks) ----
@@ -420,6 +449,9 @@ func (s *synchro) zbPlannings(fichiers []sauvegardes.FichierPlan, existants []ze
 	for _, f := range fichiers {
 		voulus[f.Planning] = true
 		dep, vol := idDepot[f.Stockage], idVolume[f.Volume]
+		if _, indispo := s.agentIndispo[f.Volume]; indispo {
+			continue // signalé « non synchronisé » avec sa cause par zbVolumes
+		}
 		if dep == "" || vol.short == "" {
 			s.echec("tache", f.Planning, f.Namespace, errors.New("dépôt ou volume indisponible (voir les éléments précédents)"))
 			continue

@@ -105,10 +105,10 @@ def ret:
       (if ([$av[] | select(contains("mal rangé") or contains("autre projet"))] | length) > 0 then
         {titre: "Checks dans le mauvais projet Healthchecks", resume: "\([$av[] | select(contains("mal rangé") or contains("autre projet"))] | length) check(s)",
          detail: ([$av[] | select(contains("mal rangé") or contains("autre projet"))] | join(" · "))} else empty end),
-      (if ([$av[] | select(contains("RACINE du bucket") or contains("préfixe S3"))] | length) > 0 then
-        {titre: "Zerobyte : pas de préfixe S3 (dépôt restic à la racine du bucket)", resume: "\([$av[] | select(contains("RACINE du bucket") or contains("préfixe S3"))] | length) dépôt(s)",
-         detail: ([$av[] | select(contains("RACINE du bucket") or contains("préfixe S3"))] | join(" · "))} else empty end),
-      ( [ $av[] | select((test("sans canal") or contains("orphelin") or contains("mal rangé") or contains("autre projet") or contains("RACINE du bucket") or contains("préfixe S3")) | not) ] as $autres
+      (if ([$av[] | select(contains("non synchronisé"))] | length) > 0 then
+        {titre: "Jobs Zerobyte NON synchronisés (agent distant indisponible)", resume: "\([$av[] | select(contains("non synchronisé"))] | length) job(s)",
+         detail: ([$av[] | select(contains("non synchronisé"))] | join(" · "))} else empty end),
+      ( [ $av[] | select((test("sans canal") or contains("orphelin") or contains("mal rangé") or contains("autre projet") or contains("non synchronisé")) | not) ] as $autres
         | if ($autres | length) > 0 then {titre: "Autres avertissements", resume: "\($autres | length)", detail: ($autres | join(" · "))} else empty end) ]) as $avg
 # --- notes tirées du plan (informations, pas des problèmes)
 | ([ $jobs[] | select(.cron != .cron_local) | .cle ]) as $conv

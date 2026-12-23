@@ -22,6 +22,8 @@ type Fake struct {
 	Cle      string
 	Origines []string // WEBHOOK_ALLOWED_ORIGINS
 	Machines []map[string]any
+	// MachinesDesactivees : GET /volumes/source-machines répond 503 « Remote agents are disabled on this instance. ».
+	MachinesDesactivees bool
 
 	Depots       []map[string]any
 	Volumes      []map[string]any
@@ -186,6 +188,10 @@ func (f *Fake) depots(w http.ResponseWriter, r *http.Request, p []string, c map[
 func (f *Fake) volumes(w http.ResponseWriter, r *http.Request, p []string, c map[string]any) {
 	switch {
 	case len(p) == 1 && p[0] == "source-machines" && r.Method == "GET":
+		if f.MachinesDesactivees {
+			erreur(w, 503, "Remote agents are disabled on this instance.")
+			return
+		}
 		m := f.Machines
 		if m == nil {
 			m = []map[string]any{}

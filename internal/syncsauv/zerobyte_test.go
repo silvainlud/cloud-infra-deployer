@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 )
 
 func (b *banc) ecrituresZB() []string {
@@ -924,4 +926,69 @@ func TestCollisionDeNomAvecRetraitPasseEnOldAvantCreation(t *testing.T) {
 	if _, err := b.lancer(false, false); err != nil || len(b.ecrituresZB()) != 0 {
 		t.Errorf("rejeu : %v %v", err, b.ecrituresZB())
 	}
+}
+
+func TestAgentJamaisInterrogeSansJobAgent(t *testing.T) {
+	b := nouveauBancComplet(t)
+	var f []sauvegardes.FichierPlan
+	for _, x := range b.plan.Fichiers {
+		if x.Machine == "" {
+			f = append(f, x)
+		}
+	}
+	b.plan.Fichiers = f
+	var v []sauvegardes.VolumePlan
+	for _, x := range b.plan.Volumes {
+		if x.Machine == "" {
+			v = append(v, x)
+		}
+	}
+	b.plan.Volumes = v
+	b.zb.MachinesDesactivees = true
+	r, err := b.lancer(false, false)
+	if err != nil || r.Echecs != 0 {
+		t.Fatalf("%v %+v", err, r.Elements)
+	}
+	for _, a := range b.zb.Appels {
+		if strings.Contains(a, "source-machines") {
+			t.Errorf("aucun appel à la liste des machines sans job agent : %s", a)
+		}
+	}
+}
+
+// agentIndisponible : le job de la machine distante est « non synchronisé », les autres sont synchronisés, sans échec global.
+func verifierNonSynchronise(t *testing.T, b *banc, motif string) {
+	t.Helper()
+	r, err := b.lancer(false, false)
+	if err != nil || r.Echecs != 0 {
+		t.Fatalf("aucun échec global attendu : %v %+v", err, r.Elements)
+	}
+	avert := strings.Join(r.Avertir, "\n")
+	if !strings.Contains(avert, "non synchronisé : volume cloud-infra/project/app-data") || !strings.Contains(avert, motif) {
+		t.Errorf("avertissement actionnable %q attendu : %v", motif, r.Avertir)
+	}
+	if planningParNom(b, "Headscale : base SQLite") != nil {
+		t.Error("le job de la machine indisponible ne doit pas être créé")
+	}
+	if planningParNom(b, "Paperless : documents") == nil || planningParNom(b, "Immich : photos") == nil {
+		t.Error("les jobs locaux doivent être synchronisés")
+	}
+}
+
+func TestAgentsDesactives503(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.MachinesDesactivees = true
+	verifierNonSynchronise(t, b, "ENABLE_REMOTE_AGENTS=true")
+}
+
+func TestMachineNonEnrolee(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.Machines = nil
+	verifierNonSynchronise(t, b, "enrôlez la machine")
+}
+
+func TestMachineHorsLigne(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.zb.Machines[0]["status"] = "offline"
+	verifierNonSynchronise(t, b, "hors ligne")
 }
