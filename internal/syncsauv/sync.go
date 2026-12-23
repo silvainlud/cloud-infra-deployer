@@ -120,9 +120,6 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 		exiger(sauvegardes.VarS3Secret(j.Stockage))
 		exiger(sauvegardes.VarAdminUser(j.Cle))
 		exiger(sauvegardes.VarAdminMdp(j.Cle))
-		if j.Base == "" {
-			exiger(sauvegardes.VarBase(j.Cle))
-		}
 	}
 	sort.Strings(m)
 	return m
@@ -441,12 +438,7 @@ func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegarde
 	return ex.ID, true
 }
 
-func (s *synchro) nomBase(j sauvegardes.JobPlan) string {
-	if j.Base != "" {
-		return j.Base
-	}
-	return s.o.env(sauvegardes.VarBase(j.Cle))
-}
+func (s *synchro) nomBase(j sauvegardes.JobPlan) string { return j.Base }
 
 func reglagesBase(j sauvegardes.JobPlan, base, user, mdp string) databasus.ReglagesBase {
 	r := databasus.ReglagesBase{Host: j.Hote, Port: j.Port, Username: user, Password: mdp, Database: base, CPUCount: 1}
@@ -662,7 +654,7 @@ func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.Job
 	for _, j := range jobs {
 		voulus[j.Cle] = true
 		if s.nomBase(j) == "" {
-			s.echec("base", j.Cle, ns.Cle, fmt.Errorf("nom de la base inconnu : définissez %s ou base: dans jobs.yaml", sauvegardes.VarBase(j.Cle)))
+			s.echec("base", j.Cle, ns.Cle, errors.New("nom de la base absent du plan (base: obligatoire dans jobs.yaml)"))
 			continue
 		}
 		nid, ok := s.notifier(ns, ws, j, notifiers)

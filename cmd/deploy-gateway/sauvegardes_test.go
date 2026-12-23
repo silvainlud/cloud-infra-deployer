@@ -68,7 +68,6 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	t.Setenv("DATABASUS_PASSWORD", "mdp")
 	t.Setenv("S3_S3_TEST_ACCESS_KEY", "a")
 	t.Setenv("S3_S3_TEST_SECRET_KEY", "b")
-	t.Setenv("DBBASE_RIFTBOUND_MONGODB", "riftbound")
 	for _, ns := range []string{"INFRA", "MEDIA"} {
 		t.Setenv("HC_API_KEY_"+ns, "cle-api")
 		t.Setenv("HC_PING_KEY_"+ns, "cle-ping")

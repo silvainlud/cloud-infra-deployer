@@ -65,14 +65,11 @@ func TestFichierValideEtPlan(t *testing.T) {
 		t.Errorf("keycloak-secondary : %+v", ks)
 	}
 	rb := jobs["riftbound-mongodb"]
-	if rb.Type != "mongodb" || rb.Port != 5441 || rb.Base != "" {
+	if rb.Type != "mongodb" || rb.Port != 5441 || rb.Base != "riftbound" {
 		t.Errorf("riftbound-mongodb : %+v (5440 est déjà pris par serve.json, 5441 attendu)", rb)
 	}
 	if r.Plan.DatabasusURL != "https://databasus.example.test" || r.Plan.HCPingURL != "https://ping.hc.example.test/ping" || r.Plan.HCURL != "https://ping.hc.example.test" {
 		t.Errorf("URL déduites : %s %s %s", r.Plan.DatabasusURL, r.Plan.HCPingURL, r.Plan.HCURL)
-	}
-	if !contient(r, Info, "DBBASE_RIFTBOUND_MONGODB") {
-		t.Errorf("la base introuvable doit être signalée : %v", r.Diagnostics)
 	}
 	if !contient(r, Avertissement, "5499") {
 		t.Errorf("redirection non gérée à signaler : %v", r.Diagnostics)
@@ -100,6 +97,7 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"grâce trop courte", [][2]string{{"grace: 30m", "grace: 30s"}}, "inférieure à 1 minute"},
 		{"mode physique", [][2]string{{"mode: logique", "mode: physique"}}, "defauts.mode"},
 		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
+		{"base absente", [][2]string{{"check: { slug: db-immich, grace: 30m }\n    base: immich\n", "check: { slug: db-immich, grace: 30m }\n"}}, "base: obligatoire"},
 		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
 	}
 	for _, c := range cas {
@@ -152,7 +150,7 @@ func TestSecrets(t *testing.T) {
 			t.Errorf("%s doit être signalée : %v", v, r.Erreurs())
 		}
 	}
-	env := map[string]string{"DATABASUS_EMAIL": "x", "DATABASUS_PASSWORD": "x", "S3_S3_TEST_ACCESS_KEY": "x", "S3_S3_TEST_SECRET_KEY": "x", "DBBASE_RIFTBOUND_MONGODB": "riftbound"}
+	env := map[string]string{"DATABASUS_EMAIL": "x", "DATABASUS_PASSWORD": "x", "S3_S3_TEST_ACCESS_KEY": "x", "S3_S3_TEST_SECRET_KEY": "x"}
 	for _, ns := range []string{"INFRA", "MEDIA"} {
 		env["HC_API_KEY_"+ns], env["HC_PING_KEY_"+ns] = "x", "x"
 	}
@@ -232,5 +230,12 @@ func TestValiderCron(t *testing.T) {
 		if ValiderCron(ko) == nil {
 			t.Errorf("%q devrait être refusé", ko)
 		}
+	}
+}
+
+func TestBaseDifferenteDuCompose(t *testing.T) {
+	r := analyser(t, jobsTest(t, [2]string{"check: { slug: db-immich, grace: 30m }\n    base: immich", "check: { slug: db-immich, grace: 30m }\n    base: autre"}), nil, false)
+	if !r.OK() || !contient(r, Avertissement, `base: "autre" diffère du nom trouvé dans le compose ("immich")`) {
+		t.Errorf("%v", r.Diagnostics)
 	}
 }

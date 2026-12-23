@@ -58,7 +58,7 @@ func nouveauSauv(t *testing.T) *bancSauv {
 	}
 	env := map[string]string{"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": mdpTech,
 		"HC_API_KEY_INFRA": cleAPI, "HC_API_KEY_MEDIA": cleAPI, "HC_PING_KEY_INFRA": "p1", "HC_PING_KEY_MEDIA": "p2",
-		"S3_S3_TEST_ACCESS_KEY": "a", "S3_S3_TEST_SECRET_KEY": "b", "DBBASE_RIFTBOUND_MONGODB": "riftbound"}
+		"S3_S3_TEST_ACCESS_KEY": "a", "S3_S3_TEST_SECRET_KEY": "b"}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "adm", "pw"
 	}

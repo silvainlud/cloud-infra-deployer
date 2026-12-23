@@ -23,6 +23,7 @@ jobs:
     cron: "0 2 * * *"
     retention: { horaires: 24, quotidiennes: 10, hebdomadaires: 8, mensuelles: 5, annuelles: 3 }
     check: { slug: db-keycloak-primary }
+    base: keycloak
   keycloak-secondary:
     namespace: infra
     source: project/keycloak/database#postgres
@@ -30,12 +31,14 @@ jobs:
     via: tailscale-db-backup
     cron: "30 2 * * *"
     check: { slug: db-keycloak-secondary }
+    base: keycloak
   immich:
     namespace: media
     source: data2/immich#postgres
     type: postgres
     cron: "15 2 * * *"
     check: { slug: db-immich, grace: 30m }
+    base: immich
   riftbound-mongodb:
     namespace: media
     source: project/riftbound/mongodb#mongodb
@@ -43,3 +46,4 @@ jobs:
     via: tailscale-db-backup
     cron: "15 3 * * *"
     check: { slug: db-riftbound }
+    base: riftbound

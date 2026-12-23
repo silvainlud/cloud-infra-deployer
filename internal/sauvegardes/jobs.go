@@ -115,7 +115,7 @@ type Job struct {
 	Retention *Retention `yaml:"retention"`
 	Check     CheckJob   `yaml:"check"`
 	Stockage  string     `yaml:"stockage"`
-	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (sinon déduit de POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE).
+	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (obligatoire ; comparé à POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE du compose).
 	Base string `yaml:"base"`
 }
 
@@ -215,7 +215,6 @@ func VarS3Acces(st string) string    { return "S3_" + MajusculesEnv(st) + "_ACCE
 func VarS3Secret(st string) string   { return "S3_" + MajusculesEnv(st) + "_SECRET_KEY" }
 func VarAdminUser(job string) string { return "DBADMIN_" + MajusculesEnv(job) + "_USER" }
 func VarAdminMdp(job string) string  { return "DBADMIN_" + MajusculesEnv(job) + "_PASSWORD" }
-func VarBase(job string) string      { return "DBBASE_" + MajusculesEnv(job) }
 
 const (
 	VarDatabasusEmail = "DATABASUS_EMAIL"

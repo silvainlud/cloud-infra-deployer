@@ -63,7 +63,7 @@ type JobPlan struct {
 	Passerelle         string    `json:"passerelle,omitempty"`
 	Hote               string    `json:"hote"`
 	Port               int       `json:"port"`
-	Base               string    `json:"base,omitempty"` // vide = à lire dans DBBASE_<JOB> à l'exécution
+	Base               string    `json:"base"`
 	Cron               string    `json:"cron"`
 	Fuseau             string    `json:"fuseau"`
 	GraceSec           int       `json:"grace_secondes"`
@@ -432,22 +432,16 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if err != nil {
 			r.add(Erreur, cle, "%v", err)
 		}
-		// base à sauvegarder
+		// base à sauvegarder : toujours précisée dans jobs.yaml ; comparée à ce que dit le compose
 		jp.Base = j.Base
 		if jp.Base == "" {
-			var sur bool
-			jp.Base, sur = deduireBase(c.Env(svc), j.Type)
-			if jp.Base != "" && !sur {
-				r.add(Avertissement, cle, "base %q déduite de POSTGRES_USER (comportement de l'image postgres, POSTGRES_DB absent) : ajoutez base: si ce n'est pas la bonne (cas d'une réplique, dont la base est celle de la primaire)", jp.Base)
-			}
+			r.add(Erreur, cle, "base: obligatoire dans jobs.yaml (nom de la base à sauvegarder)")
 		}
-		if jp.Base == "" {
-			if v, ok := env(VarBase(cle)); ok && v != "" {
-				jp.Base = "" // lu à l'exécution
-			} else if o.VerifierSecrets {
-				r.add(Erreur, cle, "nom de base introuvable dans le compose : ajoutez base: dans jobs.yaml ou définissez %s", VarBase(cle))
+		if trouvee, sur := deduireBase(c.Env(svc), j.Type); jp.Base != "" && trouvee != "" && trouvee != jp.Base {
+			if sur {
+				r.add(Avertissement, cle, "base: %q diffère du nom trouvé dans le compose (%q) : à vérifier (normal pour une réplique ou une base créée à part)", jp.Base, trouvee)
 			} else {
-				r.add(Info, cle, "nom de base introuvable dans le compose : il sera lu dans %s à l'exécution (ou ajoutez base: dans jobs.yaml)", VarBase(cle))
+				r.add(Avertissement, cle, "base: %q diffère du nom déduit de POSTGRES_USER (%q, POSTGRES_DB absent du compose) : à vérifier", jp.Base, trouvee)
 			}
 		}
 		aliasSauv := ""

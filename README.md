@@ -200,7 +200,6 @@ Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/sauvegardes@v
 | `HC_API_KEY_<NS>`, `HC_PING_KEY_<NS>` | clé d'API et clé de ping du projet Healthchecks du namespace |
 | `S3_<STOCKAGE>_ACCESS_KEY`, `S3_<STOCKAGE>_SECRET_KEY` | stockage S3 (la partie non sensible est dans `jobs.yaml`) |
 | `DBADMIN_<JOB>_USER`, `DBADMIN_<JOB>_PASSWORD` | compte capable de créer le compte en lecture seule (`compte_lecture_seule: creer`) |
-| `DBBASE_<JOB>` | optionnel : nom de la base quand elle ne se déduit pas du compose (sinon `base:` dans `jobs.yaml`) |
 
 Aucun secret n'apparaît dans les journaux, rapports, plans ni messages d'erreur.
 

@@ -43,7 +43,7 @@ func nouveauBanc(t *testing.T) *banc {
 	env := map[string]string{
 		"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": motDePasseTech,
 		"HC_API_KEY_INFRA": cleAPIInfra, "HC_PING_KEY_INFRA": clePingInfra, "HC_API_KEY_MEDIA": cleAPIMedia, "HC_PING_KEY_MEDIA": clePingMedia,
-		"S3_S3_TEST_ACCESS_KEY": s3Acces, "S3_S3_TEST_SECRET_KEY": s3Secret, "DBBASE_RIFTBOUND_MONGODB": "riftbound",
+		"S3_S3_TEST_ACCESS_KEY": s3Acces, "S3_S3_TEST_SECRET_KEY": s3Secret,
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "admin-"+strings.ToLower(j), mdpAdmin
@@ -342,8 +342,13 @@ func TestVariablesAbsentes(t *testing.T) {
 
 func TestBaseSansNom(t *testing.T) {
 	b := nouveauBanc(t)
-	delete(b.env, "DBBASE_RIFTBOUND_MONGODB")
-	if _, err := b.lancer(false, false); err == nil || !strings.Contains(err.Error(), "DBBASE_RIFTBOUND_MONGODB") {
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Cle == "riftbound-mongodb" {
+			b.plan.Jobs[i].Base = ""
+		}
+	}
+	r, err := b.lancer(true, false)
+	if err == nil || r == nil || r.Echecs == 0 || !strings.Contains(r.Texte(), "base: obligatoire") {
 		t.Fatalf("%v", err)
 	}
 }
