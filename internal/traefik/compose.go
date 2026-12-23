@@ -28,12 +28,12 @@ func (c *Config) Compose(commande string, args []string, lot *writer.Lot) (strin
 	doc := map[string]any{
 		"services": map[string]any{
 			NomServiceCompose: map[string]any{
-				"image":     c.Image,
-				"command":   cmd,
-				"restart":   "no",
-				"user":      "0:0",
-				"read_only": true,
-				"cap_drop":  []string{"ALL"},
+				"image":        c.Image,
+				"command":      cmd,
+				"restart":      "no",
+				"user":         "0:0",
+				"read_only":    true,
+				"cap_drop":     []string{"ALL"},
 				// Root sans capacités ne peut pas ouvrir ni modifier un dossier d'un autre propriétaire (ex. /data/coolify/proxy/dynamic en 9999,
 				// droits restrictifs) : DAC_OVERRIDE (contourner les droits rwx) et FOWNER (opérations réservées au propriétaire, dossier « sticky »).
 				// Aucun chown : CHOWN n'est donc pas ajouté. Réseau coupé, système de fichiers en lecture seule, seuls les deux dossiers sont montés.
