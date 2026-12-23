@@ -32,7 +32,7 @@ const (
 
 // Réglages fixés dans le code : choix de conception documentés dans le README.
 const (
-	chiffrement      = "NONE"
+	chiffrement      = "ENCRYPTED"
 	nbEssais         = 3
 	modeSSL          = "disable" // réseau Docker interne ou tunnel Tailscale (WireGuard) ; à durcir par base si besoin
 	periodeRetention = "THREE_MONTHS"
@@ -336,7 +336,7 @@ func specCheck(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan) healthchecks
 		Name: nomCheck(j), Slug: j.Slug,
 		Tags:     healthchecks.TagGere + " databasus " + ns.Cle,
 		Desc:     "Géré par cloud-infra-deployer d'après jobs.yaml : ne pas modifier à la main",
-		Schedule: j.Cron, Tz: "UTC", GraceSec: j.GraceSec, Methods: "POST",
+		Schedule: cronLocal(j), Tz: fuseauDe(j), GraceSec: j.GraceSec, Methods: "POST",
 		FilterHTTPBody: true, SuccessKw: healthchecks.MotSucces, FailureKw: healthchecks.MotEchec,
 	}
 }
@@ -900,4 +900,20 @@ func (s *synchro) origine(j sauvegardes.JobPlan, orig, _ string) {
 func valeurMasquee(v string) bool {
 	t := strings.TrimSpace(v)
 	return t == "" || strings.Trim(t, "*•") == "" || strings.EqualFold(t, "<hidden>") || strings.EqualFold(t, "hidden")
+}
+
+// cronLocal et fuseauDe : planning du check Healthchecks, dans le fuseau d'origine (natif, suit l'heure d'été). Un plan sans
+// cron_local (ancien client) retombe sur le cron UTC.
+func cronLocal(j sauvegardes.JobPlan) string {
+	if j.CronLocal != "" {
+		return j.CronLocal
+	}
+	return j.Cron
+}
+
+func fuseauDe(j sauvegardes.JobPlan) string {
+	if j.CronLocal == "" || j.Fuseau == "" {
+		return "UTC"
+	}
+	return j.Fuseau
 }

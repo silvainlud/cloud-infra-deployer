@@ -67,7 +67,8 @@ type JobPlan struct {
 	Hote         string           `json:"hote"`
 	Port         int              `json:"port"`
 	Base         string           `json:"base"`
-	Cron         string           `json:"cron"`
+	Cron         string           `json:"cron"`       // cron en UTC (lu par Databasus)
+	CronLocal    string           `json:"cron_local"` // cron tel qu'écrit, dans Fuseau (lu par Healthchecks)
 	Fuseau       string           `json:"fuseau"`
 	GraceSec     int              `json:"grace_secondes"`
 	Identifiants IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
@@ -136,6 +137,8 @@ type Options struct {
 	Env func(string) (string, bool)
 	// VerifierSecrets : exige la présence des variables d'environnement secrètes.
 	VerifierSecrets bool
+	// Maintenant : instant de référence pour le décalage horaire du fuseau (tests) ; nil = time.Now.
+	Maintenant func() time.Time
 }
 
 type Resultat struct {
@@ -286,7 +289,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		r.add(Erreur, "", "defauts.fuseau %q inconnu", fuseau)
 	}
 	if fuseau != "UTC" {
-		r.add(Avertissement, "", "Databasus lit les cron en UTC (« times of day are in UTC ») : les cron de jobs.yaml sont appliqués tels quels en UTC, y compris côté Healthchecks (tz UTC). Le fuseau %q n'est qu'indicatif (02:00 UTC = 03:00 ou 04:00 à Paris)", fuseau)
+		r.add(Avertissement, "", "fuseau %q : Databasus évalue ses cron en UTC (le TZ du conteneur est sans effet) : le cron de jobs.yaml est converti en UTC avec le décalage actuel, et Healthchecks reçoit le cron d'origine avec tz=%s. Au changement d'heure (mars, octobre) la sauvegarde glisse d'une heure tant que la synchronisation n'a pas été relancée : la relancer après chaque changement d'heure", fuseau, fuseau)
 	}
 	switch m := f.Defauts.Mode; m {
 	case "", "logique":
@@ -392,7 +395,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	forwards := map[string][]forward{}
 	for _, cle := range f.NomsJobs() {
 		j := f.Jobs[cle]
-		jp := JobPlan{Cle: cle, Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, Fuseau: "UTC", CompteLectureSeule: compte}
+		jp := JobPlan{Cle: cle, Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: fuseauDefaut(f), CompteLectureSeule: compte}
 		if !reCle.MatchString(cle) {
 			r.add(Erreur, cle, "nom de job invalide (minuscules, chiffres, tirets)")
 		}
@@ -420,6 +423,13 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		// planning et check
 		if err := ValiderCron(j.Cron); err != nil {
 			r.add(Erreur, cle, "%v", err)
+		} else if utc, err := ConvertirCronEnUTC(j.Cron, jp.Fuseau, maintenant(o)); err != nil {
+			r.add(Erreur, cle, "%v", err)
+		} else {
+			jp.Cron = utc // cron lu par Databasus (UTC) ; CronLocal : cron d'origine, lu par Healthchecks avec tz=Fuseau
+			if utc != j.Cron {
+				r.add(Info, cle, "cron %q (%s) → %q UTC pour Databasus", j.Cron, jp.Fuseau, utc)
+			}
 		}
 		jp.Slug = j.Check.Slug
 		if !reSlug.MatchString(jp.Slug) {
@@ -935,4 +945,18 @@ func deduireIdentifiants(r *Resultat, cle string, j Job, c *Compose, svc *Servic
 func stackDe(source string) string {
 	st, _, _ := strings.Cut(source, "#")
 	return st
+}
+
+func fuseauDefaut(f *Fichier) string {
+	if f.Defauts.Fuseau == "" {
+		return "UTC"
+	}
+	return f.Defauts.Fuseau
+}
+
+func maintenant(o Options) time.Time {
+	if o.Maintenant != nil {
+		return o.Maintenant()
+	}
+	return time.Now()
 }

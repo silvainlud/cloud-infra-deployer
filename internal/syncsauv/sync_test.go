@@ -787,3 +787,39 @@ func TestNouveauCheckSansCanal(t *testing.T) {
 		t.Error("aucun check créé")
 	}
 }
+
+// Healthchecks reçoit le cron d'origine avec tz du fuseau (natif, suit l'heure d'été) ; Databasus reçoit le cron converti en UTC.
+func TestPlanningParisUTCEtHealthchecks(t *testing.T) {
+	b := nouveauBanc(t)
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Cle == "keycloak-primary" {
+			b.plan.Jobs[i].CronLocal, b.plan.Jobs[i].Cron, b.plan.Jobs[i].Fuseau = "0 2 * * *", "0 1 * * *", "Europe/Paris"
+		}
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	trouve := false
+	for _, c := range b.hc.Checks(cleAPIInfra) {
+		if c.Slug == "db-keycloak-primary" {
+			trouve = true
+			if c.Schedule != "0 2 * * *" || c.Tz != "Europe/Paris" {
+				t.Errorf("check : %q %q", c.Schedule, c.Tz)
+			}
+		}
+	}
+	if !trouve {
+		t.Fatal("check absent")
+	}
+	for _, base := range b.db.Bases {
+		if base["name"] == "keycloak-primary" {
+			cfg := b.db.Configs[base["id"].(string)]
+			if c := cfg["settings"].(map[string]any)["schedule"].(map[string]any)["cronExpression"]; c != "0 1 * * *" {
+				t.Errorf("cron Databasus (UTC) : %v", c)
+			}
+			if cfg["encryption"] != "ENCRYPTED" {
+				t.Errorf("chiffrement : %v", cfg["encryption"])
+			}
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -94,8 +95,10 @@ func (p *Plan) Controler() error {
 			add("%sport invalide", l)
 		case !reBase.MatchString(j.Base):
 			add("%snom de base invalide", l)
-		case ValiderCron(j.Cron) != nil:
+		case ValiderCron(j.Cron) != nil || (j.CronLocal != "" && ValiderCron(j.CronLocal) != nil):
 			add("%scron invalide", l)
+		case !reFuseau.MatchString(j.Fuseau) || fuseauInconnu(j.Fuseau):
+			add("%sfuseau invalide", l)
 		case j.GraceSec < 60 || j.GraceSec > 31536000:
 			add("%sgrâce hors bornes", l)
 		case j.Retention.Vide() || j.Retention.negatif():
@@ -109,4 +112,11 @@ func (p *Plan) Controler() error {
 		return fmt.Errorf("plan invalide : %s", strings.Join(e, " ; "))
 	}
 	return nil
+}
+
+var reFuseau = regexp.MustCompile(`^(UTC|[A-Za-z]+(/[A-Za-z_+-]+){1,2})$`)
+
+func fuseauInconnu(z string) bool {
+	_, err := time.LoadLocation(z)
+	return err != nil
 }
