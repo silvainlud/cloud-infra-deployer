@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -146,10 +147,14 @@ func (c *Client) envPath(uuid string) string {
 }
 
 type envVar struct {
-	UUID      string `json:"uuid"`
-	Key       string `json:"key"`
-	Value     string `json:"value"`
-	IsPreview bool   `json:"is_preview"`
+	UUID  string `json:"uuid"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	// RealValue : valeur résolue par Coolify (variables partagées {{team.X}} remplacées) ; vide selon les versions.
+	RealValue   string `json:"real_value"`
+	IsPreview   bool   `json:"is_preview"`
+	IsLiteral   bool   `json:"is_literal"`
+	IsMultiline bool   `json:"is_multiline"`
 }
 
 // GetEnv lit la valeur d'une variable (hors preview).
@@ -166,26 +171,57 @@ func (c *Client) GetEnv(ctx context.Context, uuid, nom string) (string, bool, er
 	return "", false, nil
 }
 
+// Variable : valeur d'une variable Coolify et provenance (jamais journalisée).
+type Variable struct {
+	Valeur string
+	Source string // « real_value » (valeur résolue : variables partagées et références remplacées) ou « value »
+	// Entouree : des guillemets englobants ont été retirés (variable multiligne ou littérale).
+	Entouree bool
+	// Reference : la valeur enregistrée dans Coolify est une référence ({{environment.X}}, {{project.X}}, {{team.X}} ou ${X}). Résolue si Source vaut
+	// « real_value » ; sinon la valeur lue est la référence elle-même (l'API publique ne permet pas de lire les variables partagées).
+	Reference bool
+}
+
+var reReference = regexp.MustCompile(`\{\{[^}]*\}\}|\$\{[^}]*\}`)
+
 // LireVariable lit la valeur d'une variable d'une application ou d'un service Docker Compose (typ : application | service).
 // Sans la permission read:sensitive du jeton, Coolify peut renvoyer une valeur masquée : le contrôle est fait par l'appelant.
 func (c *Client) LireVariable(ctx context.Context, typ, uuid, nom string) (string, bool, error) {
+	v, ok, err := c.LireVariableDetail(ctx, typ, uuid, nom)
+	return v.Valeur, ok, err
+}
+
+// LireVariableDetail : comme LireVariable avec la provenance. `real_value` (valeur résolue) est préférée à `value` quand elle est
+// renvoyée ; les entrées de prévisualisation sont ignorées ; des guillemets englobants ne sont retirés que pour une variable
+// marquée multiligne ou littérale.
+func (c *Client) LireVariableDetail(ctx context.Context, typ, uuid, nom string) (Variable, bool, error) {
 	chemin := c.envPath(uuid)
 	if typ == "database" {
-		return "", false, errors.New("lecture des variables d'une base de données Coolify non prise en charge (type database)")
+		return Variable{}, false, errors.New("lecture des variables d'une base de données Coolify non prise en charge (type database)")
 	}
 	if typ == "service" {
 		chemin = "/api/v1/services/" + url.PathEscape(uuid) + "/envs"
 	}
 	var l []envVar
 	if err := c.do(ctx, "lecture variable", http.MethodGet, chemin, nil, &l); err != nil {
-		return "", false, err
+		return Variable{}, false, err
 	}
 	for _, e := range l {
-		if e.Key == nom && !e.IsPreview {
-			return e.Value, true, nil
+		if e.Key != nom || e.IsPreview {
+			continue
 		}
+		v := Variable{Valeur: e.Value, Source: "value", Reference: reReference.MatchString(e.Value)}
+		if e.RealValue != "" {
+			v.Valeur, v.Source = e.RealValue, "real_value"
+		}
+		if (e.IsMultiline || e.IsLiteral) && len(v.Valeur) >= 2 {
+			if p, d := v.Valeur[0], v.Valeur[len(v.Valeur)-1]; p == d && (p == '"' || p == '\'') {
+				v.Valeur, v.Entouree = v.Valeur[1:len(v.Valeur)-1], true
+			}
+		}
+		return v, true, nil
 	}
-	return "", false, nil
+	return Variable{}, false, nil
 }
 
 // SetEnv écrit la variable : PATCH si elle existe, POST sinon.

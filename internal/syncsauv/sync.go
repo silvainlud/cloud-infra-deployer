@@ -109,6 +109,9 @@ type Valeur struct {
 	Valeur    string
 	Variable  string
 	Ressource string
+	Source    string // provenance Coolify : real_value ou value
+	Entouree  bool   // guillemets englobants retirés
+	Reference bool   // la valeur enregistrée dans Coolify est une référence (résolue si Source = real_value)
 }
 
 // LecteurVariables cherche, pour la stack d'une source, la première variable candidate présente dans la ressource Coolify
@@ -664,7 +667,7 @@ func (s *synchro) nomBase(j sauvegardes.JobPlan) string { return j.Base }
 func reglagesBase(j sauvegardes.JobPlan, base, user, mdp string) databasus.ReglagesBase {
 	r := databasus.ReglagesBase{Host: j.Hote, Port: j.Port, Username: user, Password: mdp, Database: base, CPUCount: 1}
 	if j.Type == "mongodb" {
-		r.Type, r.AuthDatabase, r.IsDirectConnection = "MONGODB", baseAuthMongo, true
+		r.Type, r.AuthDatabase, r.IsDirectConnection = "MONGODB", baseAuthMongo, j.ConnexionDirecte
 		if j.AuthDatabase != "" {
 			r.AuthDatabase = j.AuthDatabase
 		}
@@ -958,7 +961,9 @@ func (s *synchro) identifiants(j sauvegardes.JobPlan) (string, string, error) {
 	u.Valeur, m.Valeur = strings.TrimSpace(u.Valeur), strings.TrimSpace(m.Valeur) // espaces ou retour à la ligne parasites d'une variable Coolify
 	s.cacheIdent[cle] = paire{u.Valeur, m.Valeur, orig}
 	s.origine(j, orig, "")
-	lg.Info("🔑 identifiants de la base lus dans Coolify", "job", j.Cle, "origine", orig)
+	lg.Info("🔑 identifiants de la base lus dans Coolify", "job", j.Cle, "origine", orig,
+		"utilisateur_longueur", len([]rune(u.Valeur)), "utilisateur_source", u.Source, "mdp_longueur", len([]rune(m.Valeur)), "mdp_source", m.Source,
+		"mdp_reference_resolue", m.Reference && m.Source == "real_value", "mdp_guillemets_retires", m.Entouree, "mdp_caracteres_speciaux", caracteresSpeciaux(m.Valeur))
 	return u.Valeur, m.Valeur, nil
 }
 
@@ -1031,7 +1036,7 @@ func (s *synchro) annoterAuth(j sauvegardes.JobPlan, user string, err error) err
 		masque = fmt.Sprintf("%c… (%d caractères)", []rune(user)[0], len([]rune(user)))
 	}
 	s.o.journal().Error("❌ authentification MongoDB refusée : authSource, utilisateur ou mot de passe ?", "job", j.Cle, "auth_source", auth,
-		"utilisateur", masque, "hote_port", fmt.Sprintf("%s:%d", j.Hote, j.Port), "direct", true)
+		"utilisateur", masque, "hote_port", fmt.Sprintf("%s:%d", j.Hote, j.Port), "connexion_directe", j.ConnexionDirecte)
 	return &diag.Annotee{Err: err, Note: "échec d'authentification MongoDB : vérifier l'utilisateur, le mot de passe et la base d'authentification (auth_database, actuellement « " + auth + " »)"}
 }
 
@@ -1053,3 +1058,17 @@ func detailCanaux(spec healthchecks.Spec, simulation bool) string {
 	}
 	return verbe + " (" + strings.Join(ab, ", ") + ")"
 }
+
+// caracteresSpeciaux : le mot de passe contient autre chose que des lettres et chiffres (à comparer avec la valeur réelle, sans l'afficher).
+func caracteresSpeciaux(v string) bool {
+	for _, r := range v {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return true
+		}
+	}
+	return false
+}
+
+// VariablePartagee et CaracteresSpeciaux : exportés pour le diagnostic local (jamais de valeur affichée).
+func VariablePartagee(v string) bool   { return variablePartagee(v) }
+func CaracteresSpeciaux(v string) bool { return caracteresSpeciaux(v) }

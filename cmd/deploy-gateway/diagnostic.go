@@ -158,7 +158,27 @@ func diagnostiquerSauvegardes(ctx context.Context, w io.Writer, res map[string]c
 		for _, typ := range []string{"application", "service"} {
 			okType := true
 			for _, nom := range r.Variables {
-				v, existe, err := c.LireVariable(ctx, typ, r.UUID, nom)
+				var v string
+				var existe bool
+				var err error
+				meta := ""
+				if d, ok := c.(interface {
+					LireVariableDetail(ctx context.Context, typ, uuid, nom string) (coolify.Variable, bool, error)
+				}); ok {
+					var det coolify.Variable
+					det, existe, err = d.LireVariableDetail(ctx, typ, r.UUID, nom)
+					v = det.Valeur
+					nature := "littérale"
+					if det.Reference && det.Source == "real_value" {
+						nature = "référence partagée résolue par Coolify (real_value)"
+					} else if det.Reference {
+						nature = "référence NON résolue"
+					}
+					meta = fmt.Sprintf(" (%s, source %s, longueur %d, caractères spéciaux : %s%s)", nature, det.Source, len([]rune(v)), map[bool]string{true: "oui", false: "non"}[syncsauv.CaracteresSpeciaux(v)],
+						map[bool]string{true: ", guillemets englobants retirés", false: ""}[det.Entouree])
+				} else {
+					v, existe, err = c.LireVariable(ctx, typ, r.UUID, nom)
+				}
 				switch {
 				case err != nil:
 					okType = false
@@ -171,8 +191,12 @@ func diagnostiquerSauvegardes(ctx context.Context, w io.Writer, res map[string]c
 					fmt.Fprintf(w, "  ⚠️ %s : variable %s présente mais valeur vide ou masquée (jeton sans read:sensitive ?)\n", typ, nom)
 					tout = false
 					reponse = typ
+				case syncsauv.VariablePartagee(v):
+					fmt.Fprintf(w, "  ⚠️ %s : variable %s : la valeur ressemble à une référence non résolue ({{...}} ou ${...})%s : à remplacer par la valeur réelle\n", typ, nom, meta)
+					tout = false
+					reponse = typ
 				default:
-					fmt.Fprintf(w, "  ✅ %s : variable %s lisible (valeur non affichée)\n", typ, nom)
+					fmt.Fprintf(w, "  ✅ %s : variable %s lisible (valeur non affichée)%s\n", typ, nom, meta)
 					reponse = typ
 				}
 			}

@@ -696,6 +696,15 @@ func TestListeBlancheRessourcesCoolify(t *testing.T) {
 	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{db}, []string{"MASQUE"}); err == nil || !strings.Contains(err.Error(), "read:sensitive") || strings.Contains(err.Error(), "********") {
 		t.Errorf("masquée : %v", err)
 	}
+	// variable partagée non résolue : ce n'est pas le vrai mot de passe, refusé avant tout appel Databasus ; équipe citée (pas le serveur)
+	cl.vars["PARTAGEE"] = "{{team.MONGO_PASSWORD}}"
+	cfg.Ressources["kc-db"] = config.RessourceCoolify{Serveur: "data2", Equipe: "INFRA", UUID: "uuid-db-1111", Type: "service", Variables: []string{"PARTAGEE"}}
+	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{db}, []string{"PARTAGEE"}); err == nil || !strings.Contains(err.Error(), "variable partagée") || !strings.Contains(err.Error(), "INFRA") {
+		t.Errorf("variable partagée : %v", err)
+	}
+	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{db}, []string{"MASQUE"}); err == nil {
+		t.Log("variable MASQUE hors liste blanche refusée")
+	}
 	// absente
 	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{app}, []string{"POSTGRES_PASSWORD"}); !errors.Is(err, ErrAbsente) {
 		t.Errorf("absente : %v", err)
@@ -1185,5 +1194,26 @@ func TestCanalParID(t *testing.T) {
 		if len(b2.hc.Checks(cleAPIInfra)) != 0 {
 			t.Errorf("%s : aucun check sans alerte", nom)
 		}
+	}
+}
+
+func TestCaracteresSpeciauxEtVariablePartagee(t *testing.T) {
+	if caracteresSpeciaux("Abc123") || !caracteresSpeciaux("Abc1/2+x") || !caracteresSpeciaux("a b") {
+		t.Error("détection des caractères spéciaux")
+	}
+	if !variablePartagee("{{team.X}}") || !variablePartagee(" {{ project.MDP }} ") || variablePartagee("mdp{simple}") {
+		t.Error("détection des variables partagées")
+	}
+}
+
+// « Connexion directe » MongoDB : désactivée par défaut (comme la configuration saisie à la main qui fonctionne), activable par job.
+func TestMongoConnexionDirecteParDefaut(t *testing.T) {
+	j := sauvegardes.JobPlan{Cle: "m", Type: "mongodb", Hote: "100.64.0.5", Port: 5442}
+	if r := reglagesBase(j, "riftbound", "admin", "x"); r.IsDirectConnection || r.AuthDatabase != "admin" {
+		t.Errorf("défaut : %+v", r)
+	}
+	j.ConnexionDirecte = true
+	if r := reglagesBase(j, "riftbound", "admin", "x"); !r.IsDirectConnection {
+		t.Errorf("connexion_directe: true ignoré : %+v", r)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -212,8 +213,19 @@ func CleClient(r config.RessourceCoolify) string { return r.Equipe }
 
 // lireVariable lit une variable ; sur un 404 (uuid inconnu de cette instance pour ce type), essaie l'autre type (application ↔ service)
 // et journalise dans la gateway la route qui répond, l'instance et son hôte (jamais le jeton).
-func (l *lecteurAlias) lireVariable(ctx context.Context, c LecteurCoolify, alias string, r config.RessourceCoolify, nom string) (string, bool, error) {
-	v, ok, err := c.LireVariable(ctx, r.Type, r.UUID, nom)
+// lireDetail : lecture avec provenance si le client la fournit (client réel), sinon valeur seule.
+func lireDetail(ctx context.Context, c LecteurCoolify, typ, uuid, nom string) (coolify.Variable, bool, error) {
+	if d, ok := c.(interface {
+		LireVariableDetail(ctx context.Context, typ, uuid, nom string) (coolify.Variable, bool, error)
+	}); ok {
+		return d.LireVariableDetail(ctx, typ, uuid, nom)
+	}
+	v, ok, err := c.LireVariable(ctx, typ, uuid, nom)
+	return coolify.Variable{Valeur: v, Source: "value"}, ok, err
+}
+
+func (l *lecteurAlias) lireVariable(ctx context.Context, c LecteurCoolify, alias string, r config.RessourceCoolify, nom string) (coolify.Variable, bool, error) {
+	v, ok, err := lireDetail(ctx, c, r.Type, r.UUID, nom)
 	var h *coolify.ErreurHTTP
 	if err == nil || !errors.As(err, &h) || h.Code != 404 || (r.Type != "application" && r.Type != "service") {
 		return v, ok, err
@@ -226,7 +238,7 @@ func (l *lecteurAlias) lireVariable(ctx context.Context, c LecteurCoolify, alias
 	if r.Type == "service" {
 		autre = "application"
 	}
-	v2, ok2, err2 := c.LireVariable(ctx, autre, r.UUID, nom)
+	v2, ok2, err2 := lireDetail(ctx, c, autre, r.UUID, nom)
 	instance := CleClient(r)
 	if err2 == nil {
 		if l.log != nil {
@@ -240,7 +252,7 @@ func (l *lecteurAlias) lireVariable(ctx context.Context, c LecteurCoolify, alias
 			"equipe", r.Equipe, "instance", instance, "hote_coolify", hote, "route_essayee", h.Chemin, "http", h.Code, "message_coolify", h.Message,
 			"indice", "uuid inconnu de cette équipe Coolify : mauvais jeton/équipe (champ equipe de sauvegardes.ressources : INFRA ou PROJECT, aligné sur « coolify: » du .coolify.yaml) ? uuid mal copié ? ressource de type database (non lisible) ?")
 	}
-	return "", false, &diag.Annotee{Err: err, Note: "ressource Coolify " + alias + " introuvable dans l'équipe " + instance + " : mauvais jeton/équipe ? (champ equipe)"}
+	return coolify.Variable{}, false, &diag.Annotee{Err: err, Note: "ressource Coolify " + alias + " introuvable dans l'équipe " + instance + " : mauvais jeton/équipe ? (champ equipe)"}
 }
 
 func (l *lecteurAlias) autorisee(rl sauvegardes.RessourceLien) (string, config.RessourceCoolify, bool) {
@@ -289,16 +301,19 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 				refuses[nom] = true
 				continue
 			}
-			v, ok, err := l.lireVariable(ctx, c, alias, r, nom)
+			vd, ok, err := l.lireVariable(ctx, c, alias, r, nom)
+			v := vd.Valeur
 			switch {
 			case err != nil:
 				return Valeur{}, fmt.Errorf("lecture de %s dans la ressource Coolify %s : %w", nom, alias, err)
 			case !ok:
 				continue
 			case valeurMasquee(v):
-				return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : valeur vide ou masquée : le jeton Coolify de l'équipe %s doit avoir la permission read:sensitive", nom, alias, r.Serveur)
+				return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : valeur vide ou masquée : le jeton Coolify de l'équipe %s doit avoir la permission read:sensitive", nom, alias, r.Equipe)
+			case variablePartagee(v):
+				return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : la valeur est la référence {{...}} / ${...} (variable partagée, source %s) que l'API Coolify ne résout pas ici : fournissez la valeur autrement, par exemple une variable propre à la ressource Coolify (valeur littérale) dont le nom est déclaré dans sauvegardes.ressources.%s.variables et dans identifiants.utilisateur / identifiants.mot_de_passe du job (jobs.yaml) ; équipe %s", nom, alias, vd.Source, alias, r.Equipe)
 			}
-			return Valeur{Valeur: v, Variable: nom, Ressource: alias}, nil
+			return Valeur{Valeur: v, Variable: nom, Ressource: alias, Source: vd.Source, Entouree: vd.Entouree, Reference: vd.Reference}, nil
 		}
 	}
 	msg := fmt.Sprintf("aucune des variables candidates (%s) trouvée dans les ressources Coolify %s", strings.Join(candidats, ", "), strings.Join(noms, ", "))
@@ -312,3 +327,8 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 	}
 	return Valeur{}, fmt.Errorf("%w : %s", ErrAbsente, msg)
 }
+
+var reVarPartagee = regexp.MustCompile(`\{\{[^}]*\}\}|\$\{[^}]*\}`)
+
+// variablePartagee : la valeur lue est encore une référence de variable partagée Coolify ({{team.X}}) : ce n'est pas le vrai mot de passe.
+func variablePartagee(v string) bool { return reVarPartagee.MatchString(v) }

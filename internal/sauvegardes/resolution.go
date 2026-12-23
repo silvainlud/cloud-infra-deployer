@@ -58,23 +58,24 @@ type StockagePlan struct {
 }
 
 type JobPlan struct {
-	Cle          string           `json:"cle"`
-	Namespace    string           `json:"namespace"`
-	Stockage     string           `json:"stockage"`
-	Slug         string           `json:"slug"`
-	Type         string           `json:"type"` // postgres | mongodb
-	Source       string           `json:"source"`
-	Chemin       string           `json:"chemin"` // reseau | passerelle | direct
-	Passerelle   string           `json:"passerelle,omitempty"`
-	Hote         string           `json:"hote"`
-	Port         int              `json:"port"`
-	Base         string           `json:"base"`
-	AuthDatabase string           `json:"auth_database,omitempty"` // MongoDB : authSource (défaut admin)
-	Cron         string           `json:"cron"`                    // cron en UTC (lu par Databasus)
-	CronLocal    string           `json:"cron_local"`              // cron tel qu'écrit, dans Fuseau (lu par Healthchecks)
-	Fuseau       string           `json:"fuseau"`
-	GraceSec     int              `json:"grace_secondes"`
-	Identifiants IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
+	Cle              string           `json:"cle"`
+	Namespace        string           `json:"namespace"`
+	Stockage         string           `json:"stockage"`
+	Slug             string           `json:"slug"`
+	Type             string           `json:"type"` // postgres | mongodb
+	Source           string           `json:"source"`
+	Chemin           string           `json:"chemin"` // reseau | passerelle | direct
+	Passerelle       string           `json:"passerelle,omitempty"`
+	Hote             string           `json:"hote"`
+	Port             int              `json:"port"`
+	Base             string           `json:"base"`
+	AuthDatabase     string           `json:"auth_database,omitempty"`     // MongoDB : authSource (défaut admin)
+	ConnexionDirecte bool             `json:"connexion_directe,omitempty"` // MongoDB : « Connexion directe » (défaut false)
+	Cron             string           `json:"cron"`                        // cron en UTC (lu par Databasus)
+	CronLocal        string           `json:"cron_local"`                  // cron tel qu'écrit, dans Fuseau (lu par Healthchecks)
+	Fuseau           string           `json:"fuseau"`
+	GraceSec         int              `json:"grace_secondes"`
+	Identifiants     IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
 	// CanauxDefinis : la clé « canaux » est présente (job ou namespace). Absente : les canaux d'un check existant ne sont pas touchés ;
 	// présente et vide : ses canaux sont retirés ; sinon appariement par nom exact et type.
 	CanauxDefinis      bool          `json:"canaux_definis"`
@@ -546,6 +547,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		jp.Base = j.Base
 		if j.Type == "mongodb" {
 			jp.AuthDatabase = j.AuthDatabase
+			jp.ConnexionDirecte = j.ConnexionDirecte
 			if jp.AuthDatabase == "" {
 				jp.AuthDatabase = "admin"
 			}

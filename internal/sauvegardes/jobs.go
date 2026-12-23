@@ -170,6 +170,8 @@ type Job struct {
 	// AuthDatabase (MongoDB) : base d'authentification (authSource) de l'utilisateur de connexion. Défaut « admin » : l'utilisateur racine créé
 	// par MONGO_INITDB_ROOT_USERNAME / _PASSWORD vit dans « admin », jamais dans la base sauvegardée.
 	AuthDatabase string `yaml:"auth_database"`
+	// ConnexionDirecte (MongoDB) : « Connexion directe » de Databasus (isDirectConnection). Défaut false, comme la configuration saisie à la main qui fonctionne.
+	ConnexionDirecte bool `yaml:"connexion_directe"`
 }
 
 type Fichier struct {
