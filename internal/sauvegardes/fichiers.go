@@ -280,7 +280,12 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 			continue
 		}
 		ar.compose = true
-		ar.racines = racinesDeMontages(c.Montages(svc), false)
+		// Les dossiers d'état de l'agent (configuration enrôlée, cache restic) sont montés en écriture : ce ne sont pas des racines à sauvegarder.
+		for _, rs := range racinesDeMontages(c.Montages(svc), false) {
+			if rs.Conteneur != "/var/lib/zerobyte-agent" && rs.Conteneur != "/var/cache/zerobyte-agent" {
+				ar.racines = append(ar.racines, rs)
+			}
+		}
 		if len(ar.racines) == 0 {
 			r.add(Erreur, "", "agent %q : le service %s ne monte aucun chemin hôte : rien à sauvegarder", k, a.Service)
 			ar.ok = false

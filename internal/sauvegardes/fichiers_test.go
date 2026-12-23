@@ -2,6 +2,7 @@ package sauvegardes
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -345,5 +346,49 @@ func TestBucketsParOutil(t *testing.T) {
 		if r.OK() || !contient(r, Erreur, c.attendu) {
 			t.Errorf("%s : erreur %q attendue : %v", c.nom, c.attendu, r.Diagnostics)
 		}
+	}
+}
+
+// La stack de l'agent existe : ses dossiers d'état (configuration, cache) ne sont pas des racines, les montages du parent des données le sont.
+func TestAgentStackExistanteDossiersDEtat(t *testing.T) {
+	depot := t.TempDir()
+	err := filepath.Walk(depotTest, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(depotTest, p)
+		dest := filepath.Join(depot, rel)
+		if info.IsDir() {
+			return os.MkdirAll(dest, 0o755)
+		}
+		b, e := os.ReadFile(p)
+		if e != nil {
+			return e
+		}
+		return os.WriteFile(dest, b, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(depot, "src", "project", "backups-agent")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	compose := `services:
+  agent:
+    image: ghcr.io/nicotsx/zerobyte-agent:v0.47.1
+    environment:
+      ZEROBYTE_AGENT_ROOTS: '[{"id":"app-data-headscale","label":"app-data-headscale","path":"/app-data/headscale","allowBackup":true}]'
+    volumes:
+      - /app-data/backups-agent/config:/var/lib/zerobyte-agent
+      - /app-data/backups-agent/cache:/var/cache/zerobyte-agent
+      - /app-data/headscale:/app-data/headscale:ro
+`
+	if err := os.WriteFile(filepath.Join(d, "compose.yaml"), []byte(compose), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := Analyser(jobsTest(t), Options{Depot: depot, Env: func(string) (string, bool) { return "", false }})
+	if contient(r, Avertissement, "ne déclare pas") || contient(r, Avertissement, "n'existe pas encore") {
+		t.Errorf("aucun avertissement attendu : %v", r.Diagnostics)
 	}
 }
