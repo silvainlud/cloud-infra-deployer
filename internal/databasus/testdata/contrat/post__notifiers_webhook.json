@@ -1,0 +1,15 @@
+{
+  "name": "ping-db-keycloak",
+  "settings": {
+    "acceptedCategories": [
+      "BACKUP_SUCCESS",
+      "BACKUP_FAILED"
+    ],
+    "bodyTemplate": "{\"heading\":\"{{heading}}\",\"message\":\"{{message}}\"}",
+    "headers": [],
+    "type": "WEBHOOK",
+    "webhookMethod": "POST",
+    "webhookUrl": "https://ping.example.test/ping/CLEPING/db-keycloak"
+  },
+  "workspaceId": "<espace>"
+}

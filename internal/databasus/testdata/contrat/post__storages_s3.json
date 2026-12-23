@@ -1,0 +1,15 @@
+{
+  "name": "s3-swiss-backup",
+  "settings": {
+    "isSkipTlsVerify": false,
+    "isVirtualHostedStyle": true,
+    "s3AccessKey": "AK-SECRET",
+    "s3Bucket": "databasus",
+    "s3Endpoint": "https://s3.example.test",
+    "s3Prefix": "infra",
+    "s3Region": "us-east-1",
+    "s3SecretKey": "SK-SECRET",
+    "type": "S3"
+  },
+  "workspaceId": "<espace>"
+}

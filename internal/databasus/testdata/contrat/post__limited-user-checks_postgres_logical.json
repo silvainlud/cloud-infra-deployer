@@ -1,0 +1,20 @@
+{
+  "settings": {
+    "cpuCount": 1,
+    "database": "keycloak",
+    "excludeTableData": [],
+    "excludeTables": [],
+    "host": "keycloak-database",
+    "includeSchemas": [],
+    "isSkipUserMappings": false,
+    "password": "ADMIN-SECRET",
+    "port": 5432,
+    "sshTunnel": {
+      "isEnabled": false
+    },
+    "sslMode": "disable",
+    "type": "POSTGRES_LOGICAL",
+    "username": "admin"
+  },
+  "workspaceId": "<espace>"
+}

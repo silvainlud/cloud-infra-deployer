@@ -1,0 +1,1150 @@
+_origine: 'Extrait de backend/api/openapi.yaml du dépôt databasus/databasus au tag v3.67.1 (seuls les
+  schémas utilisés par cloud-infra-deployer). Ne pas éditer à la main : regénérer depuis le tag.'
+components:
+  schemas:
+    BackupConfig:
+      description: How a database is backed up
+      properties:
+        cleanup:
+          allOf:
+          - $ref: '#/components/schemas/BackupCleanup'
+          readOnly: true
+        databaseId:
+          description: The database the config belongs to
+          format: uuid
+          type: string
+        encryption:
+          $ref: '#/components/schemas/BackupEncryption'
+        isBackupsEnabled:
+          description: Whether backups run on the schedule
+          type: boolean
+        settings:
+          $ref: '#/components/schemas/BackupSettings'
+        storageId:
+          description: The storage the backups are written to, null while the config names none
+          format: uuid
+          nullable: true
+          type: string
+      required:
+      - databaseId
+      - isBackupsEnabled
+      - storageId
+      - encryption
+      - settings
+      - cleanup
+      type: object
+    BackupConfigInput:
+      description: The editable fields of a backup config
+      properties:
+        encryption:
+          $ref: '#/components/schemas/BackupEncryption'
+        isBackupsEnabled:
+          description: Whether backups run on the schedule
+          type: boolean
+        settings:
+          $ref: '#/components/schemas/BackupSettings'
+        storageId:
+          description: A storage of the database's workspace, or null to name none
+          format: uuid
+          nullable: true
+          type: string
+      required:
+      - isBackupsEnabled
+      - storageId
+      - encryption
+      - settings
+      type: object
+    BackupEncryption:
+      description: Whether the backup files are encrypted with the instance's master key
+      enum:
+      - NONE
+      - ENCRYPTED
+      type: string
+    BackupSettings:
+      description: The settings of the database's backup method; `type` tells the methods apart
+      discriminator:
+        mapping:
+          LOGICAL: '#/components/schemas/LogicalBackupSettings'
+          PHYSICAL: '#/components/schemas/PhysicalBackupSettings'
+        propertyName: type
+      oneOf:
+      - $ref: '#/components/schemas/LogicalBackupSettings'
+      - $ref: '#/components/schemas/PhysicalBackupSettings'
+    Database:
+      description: A database a workspace backs up, without its secrets
+      properties:
+        healthStatus:
+          $ref: '#/components/schemas/DatabaseHealthStatus'
+        id:
+          description: The ID of the database
+          format: uuid
+          type: string
+        lastBackupErrorMessage:
+          description: The error of the last failed backup, absent after a success
+          readOnly: true
+          type: string
+        lastBackupTime:
+          description: The time of the newest successful backup of any kind, absent before the first
+          format: date-time
+          readOnly: true
+          type: string
+        name:
+          description: The name of the database
+          type: string
+        notifierIds:
+          description: The notifiers of the workspace that report the database's backups
+          items:
+            format: uuid
+            type: string
+          type: array
+        settings:
+          $ref: '#/components/schemas/DatabaseSettings'
+        workspaceId:
+          description: The workspace the database belongs to
+          format: uuid
+          type: string
+      required:
+      - id
+      - workspaceId
+      - name
+      - settings
+      - notifierIds
+      type: object
+    DatabaseCreate:
+      description: A new database
+      properties:
+        name:
+          description: The name of the database
+          maxLength: 255
+          minLength: 1
+          type: string
+        notifierIds:
+          description: Notifiers of the workspace that report the database's backups
+          items:
+            format: uuid
+            type: string
+          type: array
+        settings:
+          $ref: '#/components/schemas/DatabaseSettings'
+        workspaceId:
+          description: The workspace the database belongs to
+          format: uuid
+          type: string
+      required:
+      - workspaceId
+      - name
+      - settings
+      - notifierIds
+      type: object
+    DatabasePage:
+      description: One page of databases, ordered by name
+      properties:
+        items:
+          description: The databases on the page
+          items:
+            $ref: '#/components/schemas/Database'
+          type: array
+        nextCursor:
+          description: The `after` of the next page, absent on the last page
+          type: string
+      required:
+      - items
+      type: object
+    DatabaseSettings:
+      description: The settings of the database's type; `type` tells the types apart
+      discriminator:
+        mapping:
+          MARIADB: '#/components/schemas/MariadbSettings'
+          MONGODB: '#/components/schemas/MongodbSettings'
+          MYSQL: '#/components/schemas/MysqlSettings'
+          POSTGRES_LOGICAL: '#/components/schemas/PostgresqlLogicalSettings'
+          POSTGRES_PHYSICAL: '#/components/schemas/PostgresqlPhysicalSettings'
+        propertyName: type
+      oneOf:
+      - $ref: '#/components/schemas/PostgresqlLogicalSettings'
+      - $ref: '#/components/schemas/PostgresqlPhysicalSettings'
+      - $ref: '#/components/schemas/MysqlSettings'
+      - $ref: '#/components/schemas/MariadbSettings'
+      - $ref: '#/components/schemas/MongodbSettings'
+    DatabaseSettingsTarget:
+      description: Settings that are not saved, to connect with
+      properties:
+        databaseId:
+          description: A saved database of the workspace whose stored secrets fill the ones left out at
+            its resource address
+          format: uuid
+          type: string
+        settings:
+          $ref: '#/components/schemas/DatabaseSettings'
+        workspaceId:
+          description: The workspace whose content the settings belong to
+          format: uuid
+          type: string
+      required:
+      - workspaceId
+      - settings
+      type: object
+    DatabaseUpdate:
+      description: The editable fields of a database
+      properties:
+        name:
+          description: The name of the database
+          maxLength: 255
+          minLength: 1
+          type: string
+        notifierIds:
+          description: Notifiers of the workspace that report the database's backups
+          items:
+            format: uuid
+            type: string
+          type: array
+        settings:
+          $ref: '#/components/schemas/DatabaseSettings'
+      required:
+      - name
+      - settings
+      - notifierIds
+      type: object
+    FieldError:
+      description: A field of the request that breaks the contract or a validation rule
+      properties:
+        detail:
+          description: What is wrong with the field
+          type: string
+        field:
+          description: The path of the field in the request, such as `name` or `settings.bucket`
+          type: string
+      required:
+      - field
+      - detail
+      type: object
+    LimitedUser:
+      description: A user created on the database's server for its backups
+      properties:
+        isForcedWalRotationAvailable:
+          description: Whether a replication-only user may force a WAL segment switch; always false for
+            a read-only user
+          type: boolean
+        password:
+          description: The generated password, returned only once
+          type: string
+        username:
+          description: The generated user name
+          type: string
+      required:
+      - username
+      - password
+      - isForcedWalRotationAvailable
+      type: object
+    LimitedUserCheck:
+      description: Whether the connecting user may do more than a backup needs
+      properties:
+        isAdvisable:
+          description: Whether a limited user is advisable
+          type: boolean
+        privileges:
+          description: What the connecting user may do beyond what a backup needs
+          items:
+            type: string
+          type: array
+      required:
+      - isAdvisable
+      - privileges
+      type: object
+    LogicalBackupSettings:
+      description: The settings of a logical backup, a dump of a PostgreSQL, MySQL, MariaDB or MongoDB
+        database
+      properties:
+        isRetryIfFailed:
+          description: Whether a failed backup is retried
+          type: boolean
+        maxFailedTriesCount:
+          description: How many times a failed backup is tried before it stays failed
+          type: integer
+        notificationTriggers:
+          description: The backup outcomes that send a notification through the database's notifiers
+          items:
+            $ref: '#/components/schemas/LogicalNotificationTrigger'
+          type: array
+        retention:
+          $ref: '#/components/schemas/LogicalRetention'
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+        type:
+          description: Always `LOGICAL`
+          enum:
+          - LOGICAL
+          type: string
+      required:
+      - type
+      - schedule
+      - retention
+      - isRetryIfFailed
+      - maxFailedTriesCount
+      - notificationTriggers
+      type: object
+    LogicalNotificationTrigger:
+      description: A logical backup outcome that sends a notification, a failed or a successful backup
+      enum:
+      - BACKUP_FAILED
+      - BACKUP_SUCCESS
+      type: string
+    LogicalRetention:
+      description: Which logical backups are kept. `policy` picks the rule; the fields of the other rules
+        keep their saved values. GFS selects successful backups using UTC calendar periods anchored to
+        the creation time of the newest successful backup. Weeks start on Monday. Hourly and daily counts
+        include the current period; weekly, monthly and yearly counts reserve completed periods and also
+        protect the current period's newest successful candidate. A backup can represent several levels
+        without duplicate files. A zero count disables its level and candidate. Empty periods are not
+        filled with older backups.
+      properties:
+        count:
+          description: How many of the newest backups `COUNT` keeps; greater than 0 with it
+          type: integer
+        gfsDays:
+          description: Number of UTC calendar days for which `GFS` keeps the newest successful backup,
+            including the current day
+          type: integer
+        gfsHours:
+          description: Number of UTC calendar hours for which `GFS` keeps the newest successful backup,
+            including the current hour
+          type: integer
+        gfsMonths:
+          description: Number of completed UTC calendar months for which `GFS` keeps the newest successful
+            backup, plus the current month's candidate
+          type: integer
+        gfsWeeks:
+          description: Number of completed UTC calendar weeks for which `GFS` keeps the newest successful
+            backup, plus the current week's candidate
+          type: integer
+        gfsYears:
+          description: Number of completed UTC calendar years for which `GFS` keeps the newest successful
+            backup, plus the current year's candidate
+          type: integer
+        period:
+          $ref: '#/components/schemas/RetentionPeriod'
+        policy:
+          $ref: '#/components/schemas/LogicalRetentionPolicy'
+      required:
+      - policy
+      - period
+      - count
+      - gfsHours
+      - gfsDays
+      - gfsWeeks
+      - gfsMonths
+      - gfsYears
+      type: object
+    LogicalRetentionPolicy:
+      description: '`TIME_PERIOD` keeps backups for `period`, `COUNT` keeps the newest `count` backups,
+        and `GFS` keeps backups by grandfather-father-son periods, at least one of them set'
+      enum:
+      - TIME_PERIOD
+      - COUNT
+      - GFS
+      type: string
+    MongodbSettings:
+      description: One MongoDB database backed up with mongodump
+      properties:
+        authDatabase:
+          description: The database the user authenticates against
+          type: string
+        cpuCount:
+          description: The number of parallel collections of the dump and the restore
+          minimum: 1
+          type: integer
+        database:
+          description: The database the dump reads
+          type: string
+        excludeCollections:
+          description: The collections the dump leaves out
+          items:
+            type: string
+          type: array
+        host:
+          description: The host of the server, or the DNS name of an SRV connection
+          type: string
+        isDirectConnection:
+          description: Whether the client talks to the host alone instead of discovering the replica set
+          type: boolean
+        isHttps:
+          description: Whether TLS is on, without verifying the server certificate
+          type: boolean
+        isSrv:
+          description: Whether the host is resolved through DNS SRV records
+          type: boolean
+        password:
+          description: The password
+          type: string
+          writeOnly: true
+        port:
+          description: The port of the server, absent for an SRV connection
+          maximum: 65535
+          minimum: 1
+          type: integer
+        sshTunnel:
+          $ref: '#/components/schemas/SshTunnelSettings'
+        type:
+          description: Always `MONGODB`
+          enum:
+          - MONGODB
+          type: string
+        username:
+          description: The user name
+          type: string
+        version:
+          $ref: '#/components/schemas/MongodbVersion'
+      required:
+      - type
+      - host
+      - username
+      - database
+      - authDatabase
+      - isHttps
+      - isSrv
+      - isDirectConnection
+      - cpuCount
+      - sshTunnel
+      - excludeCollections
+      type: object
+    NotificationCategory:
+      description: What a notification is about
+      enum:
+      - ALL
+      - BACKUP_SUCCESS
+      - BACKUP_FAILED
+      - HEALTHCHECK_SUCCESS
+      - HEALTHCHECK_FAILED
+      - VERIFICATION_SUCCESS
+      - VERIFICATION_FAILED
+      type: string
+    Notifier:
+      description: A notification channel of a workspace, without its secrets
+      properties:
+        id:
+          description: The ID of the notifier
+          format: uuid
+          type: string
+        lastSendError:
+          description: The error of the latest send through the notifier, null when it was delivered
+          nullable: true
+          type: string
+        name:
+          description: The name of the notifier
+          type: string
+        settings:
+          $ref: '#/components/schemas/NotifierSettings'
+        workspaceId:
+          description: The workspace the notifier belongs to
+          format: uuid
+          type: string
+      required:
+      - id
+      - workspaceId
+      - name
+      - lastSendError
+      - settings
+      type: object
+    NotifierCreate:
+      description: A new notifier
+      properties:
+        name:
+          description: The name of the notifier
+          maxLength: 255
+          minLength: 1
+          type: string
+        settings:
+          $ref: '#/components/schemas/NotifierSettings'
+        workspaceId:
+          description: The workspace the notifier belongs to
+          format: uuid
+          type: string
+      required:
+      - workspaceId
+      - name
+      - settings
+      type: object
+    NotifierPage:
+      description: One page of notifiers, ordered by name
+      properties:
+        items:
+          description: The notifiers on the page
+          items:
+            $ref: '#/components/schemas/Notifier'
+          type: array
+        nextCursor:
+          description: The `after` of the next page, absent on the last page
+          type: string
+      required:
+      - items
+      type: object
+    NotifierSettings:
+      description: The settings of the notifier's channel; `type` tells the channels apart
+      discriminator:
+        mapping:
+          DISCORD: '#/components/schemas/DiscordNotifierSettings'
+          EMAIL: '#/components/schemas/EmailNotifierSettings'
+          MATTERMOST: '#/components/schemas/MattermostNotifierSettings'
+          SLACK: '#/components/schemas/SlackNotifierSettings'
+          TEAMS: '#/components/schemas/TeamsNotifierSettings'
+          TELEGRAM: '#/components/schemas/TelegramNotifierSettings'
+          WEBHOOK: '#/components/schemas/WebhookNotifierSettings'
+        propertyName: type
+      oneOf:
+      - $ref: '#/components/schemas/EmailNotifierSettings'
+      - $ref: '#/components/schemas/TelegramNotifierSettings'
+      - $ref: '#/components/schemas/SlackNotifierSettings'
+      - $ref: '#/components/schemas/DiscordNotifierSettings'
+      - $ref: '#/components/schemas/TeamsNotifierSettings'
+      - $ref: '#/components/schemas/MattermostNotifierSettings'
+      - $ref: '#/components/schemas/WebhookNotifierSettings'
+    NotifierUpdate:
+      description: The editable fields of a notifier
+      properties:
+        name:
+          description: The name of the notifier
+          maxLength: 255
+          minLength: 1
+          type: string
+        settings:
+          $ref: '#/components/schemas/NotifierSettings'
+      required:
+      - name
+      - settings
+      type: object
+    PostgresqlLogicalSettings:
+      description: One PostgreSQL database backed up with pg_dump
+      properties:
+        cpuCount:
+          description: The number of parallel jobs of the dump and the restore
+          minimum: 1
+          type: integer
+        database:
+          description: The database the dump reads, absent until one is picked
+          type: string
+        excludeTableData:
+          description: The table patterns whose rows the dump leaves out, keeping their definitions
+          items:
+            type: string
+          type: array
+        excludeTables:
+          description: The table patterns the dump leaves out
+          items:
+            type: string
+          type: array
+        host:
+          description: The host of the server
+          type: string
+        includeSchemas:
+          description: The schemas the dump reads, empty for every schema
+          items:
+            type: string
+          type: array
+        isSkipUserMappings:
+          description: Whether the dump leaves out the user mappings of foreign servers
+          type: boolean
+        password:
+          description: The password
+          type: string
+          writeOnly: true
+        port:
+          description: The port of the server
+          maximum: 65535
+          minimum: 1
+          type: integer
+        sshTunnel:
+          $ref: '#/components/schemas/SshTunnelSettings'
+        sslClientCert:
+          description: The PEM client certificate, absent without one
+          type: string
+        sslClientKey:
+          description: The PEM key of the client certificate
+          type: string
+          writeOnly: true
+        sslMode:
+          $ref: '#/components/schemas/PostgresqlSslMode'
+        sslRootCert:
+          description: The PEM root certificate the server is verified against, absent without one
+          type: string
+        type:
+          description: Always `POSTGRES_LOGICAL`
+          enum:
+          - POSTGRES_LOGICAL
+          type: string
+        username:
+          description: The user name
+          type: string
+        version:
+          $ref: '#/components/schemas/PostgresqlVersion'
+      required:
+      - type
+      - host
+      - port
+      - username
+      - sslMode
+      - sshTunnel
+      - includeSchemas
+      - excludeTables
+      - excludeTableData
+      - cpuCount
+      - isSkipUserMappings
+      type: object
+    PostgresqlSslMode:
+      description: The libpq SSL mode of the connection
+      enum:
+      - disable
+      - require
+      - verify-ca
+      - verify-full
+      type: string
+      x-engine-values: true
+    Problem:
+      description: An error in the RFC 9457 format. The client chooses its text by `code`
+      properties:
+        code:
+          $ref: '#/components/schemas/ProblemCode'
+        detail:
+          description: An explanation of this occurrence, meant for logs and scripts
+          type: string
+        errors:
+          description: The fields that break the contract or a validation rule
+          items:
+            $ref: '#/components/schemas/FieldError'
+          type: array
+        status:
+          description: The HTTP status of the response
+          type: integer
+        title:
+          description: A short summary of the kind of error, the same for every error with this code
+          type: string
+        type:
+          description: A URI that identifies the kind of error
+          type: string
+      required:
+      - type
+      - title
+      - status
+      - detail
+      - code
+      type: object
+    ProblemCode:
+      description: The cause of the error for programs; a value never changes its meaning
+      enum:
+      - invalid_request
+      - unauthenticated
+      - permission_denied
+      - not_found
+      - rate_limited
+      - human_verification_failed
+      - email_not_found
+      - password_incorrect
+      - registration_incomplete
+      - password_not_set
+      - password_not_set_google
+      - password_not_set_github
+      - password_not_set_google_github
+      - user_deactivated
+      - registration_closed
+      - email_taken
+      - invalid_reset_code
+      - oauth_not_configured
+      - oauth_failed
+      - pending_sign_in_not_usable
+      - sign_in_code_not_sent
+      - too_many_sign_in_codes
+      - sign_in_code_resent_too_soon
+      - sign_in_code_incorrect
+      - email_not_configured
+      - admin_email_missing
+      - already_member
+      - cannot_change_own_role
+      - owner_requires_transfer
+      - workspace_not_empty
+      - in_use
+      - cleanup_pending
+      - database_connection_failed
+      - backup_not_completed
+      - already_running
+      - not_running
+      - no_extendable_chain
+      - no_restorable_backup
+      - target_time_unreachable
+      - insufficient_disk_space
+      - instance_unhealthy
+      - internal
+      type: string
+    RetentionPeriod:
+      description: How long the `TIME_PERIOD` retention keeps a backup
+      enum:
+      - DAY
+      - WEEK
+      - MONTH
+      - THREE_MONTHS
+      - SIX_MONTHS
+      - YEAR
+      - TWO_YEARS
+      - THREE_YEARS
+      - FOUR_YEARS
+      - FIVE_YEARS
+      - FOREVER
+      type: string
+    S3StorageClass:
+      description: The provider-defined storage class, forwarded unchanged; absent or empty selects the
+        bucket's default
+      type: string
+    S3StorageSettings:
+      description: A bucket of Amazon S3 or of a service compatible with it
+      properties:
+        isSkipTlsVerify:
+          description: Whether the TLS certificate of the endpoint goes unchecked
+          type: boolean
+        isVirtualHostedStyle:
+          description: Whether the bucket is addressed as a subdomain of the endpoint
+          type: boolean
+        s3AccessKey:
+          description: The access key ID
+          type: string
+          writeOnly: true
+        s3Bucket:
+          description: The bucket
+          type: string
+        s3Endpoint:
+          description: The endpoint of a service compatible with S3, absent for AWS
+          type: string
+        s3Prefix:
+          description: The prefix of every stored object, fixed when the storage is created
+          type: string
+        s3Region:
+          description: The region of the bucket, absent to look it up
+          type: string
+        s3SecretKey:
+          description: The secret access key
+          type: string
+          writeOnly: true
+        s3StorageClass:
+          $ref: '#/components/schemas/S3StorageClass'
+        type:
+          description: Always `S3`
+          enum:
+          - S3
+          type: string
+      required:
+      - type
+      - s3Bucket
+      - isVirtualHostedStyle
+      - isSkipTlsVerify
+      type: object
+    Schedule:
+      description: When recurring work runs; times of day are in UTC
+      properties:
+        cronExpression:
+          description: The five-field cron expression of a cron schedule; an expression with no date to
+            run on, such as February 31, is refused
+          type: string
+        dayOfMonth:
+          description: The day of a monthly schedule. In a month without this day, the schedule runs on
+            the month's last day.
+          maximum: 31
+          minimum: 1
+          type: integer
+        timeOfDay:
+          description: The time of day as `HH:MM`, required for daily, weekly and monthly schedules
+          type: string
+        type:
+          $ref: '#/components/schemas/ScheduleType'
+        weekday:
+          description: The day of a weekly schedule; 1 is Monday, and both 0 and 7 are Sunday
+          maximum: 7
+          minimum: 0
+          type: integer
+      required:
+      - type
+      type: object
+    ScheduleType:
+      description: How often a schedule runs
+      enum:
+      - HOURLY
+      - DAILY
+      - WEEKLY
+      - MONTHLY
+      - CRON
+      type: string
+    SignInCodeRequired:
+      description: The password was correct, and a code went to the user's address
+      properties:
+        email:
+          description: The address the code went to
+          type: string
+        outcome:
+          description: Always `CODE_REQUIRED`
+          enum:
+          - CODE_REQUIRED
+          type: string
+        pendingSignInId:
+          description: The pending sign-in that the code completes
+          format: uuid
+          type: string
+      required:
+      - outcome
+      - pendingSignInId
+      - email
+      type: object
+    SignInCompleted:
+      description: The user is signed in
+      properties:
+        email:
+          description: The address of the signed-in user
+          type: string
+        outcome:
+          description: Always `COMPLETED`
+          enum:
+          - COMPLETED
+          type: string
+        token:
+          description: 'The session token to send as `Authorization: Bearer <token>`, returned once'
+          type: string
+        userId:
+          description: The ID of the signed-in user
+          format: uuid
+          type: string
+      required:
+      - outcome
+      - userId
+      - email
+      - token
+      type: object
+    SignInOutcome:
+      description: The session, or the pending sign-in that waits for the emailed code
+      discriminator:
+        mapping:
+          CODE_REQUIRED: '#/components/schemas/SignInCodeRequired'
+          COMPLETED: '#/components/schemas/SignInCompleted'
+        propertyName: outcome
+      oneOf:
+      - $ref: '#/components/schemas/SignInCompleted'
+      - $ref: '#/components/schemas/SignInCodeRequired'
+    SignInRequest:
+      description: The credentials of a password sign-in
+      properties:
+        cloudflareTurnstileToken:
+          description: The answer to the human-verification challenge, required when the instance has
+            one
+          type: string
+        email:
+          description: The address the user signs in with
+          type: string
+        password:
+          description: The password
+          type: string
+          writeOnly: true
+      required:
+      - email
+      - password
+      type: object
+    SshAuthType:
+      description: How Databasus signs in to the bastion
+      enum:
+      - PASSWORD
+      - PRIVATE_KEY
+      type: string
+    SshTunnelSettings:
+      description: The SSH bastion a database is reached through. When it is enabled, the host and the
+        port of the database address it as the bastion sees it
+      properties:
+        authType:
+          $ref: '#/components/schemas/SshAuthType'
+        host:
+          description: The host of the bastion
+          type: string
+        isEnabled:
+          description: Whether the connection goes through the bastion
+          type: boolean
+        password:
+          description: The password, with `PASSWORD` authentication
+          type: string
+          writeOnly: true
+        port:
+          description: The SSH port of the bastion
+          maximum: 65535
+          minimum: 1
+          type: integer
+        privateKey:
+          description: The private key, with `PRIVATE_KEY` authentication
+          type: string
+          writeOnly: true
+        privateKeyPassphrase:
+          description: The passphrase of the private key, absent for a key without one
+          type: string
+          writeOnly: true
+        username:
+          description: The user name on the bastion
+          type: string
+      required:
+      - isEnabled
+      type: object
+    Storage:
+      description: A place backups of a workspace are kept, without its secrets
+      properties:
+        id:
+          description: The ID of the storage
+          format: uuid
+          type: string
+        name:
+          description: The name of the storage
+          type: string
+        settings:
+          $ref: '#/components/schemas/StorageSettings'
+        workspaceId:
+          description: The workspace the storage belongs to
+          format: uuid
+          type: string
+      required:
+      - id
+      - workspaceId
+      - name
+      - settings
+      type: object
+    StorageCreate:
+      description: A new storage
+      properties:
+        name:
+          description: The name of the storage
+          maxLength: 255
+          minLength: 1
+          type: string
+        settings:
+          $ref: '#/components/schemas/StorageSettings'
+        workspaceId:
+          description: The workspace the storage belongs to
+          format: uuid
+          type: string
+      required:
+      - workspaceId
+      - name
+      - settings
+      type: object
+    StoragePage:
+      description: One page of storages, ordered by name
+      properties:
+        items:
+          description: The storages on the page
+          items:
+            $ref: '#/components/schemas/Storage'
+          type: array
+        nextCursor:
+          description: The `after` of the next page, absent on the last page
+          type: string
+      required:
+      - items
+      type: object
+    StorageSettings:
+      description: The settings of the storage's provider; `type` tells the providers apart
+      discriminator:
+        mapping:
+          AZURE_BLOB: '#/components/schemas/AzureBlobStorageSettings'
+          FTP: '#/components/schemas/FtpStorageSettings'
+          LOCAL: '#/components/schemas/LocalStorageSettings'
+          NAS: '#/components/schemas/NasStorageSettings'
+          RCLONE: '#/components/schemas/RcloneStorageSettings'
+          S3: '#/components/schemas/S3StorageSettings'
+          SFTP: '#/components/schemas/SftpStorageSettings'
+        propertyName: type
+      oneOf:
+      - $ref: '#/components/schemas/LocalStorageSettings'
+      - $ref: '#/components/schemas/S3StorageSettings'
+      - $ref: '#/components/schemas/NasStorageSettings'
+      - $ref: '#/components/schemas/AzureBlobStorageSettings'
+      - $ref: '#/components/schemas/FtpStorageSettings'
+      - $ref: '#/components/schemas/SftpStorageSettings'
+      - $ref: '#/components/schemas/RcloneStorageSettings'
+    StorageUpdate:
+      description: The editable fields of a storage
+      properties:
+        name:
+          description: The name of the storage
+          maxLength: 255
+          minLength: 1
+          type: string
+        settings:
+          $ref: '#/components/schemas/StorageSettings'
+      required:
+      - name
+      - settings
+      type: object
+    VersionResponse:
+      description: The body of the version operation
+      properties:
+        version:
+          description: The version of the running instance, such as `3.26.0`
+          type: string
+      required:
+      - version
+      type: object
+    WebhookHeader:
+      description: A header of the webhook's requests
+      properties:
+        name:
+          description: 'The name of the header, an RFC 9110 token: one or more ASCII letters, digits or
+            the characters !#$%&''*+-.^_`|~. Any other name is refused with 400'
+          type: string
+        value:
+          description: The value; left out on a change at the same URL, it keeps the stored value of the
+            header with this name
+          type: string
+          writeOnly: true
+      required:
+      - name
+      type: object
+    WebhookNotifierSettings:
+      description: Requests to an HTTP endpoint the user runs
+      properties:
+        acceptedCategories:
+          description: The categories the webhook gets; `ALL` accepts every one
+          items:
+            $ref: '#/components/schemas/NotificationCategory'
+          type: array
+        bodyTemplate:
+          description: The body of a POST, where `{{heading}}` and `{{message}}` are replaced; absent
+            for a JSON body with `heading` and `message`
+          type: string
+        headers:
+          description: The headers every request carries
+          items:
+            $ref: '#/components/schemas/WebhookHeader'
+          type: array
+        type:
+          description: Always `WEBHOOK`
+          enum:
+          - WEBHOOK
+          type: string
+        webhookMethod:
+          description: GET carries the text in the query, POST in the body
+          enum:
+          - POST
+          - GET
+          type: string
+        webhookUrl:
+          description: The endpoint
+          type: string
+      required:
+      - type
+      - webhookUrl
+      - webhookMethod
+      - headers
+      - acceptedCategories
+      type: object
+    Workspace:
+      description: A workspace
+      properties:
+        createdAt:
+          description: When the workspace was created
+          format: date-time
+          type: string
+        currentUserRole:
+          allOf:
+          - $ref: '#/components/schemas/WorkspaceRole'
+          description: The role of the signed-in user in the workspace, null for an instance admin who
+            is not a member of it
+          nullable: true
+        id:
+          description: The ID of the workspace
+          format: uuid
+          type: string
+        name:
+          description: The name of the workspace
+          type: string
+      required:
+      - id
+      - name
+      - createdAt
+      - currentUserRole
+      type: object
+    WorkspaceCreate:
+      description: A new workspace
+      properties:
+        name:
+          description: The name of the workspace
+          maxLength: 255
+          minLength: 1
+          type: string
+      required:
+      - name
+      type: object
+    WorkspacePage:
+      description: One page of workspaces, ordered by name
+      properties:
+        items:
+          description: The workspaces on the page
+          items:
+            $ref: '#/components/schemas/Workspace'
+          type: array
+        nextCursor:
+          description: The `after` of the next page, absent on the last page
+          type: string
+      required:
+      - items
+      type: object
+    WorkspaceUpdate:
+      description: The editable fields of a workspace
+      properties:
+        name:
+          description: The name of the workspace
+          maxLength: 255
+          minLength: 1
+          type: string
+      required:
+      - name
+      type: object
+paths:
+  /backup-configs/{databaseId}:
+    get:
+      operationId: getBackupConfig
+    put:
+      operationId: updateBackupConfig
+  /database-tests:
+    post:
+      operationId: testDatabaseSettings
+  /databases:
+    get:
+      operationId: listDatabases
+    post:
+      operationId: createDatabase
+  /databases/{databaseId}:
+    put:
+      operationId: updateDatabase
+  /limited-user-checks:
+    post:
+      operationId: checkLimitedUser
+  /limited-users:
+    post:
+      operationId: createLimitedUser
+  /notifiers:
+    get:
+      operationId: listNotifiers
+    post:
+      operationId: createNotifier
+  /notifiers/{notifierId}:
+    put:
+      operationId: updateNotifier
+  /sessions:
+    post:
+      operationId: signIn
+  /storages:
+    get:
+      operationId: listStorages
+    post:
+      operationId: createStorage
+  /storages/{storageId}:
+    put:
+      operationId: updateStorage
+  /system/version:
+    get:
+      operationId: getVersion
+  /workspaces:
+    get:
+      operationId: listWorkspaces
+    post:
+      operationId: createWorkspace
+  /workspaces/{workspaceId}:
+    put:
+      operationId: updateWorkspace

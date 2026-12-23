@@ -1,0 +1,28 @@
+{
+  "encryption": "NONE",
+  "isBackupsEnabled": true,
+  "settings": {
+    "isRetryIfFailed": true,
+    "maxFailedTriesCount": 3,
+    "notificationTriggers": [
+      "BACKUP_FAILED",
+      "BACKUP_SUCCESS"
+    ],
+    "retention": {
+      "count": 7,
+      "gfsDays": 10,
+      "gfsHours": 24,
+      "gfsMonths": 5,
+      "gfsWeeks": 8,
+      "gfsYears": 3,
+      "period": "THREE_MONTHS",
+      "policy": "GFS"
+    },
+    "schedule": {
+      "cronExpression": "0 2 * * *",
+      "type": "CRON"
+    },
+    "type": "LOGICAL"
+  },
+  "storageId": "<stockage>"
+}

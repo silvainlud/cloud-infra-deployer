@@ -1,0 +1,22 @@
+{
+  "name": "riftbound-mongodb",
+  "notifierIds": [],
+  "settings": {
+    "authDatabase": "admin",
+    "cpuCount": 1,
+    "database": "riftbound",
+    "excludeCollections": [],
+    "host": "git-db",
+    "isDirectConnection": true,
+    "isHttps": false,
+    "isSrv": false,
+    "password": "x",
+    "port": 5441,
+    "sshTunnel": {
+      "isEnabled": false
+    },
+    "type": "MONGODB",
+    "username": "ro"
+  },
+  "workspaceId": "<espace>"
+}
