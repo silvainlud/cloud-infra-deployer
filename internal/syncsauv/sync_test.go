@@ -991,3 +991,54 @@ func TestRessourceCoolifyInstanceEtRepli404(t *testing.T) {
 		t.Errorf("réponse : %q", red)
 	}
 }
+
+// Style path (défaut) : le corps envoyé à Databasus a isVirtualHostedStyle=false, et un stockage existant en virtual-hosted est corrigé,
+// de façon idempotente.
+func TestStockageStylePathCorrigeUnExistant(t *testing.T) {
+	b := nouveauBanc(t)
+	if _, err := b.lancer(false, false); err != nil { // le plan de test déclare path_style: false → virtual-hosted
+		t.Fatal(err)
+	}
+	virtuel := func() []any {
+		var v []any
+		for _, s := range b.db.Stockages {
+			v = append(v, s["settings"].(map[string]any)["isVirtualHostedStyle"])
+		}
+		return v
+	}
+	for _, v := range virtuel() {
+		if v != true {
+			t.Fatalf("départ : virtual-hosted attendu : %v", virtuel())
+		}
+	}
+	for i := range b.plan.Stockages {
+		b.plan.Stockages[i].PathStyle = true
+	}
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maj := 0
+	for _, e := range r.Elements {
+		if e.Type == "stockage" && e.Action == MisAJour && strings.Contains(e.Detail, "virtual-hosted") {
+			maj++
+		}
+	}
+	if maj == 0 {
+		t.Errorf("le stockage existant aurait dû être corrigé : %+v", r.Elements)
+	}
+	for _, v := range virtuel() {
+		if v != false {
+			t.Errorf("isVirtualHostedStyle doit valoir false : %v", virtuel())
+		}
+	}
+	r, err = b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range r.Elements {
+		if e.Type == "stockage" && e.Action != Inchange {
+			t.Errorf("deuxième passe non idempotente : %+v", e)
+		}
+	}
+}

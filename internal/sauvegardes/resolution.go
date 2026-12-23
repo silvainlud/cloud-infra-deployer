@@ -54,7 +54,7 @@ type StockagePlan struct {
 	Region    string `json:"region"`
 	Bucket    string `json:"bucket"`
 	Prefix    string `json:"prefix"`
-	PathStyle bool   `json:"path_style"`
+	PathStyle bool   `json:"path_style"` // true = style path ; Databasus : isVirtualHostedStyle = !path_style
 }
 
 type JobPlan struct {
@@ -276,7 +276,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 			}
 		}
 		plan.Stockages = append(plan.Stockages, StockagePlan{Cle: k, Type: s.Type, Endpoint: s.Endpoint, Region: s.Region,
-			Bucket: s.Bucket, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.PathStyle})
+			Bucket: s.Bucket, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.StylePath()})
 	}
 	if f.Defauts.Stockage != "" {
 		if _, ok := f.Stockages[f.Defauts.Stockage]; !ok {

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 const depotTest = "testdata/depot"
@@ -418,5 +420,19 @@ func TestCanauxFacultatifs(t *testing.T) {
 		if j.Namespace == "infra" && (!j.CanauxDefinis || len(j.Canaux) != 0) {
 			t.Errorf("%s : %+v", j.Cle, j)
 		}
+	}
+}
+
+func TestStockageStylePathParDefaut(t *testing.T) {
+	var s struct {
+		A Stockage `yaml:"a"`
+		B Stockage `yaml:"b"`
+		C Stockage `yaml:"c"`
+	}
+	if err := yaml.Unmarshal([]byte("a: {type: s3}\nb: {type: s3, path_style: false}\nc: {type: s3, path_style: true}\n"), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !s.A.StylePath() || s.B.StylePath() || !s.C.StylePath() {
+		t.Errorf("défaut = path ; false explicite = virtual-hosted : %v %v %v", s.A.StylePath(), s.B.StylePath(), s.C.StylePath())
 	}
 }

@@ -109,13 +109,18 @@ type ServeurHote struct {
 }
 
 type Stockage struct {
-	Type      string `yaml:"type"`
-	Endpoint  string `yaml:"endpoint"`
-	Region    string `yaml:"region"`
-	Bucket    string `yaml:"bucket"`
-	Prefix    string `yaml:"prefix"`
-	PathStyle bool   `yaml:"path_style"`
+	Type     string `yaml:"type"`
+	Endpoint string `yaml:"endpoint"`
+	Region   string `yaml:"region"`
+	Bucket   string `yaml:"bucket"`
+	Prefix   string `yaml:"prefix"`
+	// PathStyle : style « path » (https://endpoint/bucket/clé). Absent = true : on n'utilise PAS le style virtual-hosted
+	// (isVirtualHostedStyle=false côté Databasus). `path_style: false` l'active explicitement.
+	PathStyle *bool `yaml:"path_style"`
 }
+
+// StylePath : style path voulu (défaut : oui).
+func (s Stockage) StylePath() bool { return s.PathStyle == nil || *s.PathStyle }
 
 type CheckDefaut struct {
 	Grace Duree `yaml:"grace"`
