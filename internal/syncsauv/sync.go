@@ -281,7 +281,7 @@ func resoudreCanaux(voulus []string, dispo []healthchecks.Canal, projet string) 
 		}
 		switch len(trouves) {
 		case 0:
-			return "", fmt.Errorf("intégration « %s » introuvable dans le projet Healthchecks « %s » : créez-la (Integrations) ou corrigez canaux", v, projet)
+			return "", fmt.Errorf("intégration « %s » introuvable dans le projet Healthchecks « %s » : créez l'intégration (page Integrations du projet) ou corrigez canaux avec son nom exact", v, projet)
 		case 1:
 			ajoute(trouves[0].ID)
 		default:

@@ -374,7 +374,7 @@ func TestCanalAbsentPasDeCheckSansAlerte(t *testing.T) {
 	if len(b.hc.Checks(cleAPIMedia)) != 0 {
 		t.Errorf("aucun check ne doit être créé sans canal d'alerte : %v", b.hc.Checks(cleAPIMedia))
 	}
-	if !strings.Contains(r.Texte(), "créez l'intégration E-mail") {
+	if !strings.Contains(r.Texte(), "créez l'intégration (page Integrations du projet)") {
 		t.Errorf("message à améliorer : %s", r.Texte())
 	}
 	if len(b.hc.Checks(cleAPIInfra)) == 0 {

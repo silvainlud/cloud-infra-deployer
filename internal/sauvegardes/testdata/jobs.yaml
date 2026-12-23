@@ -1,7 +1,7 @@
 version: 1
 namespaces:
-  infra: { nom: "Silvain.EU | Cloud Provider", description: "Infra" }
-  media: { nom: "Multimédia" }
+  infra: { nom: "Silvain.EU | Cloud Provider", description: "Infra", healthchecks: { canaux: ["email"] } }
+  media: { nom: "Multimédia", healthchecks: { canaux: ["email"] } }
 databasus: { stack: data2/backups/databasus, service: databasus }
 healthchecks: { stack: data2/healthcheck-io, service: app }
 passerelles:

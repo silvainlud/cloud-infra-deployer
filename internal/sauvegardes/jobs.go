@@ -68,7 +68,7 @@ type NamespaceHC struct {
 	// il ne sert qu'à l'affichage et à repérer une erreur de copie (il ne prouve pas que la clé d'API est celle de ce projet).
 	ProjetID string `yaml:"projet_id"`
 	// Canaux : intégrations Healthchecks du projet qui reçoivent les alertes de chaque check (nom, identifiant, type comme « email »,
-	// ou « * » pour toutes). Défaut : ["*"]. Surchargeable par job (check.canaux). L'API ne crée pas les intégrations.
+	// ou « * » pour toutes). Obligatoire (aucun défaut implicite) pour chaque namespace, sauf si tous ses jobs ont check.canaux. L'API ne crée pas les intégrations.
 	Canaux []string `yaml:"canaux"`
 }
 

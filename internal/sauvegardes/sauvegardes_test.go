@@ -98,9 +98,10 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"mode physique", [][2]string{{"mode: logique", "mode: physique"}}, "defauts.mode"},
 		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
 		{"base absente", [][2]string{{"check: { slug: db-immich, grace: 30m }\n    base: immich\n", "check: { slug: db-immich, grace: 30m }\n"}}, "base: obligatoire"},
-		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\" }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
-		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\" } }"}}, "UUID attendu"},
-		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"\"] } }"}}, "canaux : nom d'intégration vide"},
+		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
+		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [\"email\"] } }"}}, "UUID attendu"},
+		{"canaux absents", [][2]string{{"description: \"Infra\", healthchecks: { canaux: [\"email\"] } }", "description: \"Infra\" }"}}, "canaux obligatoires"},
+		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"\"] } }"}}, "canaux : nom d'intégration vide"},
 		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
 	}
 	for _, c := range cas {
@@ -244,7 +245,7 @@ func TestBaseDifferenteDuCompose(t *testing.T) {
 }
 
 func TestNamespacesExplicitesEtCanaux(t *testing.T) {
-	f := jobsTest(t, [2]string{"  media: { nom: \"Multimédia\" }", "  media: { nom: \"Multimédia\", healthchecks: { projet: \"HC Media\", canaux: [\"Email\"] }, databasus: { workspace: \"Photos\" } }"})
+	f := jobsTest(t, [2]string{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet: \"HC Media\", canaux: [\"Email\"] }, databasus: { workspace: \"Photos\" } }"})
 	r := analyser(t, f, nil, false)
 	if !r.OK() {
 		t.Fatalf("%v", r.Diagnostics)
@@ -258,7 +259,7 @@ func TestNamespacesExplicitesEtCanaux(t *testing.T) {
 		}
 	}
 	for _, j := range r.Plan.Jobs {
-		want := "*"
+		want := "email"
 		if j.Namespace == "media" {
 			want = "Email"
 		}
@@ -266,7 +267,7 @@ func TestNamespacesExplicitesEtCanaux(t *testing.T) {
 			t.Errorf("%s : canaux %v, attendu %s", j.Cle, j.Canaux, want)
 		}
 	}
-	if !contient(r, Info, "variables attendues : HC_API_KEY_MEDIA ; HC_PING_KEY_MEDIA") {
+	if !contient(r, Info, "variables attendues : HC_API_KEY_MEDIA ; HC_PING_KEY_MEDIA ; canaux d'alerte : Email") {
 		t.Errorf("ligne par namespace : %v", r.Diagnostics)
 	}
 	// avec --secrets : présence indiquée, jamais la valeur

@@ -422,7 +422,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 			jp.Canaux = f.Namespaces[j.Namespace].Healthchecks.Canaux
 		}
 		if len(jp.Canaux) == 0 {
-			jp.Canaux = []string{"*"}
+			r.add(Erreur, cle, "canaux obligatoires : listez healthchecks.canaux du namespace %q (ex. [\"email\"]) ou check.canaux du job ; aucune alerte implicite", j.Namespace)
 		}
 		for _, c := range jp.Canaux {
 			if strings.TrimSpace(c) == "" || strings.Contains(c, ",") {
@@ -795,6 +795,10 @@ func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(stri
 			}
 			etat = append(etat, s)
 		}
-		r.add(Info, k, "variables attendues : %s", strings.Join(etat, " ; "))
+		canaux := "(aucun : à renseigner)"
+		if c := f.Namespaces[k].Healthchecks.Canaux; len(c) > 0 {
+			canaux = strings.Join(c, ", ")
+		}
+		r.add(Info, k, "variables attendues : %s ; canaux d'alerte : %s", strings.Join(etat, " ; "), canaux)
 	}
 }
