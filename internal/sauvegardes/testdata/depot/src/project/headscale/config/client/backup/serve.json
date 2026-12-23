@@ -1,0 +1,6 @@
+{
+  "TCP": {
+    "5440": { "TCPForward": "keycloak-postgres:5432" },
+    "5499": { "TCPForward": "autre:1234" }
+  }
+}

@@ -1,0 +1,735 @@
+package sauvegardes
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	_ "time/tzdata" // fuseaux embarqués : l'image du proxy n'a pas de base tzdata
+)
+
+// Niveaux des diagnostics.
+const (
+	Erreur        = "erreur"
+	Avertissement = "avertissement"
+	Info          = "info"
+)
+
+type Diagnostic struct {
+	Niveau  string `json:"niveau"`
+	Job     string `json:"job,omitempty"`
+	Message string `json:"message"`
+}
+
+func (d Diagnostic) String() string {
+	p := d.Niveau
+	if d.Job != "" {
+		p += " [" + d.Job + "]"
+	}
+	return p + " : " + d.Message
+}
+
+// ---- plan résolu (sérialisable, sans secret) ----
+
+type NamespacePlan struct {
+	Cle         string `json:"cle"`
+	Nom         string `json:"nom"`
+	Description string `json:"description,omitempty"`
+}
+
+type StockagePlan struct {
+	Cle       string `json:"cle"`
+	Type      string `json:"type"`
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix"`
+	PathStyle bool   `json:"path_style"`
+}
+
+type JobPlan struct {
+	Cle                string    `json:"cle"`
+	Namespace          string    `json:"namespace"`
+	Stockage           string    `json:"stockage"`
+	Slug               string    `json:"slug"`
+	Type               string    `json:"type"` // postgres | mongodb
+	Source             string    `json:"source"`
+	Chemin             string    `json:"chemin"` // reseau | passerelle | direct
+	Passerelle         string    `json:"passerelle,omitempty"`
+	Hote               string    `json:"hote"`
+	Port               int       `json:"port"`
+	Base               string    `json:"base,omitempty"` // vide = à lire dans DBBASE_<JOB> à l'exécution
+	Cron               string    `json:"cron"`
+	Fuseau             string    `json:"fuseau"`
+	GraceSec           int       `json:"grace_secondes"`
+	Retention          Retention `json:"retention"`
+	CompteLectureSeule string    `json:"compte_lecture_seule"` // creer | aucun
+}
+
+type Redirection struct {
+	Port  int    `json:"port"`
+	Cible string `json:"cible"` // alias:port dans le réseau de la passerelle
+	Job   string `json:"job"`
+}
+
+type PasserellePlan struct {
+	Cle          string        `json:"cle"`
+	Serveur      string        `json:"serveur"`
+	Hote         string        `json:"hote"`
+	FichierServe string        `json:"fichier_serve,omitempty"` // chemin relatif au dépôt
+	Redirections []Redirection `json:"redirections"`
+}
+
+type Plan struct {
+	Version      int              `json:"version"`
+	SHA256       string           `json:"sha256"`
+	DatabasusURL string           `json:"databasus_url,omitempty"`
+	HCURL        string           `json:"healthchecks_url,omitempty"`
+	HCPingURL    string           `json:"healthchecks_ping_url,omitempty"`
+	Namespaces   []NamespacePlan  `json:"namespaces"`
+	Stockages    []StockagePlan   `json:"stockages"`
+	Passerelles  []PasserellePlan `json:"passerelles,omitempty"`
+	Jobs         []JobPlan        `json:"jobs"`
+}
+
+// Verrou (jobs.lock.yaml) : ports de passerelle attribués, conservés d'une exécution à l'autre.
+type Verrou struct {
+	Version     int                       `yaml:"version"`
+	Passerelles map[string]map[string]int `yaml:"passerelles"` // passerelle → job → port
+}
+
+const PortPasserelleMin = 5440
+
+// Options de l'analyse.
+type Options struct {
+	Depot string // racine de cloud-infra (contient src/)
+	// Verrou existant (nil = aucun) ; l'analyse en renvoie un nouveau dans Resultat.
+	Verrou *Verrou
+	// Env : lecture de l'environnement (tests) ; nil = os.LookupEnv.
+	Env func(string) (string, bool)
+	// VerifierSecrets : exige la présence des variables d'environnement secrètes.
+	VerifierSecrets bool
+}
+
+type Resultat struct {
+	Plan        *Plan
+	Verrou      *Verrou
+	Diagnostics []Diagnostic
+}
+
+func (r *Resultat) Erreurs() []Diagnostic { return r.filtrer(Erreur) }
+func (r *Resultat) filtrer(n string) []Diagnostic {
+	var o []Diagnostic
+	for _, d := range r.Diagnostics {
+		if d.Niveau == n {
+			o = append(o, d)
+		}
+	}
+	return o
+}
+func (r *Resultat) OK() bool { return len(r.Erreurs()) == 0 }
+
+func (r *Resultat) add(n, job, f string, a ...any) {
+	r.Diagnostics = append(r.Diagnostics, Diagnostic{Niveau: n, Job: job, Message: fmt.Sprintf(f, a...)})
+}
+
+// RacineStacks renvoie <depot>/src si présent, sinon <depot>.
+func RacineStacks(depot string) string {
+	if st, err := os.Stat(filepath.Join(depot, "src")); err == nil && st.IsDir() {
+		return filepath.Join(depot, "src")
+	}
+	return depot
+}
+
+func dossierStack(depot, serveur, stack string) string {
+	return filepath.Join(RacineStacks(depot), serveur, filepath.FromSlash(stack))
+}
+
+// charge un compose de stack et le service demandé.
+func chargerService(depot, serveur, stack, service string) (*Compose, *ServiceCompose, error) {
+	c, err := LireCompose(dossierStack(depot, serveur, stack))
+	if err != nil {
+		return nil, nil, err
+	}
+	s := c.Services[service]
+	if s == nil {
+		return c, nil, fmt.Errorf("service %q absent de %s", service, c.Chemin)
+	}
+	return c, s, nil
+}
+
+var reCron = regexp.MustCompile(`^\S+(\s+\S+){4}$`)
+
+// ValiderCron : expression à cinq champs (minute heure jour-du-mois mois jour-de-semaine), formes *, N, A-B, */S, A-B/S, listes.
+func ValiderCron(expr string) error {
+	expr = strings.TrimSpace(expr)
+	if !reCron.MatchString(expr) {
+		return fmt.Errorf("cron %q : cinq champs attendus", expr)
+	}
+	bornes := [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
+	for i, champ := range strings.Fields(expr) {
+		for _, part := range strings.Split(champ, ",") {
+			plage, pas, aPas := strings.Cut(part, "/")
+			if aPas {
+				if n, err := strconv.Atoi(pas); err != nil || n < 1 {
+					return fmt.Errorf("cron %q : pas invalide dans %q", expr, champ)
+				}
+			}
+			if plage == "*" {
+				continue
+			}
+			lo, hi, aPlage := strings.Cut(plage, "-")
+			a, err := strconv.Atoi(lo)
+			if err != nil {
+				return fmt.Errorf("cron %q : valeur invalide dans %q", expr, champ)
+			}
+			b := a
+			if aPlage {
+				if b, err = strconv.Atoi(hi); err != nil {
+					return fmt.Errorf("cron %q : valeur invalide dans %q", expr, champ)
+				}
+			}
+			if a < bornes[i][0] || b > bornes[i][1] || a > b {
+				return fmt.Errorf("cron %q : %q hors des bornes (%d-%d)", expr, champ, bornes[i][0], bornes[i][1])
+			}
+		}
+	}
+	return nil
+}
+
+// Analyser valide jobs.yaml contre le dépôt et produit le plan résolu. Les erreurs sont dans Diagnostics (niveau erreur).
+func Analyser(f *Fichier, o Options) *Resultat {
+	r := &Resultat{Verrou: &Verrou{Version: 1, Passerelles: map[string]map[string]int{}}}
+	env := o.Env
+	if env == nil {
+		env = os.LookupEnv
+	}
+	plan := &Plan{Version: 1, SHA256: f.SHA256}
+	r.Plan = plan
+
+	// ---- sections globales ----
+	for _, k := range sortedKeys(f.Namespaces) {
+		n := f.Namespaces[k]
+		if !reCle.MatchString(k) {
+			r.add(Erreur, "", "namespace %q : identifiant invalide (minuscules, chiffres, tirets)", k)
+		}
+		if strings.TrimSpace(n.Nom) == "" {
+			r.add(Erreur, "", "namespace %q : nom affiché manquant", k)
+		}
+		plan.Namespaces = append(plan.Namespaces, NamespacePlan{Cle: k, Nom: n.Nom, Description: n.Description})
+	}
+	for _, k := range sortedKeys(f.Stockages) {
+		s := f.Stockages[k]
+		if s.Type != "s3" {
+			r.add(Erreur, "", "stockage %q : seul le type s3 est pris en charge", k)
+		}
+		if s.Bucket == "" || s.Endpoint == "" {
+			r.add(Erreur, "", "stockage %q : endpoint et bucket sont obligatoires", k)
+		}
+		for _, v := range []string{s.Endpoint, s.Region, s.Bucket} {
+			if strings.Contains(v, "A_FOURNIR") {
+				r.add(Erreur, "", "stockage %q : valeur à fournir (A_FOURNIR)", k)
+			}
+		}
+		plan.Stockages = append(plan.Stockages, StockagePlan{Cle: k, Type: s.Type, Endpoint: s.Endpoint, Region: s.Region,
+			Bucket: s.Bucket, Prefix: strings.Trim(s.Prefix, "/"), PathStyle: s.PathStyle})
+	}
+	if f.Defauts.Stockage != "" {
+		if _, ok := f.Stockages[f.Defauts.Stockage]; !ok {
+			r.add(Erreur, "", "defauts.stockage %q non défini dans stockages", f.Defauts.Stockage)
+		}
+	}
+	fuseau := f.Defauts.Fuseau
+	if fuseau == "" {
+		fuseau = "UTC"
+	}
+	if _, err := time.LoadLocation(fuseau); err != nil {
+		r.add(Erreur, "", "defauts.fuseau %q inconnu", fuseau)
+	}
+	if fuseau != "UTC" {
+		r.add(Avertissement, "", "Databasus lit les cron en UTC (« times of day are in UTC ») : les cron de jobs.yaml sont appliqués tels quels en UTC, y compris côté Healthchecks (tz UTC). Le fuseau %q n'est qu'indicatif (02:00 UTC = 03:00 ou 04:00 à Paris)", fuseau)
+	}
+	switch m := f.Defauts.Mode; m {
+	case "", "logique":
+	default:
+		r.add(Erreur, "", "defauts.mode %q non pris en charge (seul « logique » l'est)", m)
+	}
+	compte := f.Defauts.CompteLectureSeule
+	switch compte {
+	case "":
+		compte = "creer"
+	case "creer", "aucun":
+	default:
+		r.add(Erreur, "", "defauts.compte_lecture_seule %q : « creer » ou « aucun » attendu", compte)
+	}
+	if f.Defauts.Retention != nil && (f.Defauts.Retention.Vide() || f.Defauts.Retention.negatif()) {
+		r.add(Erreur, "", "defauts.retention : au moins un niveau positif est obligatoire")
+	}
+
+	// ---- outils ----
+	dbSrv, dbStack, err := ParserStack(f.Databasus.Stack)
+	if err != nil {
+		r.add(Erreur, "", "databasus.stack : %v", err)
+	} else {
+		_, svc, e := chargerService(o.Depot, dbSrv, dbStack, f.Databasus.Service)
+		if e != nil {
+			r.add(Erreur, "", "databasus : %v", e)
+		} else {
+			if _, ok := svc.Networks[NomReseauSauvegarde]; !ok {
+				r.add(Erreur, "", "databasus : le service %s n'est pas sur le réseau %s", f.Databasus.Service, NomReseauSauvegarde)
+			}
+		}
+		plan.DatabasusURL = f.Databasus.URL
+		if plan.DatabasusURL == "" {
+			plan.DatabasusURL = DeduireURL(dossierStack(o.Depot, dbSrv, dbStack), f.Databasus.Service)
+		}
+	}
+	if hcSrv, hcStack, e := ParserStack(f.Healthchecks.Stack); e != nil {
+		r.add(Erreur, "", "healthchecks.stack : %v", e)
+	} else if c, svc, e := chargerService(o.Depot, hcSrv, hcStack, f.Healthchecks.Service); e != nil {
+		r.add(Erreur, "", "healthchecks : %v", e)
+	} else {
+		ping := f.Healthchecks.PingURL
+		if ping == "" {
+			ping = c.Env(svc)["PING_ENDPOINT"]
+		}
+		if ping == "" {
+			r.add(Erreur, "", "healthchecks : URL de ping introuvable (PING_ENDPOINT absent du compose et healthchecks.ping_url non défini)")
+		}
+		plan.HCPingURL = strings.TrimRight(ping, "/")
+		plan.HCURL = f.Healthchecks.URL
+		if plan.HCURL == "" && ping != "" {
+			plan.HCURL = origine(ping)
+		}
+	}
+
+	// ---- passerelles ----
+	type passerelleRes struct {
+		serveur string
+		compose *Compose
+		svc     *ServiceCompose
+		hote    string
+		ok      bool
+	}
+	pass := map[string]*passerelleRes{}
+	for _, k := range sortedKeys(f.Passerelles) {
+		p := f.Passerelles[k]
+		res := &passerelleRes{serveur: p.Serveur}
+		pass[k] = res
+		srv, stack, e := ParserStack(p.Stack)
+		if e != nil {
+			r.add(Erreur, "", "passerelle %q : %v", k, e)
+			continue
+		}
+		if p.Serveur != srv {
+			r.add(Erreur, "", "passerelle %q : serveur %q différent de celui de la stack (%s)", k, p.Serveur, srv)
+			continue
+		}
+		c, svc, e := chargerService(o.Depot, srv, stack, p.Service)
+		if e != nil {
+			r.add(Erreur, "", "passerelle %q : %v", k, e)
+			continue
+		}
+		if !strings.Contains(strings.ToLower(svc.Image), "tailscale/tailscale") {
+			r.add(Erreur, "", "passerelle %q : le service %s n'est pas un nœud Tailscale (image %q)", k, p.Service, svc.Image)
+			continue
+		}
+		res.compose, res.svc, res.ok = c, svc, true
+		res.hote = p.Hote
+		if res.hote == "" {
+			res.hote = svc.Hostname
+		}
+		if res.hote == "" {
+			r.add(Erreur, "", "passerelle %q : aucun nom d'hôte (hostname du service ou passerelles.%s.hote)", k, k)
+		}
+	}
+
+	// ---- jobs ----
+	slugs := map[string]string{}
+	type forward struct {
+		job, cible string
+		seed       int
+	}
+	forwards := map[string][]forward{}
+	for _, cle := range f.NomsJobs() {
+		j := f.Jobs[cle]
+		jp := JobPlan{Cle: cle, Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, Fuseau: "UTC", CompteLectureSeule: compte}
+		if !reCle.MatchString(cle) {
+			r.add(Erreur, cle, "nom de job invalide (minuscules, chiffres, tirets)")
+		}
+		if _, ok := f.Namespaces[j.Namespace]; !ok {
+			r.add(Erreur, cle, "namespace %q non défini", j.Namespace)
+		}
+		// stockage
+		jp.Stockage = j.Stockage
+		if jp.Stockage == "" {
+			jp.Stockage = f.Defauts.Stockage
+		}
+		if _, ok := f.Stockages[jp.Stockage]; !ok {
+			r.add(Erreur, cle, "stockage %q non défini", jp.Stockage)
+		}
+		// rétention (toujours présente)
+		switch {
+		case j.Retention != nil:
+			jp.Retention = *j.Retention
+		case f.Defauts.Retention != nil:
+			jp.Retention = *f.Defauts.Retention
+		}
+		if jp.Retention.Vide() || jp.Retention.negatif() {
+			r.add(Erreur, cle, "rétention absente ou vide : définissez retention ou defauts.retention (au moins un niveau positif)")
+		}
+		// planning et check
+		if err := ValiderCron(j.Cron); err != nil {
+			r.add(Erreur, cle, "%v", err)
+		}
+		jp.Slug = j.Check.Slug
+		if !reSlug.MatchString(jp.Slug) {
+			r.add(Erreur, cle, "check.slug %q invalide (^[a-z0-9_-]{1,100}$)", jp.Slug)
+		} else if autre, dup := slugs[jp.Slug]; dup {
+			r.add(Erreur, cle, "check.slug %q déjà utilisé par le job %s", jp.Slug, autre)
+		} else {
+			slugs[jp.Slug] = cle
+		}
+		grace := time.Duration(0)
+		if j.Check.Grace != nil {
+			grace = j.Check.Grace.Duration
+		} else if f.Defauts.Check != nil {
+			grace = f.Defauts.Check.Grace.Duration
+		}
+		jp.GraceSec = int(grace.Seconds())
+		switch {
+		case grace < time.Minute:
+			r.add(Erreur, cle, "grâce absente ou inférieure à 1 minute (minimum de Healthchecks.io)")
+		case grace < 15*time.Minute:
+			r.add(Avertissement, cle, "grâce de %s : courte pour une sauvegarde (une durée de dump plus longue déclenchera une fausse alerte)", grace)
+		}
+		// source
+		src, err := ParserSource(j.Source)
+		if err != nil {
+			r.add(Erreur, cle, "%v", err)
+			plan.Jobs = append(plan.Jobs, jp)
+			continue
+		}
+		c, svc, err := chargerService(o.Depot, src.Serveur, src.Stack, src.Service)
+		if err != nil {
+			r.add(Erreur, cle, "source %s : %v", src, err)
+			plan.Jobs = append(plan.Jobs, jp)
+			continue
+		}
+		moteur, okm := moteurs[j.Type]
+		if !okm {
+			r.add(Erreur, cle, "type %q inconnu (postgres ou mongodb)", j.Type)
+		} else if img := MoteurDeImage(svc.Image); img != j.Type {
+			r.add(Erreur, cle, "type %q incohérent avec l'image %q du service %s", j.Type, svc.Image, src.Service)
+		}
+		jp.Port = moteur.Port
+		ownerNom, owner, err := c.Proprietaire(src.Service)
+		if err != nil {
+			r.add(Erreur, cle, "%v", err)
+		}
+		// base à sauvegarder
+		jp.Base = j.Base
+		if jp.Base == "" {
+			var sur bool
+			jp.Base, sur = deduireBase(c.Env(svc), j.Type)
+			if jp.Base != "" && !sur {
+				r.add(Avertissement, cle, "base %q déduite de POSTGRES_USER (comportement de l'image postgres, POSTGRES_DB absent) : ajoutez base: si ce n'est pas la bonne (cas d'une réplique, dont la base est celle de la primaire)", jp.Base)
+			}
+		}
+		if jp.Base == "" {
+			if v, ok := env(VarBase(cle)); ok && v != "" {
+				jp.Base = "" // lu à l'exécution
+			} else if o.VerifierSecrets {
+				r.add(Erreur, cle, "nom de base introuvable dans le compose : ajoutez base: dans jobs.yaml ou définissez %s", VarBase(cle))
+			} else {
+				r.add(Info, cle, "nom de base introuvable dans le compose : il sera lu dans %s à l'exécution (ou ajoutez base: dans jobs.yaml)", VarBase(cle))
+			}
+		}
+		aliasSauv := ""
+		if owner != nil {
+			if rs, ok := owner.Networks[NomReseauSauvegarde]; ok && len(rs.Aliases) > 0 {
+				aliasSauv = rs.Aliases[0]
+			}
+		}
+		switch j.Via {
+		case "":
+			jp.Chemin = "reseau"
+			if src.Serveur != dbSrv {
+				r.add(Erreur, cle, "la source est sur le serveur %q, Databasus sur %q : précisez via (une passerelle ou direct)", src.Serveur, dbSrv)
+			}
+			if owner != nil && aliasSauv == "" {
+				r.add(Erreur, cle, "le service %s (réseau porté par %s) n'a pas d'alias sur le réseau %s", src.Service, ownerNom, NomReseauSauvegarde)
+			}
+			jp.Hote = aliasSauv
+		case "direct":
+			jp.Chemin = "direct"
+			if src.Serveur == dbSrv {
+				r.add(Erreur, cle, "via: direct sur le serveur de Databasus (%s) : omettez via (réseau %s)", dbSrv, NomReseauSauvegarde)
+			}
+			hote := f.Serveurs[src.Serveur].Hote
+			if hote == "" {
+				r.add(Erreur, cle, "via: direct exige serveurs.%s.hote (adresse du serveur, seule information réseau du fichier)", src.Serveur)
+			}
+			jp.Hote = hote
+			if svc != nil {
+				port := 0
+				for _, p := range svc.Ports {
+					if p.Conteneur == moteur.Port {
+						port = p.Hote
+					}
+				}
+				if port == 0 {
+					r.add(Erreur, cle, "via: direct : le compose ne publie pas le port %d du service %s", moteur.Port, src.Service)
+				}
+				jp.Port = port
+			}
+		default:
+			jp.Chemin = "passerelle"
+			jp.Passerelle = j.Via
+			pr, ok := pass[j.Via]
+			if !ok {
+				r.add(Erreur, cle, "passerelle %q absente de passerelles : on ne peut sauvegarder un serveur qui n'est pas dans l'agent Tailscale de sauvegarde", j.Via)
+				break
+			}
+			if !pr.ok {
+				r.add(Erreur, cle, "passerelle %q invalide (voir les erreurs de la passerelle)", j.Via)
+				break
+			}
+			if pr.serveur != src.Serveur {
+				r.add(Erreur, cle, "la passerelle %q est sur le serveur %q, la source sur %q : le nom réseau de la source ne serait pas résolu", j.Via, pr.serveur, src.Serveur)
+			}
+			if src.Serveur == dbSrv {
+				r.add(Avertissement, cle, "source située sur le serveur de Databasus (%s) et passée par la passerelle %s : détour inutile, le réseau %s suffit", dbSrv, j.Via, NomReseauSauvegarde)
+			}
+			_, pown, _ := pr.compose.Proprietaire(f.Passerelles[j.Via].Service)
+			partage := false
+			if owner != nil && pown != nil {
+				for rn := range owner.Networks {
+					if _, ok := pown.Networks[rn]; ok {
+						partage = true
+					}
+				}
+			}
+			if !partage && owner != nil {
+				r.add(Erreur, cle, "le service %s ne partage aucun réseau avec la passerelle %s : il n'est pas joignable depuis son agent Tailscale", src.Service, j.Via)
+			}
+			if owner != nil && aliasSauv == "" {
+				r.add(Erreur, cle, "le service %s n'a pas d'alias sur le réseau %s : la passerelle ne peut pas le viser", src.Service, NomReseauSauvegarde)
+			}
+			jp.Hote = pr.hote
+			if aliasSauv != "" {
+				forwards[j.Via] = append(forwards[j.Via], forward{job: cle, cible: fmt.Sprintf("%s:%d", aliasSauv, moteur.Port)})
+			}
+		}
+		// secrets
+		if o.VerifierSecrets {
+			noms := []string{VarAdminUser(cle), VarAdminMdp(cle), VarAPIHC(j.Namespace), VarPingHC(j.Namespace)}
+			if st, ok := f.Stockages[jp.Stockage]; ok && st.Type == "s3" {
+				noms = append(noms, VarS3Acces(jp.Stockage), VarS3Secret(jp.Stockage))
+			}
+			for _, n := range noms {
+				if v, ok := env(n); !ok || v == "" {
+					r.add(Erreur, cle, "variable d'environnement %s absente", n)
+				}
+			}
+		}
+		plan.Jobs = append(plan.Jobs, jp)
+	}
+	if o.VerifierSecrets {
+		for _, n := range []string{VarDatabasusEmail, VarDatabasusMdp} {
+			if v, ok := env(n); !ok || v == "" {
+				r.add(Erreur, "", "variable d'environnement %s absente", n)
+			}
+		}
+	}
+
+	// ---- ports des passerelles + serve.json ----
+	for _, k := range sortedKeys(pass) {
+		pr := pass[k]
+		pp := PasserellePlan{Cle: k, Serveur: pr.serveur, Hote: pr.hote}
+		if pr.ok {
+			pp.FichierServe = fichierServe(pr.compose, pr.svc, RacineStacks(o.Depot), filepath.Dir(pr.compose.Chemin))
+		}
+		existants := lireServe(filepath.Join(o.Depot, filepath.FromSlash(pp.FichierServe)))
+		ports := map[string]int{}
+		if o.Verrou != nil {
+			for j, p := range o.Verrou.Passerelles[k] {
+				ports[j] = p
+			}
+		}
+		utilises := map[int]bool{}
+		for _, p := range ports {
+			utilises[p] = true
+		}
+		fw := forwards[k]
+		sort.Slice(fw, func(a, b int) bool { return fw[a].job < fw[b].job })
+		for _, w := range fw {
+			if _, ok := ports[w.job]; ok {
+				continue
+			}
+			// reprise d'une redirection déjà présente vers la même cible
+			for p, cible := range existants {
+				if cible == w.cible && !utilises[p] {
+					ports[w.job] = p
+					utilises[p] = true
+					break
+				}
+			}
+		}
+		for _, w := range fw {
+			if _, ok := ports[w.job]; ok {
+				continue
+			}
+			p := PortPasserelleMin
+			for utilises[p] || existants[p] != "" {
+				p++
+			}
+			ports[w.job] = p
+			utilises[p] = true
+		}
+		verrou := map[string]int{}
+		for _, w := range fw {
+			p := ports[w.job]
+			verrou[w.job] = p
+			pp.Redirections = append(pp.Redirections, Redirection{Port: p, Cible: w.cible, Job: w.job})
+			for i := range plan.Jobs {
+				if plan.Jobs[i].Cle == w.job {
+					plan.Jobs[i].Port = p
+				}
+			}
+		}
+		sort.Slice(pp.Redirections, func(a, b int) bool { return pp.Redirections[a].Port < pp.Redirections[b].Port })
+		if len(verrou) > 0 {
+			r.Verrou.Passerelles[k] = verrou
+		}
+		for p, cible := range existants {
+			gere := false
+			for _, w := range pp.Redirections {
+				if w.Port == p {
+					gere = true
+				}
+			}
+			if !gere {
+				r.add(Avertissement, "", "passerelle %s : la redirection %d → %s de serve.json n'est pas gérée par jobs.yaml (conservée telle quelle)", k, p, cible)
+			}
+		}
+		plan.Passerelles = append(plan.Passerelles, pp)
+	}
+	return r
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	k := make([]string, 0, len(m))
+	for x := range m {
+		k = append(k, x)
+	}
+	sort.Strings(k)
+	return k
+}
+
+// deduireBase : nom de la base et certitude (POSTGRES_DB / MONGO_INITDB_DATABASE explicites = sûr ; repli sur POSTGRES_USER = incertain).
+func deduireBase(env map[string]string, typ string) (string, bool) {
+	switch typ {
+	case "postgres":
+		if v := env["POSTGRES_DB"]; v != "" {
+			return v, true
+		}
+		if v := env["POSTGRES_USER"]; v != "" {
+			return v, false
+		}
+		return "postgres", false
+	case "mongodb":
+		return env["MONGO_INITDB_DATABASE"], true
+	}
+	return "", true
+}
+
+func origine(u string) string {
+	i := strings.Index(u, "://")
+	if i < 0 {
+		return u
+	}
+	rest := u[i+3:]
+	if j := strings.Index(rest, "/"); j >= 0 {
+		rest = rest[:j]
+	}
+	return u[:i+3] + rest
+}
+
+var reURLEndpoint = regexp.MustCompile("`(https://[^`\\s:/]+)(?::\\d+)?`")
+
+// DeduireURL lit la première ligne de tableau d'endpoint.md qui commence par « | <service> | » et en tire le domaine https.
+func DeduireURL(dossier, service string) string {
+	b, err := os.ReadFile(filepath.Join(dossier, "endpoint.md"))
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "| "+service+" |") {
+			if m := reURLEndpoint.FindStringSubmatch(l); m != nil {
+				return m[1]
+			}
+		}
+	}
+	return ""
+}
+
+// fichierServe : chemin (relatif au dépôt) du serve.json lu par le nœud, d'après TS_SERVE_CONFIG et le volume monté.
+func fichierServe(c *Compose, svc *ServiceCompose, racine, dossierStack string) string {
+	cible := ""
+	for k, v := range c.Env(svc) {
+		if k == "TS_SERVE_CONFIG" {
+			cible = v
+		}
+	}
+	if cible == "" {
+		return ""
+	}
+	for _, v := range svc.Volumes {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		parts := strings.Split(s, ":")
+		if len(parts) < 2 || !strings.HasPrefix(parts[0], "./") {
+			continue
+		}
+		if rel, ok := strings.CutPrefix(cible, parts[1]+"/"); ok {
+			abs := filepath.Join(dossierStack, filepath.FromSlash(parts[0]), rel)
+			depotRel, err := filepath.Rel(filepath.Dir(racine), abs)
+			if err != nil {
+				return ""
+			}
+			return filepath.ToSlash(depotRel)
+		}
+	}
+	return ""
+}
+
+// lireServe : redirections TCP existantes (port → cible).
+func lireServe(chemin string) map[int]string {
+	out := map[int]string{}
+	b, err := os.ReadFile(chemin)
+	if err != nil {
+		return out
+	}
+	var s struct {
+		TCP map[string]struct {
+			TCPForward string `json:"TCPForward"`
+		} `json:"TCP"`
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return out
+	}
+	for p, v := range s.TCP {
+		if n, err := strconv.Atoi(p); err == nil {
+			out[n] = v.TCPForward
+		}
+	}
+	return out
+}

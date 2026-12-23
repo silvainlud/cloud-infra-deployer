@@ -1,0 +1,45 @@
+version: 1
+namespaces:
+  infra: { nom: "Silvain.EU | Cloud Provider", description: "Infra" }
+  media: { nom: "Multimédia" }
+databasus: { stack: data2/backups/databasus, service: databasus }
+healthchecks: { stack: data2/healthcheck-io, service: app }
+passerelles:
+  tailscale-db-backup: { stack: project/headscale, service: tailscale-db-backup, serveur: project }
+stockages:
+  s3-test: { type: s3, endpoint: "https://s3.example.test", region: us-east-1, bucket: databasus, prefix: "", path_style: false }
+defauts:
+  stockage: s3-test
+  fuseau: UTC
+  mode: logique
+  compte_lecture_seule: creer
+  retention: { horaires: 24, quotidiennes: 7, hebdomadaires: 4, mensuelles: 3, annuelles: 1 }
+  check: { grace: 2h }
+jobs:
+  keycloak-primary:
+    namespace: infra
+    source: data2/keycloak/database#postgres
+    type: postgres
+    cron: "0 2 * * *"
+    retention: { horaires: 24, quotidiennes: 10, hebdomadaires: 8, mensuelles: 5, annuelles: 3 }
+    check: { slug: db-keycloak-primary }
+  keycloak-secondary:
+    namespace: infra
+    source: project/keycloak/database#postgres
+    type: postgres
+    via: tailscale-db-backup
+    cron: "30 2 * * *"
+    check: { slug: db-keycloak-secondary }
+  immich:
+    namespace: media
+    source: data2/immich#postgres
+    type: postgres
+    cron: "15 2 * * *"
+    check: { slug: db-immich, grace: 30m }
+  riftbound-mongodb:
+    namespace: media
+    source: project/riftbound/mongodb#mongodb
+    type: mongodb
+    via: tailscale-db-backup
+    cron: "15 3 * * *"
+    check: { slug: db-riftbound }

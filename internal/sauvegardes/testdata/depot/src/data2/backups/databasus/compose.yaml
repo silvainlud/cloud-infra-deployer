@@ -1,0 +1,9 @@
+networks:
+  db-backup:
+    external: true
+services:
+  databasus:
+    image: databasus/databasus:v3.67.1
+    networks:
+      - default
+      - db-backup

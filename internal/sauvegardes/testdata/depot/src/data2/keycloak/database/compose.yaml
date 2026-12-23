@@ -1,0 +1,15 @@
+services:
+  tailscale-database:
+    image: tailscale/tailscale:v1.106.6
+    networks:
+      default:
+      db-backup:
+        aliases:
+          - keycloak-database
+  postgres:
+    image: postgres:16.16-alpine
+    network_mode: "service:tailscale-database"
+    env_file:
+      - stack.env
+    environment:
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?}

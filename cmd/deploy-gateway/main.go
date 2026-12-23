@@ -2,6 +2,7 @@
 //
 //	deploy-gateway serve [fichier]   démarre le proxy (variables d'environnement ; fichier = ressources.yaml, sinon DEPLOY_RESSOURCES_FILE)
 //	deploy-gateway valider <yaml>   valide un fichier ressources.yaml (utilisé par la CI de cloud-infra)
+//	deploy-gateway valider-sauvegardes <jobs.yaml> --depot <cloud-infra>   valide jobs.yaml contre le dépôt (--secrets, --generer)
 //	deploy-gateway diagnostic <alias> [fichier]   lecture seule de Coolify pour un alias (code HTTP, cause probable)
 //	deploy-gateway sante            sonde /healthz en local (HEALTHCHECK du conteneur)
 package main
@@ -22,6 +23,8 @@ func main() {
 	switch os.Args[1] {
 	case "valider":
 		err = cmdValider(os.Args[2:])
+	case "valider-sauvegardes":
+		err = cmdValiderSauvegardes(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
 	case "diagnostic":
@@ -41,5 +44,5 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: deploy-gateway serve [ressources.yaml] | valider <ressources.yaml> | diagnostic <alias> [ressources.yaml] | sante | version")
+	fmt.Fprintln(os.Stderr, "usage: deploy-gateway serve [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | diagnostic <alias> [ressources.yaml] | sante | version")
 }

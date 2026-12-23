@@ -1,0 +1,236 @@
+package sauvegardes
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const depotTest = "testdata/depot"
+
+func jobsTest(t *testing.T, modif ...[2]string) *Fichier {
+	t.Helper()
+	b, err := os.ReadFile("testdata/jobs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, m := range modif {
+		if !strings.Contains(s, m[0]) {
+			t.Fatalf("motif absent du fichier de test : %q", m[0])
+		}
+		s = strings.Replace(s, m[0], m[1], 1)
+	}
+	f, err := Decoder([]byte(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func analyser(t *testing.T, f *Fichier, env map[string]string, secrets bool) *Resultat {
+	t.Helper()
+	return Analyser(f, Options{Depot: depotTest, VerifierSecrets: secrets, Env: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
+}
+
+func contient(r *Resultat, niveau, morceau string) bool {
+	for _, d := range r.Diagnostics {
+		if d.Niveau == niveau && strings.Contains(d.Message, morceau) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFichierValideEtPlan(t *testing.T) {
+	r := analyser(t, jobsTest(t), nil, false)
+	if !r.OK() {
+		t.Fatalf("erreurs inattendues : %v", r.Erreurs())
+	}
+	jobs := map[string]JobPlan{}
+	for _, j := range r.Plan.Jobs {
+		jobs[j.Cle] = j
+	}
+	kp := jobs["keycloak-primary"]
+	if kp.Chemin != "reseau" || kp.Hote != "keycloak-database" || kp.Port != 5432 || kp.Base != "keycloak" || kp.Retention.Annuelles != 3 {
+		t.Errorf("keycloak-primary : %+v", kp)
+	}
+	im := jobs["immich"]
+	if im.Retention.Quotidiennes != 7 || im.GraceSec != 1800 || im.Base != "immich" {
+		t.Errorf("immich (défauts) : %+v", im)
+	}
+	ks := jobs["keycloak-secondary"]
+	if ks.Chemin != "passerelle" || ks.Hote != "git-db" || ks.Port != 5440 || ks.GraceSec != 7200 {
+		t.Errorf("keycloak-secondary : %+v", ks)
+	}
+	rb := jobs["riftbound-mongodb"]
+	if rb.Type != "mongodb" || rb.Port != 5441 || rb.Base != "" {
+		t.Errorf("riftbound-mongodb : %+v (5440 est déjà pris par serve.json, 5441 attendu)", rb)
+	}
+	if r.Plan.DatabasusURL != "https://databasus.example.test" || r.Plan.HCPingURL != "https://ping.hc.example.test/ping" || r.Plan.HCURL != "https://ping.hc.example.test" {
+		t.Errorf("URL déduites : %s %s %s", r.Plan.DatabasusURL, r.Plan.HCPingURL, r.Plan.HCURL)
+	}
+	if !contient(r, Info, "DBBASE_RIFTBOUND_MONGODB") {
+		t.Errorf("la base introuvable doit être signalée : %v", r.Diagnostics)
+	}
+	if !contient(r, Avertissement, "5499") {
+		t.Errorf("redirection non gérée à signaler : %v", r.Diagnostics)
+	}
+}
+
+func TestErreursDeCoherence(t *testing.T) {
+	cas := []struct {
+		nom     string
+		modif   [][2]string
+		attendu string
+	}{
+		{"service absent", [][2]string{{"data2/immich#postgres", "data2/immich#absent"}}, "service \"absent\" absent"},
+		{"stack absente", [][2]string{{"data2/immich#postgres", "data2/nulle#postgres"}}, "aucun compose.yaml"},
+		{"type incohérent", [][2]string{{"source: data2/immich#postgres\n    type: postgres", "source: data2/immich#postgres\n    type: mongodb"}}, "incohérent avec l'image"},
+		{"autre serveur sans via", [][2]string{{"    source: project/riftbound/mongodb#mongodb\n    type: mongodb\n    via: tailscale-db-backup", "    source: project/riftbound/mongodb#mongodb\n    type: mongodb"}}, "précisez via"},
+		{"passerelle inconnue", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: inconnue\n    cron: \"30 2"}}, "n'est pas dans l'agent Tailscale"},
+		{"rétention absente", [][2]string{{"  retention: { horaires: 24, quotidiennes: 7, hebdomadaires: 4, mensuelles: 3, annuelles: 1 }\n  check", "  check"}}, "rétention absente ou vide"},
+		{"rétention vide", [][2]string{{"retention: { horaires: 24, quotidiennes: 10, hebdomadaires: 8, mensuelles: 5, annuelles: 3 }", "retention: { horaires: 0 }"}}, "rétention absente ou vide"},
+		{"slug en double", [][2]string{{"slug: db-immich, grace: 30m", "slug: db-keycloak-primary"}}, "déjà utilisé"},
+		{"cron invalide", [][2]string{{"\"15 2 * * *\"", "\"75 2 * * *\""}}, "hors des bornes"},
+		{"namespace inconnu", [][2]string{{"namespace: media\n    source: data2/immich", "namespace: nulle\n    source: data2/immich"}}, "namespace \"nulle\" non défini"},
+		{"stockage inconnu", [][2]string{{"stockage: s3-test\n  fuseau", "stockage: autre\n  fuseau"}}, "stockage \"autre\" non défini"},
+		{"pas d'alias db-backup", [][2]string{{"source: data2/immich#postgres", "source: data2/immich#postgres-isole"}}, "n'a pas d'alias sur le réseau db-backup"},
+		{"grâce trop courte", [][2]string{{"grace: 30m", "grace: 30s"}}, "inférieure à 1 minute"},
+		{"mode physique", [][2]string{{"mode: logique", "mode: physique"}}, "defauts.mode"},
+		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
+		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
+	}
+	for _, c := range cas {
+		t.Run(c.nom, func(t *testing.T) {
+			r := analyser(t, jobsTest(t, c.modif...), nil, false)
+			if r.OK() || !contient(r, Erreur, c.attendu) {
+				t.Errorf("erreur %q attendue, obtenu %v", c.attendu, r.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestPasserelleNonTailscale(t *testing.T) {
+	f := jobsTest(t, [2]string{"service: tailscale-db-backup, serveur", "service: headscale, serveur"})
+	r := analyser(t, f, nil, false)
+	if !contient(r, Erreur, "n'est pas un nœud Tailscale") {
+		t.Errorf("%v", r.Diagnostics)
+	}
+}
+
+func TestDirectEtAvertissementDetour(t *testing.T) {
+	// direct : port publié (54930:5432) + hôte du serveur
+	f := jobsTest(t, [2]string{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}, [2]string{"passerelles:", "serveurs:\n  project: { hote: project.example.test }\npasserelles:"})
+	r := analyser(t, f, nil, false)
+	if !r.OK() {
+		t.Fatalf("%v", r.Erreurs())
+	}
+	for _, j := range r.Plan.Jobs {
+		if j.Cle == "keycloak-secondary" && (j.Chemin != "direct" || j.Hote != "project.example.test" || j.Port != 54930) {
+			t.Errorf("direct : %+v", j)
+		}
+	}
+	// direct sans port publié (mongodb de riftbound)
+	f = jobsTest(t, [2]string{"via: tailscale-db-backup\n    cron: \"15 3", "via: direct\n    cron: \"15 3"}, [2]string{"passerelles:", "serveurs:\n  project: { hote: project.example.test }\npasserelles:"})
+	if r := analyser(t, f, nil, false); !contient(r, Erreur, "ne publie pas le port 27017") {
+		t.Errorf("%v", r.Diagnostics)
+	}
+	// via passerelle sur le serveur de Databasus : avertissement de détour (la passerelle est déclarée sur data2 pour le test)
+	f = jobsTest(t, [2]string{"source: data2/immich#postgres\n    type: postgres", "source: data2/immich#postgres\n    type: postgres\n    via: tailscale-db-backup"})
+	if r := analyser(t, f, nil, false); !contient(r, Erreur, "est sur le serveur \"project\", la source sur \"data2\"") {
+		t.Errorf("%v", r.Diagnostics)
+	}
+}
+
+func TestSecrets(t *testing.T) {
+	f := jobsTest(t)
+	r := analyser(t, f, nil, true)
+	for _, v := range []string{"DATABASUS_EMAIL", "DBADMIN_KEYCLOAK_PRIMARY_PASSWORD", "HC_API_KEY_INFRA", "HC_PING_KEY_MEDIA", "S3_S3_TEST_ACCESS_KEY", "S3_S3_TEST_SECRET_KEY"} {
+		if !contient(r, Erreur, v+" absente") {
+			t.Errorf("%s doit être signalée : %v", v, r.Erreurs())
+		}
+	}
+	env := map[string]string{"DATABASUS_EMAIL": "x", "DATABASUS_PASSWORD": "x", "S3_S3_TEST_ACCESS_KEY": "x", "S3_S3_TEST_SECRET_KEY": "x", "DBBASE_RIFTBOUND_MONGODB": "riftbound"}
+	for _, ns := range []string{"INFRA", "MEDIA"} {
+		env["HC_API_KEY_"+ns], env["HC_PING_KEY_"+ns] = "x", "x"
+	}
+	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
+		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "x", "x"
+	}
+	if r := analyser(t, f, env, true); !r.OK() {
+		t.Errorf("avec tous les secrets : %v", r.Erreurs())
+	}
+	for _, d := range r.Diagnostics {
+		if strings.Contains(d.Message, "valeur") {
+			t.Errorf("un diagnostic ne doit jamais contenir de valeur : %s", d)
+		}
+	}
+}
+
+func TestCleInconnueRefusee(t *testing.T) {
+	if _, err := Decoder([]byte("version: 1\nport: 5432\n")); err == nil {
+		t.Error("une clé inconnue (port) doit être refusée")
+	}
+}
+
+func TestVerrouEtServeStables(t *testing.T) {
+	f := jobsTest(t)
+	r1 := analyser(t, f, nil, false)
+	verrou := r1.Verrou
+	if verrou.Passerelles["tailscale-db-backup"]["keycloak-secondary"] != 5440 {
+		t.Fatalf("verrou : %+v", verrou)
+	}
+	// le verrou est repris : même si l'ordre ou l'ensemble des jobs change, les ports ne bougent pas
+	r3 := Analyser(f, Options{Depot: depotTest, Verrou: &Verrou{Version: 1, Passerelles: map[string]map[string]int{"tailscale-db-backup": {"riftbound-mongodb": 5440}}}})
+	for _, j := range r3.Plan.Jobs {
+		if j.Cle == "riftbound-mongodb" && j.Port != 5440 {
+			t.Errorf("le verrou doit l'emporter : %+v", j)
+		}
+		if j.Cle == "keycloak-secondary" && j.Port == 5440 {
+			t.Errorf("port déjà pris dans le verrou : %+v", j)
+		}
+	}
+	// serve.json : redirections gérées fusionnées, autres conservées, rendu stable
+	p := r1.Plan.Passerelles[0]
+	existant, _ := os.ReadFile(filepath.Join(depotTest, filepath.FromSlash(p.FichierServe)))
+	a, err := RendreServe(existant, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := RendreServe(a, p)
+	if string(a) != string(b) {
+		t.Errorf("rendu non idempotent :\n%s\n%s", a, b)
+	}
+	for _, v := range []string{`"5440": {"TCPForward":"keycloak-postgres:5432"}`, `"5441": {"TCPForward":"riftbound-database:27017"}`, `"5499": {"TCPForward":"autre:1234"}`} {
+		if !strings.Contains(string(a), v) {
+			t.Errorf("%s absent de :\n%s", v, a)
+		}
+	}
+}
+
+func TestControleBackupsMD(t *testing.T) {
+	f := jobsTest(t)
+	r := analyser(t, f, nil, false)
+	ControlerBackupsMD(r, f, depotTest)
+	if !contient(r, Avertissement, "db-autre") {
+		t.Errorf("base de BACKUPS.md sans job : %v", r.Diagnostics)
+	}
+	if !contient(r, Avertissement, "db-keycloak-secondary") {
+		t.Errorf("job absent de BACKUPS.md : %v", r.Diagnostics)
+	}
+}
+
+func TestValiderCron(t *testing.T) {
+	for _, ok := range []string{"0 2 * * *", "*/15 0-6 1,15 * 1-5", "30 2 * * 0"} {
+		if err := ValiderCron(ok); err != nil {
+			t.Errorf("%q : %v", ok, err)
+		}
+	}
+	for _, ko := range []string{"", "0 2 * *", "60 2 * * *", "0 24 * * *", "a b c d e", "*/0 * * * *", "5-1 * * * *"} {
+		if ValiderCron(ko) == nil {
+			t.Errorf("%q devrait être refusé", ko)
+		}
+	}
+}

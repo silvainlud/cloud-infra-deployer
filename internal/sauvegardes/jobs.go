@@ -1,0 +1,223 @@
+// Package sauvegardes lit et valide jobs.yaml (source de vérité des sauvegardes de bases) puis le résout contre les
+// fichiers compose du dépôt cloud-infra : alias réseau, port par défaut du moteur, passerelle Tailscale.
+// Spécification : cloud-infra/docs/specs/databasus-sync.md. Aucun secret ici : les secrets viennent de l'environnement.
+package sauvegardes
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Duree se lit « 2h », « 90m »… (time.ParseDuration).
+type Duree struct{ time.Duration }
+
+func (d *Duree) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("durée %q invalide (exemple : 2h)", s)
+	}
+	d.Duration = v
+	return nil
+}
+
+// Retention : nombre de sauvegardes conservées par niveau (GFS de Databasus).
+type Retention struct {
+	Horaires      int `yaml:"horaires"`
+	Quotidiennes  int `yaml:"quotidiennes"`
+	Hebdomadaires int `yaml:"hebdomadaires"`
+	Mensuelles    int `yaml:"mensuelles"`
+	Annuelles     int `yaml:"annuelles"`
+}
+
+// Vide : aucun niveau actif (Databasus refuse une rétention GFS sans niveau).
+func (r Retention) Vide() bool {
+	return r.Horaires <= 0 && r.Quotidiennes <= 0 && r.Hebdomadaires <= 0 && r.Mensuelles <= 0 && r.Annuelles <= 0
+}
+
+func (r Retention) negatif() bool {
+	return r.Horaires < 0 || r.Quotidiennes < 0 || r.Hebdomadaires < 0 || r.Mensuelles < 0 || r.Annuelles < 0
+}
+
+type Namespace struct {
+	Nom         string `yaml:"nom"`
+	Description string `yaml:"description"`
+}
+
+// Outil désigne un service du dépôt (stack = « serveur/stack »).
+type Outil struct {
+	Stack   string `yaml:"stack"`
+	Service string `yaml:"service"`
+	PingURL string `yaml:"ping_url"` // Healthchecks seulement : surcharge du domaine de ping
+	URL     string `yaml:"url"`      // surcharge de l'URL de l'API (sinon fournie à l'exécution)
+}
+
+type Passerelle struct {
+	Stack   string `yaml:"stack"`
+	Service string `yaml:"service"`
+	Serveur string `yaml:"serveur"`
+	// Hote : nom ou adresse sous lequel Databasus joint le nœud Tailscale ; défaut = « hostname » du service dans le compose.
+	Hote string `yaml:"hote"`
+}
+
+type ServeurHote struct {
+	// Hote : adresse d'un serveur joint en direct (via: direct), seule information réseau de ce fichier.
+	Hote string `yaml:"hote"`
+}
+
+type Stockage struct {
+	Type      string `yaml:"type"`
+	Endpoint  string `yaml:"endpoint"`
+	Region    string `yaml:"region"`
+	Bucket    string `yaml:"bucket"`
+	Prefix    string `yaml:"prefix"`
+	PathStyle bool   `yaml:"path_style"`
+}
+
+type CheckDefaut struct {
+	Grace Duree `yaml:"grace"`
+}
+
+type Defauts struct {
+	Stockage           string       `yaml:"stockage"`
+	Fuseau             string       `yaml:"fuseau"`
+	Mode               string       `yaml:"mode"`
+	CompteLectureSeule string       `yaml:"compte_lecture_seule"`
+	Retention          *Retention   `yaml:"retention"`
+	Check              *CheckDefaut `yaml:"check"`
+}
+
+type CheckJob struct {
+	Slug  string `yaml:"slug"`
+	Grace *Duree `yaml:"grace"`
+}
+
+type Job struct {
+	Namespace string     `yaml:"namespace"`
+	Source    string     `yaml:"source"`
+	Type      string     `yaml:"type"`
+	Via       string     `yaml:"via"`
+	Cron      string     `yaml:"cron"`
+	Retention *Retention `yaml:"retention"`
+	Check     CheckJob   `yaml:"check"`
+	Stockage  string     `yaml:"stockage"`
+	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (sinon déduit de POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE).
+	Base string `yaml:"base"`
+}
+
+type Fichier struct {
+	Version      int                    `yaml:"version"`
+	Namespaces   map[string]Namespace   `yaml:"namespaces"`
+	Databasus    Outil                  `yaml:"databasus"`
+	Healthchecks Outil                  `yaml:"healthchecks"`
+	Passerelles  map[string]Passerelle  `yaml:"passerelles"`
+	Serveurs     map[string]ServeurHote `yaml:"serveurs"`
+	Stockages    map[string]Stockage    `yaml:"stockages"`
+	Defauts      Defauts                `yaml:"defauts"`
+	Jobs         map[string]Job         `yaml:"jobs"`
+	SHA256       string                 `yaml:"-"`
+}
+
+var (
+	reCle     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
+	reSlug    = regexp.MustCompile(`^[a-z0-9_-]{1,100}$`)
+	reSource  = regexp.MustCompile(`^([a-z0-9-]+)/([A-Za-z0-9._/-]+)#([A-Za-z0-9._-]+)$`)
+	reServeur = regexp.MustCompile(`^[a-z0-9-]+$`)
+)
+
+// Charger lit jobs.yaml en mode strict (clés inconnues refusées) et applique les valeurs par défaut.
+// Les contrôles de cohérence sont dans Valider.
+func Charger(chemin string) (*Fichier, error) {
+	b, err := os.ReadFile(chemin)
+	if err != nil {
+		return nil, err
+	}
+	return Decoder(b)
+}
+
+func Decoder(b []byte) (*Fichier, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	var f Fichier
+	if err := dec.Decode(&f); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("jobs.yaml : fichier vide")
+		}
+		return nil, fmt.Errorf("jobs.yaml : %w", err)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("jobs.yaml : un seul document YAML est attendu")
+	}
+	sum := sha256.Sum256(b)
+	f.SHA256 = hex.EncodeToString(sum[:])
+	if f.Version != 1 {
+		return nil, fmt.Errorf("jobs.yaml : version %d non prise en charge (attendu 1)", f.Version)
+	}
+	return &f, nil
+}
+
+// Noms triés des jobs (ordre stable pour les rapports et l'attribution des ports).
+func (f *Fichier) NomsJobs() []string {
+	n := make([]string, 0, len(f.Jobs))
+	for k := range f.Jobs {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}
+
+// Source décomposée de « <serveur>/<stack>#<service> ».
+type Source struct{ Serveur, Stack, Service string }
+
+func (s Source) String() string { return s.Serveur + "/" + s.Stack + "#" + s.Service }
+
+func ParserSource(v string) (Source, error) {
+	m := reSource.FindStringSubmatch(v)
+	if m == nil {
+		return Source{}, fmt.Errorf("source %q invalide (attendu <serveur>/<stack>#<service>)", v)
+	}
+	return Source{Serveur: m[1], Stack: strings.Trim(m[2], "/"), Service: m[3]}, nil
+}
+
+// ParserStack décompose « <serveur>/<stack> ».
+func ParserStack(v string) (serveur, stack string, err error) {
+	s, st, ok := strings.Cut(v, "/")
+	if !ok || !reServeur.MatchString(s) || st == "" {
+		return "", "", fmt.Errorf("stack %q invalide (attendu <serveur>/<stack>)", v)
+	}
+	return s, strings.Trim(st, "/"), nil
+}
+
+// Majuscules d'un identifiant pour un nom de variable d'environnement (« - » → « _ »).
+func MajusculesEnv(s string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(s))
+}
+
+// Variables d'environnement secrètes attendues.
+func VarAPIHC(ns string) string      { return "HC_API_KEY_" + MajusculesEnv(ns) }
+func VarPingHC(ns string) string     { return "HC_PING_KEY_" + MajusculesEnv(ns) }
+func VarS3Acces(st string) string    { return "S3_" + MajusculesEnv(st) + "_ACCESS_KEY" }
+func VarS3Secret(st string) string   { return "S3_" + MajusculesEnv(st) + "_SECRET_KEY" }
+func VarAdminUser(job string) string { return "DBADMIN_" + MajusculesEnv(job) + "_USER" }
+func VarAdminMdp(job string) string  { return "DBADMIN_" + MajusculesEnv(job) + "_PASSWORD" }
+func VarBase(job string) string      { return "DBBASE_" + MajusculesEnv(job) }
+
+const (
+	VarDatabasusEmail = "DATABASUS_EMAIL"
+	VarDatabasusMdp   = "DATABASUS_PASSWORD"
+)

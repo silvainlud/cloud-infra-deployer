@@ -1,0 +1,10 @@
+services:
+  mongodb:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE:?}
+    networks:
+      default:
+      db-backup:
+        aliases:
+          - riftbound-database
