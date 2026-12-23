@@ -36,10 +36,20 @@ func (p *Plan) Controler() error {
 	}
 	ns := map[string]bool{}
 	for _, n := range p.Namespaces {
-		if !reCle.MatchString(n.Cle) || strings.TrimSpace(n.Nom) == "" || !reTexte.MatchString(n.Nom) || !reTexte.MatchString(n.Description) {
+		if !reCle.MatchString(n.Cle) || strings.TrimSpace(n.Nom) == "" || !reTexte.MatchString(n.Nom) || !reTexte.MatchString(n.Description) || !reTexte.MatchString(n.Workspace) || !reTexte.MatchString(n.ProjetHC) {
 			add("namespace %q invalide", n.Cle)
 		}
 		ns[n.Cle] = true
+	}
+	for _, j := range p.Jobs {
+		if len(j.Canaux) == 0 || len(j.Canaux) > 20 {
+			add("job %q : canaux (1 à 20) attendus", j.Cle)
+		}
+		for _, c := range j.Canaux {
+			if strings.TrimSpace(c) == "" || strings.Contains(c, ",") || !reTexte.MatchString(c) {
+				add("job %q : canal invalide", j.Cle)
+			}
+		}
 	}
 	st := map[string]bool{}
 	for _, s := range p.Stockages {

@@ -363,3 +363,101 @@ func TestCompteDejaLimite(t *testing.T) {
 		t.Error("un compte déjà limité ne doit pas être recréé")
 	}
 }
+
+func TestCanalAbsentPasDeCheckSansAlerte(t *testing.T) {
+	b := nouveauBanc(t)
+	b.hc.Canaux[cleAPIMedia] = nil // projet « media » sans aucune intégration
+	r, err := b.lancer(false, false)
+	if err == nil || r.Echecs == 0 {
+		t.Fatalf("l'absence d'intégration doit échouer : %v", err)
+	}
+	if len(b.hc.Checks(cleAPIMedia)) != 0 {
+		t.Errorf("aucun check ne doit être créé sans canal d'alerte : %v", b.hc.Checks(cleAPIMedia))
+	}
+	if !strings.Contains(r.Texte(), "créez l'intégration E-mail") {
+		t.Errorf("message à améliorer : %s", r.Texte())
+	}
+	if len(b.hc.Checks(cleAPIInfra)) == 0 {
+		t.Error("les autres namespaces continuent")
+	}
+}
+
+func TestCanauxParNomTypeEtSurcharge(t *testing.T) {
+	b := nouveauBanc(t)
+	b.hc.Canaux[cleAPIInfra] = append(b.hc.Canaux[cleAPIInfra], fakehc.Canal{ID: "22222222-0000-4000-8000-000000000001", Name: "Astreinte", Kind: "email"})
+	for i := range b.plan.Jobs {
+		switch b.plan.Jobs[i].Namespace {
+		case "infra":
+			b.plan.Jobs[i].Canaux = []string{"Astreinte"}
+		}
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range b.hc.Checks(cleAPIInfra) {
+		if c.Channels != "22222222-0000-4000-8000-000000000001" {
+			t.Errorf("canal par nom : %q", c.Channels)
+		}
+	}
+	for _, c := range b.hc.Checks(cleAPIMedia) {
+		if c.Channels == "" {
+			t.Errorf("« * » : tous les canaux du projet")
+		}
+	}
+	// un type unique convient ; un nom introuvable échoue
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Namespace == "media" {
+			b.plan.Jobs[i].Canaux = []string{"email"}
+		}
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatalf("type email : %v", err)
+	}
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Namespace == "media" {
+			b.plan.Jobs[i].Canaux = []string{"Inconnu"}
+		}
+	}
+	if r, err := b.lancer(false, false); err == nil || !strings.Contains(r.Texte(), "« Inconnu » introuvable") {
+		t.Errorf("canal inconnu : %v", err)
+	}
+}
+
+func TestChangementDeCanalMetAJour(t *testing.T) {
+	b := nouveauBanc(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	b.hc.Canaux[cleAPIMedia] = append(b.hc.Canaux[cleAPIMedia], fakehc.Canal{ID: "33333333-0000-4000-8000-000000000001", Name: "Autre", Kind: "email"})
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Namespace == "media" {
+			b.plan.Jobs[i].Canaux = []string{"Autre"}
+		}
+	}
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actions(r, "check")[MisAJour] == 0 {
+		t.Errorf("le canal modifié doit être rapporté : %v", r.Elements)
+	}
+}
+
+func TestWorkspaceSurnomme(t *testing.T) {
+	b := nouveauBanc(t)
+	for i := range b.plan.Namespaces {
+		if b.plan.Namespaces[i].Cle == "media" {
+			b.plan.Namespaces[i].Workspace = "Photos"
+		}
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	vu := false
+	for _, e := range b.db.Espaces {
+		vu = vu || e["name"] == "Photos"
+	}
+	if !vu {
+		t.Errorf("espaces : %+v", b.db.Espaces)
+	}
+}

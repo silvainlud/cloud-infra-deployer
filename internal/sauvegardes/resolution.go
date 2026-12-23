@@ -40,6 +40,8 @@ type NamespacePlan struct {
 	Cle         string `json:"cle"`
 	Nom         string `json:"nom"`
 	Description string `json:"description,omitempty"`
+	Workspace   string `json:"workspace,omitempty"`           // workspace Databasus (défaut : Nom)
+	ProjetHC    string `json:"projet_healthchecks,omitempty"` // documentation seulement
 }
 
 type StockagePlan struct {
@@ -67,6 +69,7 @@ type JobPlan struct {
 	Cron               string    `json:"cron"`
 	Fuseau             string    `json:"fuseau"`
 	GraceSec           int       `json:"grace_secondes"`
+	Canaux             []string  `json:"canaux"` // intégrations Healthchecks (nom, id, type ou « * »)
 	Retention          Retention `json:"retention"`
 	CompteLectureSeule string    `json:"compte_lecture_seule"` // creer | aucun
 }
@@ -221,8 +224,13 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if strings.TrimSpace(n.Nom) == "" {
 			r.add(Erreur, "", "namespace %q : nom affiché manquant", k)
 		}
-		plan.Namespaces = append(plan.Namespaces, NamespacePlan{Cle: k, Nom: n.Nom, Description: n.Description})
+		ws := strings.TrimSpace(n.Databasus.Workspace)
+		if ws == "" {
+			ws = n.Nom
+		}
+		plan.Namespaces = append(plan.Namespaces, NamespacePlan{Cle: k, Nom: n.Nom, Description: n.Description, Workspace: ws, ProjetHC: strings.TrimSpace(n.Healthchecks.Projet)})
 	}
+	controlerVariablesGateway(f, o, r, env)
 	for _, k := range sortedKeys(f.Stockages) {
 		s := f.Stockages[k]
 		if s.Type != "s3" {
@@ -402,6 +410,18 @@ func Analyser(f *Fichier, o Options) *Resultat {
 			grace = f.Defauts.Check.Grace.Duration
 		}
 		jp.GraceSec = int(grace.Seconds())
+		jp.Canaux = j.Check.Canaux
+		if len(jp.Canaux) == 0 {
+			jp.Canaux = f.Namespaces[j.Namespace].Healthchecks.Canaux
+		}
+		if len(jp.Canaux) == 0 {
+			jp.Canaux = []string{"*"}
+		}
+		for _, c := range jp.Canaux {
+			if strings.TrimSpace(c) == "" || strings.Contains(c, ",") {
+				r.add(Erreur, cle, "canaux : nom d'intégration vide ou contenant une virgule (%q)", c)
+			}
+		}
 		switch {
 		case grace < time.Minute:
 			r.add(Erreur, cle, "grâce absente ou inférieure à 1 minute (minimum de Healthchecks.io)")
@@ -726,4 +746,48 @@ func lireServe(chemin string) map[int]string {
 		}
 	}
 	return out
+}
+
+// controlerVariablesGateway : chaque namespace doit avoir ses deux variables HC_API_KEY_<NS> et HC_PING_KEY_<NS> déclarées
+// (clés de « environment ») dans le compose de la gateway, sinon Coolify ne les passerait pas au conteneur. Affiche aussi, une
+// ligne par namespace, les variables attendues et leur présence dans l'environnement du processus (jamais les valeurs).
+func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(string) (string, bool)) {
+	d := f.Deployer
+	if d.Stack == "" {
+		d.Stack = "project/deploy-gateway"
+	}
+	if d.Service == "" {
+		d.Service = "deploy-gateway"
+	}
+	var declarees map[string]string
+	srv, stack, err := ParserStack(d.Stack)
+	if err != nil {
+		r.add(Erreur, "", "deployer.stack : %v", err)
+	} else if _, svc, e := chargerService(o.Depot, srv, stack, d.Service); e != nil {
+		r.add(Erreur, "", "deployer : %v", e)
+	} else {
+		declarees = svc.Environment
+	}
+	for _, k := range sortedKeys(f.Namespaces) {
+		attendues := []string{VarAPIHC(k), VarPingHC(k)}
+		var etat []string
+		for _, v := range attendues {
+			s := v
+			if declarees != nil {
+				if _, ok := declarees[v]; !ok {
+					r.add(Erreur, k, "variable %s non déclarée dans l'environnement du service %s (%s) : ajoutez-la à compose.yaml", v, d.Service, d.Stack)
+					s += " (absente du compose)"
+				}
+			}
+			if o.VerifierSecrets {
+				if x, ok := env(v); ok && x != "" {
+					s += " : définie"
+				} else {
+					s += " : absente"
+				}
+			}
+			etat = append(etat, s)
+		}
+		r.add(Info, k, "variables attendues : %s", strings.Join(etat, " ; "))
+	}
 }

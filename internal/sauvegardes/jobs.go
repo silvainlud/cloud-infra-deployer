@@ -56,6 +56,21 @@ func (r Retention) negatif() bool {
 type Namespace struct {
 	Nom         string `yaml:"nom"`
 	Description string `yaml:"description"`
+	// Facultatifs : noms exacts côté outils (défaut : nom). Le workspace Databasus est créé s'il manque ; le projet
+	// Healthchecks se crée à la main (une clé d'API par projet) et son nom n'est qu'une documentation (l'API ne le lit pas).
+	Healthchecks NamespaceHC `yaml:"healthchecks"`
+	Databasus    NamespaceDB `yaml:"databasus"`
+}
+
+type NamespaceHC struct {
+	Projet string `yaml:"projet"`
+	// Canaux : intégrations Healthchecks du projet qui reçoivent les alertes de chaque check (nom, identifiant, type comme « email »,
+	// ou « * » pour toutes). Défaut : ["*"]. Surchargeable par job (check.canaux). L'API ne crée pas les intégrations.
+	Canaux []string `yaml:"canaux"`
+}
+
+type NamespaceDB struct {
+	Workspace string `yaml:"workspace"`
 }
 
 // Outil désigne un service du dépôt (stack = « serveur/stack »).
@@ -102,8 +117,9 @@ type Defauts struct {
 }
 
 type CheckJob struct {
-	Slug  string `yaml:"slug"`
-	Grace *Duree `yaml:"grace"`
+	Slug   string   `yaml:"slug"`
+	Grace  *Duree   `yaml:"grace"`
+	Canaux []string `yaml:"canaux"`
 }
 
 type Job struct {
@@ -120,16 +136,18 @@ type Job struct {
 }
 
 type Fichier struct {
-	Version      int                    `yaml:"version"`
-	Namespaces   map[string]Namespace   `yaml:"namespaces"`
-	Databasus    Outil                  `yaml:"databasus"`
-	Healthchecks Outil                  `yaml:"healthchecks"`
-	Passerelles  map[string]Passerelle  `yaml:"passerelles"`
-	Serveurs     map[string]ServeurHote `yaml:"serveurs"`
-	Stockages    map[string]Stockage    `yaml:"stockages"`
-	Defauts      Defauts                `yaml:"defauts"`
-	Jobs         map[string]Job         `yaml:"jobs"`
-	SHA256       string                 `yaml:"-"`
+	Version      int                  `yaml:"version"`
+	Namespaces   map[string]Namespace `yaml:"namespaces"`
+	Databasus    Outil                `yaml:"databasus"`
+	Healthchecks Outil                `yaml:"healthchecks"`
+	// Deployer : service de la gateway dont l'environnement doit déclarer les variables secrètes (défaut : project/deploy-gateway, service deploy-gateway).
+	Deployer    Outil                  `yaml:"deployer"`
+	Passerelles map[string]Passerelle  `yaml:"passerelles"`
+	Serveurs    map[string]ServeurHote `yaml:"serveurs"`
+	Stockages   map[string]Stockage    `yaml:"stockages"`
+	Defauts     Defauts                `yaml:"defauts"`
+	Jobs        map[string]Job         `yaml:"jobs"`
+	SHA256      string                 `yaml:"-"`
 }
 
 var (

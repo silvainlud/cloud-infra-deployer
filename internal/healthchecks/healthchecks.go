@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -50,6 +51,16 @@ type Spec struct {
 	SuccessKw         string
 	FailureKw         string
 	FilterDefaultFail bool
+	// Channels : « * » (tous), identifiants séparés par des virgules, ou vide (aucun) ; ignoré si ChannelsSet est faux.
+	Channels    string
+	ChannelsSet bool
+}
+
+// Canal : intégration d'un projet (GET /api/v3/channels/).
+type Canal struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 // Check : état lu.
@@ -68,6 +79,7 @@ type Check struct {
 	FailureKw         string `json:"failure_kw"`
 	FilterDefaultFail bool   `json:"filter_default_fail"`
 	Status            string `json:"status"`
+	Channels          string `json:"channels"` // identifiants séparés par des virgules
 }
 
 // Differences liste les champs de c qui ne correspondent pas à l'état voulu (vide = inchangé).
@@ -89,7 +101,24 @@ func (s Spec) Differences(c Check) []string {
 	add(s.SuccessKw == c.SuccessKw, "success_kw")
 	add(s.FailureKw == c.FailureKw, "failure_kw")
 	add(s.FilterDefaultFail == c.FilterDefaultFail, "filter_default_fail")
+	if s.ChannelsSet && !memesCanaux(s.Channels, c.Channels) {
+		d = append(d, "channels")
+	}
 	return d
+}
+
+func memesCanaux(a, b string) bool {
+	norm := func(s string) string {
+		var p []string
+		for _, x := range strings.Split(s, ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				p = append(p, x)
+			}
+		}
+		sort.Strings(p)
+		return strings.Join(p, ",")
+	}
+	return norm(a) == norm(b)
 }
 
 // Erreur HTTP sans secret.
@@ -163,6 +192,17 @@ func (c *Client) Lister(ctx context.Context) ([]Check, error) {
 	return r.Checks, nil
 }
 
+// Canaux liste les intégrations du projet de la clé d'API.
+func (c *Client) Canaux(ctx context.Context) ([]Canal, error) {
+	var r struct {
+		Channels []Canal `json:"channels"`
+	}
+	if _, err := c.do(ctx, "GET", "/api/v3/channels/", nil, &r); err != nil {
+		return nil, err
+	}
+	return r.Channels, nil
+}
+
 // Lire renvoie le check de ce slug, nil s'il n'existe pas.
 func (c *Client) Lire(ctx context.Context, slug string) (*Check, error) {
 	var r struct {
@@ -195,6 +235,9 @@ func (c *Client) Upsert(ctx context.Context, s Spec) (Check, bool, error) {
 		"success_kw":          s.SuccessKw,
 		"failure_kw":          s.FailureKw,
 		"filter_default_fail": s.FilterDefaultFail,
+	}
+	if s.ChannelsSet {
+		corps["channels"] = s.Channels
 	}
 	var ck Check
 	code, err := c.do(ctx, "POST", "/api/v3/checks/", corps, &ck)

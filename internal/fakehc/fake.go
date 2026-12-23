@@ -26,20 +26,30 @@ type Check struct {
 	FailureKw         string `json:"failure_kw"`
 	FilterDefaultFail bool   `json:"filter_default_fail"`
 	Status            string `json:"status"`
+	Channels          string `json:"channels"`
+}
+
+// Canal : intégration d'un projet.
+type Canal struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 type Fake struct {
 	mu      sync.Mutex
 	Projets map[string][]*Check // clé d'API → checks
+	Canaux  map[string][]Canal  // clé d'API → intégrations (par défaut : une intégration « Email »)
 	Appels  []string            // « METHODE chemin » dans l'ordre
 	n       int
 }
 
 // New accepte les clés d'API valides.
 func New(cles ...string) *Fake {
-	f := &Fake{Projets: map[string][]*Check{}}
-	for _, c := range cles {
+	f := &Fake{Projets: map[string][]*Check{}, Canaux: map[string][]Canal{}}
+	for i, c := range cles {
 		f.Projets[c] = nil
+		f.Canaux[c] = []Canal{{ID: fmt.Sprintf("11111111-0000-4000-8000-%012d", i+1), Name: "Email", Kind: "email"}}
 	}
 	return f
 }
@@ -79,6 +89,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rep(200, map[string]any{"checks": o})
+	case r.URL.Path == "/api/v3/channels/" && r.Method == "GET":
+		rep(200, map[string]any{"channels": f.Canaux[cle]})
 	case r.URL.Path == "/api/v3/checks/" && r.Method == "POST":
 		var spec map[string]any
 		if json.NewDecoder(r.Body).Decode(&spec) != nil {
@@ -98,6 +110,19 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s, ok := str("schedule"); ok && len(strings.Fields(s)) != 5 {
 			rep(400, map[string]string{"error": "json validation error: schedule: not a valid cron expression"})
 			return
+		}
+		canaux, avecCanaux := spec["channels"].(string)
+		if avecCanaux && canaux != "*" && canaux != "" {
+			for _, id := range strings.Split(canaux, ",") {
+				ok := false
+				for _, c := range f.Canaux[cle] {
+					ok = ok || c.ID == id || c.Name == id
+				}
+				if !ok {
+					rep(400, map[string]string{"error": "invalid channel identifier: " + id})
+					return
+				}
+			}
 		}
 		var ck *Check
 		for _, c := range f.Projets[cle] {
@@ -120,6 +145,18 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		setB := func(k string, dst *bool) {
 			if v, ok := spec[k].(bool); ok {
 				*dst = v
+			}
+		}
+		if avecCanaux {
+			switch canaux {
+			case "*":
+				var ids []string
+				for _, c := range f.Canaux[cle] {
+					ids = append(ids, c.ID)
+				}
+				ck.Channels = strings.Join(ids, ",")
+			default:
+				ck.Channels = canaux
 			}
 		}
 		set("name", &ck.Name)
