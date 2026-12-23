@@ -105,7 +105,7 @@ func (p *Plan) Controler() error {
 			add("%sgrâce hors bornes", l)
 		case j.Retention.Vide() || j.Retention.negatif():
 			add("%srétention vide", l)
-		case j.CompteLectureSeule != "creer" && j.CompteLectureSeule != "aucun":
+		case j.CompteLectureSeule != "creer" && j.CompteLectureSeule != "aucun" && j.CompteLectureSeule != "utiliser_existant":
 			add("%scompte_lecture_seule invalide", l)
 		}
 		vus[j.Cle], slugs[j.Slug] = true, true

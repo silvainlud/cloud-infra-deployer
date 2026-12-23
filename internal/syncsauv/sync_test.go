@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
@@ -1040,5 +1041,90 @@ func TestStockageStylePathCorrigeUnExistant(t *testing.T) {
 		if e.Type == "stockage" && e.Action != Inchange {
 			t.Errorf("deuxième passe non idempotente : %+v", e)
 		}
+	}
+}
+
+// MongoDB : l'utilisateur racine (MONGO_INITDB_ROOT_*) s'authentifie dans « admin » ; auth_database permet de le changer ; un échec
+// d'authentification est diagnostiqué dans les journaux (sans secret) et expliqué dans le message court.
+func TestMongoAuthDatabase(t *testing.T) {
+	authDe := func(b *banc) string {
+		for _, x := range b.db.Bases {
+			if x["type"] == "MONGODB" || x["name"] == "riftbound-mongodb" {
+				if s, ok := x["settings"].(map[string]any); ok {
+					if a, ok := s["authDatabase"].(string); ok {
+						return a
+					}
+				}
+				if a, ok := x["mongodb"].(map[string]any); ok {
+					if v, ok := a["authDatabase"].(string); ok {
+						return v
+					}
+				}
+			}
+		}
+		return "(introuvable)"
+	}
+	b := nouveauBanc(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	if a := authDe(b); a != "admin" {
+		t.Errorf("authSource par défaut : %q", a)
+	}
+	// valeur explicite du plan : transmise telle quelle
+	b = nouveauBanc(t)
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Type == "mongodb" {
+			b.plan.Jobs[i].AuthDatabase = "riftbound"
+		}
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	if a := authDe(b); a != "riftbound" {
+		t.Errorf("auth_database explicite : %q", a)
+	}
+}
+
+func TestAnnoterAuthMongo(t *testing.T) {
+	var journal bytes.Buffer
+	s := &synchro{o: Options{Log: slog.New(slog.NewJSONHandler(&journal, nil)), Op: "op1"}}
+	j := sauvegardes.JobPlan{Cle: "riftbound-mongodb", Type: "mongodb", Hote: "100.64.0.5", Port: 5442}
+	err := s.annoterAuth(j, "root-secret-user", errors.New(`databasus : HTTP 400 : (AuthenticationFailed) Authentication failed.`))
+	msg := diag.Reduit(err, "op1")
+	if !strings.Contains(msg, "base d'authentification") || !strings.Contains(msg, "admin") {
+		t.Errorf("message court : %s", msg)
+	}
+	if strings.Contains(journal.String(), "root-secret-user") || !strings.Contains(journal.String(), "auth_source") || !strings.Contains(journal.String(), "r… (16 caractères)") {
+		t.Errorf("journal : %s", journal.String())
+	}
+	// autre erreur ou autre moteur : inchangée
+	autre := errors.New("databasus : HTTP 500")
+	if s.annoterAuth(j, "u", autre) != autre || s.annoterAuth(sauvegardes.JobPlan{Type: "postgres"}, "u", errors.New("AuthenticationFailed")) == nil {
+		t.Error("annotation à tort")
+	}
+}
+
+func TestCompteExistantEtReplique(t *testing.T) {
+	// utiliser_existant : aucun compte limité créé, la base est enregistrée avec les identifiants lus
+	b := nouveauBanc(t)
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Cle == "immich" {
+			b.plan.Jobs[i].CompteLectureSeule = "utiliser_existant"
+		}
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	// les autres jobs (creer) créent un compte, immich non : un compte de moins que de bases
+	if b.db.ComptesCrees != len(b.db.Bases)-1 {
+		t.Errorf("comptes créés %d pour %d bases (immich ne doit pas en créer)", b.db.ComptesCrees, len(b.db.Bases))
+	}
+	// erreur 25006 : message guidé
+	s := &synchro{o: Options{Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), Op: "op2"}}
+	err := s.annoterAuth(sauvegardes.JobPlan{Cle: "keycloak-secondary", Type: "postgres"}, "u",
+		errors.New("databasus : HTTP 400 database_connection_failed : failed to create user: ERROR: cannot execute CREATE ROLE in a read-only transaction (SQLSTATE 25006)"))
+	if m := diag.Reduit(err, "op2"); !strings.Contains(m, "compte_lecture_seule: utiliser_existant") || !strings.Contains(m, "réplique") {
+		t.Errorf("message : %s", m)
 	}
 }

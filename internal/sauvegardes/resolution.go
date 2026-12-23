@@ -69,8 +69,9 @@ type JobPlan struct {
 	Hote         string           `json:"hote"`
 	Port         int              `json:"port"`
 	Base         string           `json:"base"`
-	Cron         string           `json:"cron"`       // cron en UTC (lu par Databasus)
-	CronLocal    string           `json:"cron_local"` // cron tel qu'écrit, dans Fuseau (lu par Healthchecks)
+	AuthDatabase string           `json:"auth_database,omitempty"` // MongoDB : authSource (défaut admin)
+	Cron         string           `json:"cron"`                    // cron en UTC (lu par Databasus)
+	CronLocal    string           `json:"cron_local"`              // cron tel qu'écrit, dans Fuseau (lu par Healthchecks)
 	Fuseau       string           `json:"fuseau"`
 	GraceSec     int              `json:"grace_secondes"`
 	Identifiants IdentifiantsPlan `json:"identifiants"` // noms de variables candidats seulement, jamais de valeur
@@ -79,7 +80,7 @@ type JobPlan struct {
 	CanauxDefinis      bool          `json:"canaux_definis"`
 	Canaux             []CanalAlerte `json:"canaux"` // intégrations Healthchecks (nom exact et type)
 	Retention          Retention     `json:"retention"`
-	CompteLectureSeule string        `json:"compte_lecture_seule"` // creer | aucun
+	CompteLectureSeule string        `json:"compte_lecture_seule"` // creer | utiliser_existant (anciennement aucun)
 }
 
 // IdentifiantsPlan : noms de variables candidats, par ordre de préférence, pour lire le compte administrateur dans la ressource
@@ -302,9 +303,11 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	switch compte {
 	case "":
 		compte = "creer"
-	case "creer", "aucun":
+	case "creer":
+	case "utiliser_existant", "aucun":
+		compte = "utiliser_existant"
 	default:
-		r.add(Erreur, "", "defauts.compte_lecture_seule %q : « creer » ou « aucun » attendu", compte)
+		r.add(Erreur, "", "defauts.compte_lecture_seule %q : « creer » ou « utiliser_existant » attendu", compte)
 	}
 	if f.Defauts.Retention != nil && (f.Defauts.Retention.Vide() || f.Defauts.Retention.negatif()) {
 		r.add(Erreur, "", "defauts.retention : au moins un niveau positif est obligatoire")
@@ -410,6 +413,18 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	for _, cle := range f.NomsJobs() {
 		j := f.Jobs[cle]
 		jp := JobPlan{Cle: cle, Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: fuseauDefaut(f), CompteLectureSeule: compte}
+		switch j.CompteLectureSeule {
+		case "":
+		case "creer":
+			jp.CompteLectureSeule = "creer"
+		case "utiliser_existant", "aucun":
+			jp.CompteLectureSeule = "utiliser_existant"
+		default:
+			r.add(Erreur, cle, "compte_lecture_seule %q : « creer » ou « utiliser_existant » attendu", j.CompteLectureSeule)
+		}
+		if jp.CompteLectureSeule == "utiliser_existant" {
+			r.add(Avertissement, cle, "compte_lecture_seule: utiliser_existant : les identifiants lus dans Coolify (privilèges plus larges que nécessaire, mot de passe réutilisé) sont enregistrés tels quels dans Databasus ; à réserver aux bases où un compte en lecture seule ne peut pas être créé (réplique)")
+		}
 		if !reCle.MatchString(cle) {
 			r.add(Erreur, cle, "nom de job invalide (minuscules, chiffres, tirets)")
 		}
@@ -516,6 +531,12 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		}
 		// base à sauvegarder : toujours précisée dans jobs.yaml ; comparée à ce que dit le compose
 		jp.Base = j.Base
+		if j.Type == "mongodb" {
+			jp.AuthDatabase = j.AuthDatabase
+			if jp.AuthDatabase == "" {
+				jp.AuthDatabase = "admin"
+			}
+		}
 		if jp.Base == "" {
 			if j.Type == "postgres" {
 				jp.Base = "postgres" // base par défaut de PostgreSQL quand rien n'est précisé

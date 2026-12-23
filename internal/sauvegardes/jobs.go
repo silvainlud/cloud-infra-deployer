@@ -162,6 +162,12 @@ type Job struct {
 	Stockage     string        `yaml:"stockage"`
 	// Base : nom de la base à sauvegarder quand le compose ne le dit pas (obligatoire pour MongoDB, défaut « postgres » pour PostgreSQL ; comparé à POSTGRES_DB, POSTGRES_USER ou MONGO_INITDB_DATABASE du compose).
 	Base string `yaml:"base"`
+	// CompteLectureSeule : « creer » (Databasus crée un compte en lecture seule) ou « utiliser_existant » (« aucun » accepté) : les identifiants
+	// lus dans Coolify sont enregistrés tels quels, sans création de compte (réplique PostgreSQL en lecture seule). Défaut : defauts.compte_lecture_seule.
+	CompteLectureSeule string `yaml:"compte_lecture_seule"`
+	// AuthDatabase (MongoDB) : base d'authentification (authSource) de l'utilisateur de connexion. Défaut « admin » : l'utilisateur racine créé
+	// par MONGO_INITDB_ROOT_USERNAME / _PASSWORD vit dans « admin », jamais dans la base sauvegardée.
+	AuthDatabase string `yaml:"auth_database"`
 }
 
 type Fichier struct {

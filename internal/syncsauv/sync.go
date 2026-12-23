@@ -640,6 +640,9 @@ func reglagesBase(j sauvegardes.JobPlan, base, user, mdp string) databasus.Regla
 	r := databasus.ReglagesBase{Host: j.Hote, Port: j.Port, Username: user, Password: mdp, Database: base, CPUCount: 1}
 	if j.Type == "mongodb" {
 		r.Type, r.AuthDatabase, r.IsDirectConnection = "MONGODB", baseAuthMongo, true
+		if j.AuthDatabase != "" {
+			r.AuthDatabase = j.AuthDatabase
+		}
 	} else {
 		r.Type, r.SSLMode = "POSTGRES_LOGICAL", modeSSL
 	}
@@ -662,18 +665,18 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 		s.o.journal().Info("🗄️ base "+j.Cle+" : hôte fourni à Databasus", "hote_port", fmt.Sprintf("%s:%d", j.Hote, j.Port), "chemin", j.Chemin, "namespace", j.Namespace)
 		admin := reglagesBase(j, base, user, mdp)
 		if j.CompteLectureSeule != "creer" {
-			return admin.Username, admin.Password, "compte administrateur conservé (compte_lecture_seule: aucun)", nil
+			return admin.Username, admin.Password, "compte administrateur conservé (compte_lecture_seule: utiliser_existant)", nil
 		}
 		v, err := s.d.Databasus.VerifierCompteLimite(s.ctx, ws, admin)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", s.annoterAuth(j, user, err)
 		}
 		if !v.IsAdvisable {
 			return admin.Username, admin.Password, "le compte fourni est déjà limité", nil
 		}
 		c, err := s.d.Databasus.CreerCompteLimite(s.ctx, ws, admin)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", s.annoterAuth(j, user, err)
 		}
 		return c.Username, c.Password, "compte en lecture seule créé", nil
 	}
@@ -692,7 +695,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 			}
 			b, err := s.d.Databasus.CreerBase(s.ctx, ws, j.Cle, reglagesBase(j, base, u, m), notifiers)
 			if err != nil {
-				s.echec("base", j.Cle, ns.Cle, err)
+				s.echec("base", j.Cle, ns.Cle, s.annoterAuth(j, u, err))
 				return "", false, false
 			}
 			id, detail = b.ID, d
@@ -729,7 +732,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 			user, mdp = u, m
 		}
 		if _, err := s.d.Databasus.MajBase(s.ctx, ex.ID, j.Cle, reglagesBase(j, base, user, mdp), notifiers); err != nil {
-			s.echec("base", j.Cle, ns.Cle, err)
+			s.echec("base", j.Cle, ns.Cle, s.annoterAuth(j, user, err))
 			return "", true, false
 		}
 	}
@@ -927,6 +930,7 @@ func (s *synchro) identifiants(j sauvegardes.JobPlan) (string, string, error) {
 	if s.cacheIdent == nil {
 		s.cacheIdent = map[string]paire{}
 	}
+	u.Valeur, m.Valeur = strings.TrimSpace(u.Valeur), strings.TrimSpace(m.Valeur) // espaces ou retour à la ligne parasites d'une variable Coolify
 	s.cacheIdent[cle] = paire{u.Valeur, m.Valeur, orig}
 	s.origine(j, orig, "")
 	lg.Info("🔑 identifiants de la base lus dans Coolify", "job", j.Cle, "origine", orig)
@@ -982,4 +986,26 @@ func (s *synchro) namespaceDuSlug(slug string) string {
 		}
 	}
 	return ""
+}
+
+// annoterAuth : pour un échec d'authentification MongoDB, journalise un diagnostic sans secret (authSource, utilisateur réduit à sa première
+// lettre et sa longueur, hôte:port) et ajoute au message court la cause probable.
+func (s *synchro) annoterAuth(j sauvegardes.JobPlan, user string, err error) error {
+	if err != nil && (strings.Contains(err.Error(), "25006") || strings.Contains(err.Error(), "read-only transaction")) {
+		return &diag.Annotee{Err: err, Note: "la base est en lecture seule (réplique ?) : définir compte_lecture_seule: utiliser_existant pour ce job"}
+	}
+	if err == nil || j.Type != "mongodb" || !(strings.Contains(err.Error(), "AuthenticationFailed") || strings.Contains(err.Error(), "unable to authenticate")) {
+		return err
+	}
+	auth := baseAuthMongo
+	if j.AuthDatabase != "" {
+		auth = j.AuthDatabase
+	}
+	masque := "(vide)"
+	if user != "" {
+		masque = fmt.Sprintf("%c… (%d caractères)", []rune(user)[0], len([]rune(user)))
+	}
+	s.o.journal().Error("❌ authentification MongoDB refusée : authSource, utilisateur ou mot de passe ?", "job", j.Cle, "auth_source", auth,
+		"utilisateur", masque, "hote_port", fmt.Sprintf("%s:%d", j.Hote, j.Port), "direct", true)
+	return &diag.Annotee{Err: err, Note: "échec d'authentification MongoDB : vérifier l'utilisateur, le mot de passe et la base d'authentification (auth_database, actuellement « " + auth + " »)"}
 }

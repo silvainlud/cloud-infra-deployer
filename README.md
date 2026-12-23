@@ -252,6 +252,11 @@ L'action envoie le plan produit par SA version du deployer (`@v1`) ; la gateway 
 
 Databasus (réseau Docker, DNS `127.0.0.11`) ne résout pas les noms MagicDNS : `lookup git-db on 127.0.0.11:53: no such host` (`database_connection_failed`). Pour les jobs `via: <passerelle>`, le deployer fournit donc à Databasus l'**adresse IP tailnet** du nœud : `passerelles.<nom>.ip_cle` désigne une entrée de la section `noeuds` de `commun/headscale/ips-tailnet.yaml` (source unique des IP). Validation : IP présente (`A_FOURNIR` fait échouer avec un message explicite), IPv4 dans `100.64.0.0/10`, distincte des IP des serveurs et des autres nœuds. La gateway n'accepte comme hôte de passerelle qu'une telle IP, et journalise `hote_port` à chaque base envoyée à Databasus. Sans `ip_cle`, repli par nom (avertissement) : le conteneur Databasus doit alors le résoudre, par exemple `extra_hosts: ["git-db:<IP>"]`.
 
+### MongoDB (authSource) et comptes en lecture seule
+
+- `auth_database` (jobs MongoDB, défaut `admin`) : base d'authentification ; l'utilisateur racine `MONGO_INITDB_ROOT_*` vit dans `admin`. Valeurs lues dans Coolify : espaces parasites retirés. Échec `AuthenticationFailed` : journal de la gateway avec authSource, utilisateur masqué (première lettre et longueur) et hôte:port ; message court de l'action avec la cause probable.
+- `compte_lecture_seule: creer | utiliser_existant` (par job, défaut `defauts`) : `utiliser_existant` (ancien `aucun`) n'appelle pas la création de compte de Databasus et enregistre les identifiants Coolify tels quels, pour une réplique PostgreSQL en lecture seule (SQLSTATE 25006 : le message d'erreur indique cette option). La validation avertit à chaque emploi.
+
 ### Taille du corps des requêtes
 
 La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko pour `/v1/traefik/` et pour `/v1/sauvegardes/`. Le plan de sauvegardes réel pèse environ 8,3 Ko (7 Ko pour les jobs) : il dépassait la limite globale de 8 Ko, qui coupait le corps avant celle du volet sauvegardes et provoquait un `HTTP 413` annonçant pourtant « limite 512 Ko ». Désormais le 413 indique la limite appliquée et la taille annoncée (journaux : `limite_octets`, `taille_annoncee_octets`), et l'action affiche la taille du plan envoyé. **Redéployer la gateway** (le correctif est côté gateway ; l'action seule ne suffit pas).
