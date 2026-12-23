@@ -48,6 +48,8 @@ type Element struct {
 	Namespace string `json:"namespace,omitempty"`
 	Action    string `json:"action"`
 	Detail    string `json:"detail,omitempty"`
+	// ProjetID : projet Healthchecks attendu (uuid déclaré dans jobs.yaml) pour un check ; le check est créé et lu avec la clé d'API de ce projet.
+	ProjetID string `json:"projet_id,omitempty"`
 }
 
 type Rapport struct {
@@ -69,10 +71,11 @@ type Origine struct {
 
 // Projet Healthchecks d'un namespace (identifiant déclaré dans jobs.yaml, lien si le site est connu).
 type Projet struct {
-	Namespace string `json:"namespace"`
-	Nom       string `json:"nom,omitempty"`
-	ID        string `json:"id"`
-	Lien      string `json:"lien,omitempty"`
+	Namespace string   `json:"namespace"`
+	Nom       string   `json:"nom,omitempty"`
+	ID        string   `json:"id"`
+	Lien      string   `json:"lien,omitempty"`
+	Jobs      []string `json:"jobs,omitempty"` // jobs dont le check doit se trouver dans ce projet
 }
 
 func (r *Rapport) add(e Element) {
@@ -174,6 +177,9 @@ func (o Options) journal() *slog.Logger {
 func (s *synchro) ajoute(e Element) {
 	s.r.add(e)
 	l := s.o.journal().With("type", e.Type, "cle", e.Cle, "namespace", e.Namespace, "action", e.Action)
+	if e.ProjetID != "" {
+		l = l.With("projet_id", e.ProjetID)
+	}
 	if e.Detail != "" {
 		l = l.With("detail", e.Detail)
 	}
@@ -364,8 +370,11 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 		if s.p.HCSiteURL != "" {
 			p.Lien = s.p.HCSiteURL + "/projects/" + ns.ProjetHCID + "/checks/"
 		}
+		for _, j := range jobs {
+			p.Jobs = append(p.Jobs, j.Cle)
+		}
 		s.r.Projets = append(s.r.Projets, p)
-		s.o.journal().Info("🩺 projet Healthchecks", "namespace", ns.Cle, "projet", projet, "id", p.ID, "lien", p.Lien)
+		s.o.journal().Info("🩺 projet Healthchecks", "namespace", ns.Cle, "projet", projet, "id", p.ID, "lien", p.Lien, "jobs", strings.Join(p.Jobs, ","), "cle_api", sauvegardes.VarAPIHC(ns.Cle))
 	}
 	var canaux []healthchecks.Canal
 	sansCanal := 0
@@ -414,7 +423,7 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 				}
 				s.noterUUID(j, nouveau.UUID)
 			}
-			s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
+			s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
 		default:
 			s.noterUUID(j, ck.UUID)
 			if d := spec.Differences(*ck); len(d) > 0 {
@@ -424,9 +433,9 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 						continue
 					}
 				}
-				s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+				s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
 			} else {
-				s.ajoute(Element{Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: Inchange})
+				s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: Inchange})
 			}
 		}
 	}
@@ -439,8 +448,20 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 		if voulus[ck.Slug] || !ck.Gere() {
 			continue
 		}
-		e := Element{Type: "check", Cle: ck.Slug, Namespace: ns.Cle, Action: Orphelin, Detail: "marqué cloud-infra-deployer, absent de jobs.yaml"}
-		if s.o.SupprimerOrphelins && !s.o.DryRun {
+		e := Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: ck.Slug, Namespace: ns.Cle, Action: Orphelin, Detail: "marqué cloud-infra-deployer, absent de jobs.yaml"}
+		malRange := false
+		if autre := s.namespaceDuSlug(ck.Slug); autre != "" && autre != ns.Cle {
+			malRange = true // jamais supprimé automatiquement : à déplacer ou supprimer à la main après vérification
+			// check rangé dans le projet d'un autre namespace que celui de son job
+			e.Detail = fmt.Sprintf("mal rangé : le job de ce slug appartient au namespace %s, ce check est dans le projet du namespace %s", autre, ns.Cle)
+			msg := fmt.Sprintf("check %q : %s", ck.Slug, e.Detail)
+			s.r.Avertir = append(s.r.Avertir, msg)
+			s.o.journal().Warn("⚠️ "+msg, "namespace", ns.Cle, "projet_id", ns.ProjetHCID)
+		} else if autre == "" {
+			msg := fmt.Sprintf("check %q du projet du namespace %s : marqué cloud-infra-deployer mais sans job dans jobs.yaml (orphelin)", ck.Slug, ns.Cle)
+			s.r.Avertir = append(s.r.Avertir, msg)
+		}
+		if s.o.SupprimerOrphelins && !s.o.DryRun && !malRange {
 			if err := hc.Supprimer(s.ctx, ck.UUID); err != nil {
 				s.echec("check", ck.Slug, ns.Cle, err)
 				continue
@@ -934,4 +955,14 @@ func fuseauDe(j sauvegardes.JobPlan) string {
 // pas n'apparaître que dans l'action GitHub.
 func journaliserArret(lg *slog.Logger, ctx context.Context, op, etape string, err error) {
 	diag.Journaliser(lg, op, "arrêt de la synchronisation", etape, err, "delai_global", errors.Is(ctx.Err(), context.DeadlineExceeded))
+}
+
+// namespaceDuSlug : namespace du job qui porte ce slug de check ("" si aucun job).
+func (s *synchro) namespaceDuSlug(slug string) string {
+	for _, j := range s.p.Jobs {
+		if j.Slug == slug {
+			return j.Namespace
+		}
+	}
+	return ""
 }

@@ -850,3 +850,79 @@ func TestDelaiJournaliseEtReponseReduite(t *testing.T) {
 		t.Errorf("réponse : %q", r)
 	}
 }
+
+// Trois projets Healthchecks (une clé d'API par namespace) : chaque job atterrit dans le projet de son namespace, jamais ailleurs.
+func TestChecksRepartisParProjet(t *testing.T) {
+	b := nouveauBanc(t)
+	const cleTiers = "cle-api-tiers-0000000000000000"
+	b.env["HC_API_KEY_TIERS"] = cleTiers
+	b.plan.Namespaces = append(b.plan.Namespaces, sauvegardes.NamespacePlan{Cle: "tiers", Nom: "Tiers", ProjetHCID: "aaaaaaaa-0000-4000-8000-000000000003"})
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Cle == "riftbound-mongodb" {
+			b.plan.Jobs[i].Namespace = "tiers"
+		}
+	}
+	b.hc = fakehc.New(cleAPIInfra, cleAPIMedia, cleTiers)
+	shc := httptest.NewServer(b.hc)
+	t.Cleanup(shc.Close)
+	b.dep.HC = func(cle string) *healthchecks.Client { return healthchecks.New(shc.URL, cle) }
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attendu := map[string]string{} // slug → clé du projet
+	cles := map[string]string{"infra": cleAPIInfra, "media": cleAPIMedia, "tiers": cleTiers}
+	for _, j := range b.plan.Jobs {
+		attendu[j.Slug] = cles[j.Namespace]
+	}
+	for slug, cle := range attendu {
+		for k, c := range cles {
+			_ = k
+			trouve := false
+			for _, ck := range b.hc.Checks(c) {
+				if ck.Slug == slug {
+					trouve = true
+				}
+			}
+			if trouve != (c == cle) {
+				t.Errorf("check %s : présent=%v dans le projet de clé %s, attendu dans %s seulement", slug, trouve, k, cle)
+			}
+		}
+	}
+	// le rapport donne namespace et projet attendu de chaque check, et les jobs de chaque projet
+	for _, e := range r.Elements {
+		if e.Type == "check" && e.Cle == "db-riftbound" && (e.Namespace != "tiers" || e.ProjetID != "aaaaaaaa-0000-4000-8000-000000000003") {
+			t.Errorf("élément : %+v", e)
+		}
+	}
+	vu := false
+	for _, p := range r.Projets {
+		if p.Namespace == "tiers" {
+			vu = len(p.Jobs) == 1 && p.Jobs[0] == "riftbound-mongodb"
+		}
+	}
+	if !vu {
+		t.Errorf("projets : %+v", r.Projets)
+	}
+	// une clé de namespace ne touche jamais un check d'un autre namespace : un check « mal rangé » (slug d'un job du namespace tiers
+	// créé à la main dans le projet infra) est signalé, jamais modifié ni supprimé
+	b.hc.Projets[cleAPIInfra] = append(b.hc.Projets[cleAPIInfra], &fakehc.Check{UUID: "x", Slug: "db-riftbound", Name: "x", Tags: healthchecks.TagGere})
+	r, err = b.lancer(false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signale := false
+	for _, a := range r.Avertir {
+		if strings.Contains(a, "mal rangé") {
+			signale = true
+		}
+	}
+	if !signale {
+		t.Errorf("avertissement « mal rangé » absent : %v", r.Avertir)
+	}
+	for _, e := range r.Elements {
+		if e.Type == "check" && e.Cle == "db-riftbound" && e.Namespace == "infra" && e.Action == Supprime {
+			t.Errorf("check mal rangé supprimé automatiquement")
+		}
+	}
+}

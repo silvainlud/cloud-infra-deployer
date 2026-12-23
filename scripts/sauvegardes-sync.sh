@@ -40,8 +40,8 @@ ecrire_resume() {
         "Commit `\(.commit[0:7])` · [exécution](\(.run_url))" + (if .workflow != "" then " · \(.workflow)" else "" end),
         (if .rapport then
           "", "| Type | Élément | Namespace | Action | Détail |", "|---|---|---|---|---|",
-          (.rapport.elements[] | "| \(.type) | `\(.cle)` | \(.namespace // "") | \(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.action) | \(.detail // "") |"),
-          (.rapport.projets_healthchecks // [] | .[] | "", "🩺 Projet Healthchecks « \(.nom // .namespace) » (\(.namespace)) : " + (if (.lien // "") != "" then "[\(.id)](\(.lien))" else "`\(.id)`" end)),
+          (.rapport.elements[] | "| \(.type) | `\(.cle)` | \(.namespace // "")\(if (.projet_id // "") != "" then " (projet `\(.projet_id)`)" else "" end) | \(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.action) | \(.detail // "") |"),
+          (.rapport.projets_healthchecks // [] | .[] | "", "🩺 Projet Healthchecks « \(.nom // .namespace) » (\(.namespace)) : " + (if (.lien // "") != "" then "[\(.id)](\(.lien))" else "`\(.id)`" end) + " · jobs : \((.jobs // []) | join(", "))"),
           (.rapport.avertissements // [] | .[] | "", "⚠️ \(.)"),
           (if (.erreur // "") != "" then "", "❌ \(.erreur)" else empty end)
         else "", "Interrompue (étape \(.etape // "?")) : \(.message // "")" end)' "$SUMMARY_DIR/sauvegardes-sync-summary.json"

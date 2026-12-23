@@ -21,10 +21,13 @@ func (r *Rapport) Texte() string {
 		if e.Detail != "" {
 			d = " (" + e.Detail + ")"
 		}
+		if e.ProjetID != "" {
+			d += " [namespace " + e.Namespace + ", projet " + e.ProjetID + "]"
+		}
 		fmt.Fprintf(&b, "  %s %-8s %-34s %s%s\n", emoji[e.Action], e.Type, e.Cle, e.Action, d)
 	}
 	for _, p := range r.Projets {
-		fmt.Fprintf(&b, "  🩺 projet Healthchecks %s (%s) : %s %s\n", p.Nom, p.Namespace, p.ID, p.Lien)
+		fmt.Fprintf(&b, "  🩺 projet Healthchecks %s (%s) : %s %s · jobs : %s\n", p.Nom, p.Namespace, p.ID, p.Lien, strings.Join(p.Jobs, ", "))
 	}
 	for _, o := range r.Identifiants {
 		fmt.Fprintf(&b, "  🔑 %s : %s\n", o.Job, o.Origine)
@@ -55,13 +58,17 @@ func (r *Rapport) Markdown() string {
 	}
 	fmt.Fprintf(&b, "### %s\n\n| Type | Élément | Namespace | Action | Détail |\n|---|---|---|---|---|\n", titre)
 	for _, e := range r.Elements {
-		fmt.Fprintf(&b, "| %s | `%s` | %s | %s %s | %s |\n", e.Type, e.Cle, e.Namespace, emoji[e.Action], e.Action, e.Detail)
+		ns := e.Namespace
+		if e.ProjetID != "" {
+			ns += " (projet `" + e.ProjetID + "`)"
+		}
+		fmt.Fprintf(&b, "| %s | `%s` | %s | %s %s | %s |\n", e.Type, e.Cle, ns, emoji[e.Action], e.Action, e.Detail)
 	}
 	for _, p := range r.Projets {
 		if p.Lien != "" {
-			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : [%s](%s)\n", p.Nom, p.Namespace, p.ID, p.Lien)
+			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : [%s](%s) · jobs : %s\n", p.Nom, p.Namespace, p.ID, p.Lien, strings.Join(p.Jobs, ", "))
 		} else {
-			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : `%s`\n", p.Nom, p.Namespace, p.ID)
+			fmt.Fprintf(&b, "\n🩺 Projet Healthchecks « %s » (%s) : `%s` · jobs : %s\n", p.Nom, p.Namespace, p.ID, strings.Join(p.Jobs, ", "))
 		}
 	}
 	for _, o := range r.Identifiants {

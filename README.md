@@ -244,6 +244,12 @@ Le contrat Databasus est figé par des fixtures et un faux serveur validé contr
 À vérifier : le corps exact du webhook (mots-clés lus dans le code source de Databasus), la création réelle d'un compte limité,
 l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak, le compte technique sans 2FA, l'API Healthchecks en production.
 
+### Répartition des checks Healthchecks (un projet par namespace)
+
+- Chaque check est lu, créé et mis à jour avec la clé `HC_API_KEY_<NS>` du namespace de son job, jamais une autre (un test sur le faux Healthchecks à trois projets le verrouille). Le rapport, le résumé et les journaux donnent pour chaque check le namespace et le `projet_id` attendu, et pour chaque projet son lien et la liste des jobs.
+- Un slug de check ne peut pas être partagé entre deux jobs, même de namespaces différents (erreur de validation).
+- **Limite** : l'API d'un projet ne voit que ses propres checks ; un check de même slug créé dans un *autre* projet est invisible avec la clé du bon projet. Contrôle après synchronisation : avec la clé de chaque namespace, les checks marqués `cloud-infra-deployer` qui ne correspondent à aucun job de ce namespace sont signalés (⚠️ orphelin, ou « mal rangé » quand le slug appartient à un job d'un autre namespace) ; un check mal rangé n'est jamais supprimé automatiquement.
+
 ## Où voir les erreurs
 
 Règle : **le détail des erreurs techniques est dans les journaux de la gateway (conteneur), pas dans l'action GitHub.**
