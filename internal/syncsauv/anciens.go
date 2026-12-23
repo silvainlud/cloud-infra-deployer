@@ -11,8 +11,8 @@ import (
 )
 
 // Migration : retrait des anciennes sauvegardes Zerobyte (ZEROBYTE_RETIRER_ANCIENS=true).
-// Un planning est « ancien » s'il n'est pas voulu par jobs.yaml, n'a pas le préfixe « <namespace>/ » d'un namespace connu et n'a aucune
-// destination « cloud-infra/… ». Pour chacun : notifications retirées, désactivation, destinations devenues inutiles supprimées, puis renommage
+// Un planning est « ancien » (non géré) s'il n'a aucune destination de notification « cloud-infra/… » et n'est pas sur un volume « cloud-infra/… »
+// du deployer ; son nom n'entre pas en compte (le nom d'un planning géré est le nom du job, sans namespace). Pour chacun : notifications retirées, désactivation, destinations devenues inutiles supprimées, puis renommage
 // avec le préfixe « [OLD] ». Aucun planning, dépôt, volume, snapshot ni miroir n'est supprimé ou modifié autrement. Idempotent.
 
 const (
@@ -40,31 +40,21 @@ func nomAncien(nom string) (cible string, tronque bool) {
 	return prefixeAncien + strings.TrimRight(string(r), " "), true
 }
 
-// EstAncien : le planning n'est géré ni par jobs.yaml ni par le deployer.
-func estAncien(p zerobyte.Planning, voulus map[string]bool, ns map[string]bool) bool {
-	if voulus[p.Name] {
-		return false
-	}
-	if pre, _, ok := strings.Cut(p.Name, "/"); ok && ns[pre] {
-		return false
-	}
+// gere : planning créé par le deployer (destination de notification ou volume « cloud-infra/… »).
+func gere(p zerobyte.Planning) bool {
 	for _, n := range p.Notifications {
 		if strings.HasPrefix(n.Name, sauvegardes.PrefixeObjetGere) {
-			return false
+			return true
 		}
 	}
-	return true
+	return p.Volume != nil && strings.HasPrefix(p.Volume.Name, sauvegardes.PrefixeObjetGere)
 }
 
 // ListerAnciens : plannings et destinations touchés par la migration (utilisé aussi par le diagnostic, en lecture seule).
-func ListerAnciens(p *sauvegardes.Plan, plannings []zerobyte.Planning, voulus map[string]bool) (anciens []zerobyte.Planning, destinations map[int]string) {
-	ns := map[string]bool{}
-	for _, n := range p.Namespaces {
-		ns[n.Cle] = true
-	}
+func ListerAnciens(plannings []zerobyte.Planning) (anciens []zerobyte.Planning, destinations map[int]string) {
 	legacy := map[int]bool{}
 	for _, pl := range plannings {
-		if estAncien(pl, voulus, ns) {
+		if !gere(pl) {
 			anciens = append(anciens, pl)
 			legacy[pl.ID] = true
 		}
@@ -94,11 +84,26 @@ func ListerAnciens(p *sauvegardes.Plan, plannings []zerobyte.Planning, voulus ma
 	return anciens, destinations
 }
 
-func (s *synchro) zbAnciens(plannings []zerobyte.Planning, voulus map[string]bool) {
-	anciens, supprimables := ListerAnciens(s.p, plannings, voulus)
-	pris := map[string]bool{}
-	for _, p := range plannings {
-		pris[p.Name] = true
+// zbAnciens traite les anciens plannings. collision=true : seulement ceux dont le nom est celui d'un planning voulu, AVANT la création des nouveaux
+// (sinon le nom serait pris) ; collision=false : tous les autres et les destinations devenues inutiles, après.
+func (s *synchro) zbAnciens(plannings []zerobyte.Planning, voulus map[string]bool, collision bool) {
+	tous, supprimables := ListerAnciens(plannings)
+	if s.anciensFaits == nil {
+		s.anciensFaits, s.anciensEchoues, s.anciensPris = map[int]bool{}, map[int]bool{}, map[string]bool{}
+		for _, p := range plannings {
+			s.anciensPris[p.Name] = true
+		}
+	}
+	pris, echoues := s.anciensPris, s.anciensEchoues
+	var anciens []zerobyte.Planning
+	for _, p := range tous {
+		if !s.anciensFaits[p.ID] && (!collision || voulus[p.Name]) {
+			anciens = append(anciens, p)
+			s.anciensFaits[p.ID] = true
+		}
+	}
+	if collision && len(anciens) == 0 {
+		return
 	}
 	if len(anciens) > 0 {
 		mode := "appliqué"
@@ -107,7 +112,6 @@ func (s *synchro) zbAnciens(plannings []zerobyte.Planning, voulus map[string]boo
 		}
 		s.r.Avertir = append(s.r.Avertir, fmt.Sprintf("anciens plannings Zerobyte (%s=true, %s) : %d planning(s) non géré(s) par le deployer", sauvegardes.VarRetirerAnciens, mode, len(anciens)))
 	}
-	echoues := map[int]bool{}
 	for _, p := range anciens {
 		cible, tronque := nomAncien(p.Name)
 		var etapes []string
@@ -162,6 +166,9 @@ func (s *synchro) zbAnciens(plannings []zerobyte.Planning, voulus map[string]boo
 		}
 		s.ajoute(Element{Type: typeAncien, Cle: p.Name, Action: s.simule(false), Detail: strings.Join(etapes, ", ")})
 	}
+	if collision {
+		return
+	}
 	// Destinations : supprimées seulement si tous les plannings qui les utilisent sont des anciens déjà traités avec succès.
 	ids := make([]int, 0, len(supprimables))
 	for id := range supprimables {
@@ -196,7 +203,7 @@ func (s *synchro) zbAnciens(plannings []zerobyte.Planning, voulus map[string]boo
 	}
 	// Destinations d'anciens plannings gardées parce qu'un planning non ancien les utilise.
 	gardees := map[int]bool{}
-	for _, p := range anciens {
+	for _, p := range tous {
 		for _, n := range p.Notifications {
 			if _, ok := supprimables[n.DestinationID]; ok || gardees[n.DestinationID] || strings.HasPrefix(n.Name, sauvegardes.PrefixeObjetGere) {
 				continue

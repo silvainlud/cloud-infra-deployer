@@ -172,8 +172,7 @@ func diagnostiquerZerobyte(ctx context.Context, w io.Writer, c *zerobyte.Client,
 	test("GET /volumes", func() (int, error) { l, e := c.Volumes(ctx); return len(l), e })
 	test("GET /backups", func() (int, error) { l, e := c.Plannings(ctx); return len(l), e })
 	test("GET /notifications/destinations", func() (int, error) { l, e := c.Destinations(ctx); return len(l), e })
-	// Migration (ZEROBYTE_RETIRER_ANCIENS) : lecture seule, nombre de plannings que le retrait toucherait. Sans jobs.yaml, les namespaces ne sont pas
-	// connus : un planning est compté s'il n'a aucune destination « cloud-infra/… » et ne porte pas déjà « [OLD] » (estimation haute).
+	// Migration (ZEROBYTE_RETIRER_ANCIENS) : lecture seule, nombre de plannings que le retrait toucherait. Un planning est compté s'il n'a aucune destination ni volume « cloud-infra/… » et ne porte pas déjà « [OLD] » (estimation haute).
 	if pl, err := c.Plannings(ctx); err == nil {
 		var n, deja int
 		utilises := map[int]bool{}
@@ -182,6 +181,7 @@ func diagnostiquerZerobyte(ctx context.Context, w io.Writer, c *zerobyte.Client,
 			for _, a := range p.Notifications {
 				gere = gere || strings.HasPrefix(a.Name, sauvegardes.PrefixeObjetGere)
 			}
+			gere = gere || (p.Volume != nil && strings.HasPrefix(p.Volume.Name, sauvegardes.PrefixeObjetGere))
 			switch {
 			case gere:
 			case strings.HasPrefix(p.Name, "[OLD] "):

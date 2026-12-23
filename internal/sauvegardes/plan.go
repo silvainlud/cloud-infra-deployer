@@ -179,7 +179,7 @@ func (p *Plan) controlerFichiers(add func(string, ...any), ns, st, slugs map[str
 			add("%slibellé (nom) invalide", l)
 		case !ns[j.Namespace]:
 			add("%snamespace %q absent du plan", l, j.Namespace)
-		case j.Planning != j.Namespace+"/"+j.Nom || len([]rune(j.Planning)) > 128 || noms[j.Planning]:
+		case j.Planning != j.Nom || len([]rune(j.Planning)) > 128 || noms[j.Planning]:
 			add("%snom de planning invalide ou en double", l)
 		case !st[j.Stockage]:
 			add("%sstockage %q absent du plan", l, j.Stockage)

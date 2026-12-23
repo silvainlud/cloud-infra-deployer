@@ -70,7 +70,7 @@ func TestZerobyteApplicationPuisIdempotence(t *testing.T) {
 	// Plannings : nom préfixé du namespace, cron tel quel (aucune conversion UTC), rétention sans niveau nul, un chemin relatif par source.
 	var pap map[string]any
 	for _, p := range b.zb.Plannings {
-		if p["name"] == "media/Paperless : documents" {
+		if p["name"] == "Paperless : documents" {
 			pap = p
 		}
 	}
@@ -163,7 +163,7 @@ func TestZerobyteModificationsCibleesEtOrphelins(t *testing.T) {
 	}
 	// Dérive manuelle : cron, rétention et ping d'un planning, plus un planning et une destination orphelins.
 	for _, p := range b.zb.Plannings {
-		if p["name"] == "media/Immich : photos" {
+		if p["name"] == "Immich : photos" {
 			p["cronExpression"], p["retentionPolicy"] = "0 9 * * *", nil
 		}
 	}
@@ -176,9 +176,9 @@ func TestZerobyteModificationsCibleesEtOrphelins(t *testing.T) {
 		"config": map[string]any{"type": "generic", "url": "https://ping.example.test/x", "method": "POST"}})
 	b.zb.Destinations = append(b.zb.Destinations, map[string]any{"id": 9002, "name": "Mon alerte", "enabled": true, "type": "generic",
 		"config": map[string]any{"type": "generic", "url": "https://ping.example.test/y", "method": "POST"}})
-	b.zb.Plannings = append(b.zb.Plannings, map[string]any{"id": 9003, "shortId": "bORPH", "name": "media/Ancien", "volumeId": 1, "repositoryId": "r000001", "enabled": true, "cronExpression": "0 1 * * *"})
+	b.zb.Plannings = append(b.zb.Plannings, map[string]any{"id": 9003, "shortId": "bORPH", "name": "Ancien", "volumeId": 1, "repositoryId": "r000001", "enabled": true, "cronExpression": "0 1 * * *"})
 	b.zb.Affectations[9003] = []map[string]any{{"destinationId": 9001, "notifyOnFailure": true}}
-	b.zb.Plannings = append(b.zb.Plannings, map[string]any{"id": 9004, "shortId": "bMAIN", "name": "media/Fait main", "volumeId": 1, "repositoryId": "r000001", "enabled": true, "cronExpression": "0 1 * * *"})
+	b.zb.Plannings = append(b.zb.Plannings, map[string]any{"id": 9004, "shortId": "bMAIN", "name": "Fait main", "volumeId": 1, "repositoryId": "r000001", "enabled": true, "cronExpression": "0 1 * * *"})
 	b.zb.Appels = nil
 	r, err := b.lancer(false, false)
 	if err != nil {
@@ -193,7 +193,7 @@ func TestZerobyteModificationsCibleesEtOrphelins(t *testing.T) {
 			orph[e.Cle] = true
 		}
 	}
-	if !orph["media/Ancien"] || !orph["cloud-infra/ping-ancien/ok"] || orph["media/Fait main"] || orph["Mon alerte"] {
+	if !orph["Ancien"] || !orph["cloud-infra/ping-ancien/ok"] || orph["Fait main"] || orph["Mon alerte"] {
 		t.Errorf("orphelins (seuls les objets marqués) : %v", orph)
 	}
 	if e := b.ecrituresZB(); strings.Contains(strings.Join(e, ","), "DELETE") {
@@ -211,7 +211,7 @@ func TestZerobyteModificationsCibleesEtOrphelins(t *testing.T) {
 	for _, p := range b.zb.Plannings {
 		noms = append(noms, p["name"].(string))
 	}
-	if !strings.Contains(strings.Join(noms, "|"), "media/Fait main") || strings.Contains(strings.Join(noms, "|"), "media/Ancien") {
+	if !strings.Contains(strings.Join(noms, "|"), "Fait main") || strings.Contains(strings.Join(noms, "|"), "Ancien") {
 		t.Errorf("plannings restants : %v", noms)
 	}
 }
@@ -368,7 +368,7 @@ func premiere(t *testing.T, b *banc, r *Rapport) {
 		t.Errorf("« plannings non créés » et la liste de ce qui serait créé attendus : %v", r.Avertir)
 	}
 	joint := strings.Join(avert, "\n")
-	for _, motif := range []string{"media/Paperless : documents", "cloud-infra/local/hdd", "/start, /fail"} {
+	for _, motif := range []string{"Paperless : documents", "cloud-infra/local/hdd", "/start, /fail"} {
 		if !strings.Contains(joint, motif) {
 			t.Errorf("%q absent de la liste : %s", motif, joint)
 		}
@@ -528,8 +528,8 @@ func bancAnciens(t *testing.T) (*banc, map[string]int) {
 	_, ids["a1"] = b.zb.AjouterPlanningHistorique("vieux-immich", "vol", depot, true, dPropre, dPartagee)
 	_, ids["a2"] = b.zb.AjouterPlanningHistorique("vieux-paperless", "vol", depot, true, dPartagee)
 	_, ids["deja"] = b.zb.AjouterPlanningHistorique("[OLD] déjà fait", "vol", depot, false)
-	// planning avec le préfixe d'un namespace connu mais sans destination du deployer : jamais touché ; sa destination est donc conservée
-	_, ids["main"] = b.zb.AjouterPlanningHistorique("media/fait main", "vol", depot, true, dGeree)
+	// planning sans destination ni volume du deployer : non géré, donc ancien (le namespace n'entre plus dans les noms)
+	_, ids["main"] = b.zb.AjouterPlanningHistorique("fait main", "vol", depot, true, dGeree)
 	long := strings.Repeat("é", 125)
 	_, ids["long"] = b.zb.AjouterPlanningHistorique(long, "vol", depot, true)
 	return b, ids
@@ -546,7 +546,7 @@ func TestRetirerAnciensSimulationEtGarde(t *testing.T) {
 	if e := b.ecrituresZB(); len(e) != 0 {
 		t.Errorf("simulation : aucune écriture attendue : %v", e)
 	}
-	if actions(r, "ancien")[SimuleMaj] != 3 || actions(r, "ancien")[Inchange] != 1 || actions(r, "ancien-destination")[SimuleMaj] != 2 {
+	if actions(r, "ancien")[SimuleMaj] != 4 || actions(r, "ancien")[Inchange] != 1 || actions(r, "ancien-destination")[SimuleMaj] != 3 {
 		t.Errorf("rapport : %+v", r.Compte())
 	}
 	if lireNotifs(b, ids["a1"]) != 2 || planningParNom(b, "vieux-immich") == nil {
@@ -589,11 +589,8 @@ func TestRetirerAnciensApplique(t *testing.T) {
 	if destParNom(b, "Discord vieux A") || destParNom(b, "Mail partagé") {
 		t.Error("destinations d'anciens plannings inutilisées : suppression attendue")
 	}
-	if !destParNom(b, "Mail pour planning géré à la main") {
-		t.Error("destination d'un planning hors migration : à conserver")
-	}
-	if pm := planningParNom(b, "media/fait main"); pm == nil || pm["enabled"] != true {
-		t.Error("planning du namespace créé à la main : jamais touché")
+	if destParNom(b, "Mail pour planning géré à la main") || planningParNom(b, "[OLD] fait main") == nil {
+		t.Error("planning sans destination du deployer : ancien, renommé ; sa destination inutilisée est supprimée")
 	}
 	// nom trop long : tronqué à 128 unités, avertissement
 	trouve := false
@@ -611,11 +608,11 @@ func TestRetirerAnciensApplique(t *testing.T) {
 		t.Errorf("nom tronqué attendu : %v", r.Avertir)
 	}
 	// les nouveaux plannings du deployer, destinations incluses, intacts
-	if _, _, dd, dpl := b.zb.Compteurs(); dpl != 3+5 || dd != 8+1 {
-		t.Errorf("plannings %d (3 gérés + 5 anciens), destinations %d (8 gérées + 1 gardée)", dpl, dd)
+	if _, _, dd, dpl := b.zb.Compteurs(); dpl != 3+5 || dd != 8 {
+		t.Errorf("plannings %d (3 gérés + 5 anciens), destinations %d (8 gérées)", dpl, dd)
 	}
 	for _, p := range b.zb.Plannings {
-		if strings.HasPrefix(p["name"].(string), "media/Paperless") && p["enabled"] != true {
+		if strings.HasPrefix(p["name"].(string), "Paperless") && p["enabled"] != true {
 			t.Error("planning géré désactivé")
 		}
 	}
@@ -883,5 +880,48 @@ func TestZerobyteJamaisDansLeBucketDeDatabasus(t *testing.T) {
 	}
 	if r, err := b2.lancer(false, false); (err == nil && r.Echecs == 0) || len(b2.zb.Depots) != 0 {
 		t.Error("bucket files absent : échec et aucune création attendus")
+	}
+}
+
+func TestCollisionDeNomSansRetraitBloque(t *testing.T) {
+	b := nouveauBancComplet(t)
+	depot := "dep"
+	b.zb.AjouterPlanningHistorique("Paperless : documents", "vol", depot, true) // non géré, même nom que le job
+	b.zb.Appels = nil
+	r, err := b.lancer(false, false)
+	if err == nil && r.Echecs == 0 {
+		t.Fatal("échec attendu")
+	}
+	rapport, _ := json.Marshal(r)
+	if !strings.Contains(string(rapport), "porte déjà le nom") || !strings.Contains(string(rapport), "ZEROBYTE_RETIRER_ANCIENS") {
+		t.Errorf("message de collision : %s", rapport)
+	}
+	for _, e := range b.ecrituresZB() {
+		t.Errorf("aucune écriture Zerobyte avant résolution : %s", e)
+	}
+	if pm := planningParNom(b, "Paperless : documents"); pm == nil || pm["enabled"] != true {
+		t.Error("le planning existant ne doit ni être adopté ni modifié")
+	}
+}
+
+func TestCollisionDeNomAvecRetraitPasseEnOldAvantCreation(t *testing.T) {
+	b := nouveauBancComplet(t)
+	b.env["ZEROBYTE_RETIRER_ANCIENS"] = "true"
+	d := b.zb.AjouterDestinationHistorique("Alerte ancienne")
+	_, id := b.zb.AjouterPlanningHistorique("Paperless : documents", "vol", "dep", true, d)
+	r, err := b.lancer(false, false)
+	if err != nil {
+		t.Fatalf("%v\n%+v", err, r.Elements)
+	}
+	if planningParNom(b, "[OLD] Paperless : documents") == nil || lireNotifs(b, id) != 0 {
+		t.Error("l'ancien planning doit être désactivé, dénotifié et renommé")
+	}
+	if pn := planningParNom(b, "Paperless : documents"); pn == nil || pn["enabled"] != true {
+		t.Error("le nouveau planning doit exister sous le nom du job")
+	}
+	// rejeu : idempotent
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err != nil || len(b.ecrituresZB()) != 0 {
+		t.Errorf("rejeu : %v %v", err, b.ecrituresZB())
 	}
 }

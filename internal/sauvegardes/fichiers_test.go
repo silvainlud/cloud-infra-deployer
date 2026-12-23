@@ -19,7 +19,7 @@ func TestPlanFichiers(t *testing.T) {
 		par[f.Cle] = f
 	}
 	p := par["paperless"]
-	if p.Planning != "media/Paperless : documents" || p.Volume != "cloud-infra/local/hdd" || len(p.Sources) != 3 || len(p.IncludePaths) != 3 {
+	if p.Planning != "Paperless : documents" || p.Volume != "cloud-infra/local/hdd" || len(p.Sources) != 3 || len(p.IncludePaths) != 3 {
 		t.Errorf("paperless (3 sources = 1 tâche) : %+v", p)
 	}
 	if p.Retention.Quotidiennes != 14 || p.Retention.Hebdomadaires != 0 || p.GraceSec != 14400 {

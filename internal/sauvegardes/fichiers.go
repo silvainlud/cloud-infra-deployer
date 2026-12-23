@@ -43,7 +43,7 @@ type VolumePlan struct {
 type FichierPlan struct {
 	Cle           string          `json:"cle"`
 	Nom           string          `json:"nom"`
-	Planning      string          `json:"planning"` // nom du planning Zerobyte : <namespace>/<nom>
+	Planning      string          `json:"planning"` // nom du planning Zerobyte : le nom du job (sans namespace)
 	Namespace     string          `json:"namespace"`
 	Stockage      string          `json:"stockage"`
 	Slug          string          `json:"slug"`
@@ -305,6 +305,7 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 	}
 	vols := map[string]VolumePlan{}
 	desactives := 0
+	planningsVus := map[string]string{}
 	for _, cle := range f.NomsFichiers() {
 		j := f.Jobs.Files[cle]
 		fp := FichierPlan{Cle: cle, Nom: strings.TrimSpace(j.Nom), Namespace: j.Namespace, Fuseau: fuseauDefaut(f), Cron: j.Cron, AChaud: j.AChaud, Avant: j.Avant, Exclure: j.Exclure}
@@ -315,10 +316,14 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		if _, ok := f.Namespaces[j.Namespace]; !ok {
 			r.add(Erreur, cle, "namespace %q non défini", j.Namespace)
 		}
-		fp.Planning = j.Namespace + "/" + fp.Nom
+		fp.Planning = fp.Nom
+		if autre, dup := planningsVus[fp.Planning]; dup {
+			r.add(Erreur, cle, "nom %q déjà porté par le job files %s : les noms de plannings Zerobyte sont uniques (sans namespace)", fp.Nom, autre)
+		}
+		planningsVus[fp.Planning] = cle
 		fp.PingDebut = PingDebut(j, f.Defauts.Files)
 		if len([]rune(fp.Planning)) > 128 {
-			r.add(Erreur, cle, "nom du planning %q trop long (128 caractères au plus pour <namespace>/<nom>)", fp.Planning)
+			r.add(Erreur, cle, "nom du planning %q trop long (128 caractères au plus)", fp.Planning)
 		}
 		// stockage
 		fp.Stockage = j.Stockage

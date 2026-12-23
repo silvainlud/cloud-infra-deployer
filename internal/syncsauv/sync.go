@@ -224,6 +224,9 @@ type synchro struct {
 	retirerAnciens bool
 	// adopterDepot : ZEROBYTE_ADOPTER_DEPOT_EXISTANT.
 	adopterDepot bool
+	// État du retrait des anciens plannings (deux passes : collisions de noms avant la création, le reste après).
+	anciensFaits, anciensEchoues map[int]bool
+	anciensPris                  map[string]bool
 }
 
 // Synchroniser applique le plan. En simulation (DryRun), aucune écriture : seules des lectures (et la connexion).

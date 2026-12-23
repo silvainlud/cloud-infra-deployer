@@ -66,14 +66,44 @@ func (s *synchro) zerobyte() {
 		return
 	}
 
+	// Collision : un planning non géré porte déjà le nom d'un job. Jamais adopté ni écrasé : erreur avant toute écriture, ou (RETIRER_ANCIENS=true)
+	// passage en [OLD] AVANT la création des nouveaux.
+	var collisions []string
+	for _, f := range fichiers {
+		for _, p := range plannings {
+			if p.Name == f.Planning && !gere(p) {
+				collisions = append(collisions, f.Planning)
+			}
+		}
+	}
+	if len(collisions) > 0 && !s.retirerAnciens {
+		for _, nom := range collisions {
+			s.echec("tache", nom, "", fmt.Errorf("un planning existant non géré porte déjà le nom %q : renommez-le dans Zerobyte, ou activez %s=true pour le passer en [OLD] (rien n'a été écrit dans Zerobyte)", nom, sauvegardes.VarRetirerAnciens))
+		}
+		return
+	}
 	idDepot := s.zbDepots(fichiers, depots)
 	idVolume := s.zbVolumes(volumes)
 	idDest := s.zbDestinations(fichiers, dests)
-	voulus := s.zbPlannings(fichiers, plannings, dests, idDepot, idVolume, idDest)
+	pourCreation := plannings
+	if s.retirerAnciens && len(collisions) > 0 {
+		pourCreation = nil
+		vc := map[string]bool{}
+		for _, nom := range collisions {
+			vc[nom] = true
+		}
+		s.zbAnciens(plannings, vc, true)
+		for _, p := range plannings {
+			if !(vc[p.Name] && !gere(p)) { // les anciens renommés libèrent leur nom pour les nouveaux plannings
+				pourCreation = append(pourCreation, p)
+			}
+		}
+	}
+	voulus := s.zbPlannings(fichiers, pourCreation, dests, idDepot, idVolume, idDest)
 	s.zbOrphelins(plannings, volumes, dests, voulus, idVolume, idDest)
 	if s.retirerAnciens {
 		// Après la création et la mise à jour des nouveaux plannings : les anciens ne sont coupés qu'une fois les nouveaux en place.
-		s.zbAnciens(plannings, voulus)
+		s.zbAnciens(plannings, voulus, false)
 	}
 	lg.Info("📁 Zerobyte terminé")
 }
@@ -525,10 +555,6 @@ func libelleRetention(r zerobyte.Retention) string {
 
 func (s *synchro) zbOrphelins(plannings []zerobyte.Planning, volumes []zerobyte.Volume, dests []zerobyte.Destination, voulus map[string]bool, idVolume map[string]refVolume, idDest map[string]int) {
 	supprimer := s.o.SupprimerOrphelins && !s.o.DryRun
-	ns := map[string]bool{}
-	for _, n := range s.p.Namespaces {
-		ns[n.Cle] = true
-	}
 	voulusDest := map[string]bool{}
 	for _, f := range s.p.Fichiers {
 		voulusDest[nomDestination(f, "ok")], voulusDest[nomDestination(f, "fail")] = true, true
@@ -541,18 +567,10 @@ func (s *synchro) zbOrphelins(plannings []zerobyte.Planning, volumes []zerobyte.
 		voulusVol[v.Nom] = true
 	}
 	for _, p := range plannings {
-		prefixe, _, ok := strings.Cut(p.Name, "/")
-		if voulus[p.Name] || !ok || !ns[prefixe] {
-			continue
+		if voulus[p.Name] || !gere(p) {
+			continue // planning voulu, ou créé à la main : jamais touché
 		}
-		gere := false
-		for _, n := range p.Notifications {
-			gere = gere || strings.HasPrefix(n.Name, sauvegardes.PrefixeObjetGere)
-		}
-		if !gere {
-			continue // planning d'un namespace créé à la main : jamais touché
-		}
-		s.orphelin("tache", p.Name, prefixe, supprimer, func() error { return s.d.Zerobyte.SupprimerPlanning(s.ctx, p.ShortID) })
+		s.orphelin("tache", p.Name, "", supprimer, func() error { return s.d.Zerobyte.SupprimerPlanning(s.ctx, p.ShortID) })
 	}
 	for _, d := range dests {
 		if strings.HasPrefix(d.Name, sauvegardes.PrefixeObjetGere) && !voulusDest[d.Name] {
