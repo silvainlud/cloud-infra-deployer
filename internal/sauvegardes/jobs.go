@@ -62,14 +62,21 @@ type Namespace struct {
 	Databasus    NamespaceDB `yaml:"databasus"`
 }
 
+// CanalAlerte : une intégration du projet Healthchecks (Integrations → Add Integration → Email, puis nom exact sur la ligne).
+type CanalAlerte struct {
+	Nom  string `yaml:"nom" json:"nom"`
+	Type string `yaml:"type" json:"type"` // type d'intégration (« email »), défaut email
+}
+
 type NamespaceHC struct {
 	Projet string `yaml:"projet"`
 	// ProjetID : identifiant (UUID) du projet Healthchecks, affiché dans le rapport avec un lien. L'API v3 ne l'expose pas :
 	// il ne sert qu'à l'affichage et à repérer une erreur de copie (il ne prouve pas que la clé d'API est celle de ce projet).
 	ProjetID string `yaml:"projet_id"`
-	// Canaux : intégrations Healthchecks du projet qui reçoivent les alertes de chaque check (nom, identifiant, type comme « email »,
-	// ou « * » pour toutes). Obligatoire (aucun défaut implicite) pour chaque namespace, sauf si tous ses jobs ont check.canaux. L'API ne crée pas les intégrations.
-	Canaux []string `yaml:"canaux"`
+	// Canaux : intégrations Healthchecks du projet qui reçoivent les alertes de chaque check, désignées par nom exact ET type.
+	// Obligatoire (aucun défaut implicite) pour chaque namespace, sauf si tous ses jobs ont check.canaux.
+	// L'API Healthchecks ne crée pas les intégrations et ne renvoie pas l'adresse e-mail : elle reste dans Healthchecks.
+	Canaux []CanalAlerte `yaml:"canaux"`
 }
 
 type NamespaceDB struct {
@@ -120,9 +127,9 @@ type Defauts struct {
 }
 
 type CheckJob struct {
-	Slug   string   `yaml:"slug"`
-	Grace  *Duree   `yaml:"grace"`
-	Canaux []string `yaml:"canaux"`
+	Slug   string        `yaml:"slug"`
+	Grace  *Duree        `yaml:"grace"`
+	Canaux []CanalAlerte `yaml:"canaux"`
 }
 
 type Job struct {

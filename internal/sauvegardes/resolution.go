@@ -56,23 +56,23 @@ type StockagePlan struct {
 }
 
 type JobPlan struct {
-	Cle                string    `json:"cle"`
-	Namespace          string    `json:"namespace"`
-	Stockage           string    `json:"stockage"`
-	Slug               string    `json:"slug"`
-	Type               string    `json:"type"` // postgres | mongodb
-	Source             string    `json:"source"`
-	Chemin             string    `json:"chemin"` // reseau | passerelle | direct
-	Passerelle         string    `json:"passerelle,omitempty"`
-	Hote               string    `json:"hote"`
-	Port               int       `json:"port"`
-	Base               string    `json:"base"`
-	Cron               string    `json:"cron"`
-	Fuseau             string    `json:"fuseau"`
-	GraceSec           int       `json:"grace_secondes"`
-	Canaux             []string  `json:"canaux"` // intégrations Healthchecks (nom, id, type ou « * »)
-	Retention          Retention `json:"retention"`
-	CompteLectureSeule string    `json:"compte_lecture_seule"` // creer | aucun
+	Cle                string        `json:"cle"`
+	Namespace          string        `json:"namespace"`
+	Stockage           string        `json:"stockage"`
+	Slug               string        `json:"slug"`
+	Type               string        `json:"type"` // postgres | mongodb
+	Source             string        `json:"source"`
+	Chemin             string        `json:"chemin"` // reseau | passerelle | direct
+	Passerelle         string        `json:"passerelle,omitempty"`
+	Hote               string        `json:"hote"`
+	Port               int           `json:"port"`
+	Base               string        `json:"base"`
+	Cron               string        `json:"cron"`
+	Fuseau             string        `json:"fuseau"`
+	GraceSec           int           `json:"grace_secondes"`
+	Canaux             []CanalAlerte `json:"canaux"` // intégrations Healthchecks (nom exact et type)
+	Retention          Retention     `json:"retention"`
+	CompteLectureSeule string        `json:"compte_lecture_seule"` // creer | aucun
 }
 
 type Redirection struct {
@@ -167,6 +167,8 @@ func chargerService(depot, serveur, stack, service string) (*Compose, *ServiceCo
 	}
 	return c, s, nil
 }
+
+var reTypeCanal = regexp.MustCompile(`^[a-z0-9_]{1,30}$`)
 
 var reUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -424,9 +426,19 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if len(jp.Canaux) == 0 {
 			r.add(Erreur, cle, "canaux obligatoires : listez healthchecks.canaux du namespace %q (ex. [\"email\"]) ou check.canaux du job ; aucune alerte implicite", j.Namespace)
 		}
-		for _, c := range jp.Canaux {
-			if strings.TrimSpace(c) == "" || strings.Contains(c, ",") {
-				r.add(Erreur, cle, "canaux : nom d'intégration vide ou contenant une virgule (%q)", c)
+		for i, c := range jp.Canaux {
+			c.Nom, c.Type = strings.TrimSpace(c.Nom), strings.ToLower(strings.TrimSpace(c.Type))
+			if c.Type == "" {
+				c.Type = "email"
+			}
+			jp.Canaux[i] = c
+			switch {
+			case strings.Contains(c.Nom, "A_FOURNIR"):
+				r.add(Erreur, cle, "canal : nom exact de l'intégration à fournir (A_FOURNIR) : page Integrations du projet Healthchecks")
+			case c.Nom == "" || strings.Contains(c.Nom, ","):
+				r.add(Erreur, cle, "canal : nom d'intégration vide ou contenant une virgule (%q)", c.Nom)
+			case !reTypeCanal.MatchString(c.Type):
+				r.add(Erreur, cle, "canal %q : type %q invalide (ex. email)", c.Nom, c.Type)
 			}
 		}
 		switch {
@@ -801,7 +813,15 @@ func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(stri
 		}
 		canaux := "(aucun : à renseigner)"
 		if c := f.Namespaces[k].Healthchecks.Canaux; len(c) > 0 {
-			canaux = strings.Join(c, ", ")
+			var noms []string
+			for _, x := range c {
+				t := x.Type
+				if t == "" {
+					t = "email"
+				}
+				noms = append(noms, fmt.Sprintf("« %s » (%s)", x.Nom, t))
+			}
+			canaux = strings.Join(noms, ", ")
 		}
 		r.add(Info, k, "variables attendues : %s ; canaux d'alerte : %s", strings.Join(etat, " ; "), canaux)
 	}

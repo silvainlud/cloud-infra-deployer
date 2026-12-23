@@ -245,47 +245,49 @@ func (s *synchro) simule(cree bool) string {
 
 func nomCheck(j sauvegardes.JobPlan) string { return "Sauvegarde " + j.Cle }
 
-// resoudreCanaux traduit les canaux voulus (nom, identifiant, type ou « * ») en identifiants d'intégrations du projet.
-// Un canal introuvable est une erreur : mieux vaut ne pas créer de check qu'en créer un sans alerte.
-func resoudreCanaux(voulus []string, dispo []healthchecks.Canal, projet string) (string, error) {
+// resoudreCanaux apparie chaque canal voulu (nom exact ET type) à une intégration du projet et renvoie leurs identifiants.
+// Un canal absent, ambigu ou d'un autre type est une erreur : mieux vaut ne pas créer de check qu'en créer un sans alerte.
+// L'API ne crée pas d'intégration : le message donne la marche à suivre manuelle.
+func resoudreCanaux(voulus []sauvegardes.CanalAlerte, dispo []healthchecks.Canal, projet string) (string, error) {
 	vus := map[string]bool{}
 	var ids []string
-	ajoute := func(id string) {
-		if !vus[id] {
-			vus[id] = true
-			ids = append(ids, id)
-		}
-	}
 	for _, v := range voulus {
-		if v == "*" {
-			if len(dispo) == 0 {
-				return "", fmt.Errorf("le projet Healthchecks « %s » n'a aucune intégration : créez l'intégration E-mail (Integrations) dans ce projet", projet)
-			}
-			for _, c := range dispo {
-				ajoute(c.ID)
-			}
-			continue
-		}
-		var trouves []healthchecks.Canal
+		var trouves, memeNom, memeType []healthchecks.Canal
 		for _, c := range dispo {
-			if c.ID == v || c.Name == v {
+			bonNom, bonType := c.Name == v.Nom, strings.EqualFold(c.Kind, v.Type)
+			switch {
+			case bonNom && bonType:
 				trouves = append(trouves, c)
-			}
-		}
-		if len(trouves) == 0 { // repli : type d'intégration (« email »), à condition qu'il soit unique
-			for _, c := range dispo {
-				if strings.EqualFold(c.Kind, v) {
-					trouves = append(trouves, c)
-				}
+			case bonNom:
+				memeNom = append(memeNom, c)
+			case bonType:
+				memeType = append(memeType, c)
 			}
 		}
 		switch len(trouves) {
 		case 0:
-			return "", fmt.Errorf("intégration « %s » introuvable dans le projet Healthchecks « %s » : créez l'intégration (page Integrations du projet) ou corrigez canaux avec son nom exact", v, projet)
+			msg := fmt.Sprintf("intégration « %s » (type %s) introuvable dans le projet Healthchecks « %s »", v.Nom, v.Type, projet)
+			if len(memeNom) > 0 {
+				msg += fmt.Sprintf(" : une intégration de ce nom existe mais son type est %q", memeNom[0].Kind)
+			} else if len(memeType) > 0 {
+				var noms []string
+				for _, c := range memeType {
+					n := c.Name
+					if n == "" {
+						n = "(sans nom)"
+					}
+					noms = append(noms, "« "+n+" »")
+				}
+				msg += fmt.Sprintf(" : intégrations de type %s présentes : %s", v.Type, strings.Join(noms, ", "))
+			}
+			return "", fmt.Errorf("%s. À faire dans Healthchecks (l'API ne crée pas les intégrations) : projet « %s » → Integrations → Add Integration → %s, puis donnez-lui le nom exact « %s » (ou corrigez le nom dans jobs.yaml)", msg, projet, v.Type, v.Nom)
 		case 1:
-			ajoute(trouves[0].ID)
+			if id := trouves[0].ID; !vus[id] {
+				vus[id] = true
+				ids = append(ids, id)
+			}
 		default:
-			return "", fmt.Errorf("intégration « %s » ambiguë dans le projet « %s » (%d correspondances) : utilisez l'identifiant ou un nom unique", v, projet, len(trouves))
+			return "", fmt.Errorf("intégration « %s » (type %s) ambiguë dans le projet « %s » (%d correspondances) : renommez-en pour que le nom soit unique", v.Nom, v.Type, projet, len(trouves))
 		}
 	}
 	sort.Strings(ids)

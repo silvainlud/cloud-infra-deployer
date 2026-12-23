@@ -374,7 +374,7 @@ func TestCanalAbsentPasDeCheckSansAlerte(t *testing.T) {
 	if len(b.hc.Checks(cleAPIMedia)) != 0 {
 		t.Errorf("aucun check ne doit être créé sans canal d'alerte : %v", b.hc.Checks(cleAPIMedia))
 	}
-	if !strings.Contains(r.Texte(), "créez l'intégration (page Integrations du projet)") {
+	if !strings.Contains(r.Texte(), "Integrations → Add Integration → email") {
 		t.Errorf("message à améliorer : %s", r.Texte())
 	}
 	if len(b.hc.Checks(cleAPIInfra)) == 0 {
@@ -382,13 +382,12 @@ func TestCanalAbsentPasDeCheckSansAlerte(t *testing.T) {
 	}
 }
 
-func TestCanauxParNomTypeEtSurcharge(t *testing.T) {
+func TestCanauxParNomEtType(t *testing.T) {
 	b := nouveauBanc(t)
 	b.hc.Canaux[cleAPIInfra] = append(b.hc.Canaux[cleAPIInfra], fakehc.Canal{ID: "22222222-0000-4000-8000-000000000001", Name: "Astreinte", Kind: "email"})
 	for i := range b.plan.Jobs {
-		switch b.plan.Jobs[i].Namespace {
-		case "infra":
-			b.plan.Jobs[i].Canaux = []string{"Astreinte"}
+		if b.plan.Jobs[i].Namespace == "infra" {
+			b.plan.Jobs[i].Canaux = []sauvegardes.CanalAlerte{{Nom: "Astreinte", Type: "email"}}
 		}
 	}
 	if _, err := b.lancer(false, false); err != nil {
@@ -396,30 +395,36 @@ func TestCanauxParNomTypeEtSurcharge(t *testing.T) {
 	}
 	for _, c := range b.hc.Checks(cleAPIInfra) {
 		if c.Channels != "22222222-0000-4000-8000-000000000001" {
-			t.Errorf("canal par nom : %q", c.Channels)
+			t.Errorf("canal par nom et type : %q", c.Channels)
 		}
 	}
-	for _, c := range b.hc.Checks(cleAPIMedia) {
-		if c.Channels == "" {
-			t.Errorf("« * » : tous les canaux du projet")
+	// mauvais type, nom inconnu, nom en double : échec avec la marche à suivre, sans check créé
+	cas := []struct {
+		nom, voulu, attendu string
+		canal               sauvegardes.CanalAlerte
+	}{
+		{"mauvais type", "", "son type est \"email\"", sauvegardes.CanalAlerte{Nom: "Email", Type: "slack"}},
+		{"nom inconnu", "", "intégrations de type email présentes : « Email »", sauvegardes.CanalAlerte{Nom: "Inconnu", Type: "email"}},
+	}
+	for _, c := range cas {
+		b2 := nouveauBanc(t)
+		for i := range b2.plan.Jobs {
+			if b2.plan.Jobs[i].Namespace == "media" {
+				b2.plan.Jobs[i].Canaux = []sauvegardes.CanalAlerte{c.canal}
+			}
+		}
+		r, err := b2.lancer(false, false)
+		if err == nil || !strings.Contains(r.Texte(), c.attendu) || !strings.Contains(r.Texte(), "Integrations → Add Integration") {
+			t.Errorf("%s : %v\n%s", c.nom, err, r.Texte())
+		}
+		if len(b2.hc.Checks(cleAPIMedia)) != 0 {
+			t.Errorf("%s : aucun check sans alerte", c.nom)
 		}
 	}
-	// un type unique convient ; un nom introuvable échoue
-	for i := range b.plan.Jobs {
-		if b.plan.Jobs[i].Namespace == "media" {
-			b.plan.Jobs[i].Canaux = []string{"email"}
-		}
-	}
-	if _, err := b.lancer(false, false); err != nil {
-		t.Fatalf("type email : %v", err)
-	}
-	for i := range b.plan.Jobs {
-		if b.plan.Jobs[i].Namespace == "media" {
-			b.plan.Jobs[i].Canaux = []string{"Inconnu"}
-		}
-	}
-	if r, err := b.lancer(false, false); err == nil || !strings.Contains(r.Texte(), "« Inconnu » introuvable") {
-		t.Errorf("canal inconnu : %v", err)
+	b3 := nouveauBanc(t)
+	b3.hc.Canaux[cleAPIMedia] = append(b3.hc.Canaux[cleAPIMedia], fakehc.Canal{ID: "44444444-0000-4000-8000-000000000001", Name: "Email", Kind: "email"})
+	if r, err := b3.lancer(false, false); err == nil || !strings.Contains(r.Texte(), "ambiguë") {
+		t.Errorf("nom en double : %v", err)
 	}
 }
 
@@ -431,7 +436,7 @@ func TestChangementDeCanalMetAJour(t *testing.T) {
 	b.hc.Canaux[cleAPIMedia] = append(b.hc.Canaux[cleAPIMedia], fakehc.Canal{ID: "33333333-0000-4000-8000-000000000001", Name: "Autre", Kind: "email"})
 	for i := range b.plan.Jobs {
 		if b.plan.Jobs[i].Namespace == "media" {
-			b.plan.Jobs[i].Canaux = []string{"Autre"}
+			b.plan.Jobs[i].Canaux = []sauvegardes.CanalAlerte{{Nom: "Autre", Type: "email"}}
 		}
 	}
 	r, err := b.lancer(false, false)

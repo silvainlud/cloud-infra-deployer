@@ -46,7 +46,7 @@ func (p *Plan) Controler() error {
 			add("job %q : canaux (1 à 20) attendus", j.Cle)
 		}
 		for _, c := range j.Canaux {
-			if strings.TrimSpace(c) == "" || strings.Contains(c, ",") || !reTexte.MatchString(c) {
+			if strings.TrimSpace(c.Nom) == "" || strings.Contains(c.Nom, ",") || !reTexte.MatchString(c.Nom) || !reTypeCanal.MatchString(c.Type) {
 				add("job %q : canal invalide", j.Cle)
 			}
 		}

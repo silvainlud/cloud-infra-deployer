@@ -98,10 +98,11 @@ func TestErreursDeCoherence(t *testing.T) {
 		{"mode physique", [][2]string{{"mode: logique", "mode: physique"}}, "defauts.mode"},
 		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
 		{"base MongoDB absente", [][2]string{{"check: { slug: db-riftbound }\n    base: riftbound\n", "check: { slug: db-riftbound }\n"}}, "base: obligatoire pour MongoDB"},
-		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
-		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [\"email\"] } }"}}, "UUID attendu"},
-		{"canaux absents", [][2]string{{"description: \"Infra\", healthchecks: { canaux: [\"email\"] } }", "description: \"Infra\" }"}}, "canaux obligatoires"},
-		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"\"] } }"}}, "canaux : nom d'intégration vide"},
+		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
+		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [{ nom: \"Email\" }] } }"}}, "UUID attendu"},
+		{"canaux absents", [][2]string{{"description: \"Infra\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "description: \"Infra\" }"}}, "canaux obligatoires"},
+		{"canal A_FOURNIR", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: A_FOURNIR }] } }"}}, "nom exact de l'intégration à fournir"},
+		{"canal vide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"\" }] } }"}}, "canal : nom d'intégration vide"},
 		{"A_FOURNIR", [][2]string{{"bucket: databasus", "bucket: A_FOURNIR"}}, "A_FOURNIR"},
 	}
 	for _, c := range cas {
@@ -245,7 +246,7 @@ func TestBaseDifferenteDuCompose(t *testing.T) {
 }
 
 func TestNamespacesExplicitesEtCanaux(t *testing.T) {
-	f := jobsTest(t, [2]string{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [\"email\"] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet: \"HC Media\", canaux: [\"Email\"] }, databasus: { workspace: \"Photos\" } }"})
+	f := jobsTest(t, [2]string{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet: \"HC Media\", canaux: [{ nom: \"Astreinte\", type: email }] }, databasus: { workspace: \"Photos\" } }"})
 	r := analyser(t, f, nil, false)
 	if !r.OK() {
 		t.Fatalf("%v", r.Diagnostics)
@@ -259,15 +260,15 @@ func TestNamespacesExplicitesEtCanaux(t *testing.T) {
 		}
 	}
 	for _, j := range r.Plan.Jobs {
-		want := "email"
+		want := CanalAlerte{Nom: "Email", Type: "email"} // type « email » par défaut
 		if j.Namespace == "media" {
-			want = "Email"
+			want = CanalAlerte{Nom: "Astreinte", Type: "email"}
 		}
 		if len(j.Canaux) != 1 || j.Canaux[0] != want {
-			t.Errorf("%s : canaux %v, attendu %s", j.Cle, j.Canaux, want)
+			t.Errorf("%s : canaux %v, attendu %v", j.Cle, j.Canaux, want)
 		}
 	}
-	if !contient(r, Info, "variables attendues : HC_API_KEY_MEDIA ; HC_PING_KEY_MEDIA ; canaux d'alerte : Email") {
+	if !contient(r, Info, "variables attendues : HC_API_KEY_MEDIA ; HC_PING_KEY_MEDIA ; canaux d'alerte : « Astreinte » (email)") {
 		t.Errorf("ligne par namespace : %v", r.Diagnostics)
 	}
 	// avec --secrets : présence indiquée, jamais la valeur
