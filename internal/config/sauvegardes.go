@@ -62,7 +62,7 @@ func (r *RessourceCoolify) UnmarshalYAML(n *yaml.Node) error {
 	if aux.Equipe == "" {
 		aux.Equipe = aux.Coolify
 	}
-	*r = RessourceCoolify{Serveur: aux.Serveur, Equipe: aux.Equipe, UUID: aux.UUID, Type: aux.Type, Variables: aux.Variables}
+	*r = RessourceCoolify{Serveur: aux.Serveur, Equipe: NormaliserEquipe(aux.Equipe), UUID: aux.UUID, Type: aux.Type, Variables: aux.Variables}
 	return nil
 }
 
@@ -179,4 +179,14 @@ func (s *Sauvegardes) NamespaceAutorise(ns string) bool {
 		}
 	}
 	return false
+}
+
+// NormaliserEquipe : nom d'équipe en majuscules, insensible à la casse (infra, Infra → INFRA) ; l'alias « projet » des .coolify.yaml
+// désigne l'équipe PROJECT.
+func NormaliserEquipe(s string) string {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	if s == "PROJET" {
+		return "PROJECT"
+	}
+	return s
 }

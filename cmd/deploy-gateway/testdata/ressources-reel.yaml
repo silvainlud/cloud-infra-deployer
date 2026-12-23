@@ -1,0 +1,151 @@
+# Fichier d'autorisation du proxy deploy-gateway (src/project/deploy-gateway).
+# Format : config/schema.json ; spécification : docs/specs/deploiement-github.md (§4).
+# Lu directement par le proxy (monté en lecture seule) : un commit sur main qui modifie la stack
+# redéploie la stack. Aucun secret ici : uniquement des noms et des motifs.
+version: 1
+
+serveurs:
+  # coolify : nom de la paire de variables COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN du proxy.
+  project: { coolify: PROJECT }
+
+ressources:
+  # Pilote : Riftbound API (ressource Coolify src/project/riftbound/api).
+  riftbound-api:
+    serveur: project
+    uuid: fsfcujhwaa4xxpm1giyyioir
+    depots: [silvainlud/riftbound-tracker-api]
+    # refs absente : refs/heads/main et refs/heads/master.
+    # À CONFIRMER : environnements GitHub du dépôt.
+    environnements: [production]
+    variable:
+      # Variable du compose src/project/riftbound/api/compose.yaml (tag de l'image).
+      nom: TAG_VERSION_RIFTBOUND_API
+      valeur: '^(sha-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+)$'
+      rollback: true
+    delai_deploiement: 1200
+    delai_sante: 600
+
+  # Riftbound Front (React) : ressource Coolify src/project/riftbound/front.
+  riftbound-front:
+    serveur: project
+    uuid: zbjfrmpw9fzhvyx6uk2do2nr
+    # Nom exact lu dans « git remote » du dépôt (tiret initial compris : à confirmer).
+    depots: [silvainlud/riftbound-tracker-react]
+    environnements: [production]
+    variable:
+      # Variable du compose src/project/riftbound/front/compose.yaml (tag de l'image).
+      nom: TAG_VERSION_RIFTBOUND_REACT
+      valeur: '^(sha-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+)$'
+      rollback: true
+    delai_deploiement: 1200
+    delai_sante: 600
+
+  # Riftbound Batch : ressource Coolify src/project/riftbound/batch.
+  riftbound-batch:
+    serveur: project
+    uuid: gxl2s3600hn9avswj8mfc3m2
+    depots: [silvainlud/riftbound-tracker-batch]
+    environnements: [production]
+    variable:
+      # Variable du compose src/project/riftbound/batch/compose.yaml (tag de l'image).
+      nom: TAG_VERSION_RIFTBOUND_BATCH
+      valeur: '^(sha-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+)$'
+      rollback: true
+    delai_deploiement: 1200
+    delai_sante: 600
+
+  # Riftbound MCP : ressource Coolify src/project/riftbound/mcp (image construite par riftbound-tracker-mcp).
+  riftbound-mcp:
+    serveur: project
+    uuid: el1aowb1nlpgfygbhsibsqra
+    depots: [Silvain-EU-Riftbound-Tracker/riftbound-tracker-mcp]
+    environnements: [production]
+    variable:
+      # Variable du compose src/project/riftbound/mcp/compose.yaml (tag de l'image).
+      nom: TAG_VERSION_RIFTBOUND_MCP
+      valeur: '^(sha-[0-9a-f]{7,40}|v?[0-9]+\.[0-9]+\.[0-9]+)$'
+      rollback: true
+    delai_deploiement: 1200
+    delai_sante: 600
+
+  # La gateway elle-même : mise à jour par le workflow release.yml de cloud-infra-deployer (action du dépôt).
+  # Pas de rollback : l'ancienne valeur serait appliquée par la gateway défaillante ; le contrôle de santé de l'action lit /healthz.
+  deploy-gateway:
+    serveur: project
+    # À REMPLACER : uuid de la ressource Coolify src/project/deploy-gateway (Coolify > ressource > URL).
+    uuid: o7vyqephpfmxoacozkntvoph
+    depots: [silvainlud/cloud-infra-deployer]
+    environnements: [production]
+    variable:
+      nom: TAG_VERSION_DEPLOY_GATEWAY
+      valeur: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      rollback: false
+    delai_deploiement: 600
+    delai_sante: 300
+
+# Synchronisation des sauvegardes (Databasus + Healthchecks.io) : action sauvegardes/ de cloud-infra-deployer, route /v1/sauvegardes.
+# Aucune URL ni secret dans la requête : les URL viennent d'ici, les secrets des variables d'environnement de la gateway.
+# Spécification : docs/specs/databasus-sync.md.
+sauvegardes:
+  depots: [silvainlud/cloud-infra]
+  refs: [refs/heads/main]
+  environnements: [production]
+  # Chemin du workflow dans le dépôt, puis @ref (claim job_workflow_ref du jeton OIDC).
+  workflows: [.github/workflows/sync-sauvegardes.yml@refs/heads/main]
+  # Seuls ces namespaces de jobs.yaml (donc leurs variables HC_API_KEY_<NS>) sont traités.
+  namespaces: [silvain-eu-cloud-provider, multimedia, riftbound]
+  databasus_url: https://databasus.data2.silvain.eu
+  # API et ping de Healthchecks (domaine ping.* : le domaine du site est derrière un forward-auth OIDC).
+  healthchecks_url: https://ping.healthcheck.data2.silvain.eu
+  healthchecks_ping_url: https://ping.healthcheck.data2.silvain.eu/ping
+  healthchecks_site_url: https://healthcheck.data2.silvain.eu
+  delai_minutes: 15
+  # Ressources Coolify dont la gateway lit des variables (comptes administrateurs des bases). L'uuid vient du fichier .coolify.yaml de
+  # la stack ; seules les variables listées sont lues (jeton Coolify du serveur avec read:sensitive). Aucune valeur ici.
+  # equipe : équipe Coolify qui possède la ressource = paire COOLIFY_<NOM>_URL / _TOKEN de la gateway (INFRA ou PROJECT). Le serveur
+  # (data2/project) n'a pas d'importance et n'est donné qu'à titre indicatif : seule l'équipe choisit le jeton. Elle se lit dans
+  # « coolify: » du .coolify.yaml de la stack (infra → INFRA, projet → PROJECT) ; avec un mauvais jeton Coolify répond 404 « Application
+  # not found ». Diagnostic local : deploy-gateway diagnostic-sauvegardes ressources.yaml.
+  ressources:
+    keycloak-data2-database:
+      equipe: INFRA
+      serveur: data2
+      uuid: sauzxqgxemwyjdd0blovklpe
+      type: application
+      variables: [KEYCLOAK_DB_PASSWORD]
+    keycloak-project-database:
+      equipe: INFRA
+      serveur: project
+      uuid: lowuijo3e1eytif3fhyrqffr
+      type: application
+      variables: [KEYCLOAK_DB_PASSWORD]
+    healthcheck-io:
+      equipe: INFRA
+      serveur: data2
+      uuid: sxnu1w8j2s8dwz1deis1glk1
+      type: application
+      variables: [DB_PASSWORD]
+    immich:
+      equipe: INFRA
+      serveur: data2
+      uuid: nbwg3pgawe6jivmv6zgwuftw
+      type: application
+      variables: [DB_PASSWORD]
+    paperless:
+      equipe: INFRA
+      serveur: data2
+      uuid: 1kgpm486golc0hbwuu2vo9pc
+      type: application
+      variables: [DB_PASSWORD]
+    pelican:
+      equipe: INFRA
+      serveur: data2
+      uuid: ysiajy4grsjcf9dfgs3scf1l
+      type: application
+      variables: [DB_PASSWORD]
+    riftbound-mongodb:
+      equipe: PROJECT
+      serveur: project
+      uuid: 46hbuworsaacdgvvubbpzscd
+      type: application
+      variables: [MONGO_INITDB_ROOT_USERNAME, MONGO_INITDB_ROOT_PASSWORD]

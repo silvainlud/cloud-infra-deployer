@@ -87,15 +87,13 @@ func cmdServe(args []string) error {
 		clients[nom] = c
 		lecteurs[nom] = c
 	}
-	// Instances désignées par le champ « coolify » de sauvegardes.ressources (ex. INFRA pour project/keycloak) : clé « coolify:<NOM> ».
-	for _, nom := range cfg.PairesSauvegardes() {
-		u, t := os.Getenv("COOLIFY_"+nom+"_URL"), os.Getenv("COOLIFY_"+nom+"_TOKEN")
-		if u == "" || t == "" {
-			return fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires (sauvegardes.ressources, champ coolify)", nom, nom)
-		}
-		c := coolify.New(u, t)
-		c.CheminEnv = getenv("DEPLOY_COOLIFY_ENVS_PATH", coolify.CheminEnvsDefaut)
-		lecteurs["coolify:"+nom] = c
+	eq, err := lecteursEquipes(cfg, os.Getenv)
+	if err != nil {
+		return err
+	}
+	for k, c := range eq {
+		lecteurs[k] = c
+		log.Info("équipe Coolify disponible pour la lecture des variables de sauvegardes", "equipe", k, "hote", c.Hote())
 	}
 	rd, err := getenvInt("DEPLOY_RATE_REPO", 20)
 	if err != nil {
@@ -234,4 +232,20 @@ func gestionnaireTraefik(log *slog.Logger) (*traefik.Manager, error) {
 	}
 	log.Info("synchronisation Traefik activée", "cibles", len(cfg.Cibles), "historique", cfg.Historique)
 	return m, nil
+}
+
+// lecteursEquipes : un client Coolify par équipe désignée dans sauvegardes.ressources (INFRA, PROJECT). Clé = nom de l'équipe,
+// exactement syncsauv.CleClient (régression : la clé « coolify:INFRA » ne correspondait pas et donnait « pas de client Coolify »).
+func lecteursEquipes(cfg *config.Config, env func(string) string) (map[string]*coolify.Client, error) {
+	res := map[string]*coolify.Client{}
+	for _, nom := range cfg.PairesSauvegardes() {
+		u, t := env("COOLIFY_"+nom+"_URL"), env("COOLIFY_"+nom+"_TOKEN")
+		if u == "" || t == "" {
+			return nil, fmt.Errorf("COOLIFY_%s_URL et COOLIFY_%s_TOKEN sont obligatoires (sauvegardes.ressources, champ equipe)", nom, nom)
+		}
+		c := coolify.New(u, t)
+		c.CheminEnv = getenv("DEPLOY_COOLIFY_ENVS_PATH", coolify.CheminEnvsDefaut)
+		res[nom] = c
+	}
+	return res, nil
 }

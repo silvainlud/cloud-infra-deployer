@@ -84,9 +84,12 @@ func TestSauvegardesRessourcesCoolify(t *testing.T) {
 	if _, err := Parse([]byte(ok)); err != nil {
 		t.Fatalf("%v", err)
 	}
+	if c, err := Parse([]byte(strings.Replace(ok, "equipe: INFRA, uuid: abcdef12", "equipe: infra, uuid: abcdef12", 1))); err != nil || c.Sauvegardes.Ressources["keycloak-db"].Equipe != "INFRA" {
+		t.Errorf("équipe en minuscules non normalisée : %v", err)
+	}
 	for nom, mod := range map[string][2]string{
 		"sans équipe":         {"equipe: INFRA, uuid: abcdef12", "uuid: abcdef12"},
-		"équipe invalide":     {"equipe: INFRA, uuid: abcdef12", "equipe: infra, uuid: abcdef12"},
+		"équipe invalide":     {"equipe: INFRA, uuid: abcdef12", "equipe: in fra, uuid: abcdef12"},
 		"équipes divergentes": {"coolify: INFRA, uuid: abcdef34", "coolify: INFRA, equipe: PROJECT, uuid: abcdef34"},
 		"sans liste":          {"variables: [POSTGRES_PASSWORD]", "variables: []"},
 		"variable":            {"[POSTGRES_PASSWORD]", "[postgres password]"},

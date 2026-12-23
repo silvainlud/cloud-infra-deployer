@@ -273,7 +273,12 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 		noms = append(noms, alias)
 		c := l.clients[CleClient(r)]
 		if c == nil {
-			return Valeur{}, fmt.Errorf("pas de client Coolify %q pour la ressource %s", CleClient(r), alias)
+			connues := make([]string, 0, len(l.clients))
+			for k := range l.clients {
+				connues = append(connues, k)
+			}
+			sort.Strings(connues)
+			return Valeur{}, fmt.Errorf("équipe Coolify %q inconnue pour la ressource %s ; équipes disponibles : %s (COOLIFY_<ÉQUIPE>_URL / _TOKEN dans l'environnement de la gateway)", CleClient(r), alias, strings.Join(connues, ", "))
 		}
 		for _, nom := range candidats {
 			permis := false
