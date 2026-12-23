@@ -244,6 +244,10 @@ Le contrat Databasus est figé par des fixtures et un faux serveur validé contr
 À vérifier : le corps exact du webhook (mots-clés lus dans le code source de Databasus), la création réelle d'un compte limité,
 l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak, le compte technique sans 2FA, l'API Healthchecks en production.
 
+### Décalage de versions action / gateway
+
+L'action envoie le plan produit par SA version du deployer (`@v1`) ; la gateway le décode avec la sienne. Un champ inconnu de la gateway (plan plus récent) est **ignoré avec un avertissement dans les journaux** (`⚠️ champs inconnus ignorés`, liste des champs, version de la gateway) au lieu de refuser toute la synchronisation ; le plan est de toute façon revalidé champ par champ. Une syntaxe invalide, un type inattendu ou un corps de plus de 512 Ko (413) sont refusés avec la cause utile (nom du champ ou position, jamais de valeur) dans la réponse et l'erreur complète dans les journaux. Mettez la gateway à jour **avant** de publier l'action qui envoie de nouveaux champs : un champ ignoré peut changer le comportement (ex. `cron_local`, `projet_id`).
+
 ### Hôte des passerelles : IP tailnet, jamais un nom
 
 Databasus (réseau Docker, DNS `127.0.0.11`) ne résout pas les noms MagicDNS : `lookup git-db on 127.0.0.11:53: no such host` (`database_connection_failed`). Pour les jobs `via: <passerelle>`, le deployer fournit donc à Databasus l'**adresse IP tailnet** du nœud : `passerelles.<nom>.ip_cle` désigne une entrée de la section `noeuds` de `commun/headscale/ips-tailnet.yaml` (source unique des IP). Validation : IP présente (`A_FOURNIR` fait échouer avec un message explicite), IPv4 dans `100.64.0.0/10`, distincte des IP des serveurs et des autres nœuds. La gateway n'accepte comme hôte de passerelle qu'une telle IP, et journalise `hote_port` à chaque base envoyée à Databasus. Sans `ip_cle`, repli par nom (avertissement) : le conteneur Databasus doit alors le résoudre, par exemple `extra_hosts: ["git-db:<IP>"]`.

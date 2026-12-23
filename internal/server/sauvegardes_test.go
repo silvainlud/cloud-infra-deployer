@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -33,12 +34,13 @@ sauvegardes:
 `
 
 type bancSauv struct {
-	srv   *Server
-	db    *fakedatabasus.Fake
-	hc    *fakehc.Fake
-	plan  *sauvegardes.Plan
-	vu    []*sauvegardes.Plan // plans passés à la construction des clients (URL imposées par la gateway)
-	porte chan struct{}       // si non nil, Databasus bloque la connexion jusqu'à sa fermeture
+	srv      *Server
+	db       *fakedatabasus.Fake
+	hc       *fakehc.Fake
+	plan     *sauvegardes.Plan
+	vu       []*sauvegardes.Plan // plans passés à la construction des clients (URL imposées par la gateway)
+	journaux bytes.Buffer        // journaux de la gateway
+	porte    chan struct{}       // si non nil, Databasus bloque la connexion jusqu'à sa fermeture
 }
 
 const (
@@ -87,7 +89,7 @@ func nouveauSauv(t *testing.T) *bancSauv {
 	mauvais := *bon
 	mauvais.Environment = "production"
 	b.srv, err = New(Options{Cfg: cfg, Auth: stubAuth{"bon": bon, "mauvais": &mauvais}, Coolify: map[string]Coolify{"project": coolifyInutile{}},
-		Sauvegardes: mgr, LimiteDepot: 1000, LimiteRessource: 1000, Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: time.Now})
+		Sauvegardes: mgr, LimiteDepot: 1000, LimiteRessource: 1000, Log: slog.New(slog.NewJSONHandler(&b.journaux, nil)), Now: time.Now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,5 +268,54 @@ func TestSauvegardes409PendantUneOperation(t *testing.T) {
 	b.attendre(t, r["id"].(string))
 	if w3 := appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", b.corps(nil, nil)); w3.Code != 202 {
 		t.Errorf("après la fin : %d", w3.Code)
+	}
+}
+
+// Décalage de versions action/gateway : un plan avec un champ inconnu (plus récent que la gateway) est accepté, le champ est ignoré et
+// signalé dans les journaux ; une syntaxe invalide ou un corps trop gros donnent une cause utile, avec la vraie erreur dans les journaux.
+func TestSauvegardesDecalageDeVersions(t *testing.T) {
+	b := nouveauSauv(t)
+	corps := strings.Replace(b.corps(nil, nil), `"jobs":[{`, `"jobs":[{"champ_futur":1,`, 1)
+	corps = strings.Replace(corps, `"plan":{`, `"plan":{"nouveau_bloc":{"x":1},`, 1)
+	w := appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", corps)
+	if w.Code != 202 {
+		t.Fatalf("champ inconnu : %d %s", w.Code, w.Body)
+	}
+	l := b.journaux.String()
+	for _, m := range []string{"champs inconnus ignorés", "champ_futur", "nouveau_bloc"} {
+		if !strings.Contains(l, m) {
+			t.Errorf("journaux sans %q : %s", m, l)
+		}
+	}
+	// syntaxe invalide : cause utile pour l'action, détail dans les journaux
+	b.journaux.Reset()
+	w = appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", `{"commit": "x", "plan": {`)
+	if w.Code != 400 || !strings.Contains(b.journaux.String(), "refusé") {
+		t.Errorf("syntaxe : %d %s %s", w.Code, w.Body, b.journaux.String())
+	}
+	// type inattendu : nom du champ, jamais la valeur
+	w = appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", `{"commit": 12}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "commit") {
+		t.Errorf("type : %d %s", w.Code, w.Body)
+	}
+	// corps trop volumineux
+	w = appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", `{"commit":"`+strings.Repeat("a", tailleCorpsSauvegardes)+`"}`)
+	if w.Code != 413 || !strings.Contains(w.Body.String(), "trop volumineux") || !strings.Contains(b.journaux.String(), "trop volumineux") {
+		t.Errorf("taille : %d %s", w.Code, w.Body)
+	}
+}
+
+// Le plan complet réellement produit (plan JSON de l'action) est décodé sans perte par la gateway : régression sur les champs ajoutés.
+func TestPlanDeLActionDecodeParLaGateway(t *testing.T) {
+	b := nouveauSauv(t)
+	var d syncsauv.Demande
+	if err := decoderStrict([]byte(b.corps(nil, nil)), &d); err != nil {
+		t.Fatal(err)
+	}
+	if inc := champsInconnus([]byte(b.corps(nil, nil)), d); len(inc) != 0 {
+		t.Logf("champs à valeur vide (non significatifs) : %v", inc)
+	}
+	if err := d.Plan.Controler(); err != nil {
+		t.Fatal(err)
 	}
 }

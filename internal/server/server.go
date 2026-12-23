@@ -206,6 +206,13 @@ type demande struct {
 	Rollback       bool    `json:"rollback"`
 }
 
+// journaliserCorps écrit dans les journaux la vraie raison du refus d'un corps (champ inconnu, type, syntaxe, taille), sans valeur.
+func (s *Server) journaliserCorps(r *http.Request, err error) {
+	if err != nil {
+		s.o.Log.Error("❌ corps de requête refusé", "chemin", r.URL.Path, "erreur", err.Error(), "version_gateway", s.o.Version)
+	}
+}
+
 func decoder(r *http.Request, v any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
@@ -225,6 +232,7 @@ func (s *Server) creer(w http.ResponseWriter, r *http.Request) {
 	}
 	var d demande
 	if err := decoder(r, &d); err != nil || d.Ressource == "" || d.Valeur == nil || !reCle.MatchString(d.CleIdempotence) {
+		s.journaliserCorps(r, err)
 		s.audit(r, cl, d.Ressource, "", "refus", 400, "requête invalide")
 		erreur(w, 400, "requete_invalide", "corps JSON invalide ou champ manquant")
 		return

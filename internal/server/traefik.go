@@ -78,6 +78,7 @@ func (s *Server) traefikSync(w http.ResponseWriter, r *http.Request) {
 	}
 	var d traefik.Demande
 	if err := decoder(r, &d); err != nil {
+		s.journaliserCorps(r, err)
 		s.audit(r, cl, "traefik", "", "refus", 400, "corps invalide")
 		erreur(w, 400, "requete_invalide", "corps JSON invalide")
 		return
@@ -120,6 +121,7 @@ func (s *Server) traefikRestaurer(w http.ResponseWriter, r *http.Request) {
 	}
 	var d demandeRestauration
 	if err := decoder(r, &d); err != nil || d.Cible == "" || d.Entree == "" {
+		s.journaliserCorps(r, err)
 		s.audit(r, cl, "traefik", "", "refus", 400, "corps invalide")
 		erreur(w, 400, "requete_invalide", "corps JSON invalide ou champ manquant")
 		return
@@ -147,6 +149,7 @@ func (s *Server) traefikProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	var d traefik.DemandeProxy
 	if err := decoder(r, &d); err != nil {
+		s.journaliserCorps(r, err)
 		s.audit(r, cl, "traefik-proxy", "", "refus", 400, "corps invalide")
 		erreur(w, 400, "requete_invalide", "corps JSON invalide")
 		return
