@@ -1,0 +1,10 @@
+services:
+  garage:
+    image: dxflrs/garage:v2.6.0
+    volumes:
+      - /mnt/hdd/app-data/garage/data:/var/lib/garage/data
+      - /app-data/garage/meta:/var/lib/garage/meta
+  garage-snapshot:
+    image: alpine:3
+    labels:
+      cloud-infra.sauvegarde.instantane: garage-meta

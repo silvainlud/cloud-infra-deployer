@@ -1,0 +1,416 @@
+{
+ "version": 2,
+ "sha256": "885fb6c7483c704b7acdacf11d7693f44e0c2bcc68e73cc706b55b310b728831",
+ "databasus_url": "https://databasus.example.test",
+ "healthchecks_url": "https://ping.hc.example.test",
+ "healthchecks_ping_url": "https://ping.example.test/ping",
+ "zerobyte_url": "https://zerobyte.example.test",
+ "namespaces": [
+  {
+   "cle": "infra",
+   "nom": "Silvain.EU | Cloud Provider",
+   "description": "Infra",
+   "workspace": "Silvain.EU | Cloud Provider"
+  },
+  {
+   "cle": "media",
+   "nom": "Multimédia",
+   "workspace": "Multimédia"
+  }
+ ],
+ "stockages": [
+  {
+   "cle": "s3-test",
+   "type": "s3",
+   "endpoint": "https://s3.example.test",
+   "region": "us-east-1",
+   "bucket": "databasus",
+   "prefix": "",
+   "path_style": false
+  }
+ ],
+ "passerelles": [
+  {
+   "cle": "tailscale-db-backup",
+   "serveur": "project",
+   "hote": "100.64.0.42",
+   "fichier_serve": "src/project/headscale/config/client/backup/serve.json",
+   "redirections": [
+    {
+     "port": 5440,
+     "cible": "keycloak-postgres:5432",
+     "job": "keycloak-secondary"
+    },
+    {
+     "port": 5441,
+     "cible": "riftbound-database:27017",
+     "job": "riftbound-mongodb"
+    }
+   ]
+  }
+ ],
+ "jobs": [
+  {
+   "cle": "immich",
+   "nom": "Immich",
+   "namespace": "media",
+   "stockage": "s3-test",
+   "slug": "db-immich",
+   "type": "postgres",
+   "source": "data2/immich#postgres",
+   "chemin": "reseau",
+   "hote": "immich-database",
+   "port": 5432,
+   "base": "immich",
+   "cron": "15 2 * * *",
+   "cron_local": "15 2 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 1800,
+   "identifiants": {
+    "utilisateur": [
+     "POSTGRES_USER",
+     "DB_USERNAME",
+     "KC_DB_USERNAME",
+     "PGUSER"
+    ],
+    "mot_de_passe": [
+     "POSTGRES_PASSWORD",
+     "DB_PASSWORD",
+     "KC_DB_PASSWORD",
+     "PGPASSWORD"
+    ],
+    "utilisateur_declare": "postgres",
+    "ressources": [
+     {
+      "stack": "data2/immich",
+      "serveur": "data2",
+      "type": "service",
+      "uuid": "test-uuid-1-aaaaaaaa"
+     }
+    ]
+   },
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 3,
+    "Annuelles": 1
+   },
+   "compte_lecture_seule": "creer"
+  },
+  {
+   "cle": "keycloak-primary",
+   "nom": "Keycloak : primaire",
+   "namespace": "infra",
+   "stockage": "s3-test",
+   "slug": "db-keycloak-primary",
+   "type": "postgres",
+   "source": "data2/keycloak/database#postgres",
+   "chemin": "reseau",
+   "hote": "keycloak-database",
+   "port": 5432,
+   "base": "keycloak",
+   "cron": "0 2 * * *",
+   "cron_local": "0 2 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 7200,
+   "identifiants": {
+    "utilisateur": [
+     "POSTGRES_USER",
+     "DB_USERNAME",
+     "KC_DB_USERNAME",
+     "PGUSER"
+    ],
+    "mot_de_passe": [
+     "KEYCLOAK_DB_PASSWORD",
+     "POSTGRES_PASSWORD",
+     "DB_PASSWORD",
+     "KC_DB_PASSWORD",
+     "PGPASSWORD"
+    ],
+    "utilisateur_declare": "admin",
+    "ressources": [
+     {
+      "stack": "data2/keycloak/database",
+      "serveur": "data2",
+      "type": "service",
+      "uuid": "test-uuid-3-aaaaaaaa"
+     }
+    ]
+   },
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 10,
+    "Hebdomadaires": 8,
+    "Mensuelles": 5,
+    "Annuelles": 3
+   },
+   "compte_lecture_seule": "creer"
+  },
+  {
+   "cle": "keycloak-secondary",
+   "nom": "Keycloak : réplique",
+   "namespace": "infra",
+   "stockage": "s3-test",
+   "slug": "db-keycloak-secondary",
+   "type": "postgres",
+   "source": "project/keycloak/database#postgres",
+   "chemin": "passerelle",
+   "passerelle": "tailscale-db-backup",
+   "hote": "100.64.0.42",
+   "port": 5440,
+   "base": "keycloak",
+   "cron": "30 2 * * *",
+   "cron_local": "30 2 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 7200,
+   "identifiants": {
+    "utilisateur": [
+     "POSTGRES_USER",
+     "DB_USERNAME",
+     "KC_DB_USERNAME",
+     "PGUSER"
+    ],
+    "mot_de_passe": [
+     "POSTGRES_PASSWORD",
+     "DB_PASSWORD",
+     "KC_DB_PASSWORD",
+     "PGPASSWORD"
+    ],
+    "utilisateur_declare": "postgres",
+    "ressources": [
+     {
+      "stack": "project/keycloak/database",
+      "serveur": "project",
+      "type": "service",
+      "uuid": "test-uuid-4-aaaaaaaa"
+     }
+    ]
+   },
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 3,
+    "Annuelles": 1
+   },
+   "compte_lecture_seule": "creer"
+  },
+  {
+   "cle": "riftbound-mongodb",
+   "nom": "Riftbound : MongoDB",
+   "namespace": "media",
+   "stockage": "s3-test",
+   "slug": "db-riftbound",
+   "type": "mongodb",
+   "source": "project/riftbound/mongodb#mongodb",
+   "chemin": "passerelle",
+   "passerelle": "tailscale-db-backup",
+   "hote": "100.64.0.42",
+   "port": 5441,
+   "base": "riftbound",
+   "auth_database": "admin",
+   "cron": "15 3 * * *",
+   "cron_local": "15 3 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 7200,
+   "identifiants": {
+    "utilisateur": [
+     "MONGO_INITDB_ROOT_USERNAME"
+    ],
+    "mot_de_passe": [
+     "MONGO_INITDB_ROOT_PASSWORD"
+    ],
+    "ressources": [
+     {
+      "stack": "project/riftbound/mongodb",
+      "serveur": "project",
+      "type": "service",
+      "uuid": "test-uuid-5-aaaaaaaa"
+     }
+    ]
+   },
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 3,
+    "Annuelles": 1
+   },
+   "compte_lecture_seule": "creer"
+  }
+ ],
+ "fichiers": [
+  {
+   "cle": "headscale",
+   "nom": "Headscale : base SQLite",
+   "planning": "infra/Headscale : base SQLite",
+   "namespace": "infra",
+   "stockage": "s3-test",
+   "slug": "files-headscale",
+   "volume": "cloud-infra/project/app-data",
+   "machine": "project",
+   "sources": [
+    {
+     "source": "project/headscale#headscale:/var/lib/headscale",
+     "chemin_hote": "/app-data/headscale/data",
+     "chemin_zerobyte": "/app-data/headscale/data",
+     "relatif": "headscale/data"
+    }
+   ],
+   "include_paths": [
+    "headscale/data"
+   ],
+   "cron": "15 3 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 10800,
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 0,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 3,
+    "Annuelles": 0
+   },
+   "avant": "sqlite"
+  },
+  {
+   "cle": "immich-fichiers",
+   "nom": "Immich : photos",
+   "planning": "media/Immich : photos",
+   "namespace": "media",
+   "stockage": "s3-test",
+   "slug": "files-immich",
+   "volume": "cloud-infra/local/hdd",
+   "sources": [
+    {
+     "source": "data2/immich#immich-server:/usr/src/app/upload",
+     "chemin_hote": "/mnt/hdd/app-data/immich/library",
+     "chemin_zerobyte": "/mnt/hdd/app-data/immich/library",
+     "relatif": "app-data/immich/library"
+    }
+   ],
+   "include_paths": [
+    "app-data/immich/library"
+   ],
+   "cron": "0 4 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 10800,
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 0,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 3,
+    "Annuelles": 0
+   }
+  },
+  {
+   "cle": "paperless",
+   "nom": "Paperless : documents",
+   "planning": "media/Paperless : documents",
+   "namespace": "media",
+   "stockage": "s3-test",
+   "slug": "files-paperless",
+   "volume": "cloud-infra/local/hdd",
+   "sources": [
+    {
+     "source": "data2/paperless#webserver:/usr/src/paperless/media",
+     "chemin_hote": "/mnt/hdd/app-data/paperless/paperless/media",
+     "chemin_zerobyte": "/mnt/hdd/app-data/paperless/paperless/media",
+     "relatif": "app-data/paperless/paperless/media"
+    },
+    {
+     "source": "data2/paperless#webserver:/usr/src/paperless/data",
+     "chemin_hote": "/mnt/hdd/app-data/paperless/paperless/data",
+     "chemin_zerobyte": "/mnt/hdd/app-data/paperless/paperless/data",
+     "relatif": "app-data/paperless/paperless/data"
+    },
+    {
+     "source": "data2/paperless#webserver:/usr/src/paperless/export",
+     "chemin_hote": "/mnt/hdd/app-data/paperless/paperless/export",
+     "chemin_zerobyte": "/mnt/hdd/app-data/paperless/paperless/export",
+     "relatif": "app-data/paperless/paperless/export"
+    }
+   ],
+   "include_paths": [
+    "app-data/paperless/paperless/data",
+    "app-data/paperless/paperless/export",
+    "app-data/paperless/paperless/media"
+   ],
+   "exclure": [
+    "*.tmp"
+   ],
+   "cron": "30 4 * * *",
+   "fuseau": "UTC",
+   "grace_secondes": 14400,
+   "canaux_definis": true,
+   "canaux": [
+    {
+     "nom": "Email",
+     "type": "email"
+    }
+   ],
+   "retention": {
+    "Horaires": 0,
+    "Quotidiennes": 14,
+    "Hebdomadaires": 0,
+    "Mensuelles": 0,
+    "Annuelles": 0
+   }
+  }
+ ],
+ "volumes": [
+  {
+   "nom": "cloud-infra/local/hdd",
+   "racine": "/mnt/hdd",
+   "racine_id": "hdd"
+  },
+  {
+   "nom": "cloud-infra/project/app-data",
+   "machine": "project",
+   "racine": "/app-data",
+   "racine_id": "app-data"
+  }
+ ]
+}

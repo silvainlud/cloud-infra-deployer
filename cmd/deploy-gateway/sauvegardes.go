@@ -16,6 +16,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 // parserArgs accepte les options avant ou après l'argument positionnel (jobs.yaml).
@@ -98,7 +99,7 @@ func cmdValiderSauvegardes(args []string) error {
 		}
 		fmt.Printf("  fichier %s : %s\n", g.Chemin, etat)
 	}
-	fmt.Printf("OK: %d job(s), %d namespace(s), jobs.yaml sha256=%s\n", len(r.Plan.Jobs), len(r.Plan.Namespaces), r.Plan.SHA256)
+	fmt.Printf("OK: %d job(s) database, %d job(s) files, %d namespace(s), jobs.yaml sha256=%s\n", len(r.Plan.Jobs), len(r.Plan.Fichiers), len(r.Plan.Namespaces), r.Plan.SHA256)
 	return nil
 }
 
@@ -133,12 +134,21 @@ func cmdSyncSauvegardes(args []string) error {
 	if u := os.Getenv("HC_URL"); u != "" {
 		plan.HCURL = u
 	}
+	if u := os.Getenv("ZEROBYTE_URL"); u != "" {
+		plan.ZerobyteURL = u
+	}
 	plan.HCSiteURL = strings.TrimRight(os.Getenv("HC_SITE_URL"), "/")
-	if plan.DatabasusURL == "" || plan.HCURL == "" {
+	if (len(plan.Jobs) > 0 && plan.DatabasusURL == "") || plan.HCURL == "" {
 		return errors.New("URL de Databasus ou de Healthchecks introuvable : définissez DATABASUS_URL et HC_URL")
 	}
 	deps := syncsauv.Dependances{Databasus: databasus.New(plan.DatabasusURL),
 		HC: func(cle string) *healthchecks.Client { return healthchecks.New(plan.HCURL, cle) }}
+	if len(plan.Fichiers) > 0 {
+		if plan.ZerobyteURL == "" {
+			return errors.New("URL de Zerobyte introuvable : définissez ZEROBYTE_URL (ou ajoutez endpoint.md à la stack Zerobyte)")
+		}
+		deps.Zerobyte = zerobyte.New(plan.ZerobyteURL, os.Getenv(sauvegardes.VarZerobyteAPI))
+	}
 	rap, err := syncsauv.Synchroniser(context.Background(), plan, deps, syncsauv.Options{DryRun: *dry, SupprimerOrphelins: *orph, Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
 		if a.Key == slog.TimeKey {
 			return slog.Attr{}

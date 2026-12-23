@@ -70,7 +70,27 @@ def ret:
         healthchecks: (if $ck == null then "—" else ($ck | lab) + (if ($no != null and ($no | cat) != "inchange" and ($no | lab) != ($ck | lab)) then " · webhook " + ($no | lab) else "" end) end)
                         + (if (($j.canaux // []) | length) > 0 then " · " + ([ ($j.canaux // [])[] | "🔔 \(.type // "email") (" + (if (.id // "") != "" then "\(.id[0:8])…" else "« \(.nom) »" end) + ")" ] | join(", ")) else "" end),
         resultat: (if ($es | length) == 0 then "⚪" elif ($es | map(cat) | index("echec")) != null then "❌" else "✅" end) };
-  ($jobs | map(vuejob)) as $vj
+  # jobs `files` (Zerobyte) : une tâche, deux destinations de ping, un volume et un check Healthchecks par job
+  def eltsfich($f):
+    [ $E[] | select((.type == "tache" and .cle == $f.planning) or (.type == "check" and .cle == $f.slug)
+                    or (.type == "destination" and (.cle | startswith("cloud-infra/ping-" + $f.slug + "/"))) or (.type == "volume" and .cle == $f.volume)) ];
+  def vuefich:
+    . as $f
+    | eltsfich($f) as $es
+    | ($es | map(select(.type == "tache")) | first) as $ta
+    | ($es | map(select(.type == "check")) | first) as $ck
+    | ($es | map(select(.type == "destination" and cat != "inchange"))) as $ds
+    | ($es | map(select(.type == "volume")) | first) as $vo
+    | { cle: $f.cle, nom: $f.nom, namespace: $f.namespace, machine: ($f.machine // "data2"),
+        sources: ($f.sources | map(.source)),
+        planning: "\($f.cron) \($f.fuseau)", retention: ($f | ret), stockage: $f.stockage, volume: $f.volume,
+        zerobyte: (if $ta == null then "—" else ($ta | lab) + (if ($vo != null and ($vo | cat) != "inchange") then " · volume " + ($vo | lab) else "" end) end),
+        healthchecks: (if $ck == null then "—" else ($ck | lab) + (if ($ds | length) > 0 then " · pings " + ($ds | map(lab) | unique | join(", ")) else "" end) end)
+                        + (if (($f.canaux // []) | length) > 0 then " · " + ([ ($f.canaux // [])[] | "🔔 \(.type // "email") (" + (if (.id // "") != "" then "\(.id[0:8])…" else "« \(.nom) »" end) + ")" ] | join(", ")) else "" end),
+        resultat: (if ($es | length) == 0 then "⚪" elif ($es | map(cat) | index("echec")) != null then "❌" else "✅" end) };
+  ($jobs | map(vuejob)) as $vjd
+| (($P.fichiers // []) | map(vuefich)) as $vf
+| ($vjd + $vf) as $vj
 | ($vj | map(select(.resultat == "❌")) | length) as $nko
 | ($vj | map(select(.resultat == "✅")) | length) as $nok
 # --- avertissements groupés par type
@@ -85,7 +105,10 @@ def ret:
       (if ([$av[] | select(contains("mal rangé") or contains("autre projet"))] | length) > 0 then
         {titre: "Checks dans le mauvais projet Healthchecks", resume: "\([$av[] | select(contains("mal rangé") or contains("autre projet"))] | length) check(s)",
          detail: ([$av[] | select(contains("mal rangé") or contains("autre projet"))] | join(" · "))} else empty end),
-      ( [ $av[] | select((test("sans canal") or contains("orphelin") or contains("mal rangé") or contains("autre projet")) | not) ] as $autres
+      (if ([$av[] | select(contains("RACINE du bucket") or contains("préfixe S3"))] | length) > 0 then
+        {titre: "Zerobyte : pas de préfixe S3 (dépôt restic à la racine du bucket)", resume: "\([$av[] | select(contains("RACINE du bucket") or contains("préfixe S3"))] | length) dépôt(s)",
+         detail: ([$av[] | select(contains("RACINE du bucket") or contains("préfixe S3"))] | join(" · "))} else empty end),
+      ( [ $av[] | select((test("sans canal") or contains("orphelin") or contains("mal rangé") or contains("autre projet") or contains("RACINE du bucket") or contains("préfixe S3")) | not) ] as $autres
         | if ($autres | length) > 0 then {titre: "Autres avertissements", resume: "\($autres | length)", detail: ($autres | join(" · "))} else empty end) ]) as $avg
 # --- notes tirées du plan (informations, pas des problèmes)
 | ([ $jobs[] | select(.cron != .cron_local) | .cle ]) as $conv
@@ -120,18 +143,20 @@ def ret:
 | $S + {
     vue: {
       entete: { verdict: $verdict, mode: (if $R == {} then "—" elif $sim then "🧪 simulation (appliquer: false) : rien n'a été modifié" else "✍️ appliqué" end),
-                jobs_total: ($jobs | length), jobs_ok: $nok, jobs_echec: $nko,
+                jobs_total: ($vj | length), jobs_ok: $nok, jobs_echec: $nko,
                 duree: ($S.duree_s | duree), commit: ($S.commit // "")[0:7], operation: $S.operation,
                 version_databasus: $R.version_databasus, run_url: $S.run_url, workflow: $S.workflow },
       par_namespace: [ ($P.namespaces // [])[] | . as $ns
-          | ($vj | map(select(.namespace == $ns.cle))) as $jn
+          | ($vjd | map(select(.namespace == $ns.cle))) as $jn
+          | ($vf | map(select(.namespace == $ns.cle))) as $fn
+          | ($jn + $fn) as $tous
           | (($R.projets_healthchecks // []) | map(select(.namespace == $ns.cle)) | first) as $ph
           | { cle: $ns.cle, nom: ($ns.nom // $ns.cle), workspace: ($ns.workspace // $ns.nom // $ns.cle),
               projet_healthchecks: ($ph.nom // $ns.projet_healthchecks // $ns.cle), projet_id: $ns.projet_healthchecks_id, lien: ($ph.lien // ""),
-              statut: (if ($jn | map(.resultat) | index("❌")) != null then "❌"
-                       elif ($jn | all(.resultat == "⚪")) then "⚪"
+              statut: (if ($tous | map(.resultat) | index("❌")) != null then "❌"
+                       elif ($tous | all(.resultat == "⚪")) then "⚪"
                        elif (($av | map(select(contains("namespace \($ns.cle) ") or contains("projet du namespace \($ns.cle) "))) | length) > 0) then "⚠️" else "✅" end),
-              jobs: $jn } | select((.jobs | length) > 0) ],
+              jobs: $jn, fichiers: $fn } | select(((.jobs | length) + (.fichiers | length)) > 0) ],
       a_traiter: $err,
       avertissements: $avg,
       notes: $notes,

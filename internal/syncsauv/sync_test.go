@@ -19,8 +19,10 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakedatabasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakehc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/fakezerobyte"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 const (
@@ -30,18 +32,30 @@ const (
 	s3Acces        = "S3-ACCES-SECRET"
 	s3Secret       = "S3-SECRET-SECRET"
 	mdpAdmin       = "ADMIN-DB-SECRET"
+	cleZerobyte    = "ZB-CLE-SECRET"
+	mdpRestic      = "RESTIC-MDP-SECRET"
 )
 
 type banc struct {
 	t    *testing.T
 	db   *fakedatabasus.Fake
 	hc   *fakehc.Fake
+	zb   *fakezerobyte.Fake
 	dep  Dependances
 	env  map[string]string
 	plan *sauvegardes.Plan
 }
 
+// nouveauBanc : plan réduit aux jobs `database` (les tests historiques de Databasus et Healthchecks).
 func nouveauBanc(t *testing.T) *banc {
+	t.Helper()
+	b := nouveauBancComplet(t)
+	b.plan.Fichiers, b.plan.Volumes = nil, nil
+	return b
+}
+
+// nouveauBancComplet : plan complet (bases et fichiers) avec un faux Zerobyte.
+func nouveauBancComplet(t *testing.T) *banc {
 	t.Helper()
 	f, err := sauvegardes.Charger("../sauvegardes/testdata/jobs.yaml")
 	if err != nil {
@@ -51,6 +65,7 @@ func nouveauBanc(t *testing.T) *banc {
 		"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": motDePasseTech,
 		"HC_API_KEY_INFRA": cleAPIInfra, "HC_API_KEY_MEDIA": cleAPIMedia,
 		"S3_S3_TEST_ACCESS_KEY": s3Acces, "S3_S3_TEST_SECRET_KEY": s3Secret,
+		"ZEROBYTE_API_KEY": cleZerobyte, "RESTIC_S3_TEST_PASSWORD": mdpRestic,
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "admin-"+strings.ToLower(j), mdpAdmin
@@ -62,10 +77,15 @@ func nouveauBanc(t *testing.T) *banc {
 	b := &banc{t: t, env: env, plan: res.Plan}
 	b.db = fakedatabasus.New("tech@example.test", motDePasseTech)
 	b.hc = fakehc.New(cleAPIInfra, cleAPIMedia)
-	sdb, shc := httptest.NewServer(b.db), httptest.NewServer(b.hc)
+	b.zb = fakezerobyte.New(cleZerobyte, "https://ping.example.test")
+	b.zb.Machines = []map[string]any{{"id": "agent-1", "name": "project", "status": "online",
+		"trustedRoots": []map[string]any{{"id": "root-1", "label": "app-data", "canBackup": true}}}}
+	sdb, shc, szb := httptest.NewServer(b.db), httptest.NewServer(b.hc), httptest.NewServer(b.zb)
 	t.Cleanup(sdb.Close)
 	t.Cleanup(shc.Close)
-	b.dep = Dependances{Databasus: databasus.New(sdb.URL), HC: func(cle string) *healthchecks.Client { return healthchecks.New(shc.URL, cle) }}
+	t.Cleanup(szb.Close)
+	b.dep = Dependances{Databasus: databasus.New(sdb.URL), Zerobyte: zerobyte.New(szb.URL, cleZerobyte),
+		HC: func(cle string) *healthchecks.Client { return healthchecks.New(shc.URL, cle) }}
 	b.plan.HCPingURL = "https://ping.example.test/ping"
 	return b
 }
@@ -181,7 +201,7 @@ func TestApplicationPuisIdempotence(t *testing.T) {
 	}
 	var base fakedatabasus.Objet
 	for _, x := range b.db.Bases {
-		if x["name"] == "keycloak-primary" {
+		if x["name"] == "Keycloak : primaire" {
 			base = x
 		}
 	}
@@ -202,7 +222,7 @@ func TestApplicationPuisIdempotence(t *testing.T) {
 	}
 	// MongoDB via la passerelle : hôte Tailscale et port attribué
 	for _, x := range b.db.Bases {
-		if x["name"] == "riftbound-mongodb" {
+		if x["name"] == "Riftbound : MongoDB" {
 			s := x["settings"].(map[string]any)
 			if s["type"] != "MONGODB" || s["host"] != "100.64.0.42" || s["port"] != 5441.0 || s["database"] != "riftbound" || s["authDatabase"] != "admin" {
 				t.Errorf("mongodb : %v", s)
@@ -827,7 +847,7 @@ func TestPlanningParisUTCEtHealthchecks(t *testing.T) {
 		t.Fatal("check absent")
 	}
 	for _, base := range b.db.Bases {
-		if base["name"] == "keycloak-primary" {
+		if base["name"] == "Keycloak : primaire" {
 			cfg := b.db.Configs[base["id"].(string)]
 			if c := cfg["settings"].(map[string]any)["schedule"].(map[string]any)["cronExpression"]; c != "0 1 * * *" {
 				t.Errorf("cron Databasus (UTC) : %v", c)
@@ -1058,7 +1078,7 @@ func TestStockageStylePathCorrigeUnExistant(t *testing.T) {
 func TestMongoAuthDatabase(t *testing.T) {
 	authDe := func(b *banc) string {
 		for _, x := range b.db.Bases {
-			if x["type"] == "MONGODB" || x["name"] == "riftbound-mongodb" {
+			if x["type"] == "MONGODB" || x["name"] == "Riftbound : MongoDB" {
 				if s, ok := x["settings"].(map[string]any); ok {
 					if a, ok := s["authDatabase"].(string); ok {
 						return a

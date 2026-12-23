@@ -15,10 +15,12 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/databasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakedatabasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakehc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/fakezerobyte"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 const yamlSauvegardes = yamlTest + `
@@ -31,6 +33,7 @@ sauvegardes:
   databasus_url: https://databasus.example.test
   healthchecks_url: https://hc.example.test
   healthchecks_ping_url: https://ping.example.test/ping
+  zerobyte_url: https://zerobyte.example.test
 `
 
 type bancSauv struct {
@@ -60,7 +63,7 @@ func nouveauSauv(t *testing.T) *bancSauv {
 	}
 	env := map[string]string{"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": mdpTech,
 		"HC_API_KEY_INFRA": cleAPI, "HC_API_KEY_MEDIA": cleAPI + "-media",
-		"S3_S3_TEST_ACCESS_KEY": "a", "S3_S3_TEST_SECRET_KEY": "b"}
+		"S3_S3_TEST_ACCESS_KEY": "a", "S3_S3_TEST_SECRET_KEY": "b", "ZEROBYTE_API_KEY": "zb", "RESTIC_S3_TEST_PASSWORD": "r"}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "adm", "pw"
 	}
@@ -72,8 +75,12 @@ func nouveauSauv(t *testing.T) *bancSauv {
 		b.db.ServeHTTP(w, r)
 	}))
 	shc := httptest.NewServer(b.hc)
+	zbf := fakezerobyte.New("zb", "https://ping.example.test")
+	zbf.Machines = []map[string]any{{"id": "a1", "name": "project", "status": "online", "trustedRoots": []map[string]any{{"id": "r1", "label": "app-data", "canBackup": true}}}}
+	szb := httptest.NewServer(zbf)
 	t.Cleanup(sdb.Close)
 	t.Cleanup(shc.Close)
+	t.Cleanup(szb.Close)
 	cfg, err := config.Parse([]byte(yamlSauvegardes))
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +89,7 @@ func nouveauSauv(t *testing.T) *bancSauv {
 		Env: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		Deps: func(p *sauvegardes.Plan) syncsauv.Dependances {
 			b.vu = append(b.vu, p)
-			return syncsauv.Dependances{Databasus: databasus.New(sdb.URL), HC: func(c string) *healthchecks.Client { return healthchecks.New(shc.URL, c) }}
+			return syncsauv.Dependances{Databasus: databasus.New(sdb.URL), Zerobyte: zerobyte.New(szb.URL, "zb"), HC: func(c string) *healthchecks.Client { return healthchecks.New(shc.URL, c) }}
 		}}
 	bon := &oidc.Claims{Repository: "silvainlud/cloud-infra", Ref: "refs/heads/main", Environment: "infra-sauvegardes",
 		JobWorkflowRef: "silvainlud/cloud-infra/.github/workflows/sauvegardes.yml@refs/heads/main", Actor: "silvainlud"}
@@ -167,7 +174,7 @@ func TestSauvegardesSimulationParDefautPuisApplication(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	json.Unmarshal(w.Body.Bytes(), &r)
-	if fin := b.attendre(t, r["id"].(string)); fin["etat"] != "reussi" || len(b.db.Bases) != 4 || len(b.hc.Checks(cleAPI))+len(b.hc.Checks(cleAPI+"-media")) != 4 {
+	if fin := b.attendre(t, r["id"].(string)); fin["etat"] != "reussi" || len(b.db.Bases) != 4 || len(b.hc.Checks(cleAPI))+len(b.hc.Checks(cleAPI+"-media")) != 7 {
 		t.Fatalf("%v (bases %d)", fin, len(b.db.Bases))
 	}
 	// la réponse ne contient aucun secret
@@ -345,5 +352,25 @@ func TestSauvegardesCorpsTropVolumineux(t *testing.T) {
 	}
 	if !strings.Contains(b.journaux.String(), "limite_octets") || !strings.Contains(b.journaux.String(), "taille_annoncee_octets") {
 		t.Errorf("journaux sans taille : %s", b.journaux.String())
+	}
+}
+
+func TestSauvegardesFichiersRefusesSiNamespaceOuURLAbsents(t *testing.T) {
+	b := nouveauSauv(t)
+	w := appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", b.corps(nil, func(p *sauvegardes.Plan) {
+		p.Fichiers = append([]sauvegardes.FichierPlan{}, p.Fichiers...)
+		p.Fichiers[0].Namespace = "clandestin"
+	}))
+	if w.Code != 400 {
+		t.Errorf("namespace non autorisé pour un job files : %d %s", w.Code, w.Body)
+	}
+	// L'URL de Zerobyte vient de la configuration de la gateway : sans elle, un plan avec des jobs files est refusé.
+	b.srv.o.Sauvegardes.Cfg.ZerobyteURL = ""
+	w = appel(b.srv, "POST", "/v1/sauvegardes/syncs", "bon", b.corps(nil, nil))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "zerobyte_url") {
+		t.Errorf("zerobyte_url absent : %d %s", w.Code, w.Body)
+	}
+	if len(b.vu) != 0 {
+		t.Error("aucun client ne doit être construit pour un plan refusé")
 	}
 }

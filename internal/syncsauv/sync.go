@@ -18,6 +18,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 // Actions d'un élément du rapport.
@@ -44,7 +45,7 @@ const (
 var declencheurs = []string{"BACKUP_FAILED", "BACKUP_SUCCESS"}
 
 type Element struct {
-	Type      string `json:"type"` // espace | stockage | notifier | check | base | planning
+	Type      string `json:"type"` // espace | stockage | notifier | check | base | planning (Databasus) ; depot | volume | destination | tache (Zerobyte)
 	Cle       string `json:"cle"`
 	Namespace string `json:"namespace,omitempty"`
 	Action    string `json:"action"`
@@ -98,6 +99,8 @@ func (r *Rapport) Compte() map[string]int {
 // Dependances : clients des deux outils (injectables pour les tests).
 type Dependances struct {
 	Databasus *databasus.Client
+	// Zerobyte : client de l'API Zerobyte (jobs `files`) ; nil si le plan n'en contient pas.
+	Zerobyte *zerobyte.Client
 	// Variables lit les identifiants dans Coolify (nil = seulement les variables d'environnement DBADMIN_*).
 	Variables LecteurVariables
 	// HC renvoie le client Healthchecks d'un projet d'après sa clé d'API.
@@ -153,8 +156,19 @@ func SecretsManquants(p *sauvegardes.Plan, env func(string) (string, bool)) []st
 			m = append(m, n)
 		}
 	}
-	exiger(sauvegardes.VarDatabasusEmail)
-	exiger(sauvegardes.VarDatabasusMdp)
+	if len(p.Jobs) > 0 {
+		exiger(sauvegardes.VarDatabasusEmail)
+		exiger(sauvegardes.VarDatabasusMdp)
+	}
+	if len(p.Fichiers) > 0 {
+		exiger(sauvegardes.VarZerobyteAPI)
+	}
+	for _, f := range p.Fichiers {
+		exiger(sauvegardes.VarAPIHC(f.Namespace))
+		exiger(sauvegardes.VarS3Acces(f.Stockage))
+		exiger(sauvegardes.VarS3Secret(f.Stockage))
+		exiger(sauvegardes.VarResticMdp(f.Stockage))
+	}
 	for _, j := range p.Jobs {
 		exiger(sauvegardes.VarAPIHC(j.Namespace))
 		exiger(sauvegardes.VarS3Acces(j.Stockage))
@@ -231,34 +245,53 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 	if o.DryRun {
 		mode = "simulation"
 	}
-	lg.Info("🚀 synchronisation des sauvegardes", "mode", mode, "jobs", len(p.Jobs), "namespaces", len(p.Namespaces), "orphelins_supprimes", o.SupprimerOrphelins)
-	lg.Info("🔐 connexion à Databasus", "url", p.DatabasusURL)
-	if err := d.Databasus.Connexion(ctx, o.env(sauvegardes.VarDatabasusEmail), o.env(sauvegardes.VarDatabasusMdp)); err != nil {
-		journaliserArret(lg, ctx, o.Op, "connexion à Databasus", err)
-		return r, err
+	lg.Info("🚀 synchronisation des sauvegardes", "mode", mode, "jobs", len(p.Jobs), "fichiers", len(p.Fichiers), "namespaces", len(p.Namespaces), "orphelins_supprimes", o.SupprimerOrphelins)
+	if len(p.Fichiers) > 0 && d.Zerobyte == nil {
+		return r, errors.New("le plan contient des jobs `files` mais aucun client Zerobyte n'est configuré (zerobyte_url de ressources.yaml)")
 	}
-	if v, err := d.Databasus.Version(ctx); err == nil {
-		r.Version = v
-		lg.Info("🗄️ Databasus joint", "version", v)
-		if v != databasus.VersionCiblee {
-			r.Avertir = append(r.Avertir, fmt.Sprintf("Databasus %s : le contrat de l'API est figé sur %s (vérifier les tests de contrat avant de monter de version)", v, databasus.VersionCiblee))
+	var espaces []databasus.Espace
+	if len(p.Jobs) > 0 {
+		lg.Info("🔐 connexion à Databasus", "url", p.DatabasusURL)
+		if err := d.Databasus.Connexion(ctx, o.env(sauvegardes.VarDatabasusEmail), o.env(sauvegardes.VarDatabasusMdp)); err != nil {
+			journaliserArret(lg, ctx, o.Op, "connexion à Databasus", err)
+			return r, err
 		}
-	}
-	espaces, err := d.Databasus.ListerEspaces(ctx)
-	if err != nil {
-		journaliserArret(lg, ctx, o.Op, "liste des workspaces Databasus", err)
-		return r, err
+		if v, err := d.Databasus.Version(ctx); err == nil {
+			r.Version = v
+			lg.Info("🗄️ Databasus joint", "version", v)
+			if v != databasus.VersionCiblee {
+				r.Avertir = append(r.Avertir, fmt.Sprintf("Databasus %s : le contrat de l'API est figé sur %s (vérifier les tests de contrat avant de monter de version)", v, databasus.VersionCiblee))
+			}
+		}
+		var err error
+		if espaces, err = d.Databasus.ListerEspaces(ctx); err != nil {
+			journaliserArret(lg, ctx, o.Op, "liste des workspaces Databasus", err)
+			return r, err
+		}
 	}
 	for _, ns := range p.Namespaces {
-		jobs := s.jobsDe(ns.Cle)
-		if len(jobs) == 0 {
+		jobs, fichiers := s.jobsDe(ns.Cle), s.fichiersDe(ns.Cle)
+		if len(jobs)+len(fichiers) == 0 {
 			continue
 		}
-		lg.Info("📦 namespace "+ns.Cle, "jobs", len(jobs))
+		lg.Info("📦 namespace "+ns.Cle, "jobs", len(jobs), "fichiers", len(fichiers))
 		lg.Info("🩺 Healthchecks.io", "namespace", ns.Cle)
-		s.checks(ns, jobs)
-		lg.Info("🗄️ Databasus", "namespace", ns.Cle)
-		s.databasus(ns, jobs, espaces)
+		var cks []checkJob
+		for _, j := range jobs {
+			cks = append(cks, checkDeJob(j))
+		}
+		for _, f := range fichiers {
+			cks = append(cks, checkDeFichier(f))
+		}
+		s.checks(ns, cks)
+		if len(jobs) > 0 {
+			lg.Info("🗄️ Databasus", "namespace", ns.Cle)
+			s.databasus(ns, jobs, espaces)
+		}
+	}
+	if len(p.Fichiers) > 0 {
+		lg.Info("📁 Zerobyte", "url", p.ZerobyteURL)
+		s.zerobyte()
 	}
 	for _, a := range r.Avertir {
 		lg.Warn("⚠️ " + a)
@@ -278,6 +311,16 @@ func (s *synchro) jobsDe(ns string) []sauvegardes.JobPlan {
 	for _, j := range s.p.Jobs {
 		if j.Namespace == ns {
 			o = append(o, j)
+		}
+	}
+	return o
+}
+
+func (s *synchro) fichiersDe(ns string) []sauvegardes.FichierPlan {
+	var o []sauvegardes.FichierPlan
+	for _, f := range s.p.Fichiers {
+		if f.Namespace == ns {
+			o = append(o, f)
 		}
 	}
 	return o
@@ -305,7 +348,34 @@ func (s *synchro) simule(cree bool) string {
 
 // ---- Healthchecks.io ----
 
-func nomCheck(j sauvegardes.JobPlan) string { return "Sauvegarde " + j.Cle }
+// checkJob : ce que Healthchecks doit connaître d'un job, qu'il soit `database` (ping par webhook Databasus) ou `files` (ping par destination Zerobyte).
+type checkJob struct {
+	Cle, Slug, Nom, Cron, Tz string
+	GraceSec                 int
+	Canaux                   []sauvegardes.CanalAlerte
+	CanauxDefinis            bool
+	Fichiers                 bool
+}
+
+func checkDeJob(j sauvegardes.JobPlan) checkJob {
+	return checkJob{Cle: j.Cle, Slug: j.Slug, Nom: nomCheck(j), Cron: cronLocal(j), Tz: fuseauDe(j), GraceSec: j.GraceSec, Canaux: j.Canaux, CanauxDefinis: j.CanauxDefinis}
+}
+
+func checkDeFichier(f sauvegardes.FichierPlan) checkJob {
+	tz := f.Fuseau
+	if tz == "" {
+		tz = "UTC"
+	}
+	return checkJob{Cle: f.Cle, Slug: f.Slug, Nom: f.Nom, Cron: f.Cron, Tz: tz, GraceSec: f.GraceSec, Canaux: f.Canaux, CanauxDefinis: f.CanauxDefinis, Fichiers: true}
+}
+
+// nomCheck : le libellé `nom` du job (ancien format « Sauvegarde <clé> » si le plan n'en porte pas).
+func nomCheck(j sauvegardes.JobPlan) string {
+	if j.Nom != "" {
+		return j.Nom
+	}
+	return "Sauvegarde " + j.Cle
+}
 
 // resoudreCanaux apparie chaque canal voulu (nom exact ET type) à une intégration du projet et renvoie leurs identifiants.
 // Un canal absent, ambigu ou d'un autre type est une erreur : mieux vaut ne pas créer de check qu'en créer un sans alerte.
@@ -375,27 +445,34 @@ func resoudreCanaux(voulus []sauvegardes.CanalAlerte, dispo []healthchecks.Canal
 	return strings.Join(ids, ","), nil
 }
 
-func (s *synchro) noterUUID(j sauvegardes.JobPlan, uuid string) {
+// noterUUID : l'uuid du check, rangé par slug (les clés de job de `database` et de `files` peuvent être identiques, pas les slugs).
+func (s *synchro) noterUUID(j checkJob, uuid string) {
 	if uuid == "" {
 		return
 	}
 	if s.uuids == nil {
 		s.uuids = map[string]string{}
 	}
-	s.uuids[j.Cle] = uuid
+	s.uuids[j.Slug] = uuid
 }
 
-func specCheck(ns sauvegardes.NamespacePlan, j sauvegardes.JobPlan) healthchecks.Spec {
-	return healthchecks.Spec{
-		Name: nomCheck(j), Slug: j.Slug,
+func specCheck(ns sauvegardes.NamespacePlan, j checkJob) healthchecks.Spec {
+	spec := healthchecks.Spec{
+		Name: j.Nom, Slug: j.Slug,
 		Tags:     healthchecks.TagGere + " databasus " + ns.Cle,
 		Desc:     "Géré par cloud-infra-deployer d'après jobs.yaml : ne pas modifier à la main",
-		Schedule: cronLocal(j), Tz: fuseauDe(j), GraceSec: j.GraceSec, Methods: "POST",
+		Schedule: j.Cron, Tz: j.Tz, GraceSec: j.GraceSec, Methods: "POST",
 		FilterHTTPBody: true, SuccessKw: healthchecks.MotSucces, FailureKw: healthchecks.MotEchec,
 	}
+	if j.Fichiers {
+		// Zerobyte envoie un message libre (destination « generic ») : pas de filtre sur le corps, le succès est un ping simple, l'échec un ping /fail.
+		spec.Tags = healthchecks.TagGere + " zerobyte " + ns.Cle
+		spec.Methods, spec.FilterHTTPBody, spec.SuccessKw, spec.FailureKw = "", false, "", ""
+	}
+	return spec
 }
 
-func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPlan) {
+func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []checkJob) {
 	hc := s.d.HC(s.o.env(sauvegardes.VarAPIHC(ns.Cle)))
 	projet := ns.ProjetHC
 	if projet == "" {
@@ -584,7 +661,7 @@ func nomNotifier(j sauvegardes.JobPlan) string { return "ping-" + j.Slug }
 // ping n'est nécessaire. L'URL reste valable tant que le check existe ; un check recréé change d'uuid et le webhook est mis à jour à la
 // synchronisation suivante. Vide si le check n'existe pas encore (simulation).
 func (s *synchro) urlPing(j sauvegardes.JobPlan) string {
-	u := s.uuids[j.Cle]
+	u := s.uuids[j.Slug]
 	if u == "" {
 		return ""
 	}
@@ -664,6 +741,14 @@ func (s *synchro) notifier(ns sauvegardes.NamespacePlan, ws string, j sauvegarde
 
 func (s *synchro) nomBase(j sauvegardes.JobPlan) string { return j.Base }
 
+// nomJob : nom de la base dans l'espace Databasus (le libellé `nom` du job ; la clé pour un plan d'avant la v2).
+func nomJob(j sauvegardes.JobPlan) string {
+	if j.Nom != "" {
+		return j.Nom
+	}
+	return j.Cle
+}
+
 func reglagesBase(j sauvegardes.JobPlan, base, user, mdp string) databasus.ReglagesBase {
 	r := databasus.ReglagesBase{Host: j.Hote, Port: j.Port, Username: user, Password: mdp, Database: base, CPUCount: 1}
 	if j.Type == "mongodb" {
@@ -679,10 +764,18 @@ func reglagesBase(j sauvegardes.JobPlan, base, user, mdp string) databasus.Regla
 
 func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.JobPlan, notifierID string, liste []databasus.Base) (id string, existe, ok bool) {
 	base := s.nomBase(j)
+	nom := nomJob(j)
 	var ex *databasus.Base
-	for i := range liste {
-		if liste[i].Name == j.Cle {
+	for i := range liste { // nom du job (`nom`), sinon ancien nom (clé du job) : renommé à la synchronisation
+		if liste[i].Name == nom {
 			ex = &liste[i]
+		}
+	}
+	if ex == nil && nom != j.Cle {
+		for i := range liste {
+			if liste[i].Name == j.Cle {
+				ex = &liste[i]
+			}
 		}
 	}
 	compteLimite := func() (string, string, string, error) {
@@ -721,7 +814,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 				s.echec("base", j.Cle, ns.Cle, err)
 				return "", false, false
 			}
-			b, err := s.d.Databasus.CreerBase(s.ctx, ws, j.Cle, reglagesBase(j, base, u, m), notifiers)
+			b, err := s.d.Databasus.CreerBase(s.ctx, ws, nom, reglagesBase(j, base, u, m), notifiers)
 			if err != nil {
 				s.echec("base", j.Cle, ns.Cle, s.annoterAuth(j, u, err))
 				return "", false, false
@@ -733,6 +826,9 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 	}
 	g := ex.Settings
 	var d []string
+	if ex.Name != nom {
+		d = append(d, "nom")
+	}
 	if g.Host != j.Hote {
 		d = append(d, "hôte")
 	}
@@ -759,7 +855,7 @@ func (s *synchro) base(ns sauvegardes.NamespacePlan, ws string, j sauvegardes.Jo
 			}
 			user, mdp = u, m
 		}
-		if _, err := s.d.Databasus.MajBase(s.ctx, ex.ID, j.Cle, reglagesBase(j, base, user, mdp), notifiers); err != nil {
+		if _, err := s.d.Databasus.MajBase(s.ctx, ex.ID, nom, reglagesBase(j, base, user, mdp), notifiers); err != nil {
 			s.echec("base", j.Cle, ns.Cle, s.annoterAuth(j, user, err))
 			return "", true, false
 		}
@@ -892,7 +988,7 @@ func (s *synchro) databasus(ns sauvegardes.NamespacePlan, jobs []sauvegardes.Job
 	}
 	voulus := map[string]bool{}
 	for _, j := range jobs {
-		voulus[j.Cle] = true
+		voulus[j.Cle], voulus[nomJob(j)] = true, true
 		if s.nomBase(j) == "" {
 			s.echec("base", j.Cle, ns.Cle, errors.New("nom de la base absent du plan (base: obligatoire dans jobs.yaml)"))
 			continue
@@ -1013,6 +1109,11 @@ func (s *synchro) namespaceDuSlug(slug string) string {
 	for _, j := range s.p.Jobs {
 		if j.Slug == slug {
 			return j.Namespace
+		}
+	}
+	for _, f := range s.p.Fichiers {
+		if f.Slug == slug {
+			return f.Namespace
 		}
 	}
 	return ""

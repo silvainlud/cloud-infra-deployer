@@ -1,0 +1,267 @@
+{
+ "commit": "abc1234def",
+ "duree_s": 12,
+ "etat": "reussi",
+ "operation": "22d77b795242611b",
+ "rapport": {
+  "dry_run": false,
+  "jobs_sha256": "885fb6c7483c704b7acdacf11d7693f44e0c2bcc68e73cc706b55b310b728831",
+  "version_databasus": "3.67.1",
+  "elements": [
+   {
+    "type": "check",
+    "cle": "db-keycloak-primary",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "check",
+    "cle": "db-keycloak-secondary",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "check",
+    "cle": "files-headscale",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "espace",
+    "cle": "Silvain.EU | Cloud Provider",
+    "namespace": "infra",
+    "action": "cree"
+   },
+   {
+    "type": "stockage",
+    "cle": "s3-test",
+    "namespace": "infra",
+    "action": "cree"
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-keycloak-primary",
+    "namespace": "infra",
+    "action": "cree"
+   },
+   {
+    "type": "base",
+    "cle": "keycloak-primary",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "compte en lecture seule créé"
+   },
+   {
+    "type": "planning",
+    "cle": "keycloak-primary",
+    "namespace": "infra",
+    "action": "cree"
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-keycloak-secondary",
+    "namespace": "infra",
+    "action": "cree"
+   },
+   {
+    "type": "base",
+    "cle": "keycloak-secondary",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "compte en lecture seule créé"
+   },
+   {
+    "type": "planning",
+    "cle": "keycloak-secondary",
+    "namespace": "infra",
+    "action": "cree"
+   },
+   {
+    "type": "check",
+    "cle": "db-immich",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "check",
+    "cle": "db-riftbound",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "check",
+    "cle": "files-immich",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "check",
+    "cle": "files-paperless",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "canal rattaché (11111111…)"
+   },
+   {
+    "type": "espace",
+    "cle": "Multimédia",
+    "namespace": "media",
+    "action": "cree"
+   },
+   {
+    "type": "stockage",
+    "cle": "s3-test",
+    "namespace": "media",
+    "action": "cree"
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-immich",
+    "namespace": "media",
+    "action": "cree"
+   },
+   {
+    "type": "base",
+    "cle": "immich",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "compte en lecture seule créé"
+   },
+   {
+    "type": "planning",
+    "cle": "immich",
+    "namespace": "media",
+    "action": "cree"
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-riftbound",
+    "namespace": "media",
+    "action": "cree"
+   },
+   {
+    "type": "base",
+    "cle": "riftbound-mongodb",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "compte en lecture seule créé"
+   },
+   {
+    "type": "planning",
+    "cle": "riftbound-mongodb",
+    "namespace": "media",
+    "action": "cree"
+   },
+   {
+    "type": "depot",
+    "cle": "s3-test",
+    "action": "cree",
+    "detail": "dépôt restic S3 databasus (mot de passe : RESTIC_S3_TEST_PASSWORD)"
+   },
+   {
+    "type": "volume",
+    "cle": "cloud-infra/local/hdd",
+    "action": "cree",
+    "detail": "répertoire /mnt/hdd"
+   },
+   {
+    "type": "volume",
+    "cle": "cloud-infra/project/app-data",
+    "action": "cree",
+    "detail": "racine app-data de la machine project"
+   },
+   {
+    "type": "destination",
+    "cle": "cloud-infra/ping-files-headscale/ok",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "POST vers le check files-headscale"
+   },
+   {
+    "type": "destination",
+    "cle": "cloud-infra/ping-files-headscale/fail",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "POST vers le check files-headscale"
+   },
+   {
+    "type": "destination",
+    "cle": "cloud-infra/ping-files-immich/ok",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "POST vers le check files-immich"
+   },
+   {
+    "type": "destination",
+    "cle": "cloud-infra/ping-files-immich/fail",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "POST vers le check files-immich"
+   },
+   {
+    "type": "destination",
+    "cle": "cloud-infra/ping-files-paperless/ok",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "POST vers le check files-paperless"
+   },
+   {
+    "type": "destination",
+    "cle": "cloud-infra/ping-files-paperless/fail",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "POST vers le check files-paperless"
+   },
+   {
+    "type": "tache",
+    "cle": "infra/Headscale : base SQLite",
+    "namespace": "infra",
+    "action": "cree",
+    "detail": "cron 15 3 * * * (fuseau du conteneur Zerobyte), 1 chemin(s), rétention 7j/4s/3m"
+   },
+   {
+    "type": "tache",
+    "cle": "media/Immich : photos",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "cron 0 4 * * * (fuseau du conteneur Zerobyte), 1 chemin(s), rétention 7j/4s/3m"
+   },
+   {
+    "type": "tache",
+    "cle": "media/Paperless : documents",
+    "namespace": "media",
+    "action": "cree",
+    "detail": "cron 30 4 * * * (fuseau du conteneur Zerobyte), 3 chemin(s), rétention 14j"
+   }
+  ],
+  "echecs": 0,
+  "avertissements": [
+   "dépôt Zerobyte \"s3-test\" : pas de préfixe S3 possible, le dépôt restic occupe la RACINE du bucket databasus (cohabitation avec les objets de Databasus : prévoir un bucket ou un préfixe Databasus distinct)"
+  ],
+  "identifiants_bases": [
+   {
+    "job": "keycloak-primary",
+    "origine": "variables DBADMIN_KEYCLOAK_PRIMARY_* de la gateway (repli)"
+   },
+   {
+    "job": "keycloak-secondary",
+    "origine": "variables DBADMIN_KEYCLOAK_SECONDARY_* de la gateway (repli)"
+   },
+   {
+    "job": "immich",
+    "origine": "variables DBADMIN_IMMICH_* de la gateway (repli)"
+   },
+   {
+    "job": "riftbound-mongodb",
+    "origine": "variables DBADMIN_RIFTBOUND_MONGODB_* de la gateway (repli)"
+   }
+  ]
+ },
+ "run_url": "https://github.com/exemple/depot/actions/runs/78",
+ "workflow": "Sync sauvegardes"
+}

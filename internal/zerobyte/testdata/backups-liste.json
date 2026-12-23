@@ -1,0 +1,15 @@
+[
+  {
+    "id": 4, "shortId": "k3m9x2ab", "name": "media/Paperless : documents", "volumeId": 2, "repositoryId": "p8q1w5zt",
+    "enabled": true, "cronExpression": "30 4 * * *",
+    "retentionPolicy": { "keepDaily": 14 },
+    "excludePatterns": ["*.tmp"], "excludeIfPresent": null, "includePaths": ["app-data/paperless/paperless/media", "app-data/paperless/paperless/data"],
+    "includePatterns": null, "oneFileSystem": false, "customResticParams": null, "compressionMode": "auto", "backupWebhooks": null,
+    "maxRetries": 2, "retryDelay": 15, "lastBackupAt": 1766000000000, "lastBackupStatus": "success", "lastBackupError": null,
+    "nextBackupAt": 1766100000000, "createdAt": 1765000000000, "updatedAt": 1765500000000,
+    "volume": { "id": 2, "shortId": "h7d2c9en", "name": "cloud-infra/local/hdd", "sourceKind": "managed", "config": { "backend": "directory", "path": "/mnt/hdd" }, "sourceLocation": null },
+    "repository": { "id": "0b6f5d4e-1c2a-4c1e-9d0e-2f1b3a4c5d6e", "shortId": "p8q1w5zt", "name": "s3-swiss-backup", "type": "s3", "config": { "backend": "s3", "endpoint": "https://s3.example.test", "bucket": "b", "accessKeyId": "__ZEROBYTE_STORED_SECRET__", "secretAccessKey": "__ZEROBYTE_STORED_SECRET__" } },
+    "notifications": [ { "destinationId": 7, "name": "cloud-infra/ping-files-paperless/ok" } ],
+    "mirrors": []
+  }
+]

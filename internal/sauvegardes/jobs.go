@@ -128,13 +128,28 @@ type CheckDefaut struct {
 	Grace Duree `yaml:"grace"`
 }
 
+// PingDefaut : réglages du ping Healthchecks des jobs `files`. `debut: true` (ping /start via un webhook « pre » de Zerobyte) est refusé :
+// un webhook pre en échec annule la sauvegarde.
+type PingDefaut struct {
+	Debut bool `yaml:"debut"`
+}
+
+// DefautsFichiers : valeurs par défaut de `jobs.files` (Zerobyte).
+type DefautsFichiers struct {
+	Stockage  string       `yaml:"stockage"`
+	Retention *Retention   `yaml:"retention"`
+	Check     *CheckDefaut `yaml:"check"`
+	Ping      *PingDefaut  `yaml:"ping"`
+}
+
 type Defauts struct {
-	Stockage           string       `yaml:"stockage"`
-	Fuseau             string       `yaml:"fuseau"`
-	Mode               string       `yaml:"mode"`
-	CompteLectureSeule string       `yaml:"compte_lecture_seule"`
-	Retention          *Retention   `yaml:"retention"`
-	Check              *CheckDefaut `yaml:"check"`
+	Stockage           string          `yaml:"stockage"`
+	Fuseau             string          `yaml:"fuseau"`
+	Mode               string          `yaml:"mode"`
+	CompteLectureSeule string          `yaml:"compte_lecture_seule"`
+	Retention          *Retention      `yaml:"retention"`
+	Check              *CheckDefaut    `yaml:"check"`
+	Fichiers           DefautsFichiers `yaml:"fichiers"`
 }
 
 // Identifiants : noms de variables lus dans la ressource Coolify de la stack de la source (chacun facultatif).
@@ -151,7 +166,10 @@ type CheckJob struct {
 	Canaux []CanalAlerte `yaml:"canaux"`
 }
 
+// Job : job `database` (Databasus).
 type Job struct {
+	// Nom : libellé lisible, obligatoire (nom du job Databasus et du check Healthchecks) ; la clé du job reste l'identifiant stable.
+	Nom       string     `yaml:"nom"`
 	Namespace string     `yaml:"namespace"`
 	Source    string     `yaml:"source"`
 	Type      string     `yaml:"type"`
@@ -174,18 +192,61 @@ type Job struct {
 	ConnexionDirecte bool `yaml:"connexion_directe"`
 }
 
+// JobFichiers : job `files` (Zerobyte). Une tâche = un planning Zerobyte (un cron, une rétention, un check) pouvant avoir plusieurs sources.
+type JobFichiers struct {
+	// Nom : libellé lisible, obligatoire (nom du planning Zerobyte, préfixé du namespace, et du check Healthchecks).
+	Nom       string `yaml:"nom"`
+	Namespace string `yaml:"namespace"`
+	// Sources : « <serveur>/<stack>#<service>:<chemin dans le conteneur> ». Le chemin hôte est déduit du bind mount du compose, jamais saisi.
+	Sources   []string   `yaml:"sources"`
+	Cron      string     `yaml:"cron"` // évalué dans le fuseau du conteneur Zerobyte (TZ), pas converti en UTC
+	Retention *Retention `yaml:"retention"`
+	Check     CheckJob   `yaml:"check"`
+	Stockage  string     `yaml:"stockage"`
+	// Agent : nom d'une entrée de `agents` (machine distante) ; absent = agent local de data2.
+	Agent string `yaml:"agent"`
+	// Avant : instantané cohérent requis avant la copie (`sqlite` ou `garage-meta`) : le compose de la stack doit porter le sidecar.
+	Avant string `yaml:"avant"`
+	// AChaud : accepte qu'un répertoire de données de base (PostgreSQL, MongoDB) soit copié en marche (cohérence « après crash » seulement).
+	AChaud bool `yaml:"a_chaud"`
+	// Exclure : motifs d'exclusion restic (excludePatterns de Zerobyte).
+	Exclure []string `yaml:"exclure"`
+	// Actif : false = job décrit mais ni validé en profondeur ni synchronisé (par exemple en attendant un sidecar d'instantané). Défaut : true.
+	Actif *bool `yaml:"actif"`
+}
+
+// EstActif : le job est synchronisé (défaut : oui).
+func (j JobFichiers) EstActif() bool { return j.Actif == nil || *j.Actif }
+
+// Jobs : deux sous-sections, `database` (Databasus) et `files` (Zerobyte).
+type Jobs struct {
+	Database map[string]Job         `yaml:"database"`
+	Files    map[string]JobFichiers `yaml:"files"`
+}
+
+// Agent : machine distante (agent Zerobyte) pour les jobs `files` avec `agent:`.
+type Agent struct {
+	Stack   string `yaml:"stack"`   // stack du dépôt qui porte l'agent (peut ne pas exister encore : avertissement)
+	Service string `yaml:"service"` // service de l'agent dans cette stack
+	// Machine : nom de la machine dans Zerobyte (Settings → machines) ; défaut = la clé de `agents`.
+	Machine string `yaml:"machine"`
+}
+
 type Fichier struct {
 	Version      int                  `yaml:"version"`
 	Namespaces   map[string]Namespace `yaml:"namespaces"`
 	Databasus    Outil                `yaml:"databasus"`
 	Healthchecks Outil                `yaml:"healthchecks"`
 	// Deployer : service de la gateway dont l'environnement doit déclarer les variables secrètes (défaut : project/deploy-gateway, service deploy-gateway).
-	Deployer    Outil                  `yaml:"deployer"`
+	Deployer Outil `yaml:"deployer"`
+	// Zerobyte : service de l'instance Zerobyte (jobs `files`). L'URL de l'API est déduite de endpoint.md de la stack.
+	Zerobyte    Outil                  `yaml:"zerobyte"`
+	Agents      map[string]Agent       `yaml:"agents"`
 	Passerelles map[string]Passerelle  `yaml:"passerelles"`
 	Serveurs    map[string]ServeurHote `yaml:"serveurs"`
 	Stockages   map[string]Stockage    `yaml:"stockages"`
 	Defauts     Defauts                `yaml:"defauts"`
-	Jobs        map[string]Job         `yaml:"jobs"`
+	Jobs        Jobs                   `yaml:"jobs"`
 	SHA256      string                 `yaml:"-"`
 }
 
@@ -207,6 +268,13 @@ func Charger(chemin string) (*Fichier, error) {
 }
 
 func Decoder(b []byte) (*Fichier, error) {
+	// La v1 est reconnue avant le décodage strict (ses jobs à plat ne rentrent pas dans le format v2) : message de migration explicite.
+	var entete struct {
+		Version int `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(b, &entete); err == nil && entete.Version == 1 {
+		return nil, errors.New(MessageMigrationV1)
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(b))
 	dec.KnownFields(true)
 	var f Fichier
@@ -222,16 +290,34 @@ func Decoder(b []byte) (*Fichier, error) {
 	}
 	sum := sha256.Sum256(b)
 	f.SHA256 = hex.EncodeToString(sum[:])
-	if f.Version != 1 {
-		return nil, fmt.Errorf("jobs.yaml : version %d non prise en charge (attendu 1)", f.Version)
+	if f.Version != VersionFichier {
+		return nil, fmt.Errorf("jobs.yaml : version %d non prise en charge (attendu %d)", f.Version, VersionFichier)
 	}
 	return &f, nil
 }
 
-// Noms triés des jobs (ordre stable pour les rapports et l'attribution des ports).
+// VersionFichier : version du format de jobs.yaml. La v1 (jobs à plat, sans `nom`) est refusée : voir MessageMigrationV1.
+const VersionFichier = 2
+
+// MessageMigrationV1 : explication affichée quand jobs.yaml est encore au format v1.
+const MessageMigrationV1 = "jobs.yaml : version 1 (jobs à plat) non prise en charge, la version 2 est obligatoire. Migration : mettez « version: 2 » ; " +
+	"déplacez les jobs actuels sous « jobs.database » (contenu inchangé) ; ajoutez un attribut « nom » (libellé lisible) à chaque job ; " +
+	"ajoutez les sections « zerobyte », « agents » (facultative) et « defauts.fichiers » et les jobs de fichiers sous « jobs.files » (voir docs/specs/sauvegardes.md de cloud-infra)"
+
+// Noms triés des jobs `database` (ordre stable pour les rapports et l'attribution des ports).
 func (f *Fichier) NomsJobs() []string {
-	n := make([]string, 0, len(f.Jobs))
-	for k := range f.Jobs {
+	n := make([]string, 0, len(f.Jobs.Database))
+	for k := range f.Jobs.Database {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}
+
+// NomsFichiers : noms triés des jobs `files`.
+func (f *Fichier) NomsFichiers() []string {
+	n := make([]string, 0, len(f.Jobs.Files))
+	for k := range f.Jobs.Files {
 		n = append(n, k)
 	}
 	sort.Strings(n)
@@ -272,7 +358,11 @@ func VarS3Secret(st string) string   { return "S3_" + MajusculesEnv(st) + "_SECR
 func VarAdminUser(job string) string { return "DBADMIN_" + MajusculesEnv(job) + "_USER" }
 func VarAdminMdp(job string) string  { return "DBADMIN_" + MajusculesEnv(job) + "_PASSWORD" }
 
+// VarResticMdp : mot de passe du dépôt restic de Zerobyte pour un stockage (à conserver hors machine : sans lui, les snapshots sont illisibles).
+func VarResticMdp(st string) string { return "RESTIC_" + MajusculesEnv(st) + "_PASSWORD" }
+
 const (
 	VarDatabasusEmail = "DATABASUS_EMAIL"
 	VarDatabasusMdp   = "DATABASUS_PASSWORD"
+	VarZerobyteAPI    = "ZEROBYTE_API_KEY"
 )

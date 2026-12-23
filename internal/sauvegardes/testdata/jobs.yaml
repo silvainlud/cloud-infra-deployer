@@ -1,9 +1,12 @@
-version: 1
+version: 2
 namespaces:
   infra: { nom: "Silvain.EU | Cloud Provider", description: "Infra", healthchecks: { canaux: [{ nom: "Email" }] } }
   media: { nom: "Multimédia", healthchecks: { canaux: [{ nom: "Email" }] } }
 databasus: { stack: data2/backups/databasus, service: databasus }
 healthchecks: { stack: data2/healthcheck-io, service: app }
+zerobyte: { stack: data2/backups/zerobyte, service: zerobyte }
+agents:
+  project: { stack: project/backups-agent, service: agent }
 passerelles:
   tailscale-db-backup: { stack: project/headscale, service: tailscale-db-backup, serveur: project, ip_cle: git-db }
 stockages:
@@ -15,35 +18,72 @@ defauts:
   compte_lecture_seule: creer
   retention: { horaires: 24, quotidiennes: 7, hebdomadaires: 4, mensuelles: 3, annuelles: 1 }
   check: { grace: 2h }
+  fichiers:
+    stockage: s3-test
+    retention: { quotidiennes: 7, hebdomadaires: 4, mensuelles: 3 }
+    check: { grace: 3h }
 jobs:
-  keycloak-primary:
-    namespace: infra
-    source: data2/keycloak/database#postgres
-    type: postgres
-    cron: "0 2 * * *"
-    retention: { horaires: 24, quotidiennes: 10, hebdomadaires: 8, mensuelles: 5, annuelles: 3 }
-    check: { slug: db-keycloak-primary }
-    base: keycloak
-  keycloak-secondary:
-    namespace: infra
-    source: project/keycloak/database#postgres
-    type: postgres
-    via: tailscale-db-backup
-    cron: "30 2 * * *"
-    check: { slug: db-keycloak-secondary }
-    base: keycloak
-  immich:
-    namespace: media
-    source: data2/immich#postgres
-    type: postgres
-    cron: "15 2 * * *"
-    check: { slug: db-immich, grace: 30m }
-    base: immich
-  riftbound-mongodb:
-    namespace: media
-    source: project/riftbound/mongodb#mongodb
-    type: mongodb
-    via: tailscale-db-backup
-    cron: "15 3 * * *"
-    check: { slug: db-riftbound }
-    base: riftbound
+  database:
+    keycloak-primary:
+      nom: "Keycloak : primaire"
+      namespace: infra
+      source: data2/keycloak/database#postgres
+      type: postgres
+      cron: "0 2 * * *"
+      retention: { horaires: 24, quotidiennes: 10, hebdomadaires: 8, mensuelles: 5, annuelles: 3 }
+      check: { slug: db-keycloak-primary }
+      base: keycloak
+    keycloak-secondary:
+      nom: "Keycloak : réplique"
+      namespace: infra
+      source: project/keycloak/database#postgres
+      type: postgres
+      via: tailscale-db-backup
+      cron: "30 2 * * *"
+      check: { slug: db-keycloak-secondary }
+      base: keycloak
+    immich:
+      nom: "Immich"
+      namespace: media
+      source: data2/immich#postgres
+      type: postgres
+      cron: "15 2 * * *"
+      check: { slug: db-immich, grace: 30m }
+      base: immich
+    riftbound-mongodb:
+      nom: "Riftbound : MongoDB"
+      namespace: media
+      source: project/riftbound/mongodb#mongodb
+      type: mongodb
+      via: tailscale-db-backup
+      cron: "15 3 * * *"
+      check: { slug: db-riftbound }
+      base: riftbound
+  files:
+    immich-fichiers:
+      nom: "Immich : photos"
+      namespace: media
+      sources:
+        - "data2/immich#immich-server:/usr/src/app/upload"
+      cron: "0 4 * * *"
+      check: { slug: files-immich }
+    paperless:
+      nom: "Paperless : documents"
+      namespace: media
+      sources:
+        - "data2/paperless#webserver:/usr/src/paperless/media"
+        - "data2/paperless#webserver:/usr/src/paperless/data"
+        - "data2/paperless#webserver:/usr/src/paperless/export"
+      cron: "30 4 * * *"
+      retention: { quotidiennes: 14 }
+      exclure: ["*.tmp"]
+      check: { slug: files-paperless, grace: 4h }
+    headscale:
+      nom: "Headscale : base SQLite"
+      namespace: infra
+      agent: project
+      avant: sqlite
+      sources:
+        - "project/headscale#headscale:/var/lib/headscale"
+      cron: "15 3 * * *"
+      check: { slug: files-headscale }

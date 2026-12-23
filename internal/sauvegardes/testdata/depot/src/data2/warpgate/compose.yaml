@@ -1,0 +1,5 @@
+services:
+  warpgate:
+    image: ghcr.io/warp-tech/warpgate:0.32.0
+    volumes:
+      - /app-data/warpgate/data:/data

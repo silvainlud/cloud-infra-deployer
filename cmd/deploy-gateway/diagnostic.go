@@ -12,7 +12,9 @@ import (
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/config"
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
+	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
 	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 // cmdDiagnostic : `deploy-gateway diagnostic <alias> [ressources.yaml]`. Lecture seule : aucune écriture, aucun
@@ -111,8 +113,8 @@ func cmdDiagnosticSauvegardes(args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Sauvegardes == nil || len(cfg.Sauvegardes.Ressources) == 0 {
-		return errors.New("aucune ressource dans sauvegardes.ressources")
+	if cfg.Sauvegardes == nil || (len(cfg.Sauvegardes.Ressources) == 0 && cfg.Sauvegardes.ZerobyteURL == "") {
+		return errors.New("aucune ressource dans sauvegardes.ressources (ni zerobyte_url)")
 	}
 	clients := map[string]lecteurDiag{}
 	hotes := map[string]string{}
@@ -132,10 +134,57 @@ func cmdDiagnosticSauvegardes(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if !diagnostiquerSauvegardes(ctx, os.Stdout, cfg.Sauvegardes.Ressources, clients, hotes) {
+	ok := diagnostiquerSauvegardes(ctx, os.Stdout, cfg.Sauvegardes.Ressources, clients, hotes)
+	if u := cfg.Sauvegardes.ZerobyteURL; u != "" {
+		if !diagnostiquerZerobyte(ctx, os.Stdout, zerobyte.New(u, os.Getenv(sauvegardes.VarZerobyteAPI)), u) {
+			ok = false
+		}
+	}
+	if !ok {
 		return errors.New("diagnostic : problème détecté")
 	}
 	return nil
+}
+
+// diagnostiquerZerobyte : lectures seules (GET) de l'API Zerobyte avec ZEROBYTE_API_KEY ; aucune écriture, la clé n'est jamais affichée.
+func diagnostiquerZerobyte(ctx context.Context, w io.Writer, c *zerobyte.Client, url string) bool {
+	fmt.Fprintf(w, "Zerobyte : %s (contrat relevé sur la v%s)\n", url, zerobyte.VersionCiblee)
+	if os.Getenv(sauvegardes.VarZerobyteAPI) == "" {
+		fmt.Fprintf(w, "  ❌ %s absente de l'environnement local : clé d'API à créer dans Zerobyte (Settings → API keys)\n", sauvegardes.VarZerobyteAPI)
+		return false
+	}
+	ok := true
+	test := func(nom string, f func() (int, error)) {
+		n, err := f()
+		var h *zerobyte.ErreurAPI
+		switch {
+		case errors.As(err, &h) && (h.Status == 401 || h.Status == 403):
+			ok = false
+			fmt.Fprintf(w, "  ❌ %s : HTTP %d : clé refusée (révoquée, ou liée à une autre organisation ?)\n", nom, h.Status)
+		case err != nil:
+			ok = false
+			fmt.Fprintf(w, "  ❌ %s : %v\n", nom, err)
+		default:
+			fmt.Fprintf(w, "  ✅ %s : %d\n", nom, n)
+		}
+	}
+	test("GET /repositories", func() (int, error) { l, e := c.Depots(ctx); return len(l), e })
+	test("GET /volumes", func() (int, error) { l, e := c.Volumes(ctx); return len(l), e })
+	test("GET /backups", func() (int, error) { l, e := c.Plannings(ctx); return len(l), e })
+	test("GET /notifications/destinations", func() (int, error) { l, e := c.Destinations(ctx); return len(l), e })
+	if m, err := c.Machines(ctx); err != nil {
+		fmt.Fprintf(w, "  ⚠️ GET /volumes/source-machines : %v (ENABLE_REMOTE_AGENTS absent ? sans objet tant qu'aucun job n'a d'agent)\n", err)
+	} else {
+		for _, x := range m {
+			var r []string
+			for _, t := range x.TrustedRoots {
+				r = append(r, t.Label)
+			}
+			fmt.Fprintf(w, "  🖥️ machine %s (%s) : racines %s\n", x.Name, x.Status, strings.Join(r, ", "))
+		}
+		fmt.Fprintf(w, "  ✅ GET /volumes/source-machines : %d machine(s)\n", len(m))
+	}
+	return ok
 }
 
 func diagnostiquerSauvegardes(ctx context.Context, w io.Writer, res map[string]config.RessourceCoolify, clients map[string]lecteurDiag, hotes map[string]string) bool {

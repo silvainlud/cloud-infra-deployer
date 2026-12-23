@@ -24,7 +24,7 @@ func (r *Rapport) Texte() string {
 		if e.ProjetID != "" {
 			d += " [namespace " + e.Namespace + ", projet " + e.ProjetID + "]"
 		}
-		fmt.Fprintf(&b, "  %s %-8s %-34s %s%s\n", emoji[e.Action], e.Type, e.Cle, e.Action, d)
+		fmt.Fprintf(&b, "  %s %-11s %-34s %s%s\n", emoji[e.Action], e.Type, e.Cle, e.Action, d)
 	}
 	for _, p := range r.Projets {
 		fmt.Fprintf(&b, "  🩺 projet Healthchecks %s (%s) : %s %s · jobs : %s\n", p.Nom, p.Namespace, p.ID, p.Lien, strings.Join(p.Jobs, ", "))

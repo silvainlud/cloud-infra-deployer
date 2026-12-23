@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakedatabasus"
 	"github.com/silvainlud/cloud-infra-deployer/internal/fakehc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/fakezerobyte"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 const donnees = "../../internal/sauvegardes/testdata"
@@ -64,6 +67,13 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	defer shc.Close()
 	t.Setenv("DATABASUS_URL", sdb.URL)
 	t.Setenv("HC_URL", shc.URL)
+	zb := fakezerobyte.New("cle-zb", "https://ping.hc.example.test")
+	zb.Machines = []map[string]any{{"id": "a1", "name": "project", "status": "online", "trustedRoots": []map[string]any{{"id": "r1", "label": "app-data", "canBackup": true}}}}
+	szb := httptest.NewServer(zb)
+	defer szb.Close()
+	t.Setenv("ZEROBYTE_URL", szb.URL)
+	t.Setenv("ZEROBYTE_API_KEY", "cle-zb")
+	t.Setenv("RESTIC_S3_TEST_PASSWORD", "mdp-restic")
 	t.Setenv("DATABASUS_EMAIL", "tech@example.test")
 	t.Setenv("DATABASUS_PASSWORD", "mdp")
 	t.Setenv("S3_S3_TEST_ACCESS_KEY", "a")
@@ -94,12 +104,39 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	if err := cmdSyncSauvegardes([]string{jobs, "--depot", depot, "--dry-run=false"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(db.Bases) != 4 || len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")) != 4 {
-		t.Errorf("bases %d, checks %d", len(db.Bases), len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")))
+	if len(db.Bases) != 4 || len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")) != 7 {
+		t.Errorf("bases %d, checks %d (4 bases + 3 jobs files)", len(db.Bases), len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")))
+	}
+	if dp, dv, dd, dpl := zb.Compteurs(); dp != 1 || dv != 2 || dd != 6 || dpl != 3 {
+		t.Errorf("Zerobyte : %d dépôt, %d volumes, %d destinations, %d plannings", dp, dv, dd, dpl)
 	}
 	// secret manquant : refus avant tout appel
 	t.Setenv("HC_API_KEY_MEDIA", "")
 	if err := cmdSyncSauvegardes([]string{jobs, "--depot", depot}); err == nil || !strings.Contains(err.Error(), "HC_API_KEY_MEDIA") {
 		t.Errorf("%v", err)
+	}
+}
+
+func TestDiagnosticZerobyte(t *testing.T) {
+	zb := fakezerobyte.New("cle-zb", "https://ping.example.test")
+	zb.Machines = []map[string]any{{"id": "a1", "name": "project", "status": "online", "trustedRoots": []map[string]any{{"id": "r1", "label": "app-data", "canBackup": true}}}}
+	s := httptest.NewServer(zb)
+	defer s.Close()
+	var sortie strings.Builder
+	t.Setenv("ZEROBYTE_API_KEY", "cle-zb")
+	if !diagnostiquerZerobyte(context.Background(), &sortie, zerobyte.New(s.URL, "cle-zb"), s.URL) {
+		t.Errorf("diagnostic en échec : %s", sortie.String())
+	}
+	if !strings.Contains(sortie.String(), "machine project (online)") || strings.Contains(sortie.String(), "cle-zb") {
+		t.Errorf("sortie : %s", sortie.String())
+	}
+	for _, a := range zb.Appels {
+		if !strings.HasPrefix(a, "GET") {
+			t.Errorf("le diagnostic est en lecture seule : %s", a)
+		}
+	}
+	sortie.Reset()
+	if diagnostiquerZerobyte(context.Background(), &sortie, zerobyte.New(s.URL, "mauvaise"), s.URL) || !strings.Contains(sortie.String(), "401") {
+		t.Errorf("clé refusée à signaler : %s", sortie.String())
 	}
 }

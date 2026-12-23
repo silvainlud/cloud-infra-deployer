@@ -1,6 +1,8 @@
 services:
   headscale:
     image: headscale/headscale:v0.29.9
+    volumes:
+      - /app-data/headscale/data:/var/lib/headscale
   tailscale-db-backup:
     image: tailscale/tailscale:v1.106.6
     hostname: git-db
@@ -11,3 +13,7 @@ services:
       - ./config/client/backup:/config:ro
     networks:
       - db-backup
+  snapshot-sqlite:
+    image: alpine:3
+    labels:
+      - cloud-infra.sauvegarde.instantane=sqlite

@@ -2,6 +2,7 @@ package sauvegardes
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -25,14 +26,14 @@ var (
 func (p *Plan) Controler() error {
 	var e []string
 	add := func(f string, a ...any) { e = append(e, fmt.Sprintf(f, a...)) }
-	if p.Version != 1 {
+	if p.Version != VersionPlan {
 		add("version de plan %d inconnue", p.Version)
 	}
 	if p.SHA256 != "" && !reSha.MatchString(p.SHA256) {
 		add("sha256 invalide")
 	}
-	if len(p.Jobs) == 0 || len(p.Jobs) > MaxJobs || len(p.Namespaces) > MaxNamespaces {
-		add("nombre de jobs (1 à %d) ou de namespaces (≤ %d) hors bornes", MaxJobs, MaxNamespaces)
+	if len(p.Jobs)+len(p.Fichiers) == 0 || len(p.Jobs) > MaxJobs || len(p.Fichiers) > MaxJobs || len(p.Namespaces) > MaxNamespaces || len(p.Volumes) > MaxJobs {
+		add("nombre de jobs (1 à %d par type) ou de namespaces (≤ %d) hors bornes", MaxJobs, MaxNamespaces)
 		return fmt.Errorf("plan invalide : %s", strings.Join(e, " ; "))
 	}
 	ns := map[string]bool{}
@@ -59,20 +60,7 @@ func (p *Plan) Controler() error {
 				add("job %q : nom de variable d'identifiants invalide", j.Cle)
 			}
 		}
-		if len(j.Canaux) > 20 || (len(j.Canaux) > 0 && !j.CanauxDefinis) {
-			add("job %q : canaux (0 à 20) attendus", j.Cle)
-		}
-		for _, c := range j.Canaux {
-			if c.ID != "" {
-				if !reUUID.MatchString(c.ID) || !reTypeCanal.MatchString(c.Type) {
-					add("job %q : canal invalide", j.Cle)
-				}
-				continue
-			}
-			if strings.TrimSpace(c.Nom) == "" || strings.Contains(c.Nom, ",") || !reTexte.MatchString(c.Nom) || !reTypeCanal.MatchString(c.Type) {
-				add("job %q : canal invalide", j.Cle)
-			}
-		}
+		controlerCanaux(add, "job "+j.Cle, j.Canaux, j.CanauxDefinis)
 	}
 	st := map[string]bool{}
 	for _, s := range p.Stockages {
@@ -87,6 +75,8 @@ func (p *Plan) Controler() error {
 		switch {
 		case !reCle.MatchString(j.Cle) || vus[j.Cle]:
 			add("%snom invalide ou en double", l)
+		case strings.TrimSpace(j.Nom) == "" || !reTexte.MatchString(j.Nom) || len([]rune(j.Nom)) > 100:
+			add("%slibellé (nom) invalide", l)
 		case !ns[j.Namespace]:
 			add("%snamespace %q absent du plan", l, j.Namespace)
 		case !st[j.Stockage]:
@@ -116,10 +106,101 @@ func (p *Plan) Controler() error {
 		}
 		vus[j.Cle], slugs[j.Slug] = true, true
 	}
+	p.controlerFichiers(add, ns, st, slugs)
 	if len(e) > 0 {
 		return fmt.Errorf("plan invalide : %s", strings.Join(e, " ; "))
 	}
 	return nil
+}
+
+// controlerCanaux : bornes et forme des canaux d'alerte d'un job (même contrôle pour les deux types de jobs).
+func controlerCanaux(add func(string, ...any), job string, canaux []CanalAlerte, definis bool) {
+	if len(canaux) > 20 || (len(canaux) > 0 && !definis) {
+		add("%s : canaux (0 à 20) attendus", job)
+	}
+	for _, c := range canaux {
+		if c.ID != "" {
+			if !reUUID.MatchString(c.ID) || !reTypeCanal.MatchString(c.Type) {
+				add("%s : canal invalide", job)
+			}
+			continue
+		}
+		if strings.TrimSpace(c.Nom) == "" || strings.Contains(c.Nom, ",") || !reTexte.MatchString(c.Nom) || !reTypeCanal.MatchString(c.Type) {
+			add("%s : canal invalide", job)
+		}
+	}
+}
+
+var reMachine = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
+
+// controlerFichiers : forme des jobs `files` et des volumes du plan (plan reçu d'un appelant non fiable). Les chemins n'ont jamais de
+// « .. » ni de « / » initial : ils sont relatifs à la racine d'un volume.
+func (p *Plan) controlerFichiers(add func(string, ...any), ns, st, slugs map[string]bool) {
+	vols := map[string]bool{}
+	for _, v := range p.Volumes {
+		l := "volume " + v.Nom + " : "
+		switch {
+		case !strings.HasPrefix(v.Nom, PrefixeObjetGere) || !reTexte.MatchString(v.Nom) || len(v.Nom) > 128 || vols[v.Nom]:
+			add("%snom invalide ou en double (préfixe %s)", l, PrefixeObjetGere)
+		case v.Machine != "" && !reMachine.MatchString(v.Machine):
+			add("%smachine invalide", l)
+		case !strings.HasPrefix(v.Racine, "/") || path.Clean(v.Racine) != v.Racine || v.Racine == "/" || !reTexte.MatchString(v.Racine) || strings.Contains(v.Racine, ".."):
+			add("%sracine invalide", l)
+		case !reRacineID.MatchString(v.RacineID):
+			add("%sidentifiant de racine invalide", l)
+		}
+		vols[v.Nom] = true
+	}
+	vus, noms := map[string]bool{}, map[string]bool{}
+	for _, j := range p.Fichiers {
+		l := "fichiers " + j.Cle + " : "
+		switch {
+		case !reCle.MatchString(j.Cle) || vus[j.Cle]:
+			add("%snom invalide ou en double", l)
+		case strings.TrimSpace(j.Nom) == "" || !reTexte.MatchString(j.Nom) || len([]rune(j.Nom)) > 100:
+			add("%slibellé (nom) invalide", l)
+		case !ns[j.Namespace]:
+			add("%snamespace %q absent du plan", l, j.Namespace)
+		case j.Planning != j.Namespace+"/"+j.Nom || len([]rune(j.Planning)) > 128 || noms[j.Planning]:
+			add("%snom de planning invalide ou en double", l)
+		case !st[j.Stockage]:
+			add("%sstockage %q absent du plan", l, j.Stockage)
+		case !reSlug.MatchString(j.Slug) || slugs[j.Slug]:
+			add("%sslug invalide ou en double", l)
+		case !vols[j.Volume]:
+			add("%svolume %q absent du plan", l, j.Volume)
+		case j.Machine != "" && !reMachine.MatchString(j.Machine):
+			add("%smachine invalide", l)
+		case len(j.IncludePaths) == 0 || len(j.IncludePaths) > 100 || len(j.Sources) > 100:
+			add("%sbornes des sources hors limites", l)
+		case ValiderCron(j.Cron) != nil:
+			add("%scron invalide", l)
+		case !reFuseau.MatchString(j.Fuseau) || fuseauInconnu(j.Fuseau):
+			add("%sfuseau invalide", l)
+		case j.GraceSec < 60 || j.GraceSec > 31536000:
+			add("%sgrâce hors bornes", l)
+		case j.Retention.Vide() || j.Retention.negatif():
+			add("%srétention vide", l)
+		case j.Avant != "" && j.Avant != "sqlite" && j.Avant != "garage-meta":
+			add("%savant invalide", l)
+		case len(j.Exclure) > 100:
+			add("%sbornes des exclusions hors limites", l)
+		}
+		for _, c := range j.IncludePaths {
+			if c == "" || strings.HasPrefix(c, "/") || strings.Contains(c, "\x00") || !reTexte.MatchString(c) || path.Clean(c) != c || c == ".." || strings.HasPrefix(c, "../") {
+				add("%schemin à inclure invalide", l)
+				break
+			}
+		}
+		for _, x := range j.Exclure {
+			if strings.TrimSpace(x) == "" || !reTexte.MatchString(x) {
+				add("%smotif d'exclusion invalide", l)
+				break
+			}
+		}
+		controlerCanaux(add, "fichiers "+j.Cle, j.Canaux, j.CanauxDefinis)
+		vus[j.Cle], noms[j.Planning], slugs[j.Slug] = true, true, true
+	}
 }
 
 var reFuseau = regexp.MustCompile(`^(UTC|[A-Za-z]+(/[A-Za-z_+-]+){1,2})$`)

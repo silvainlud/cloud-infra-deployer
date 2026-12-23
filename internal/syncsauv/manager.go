@@ -20,6 +20,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/healthchecks"
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 // États d'une opération.
@@ -95,7 +96,16 @@ func (m *Manager) Lancer(d Demande) (*Op, error) {
 			return nil, &ErrRequete{fmt.Sprintf("namespace %q non autorisé sur cette gateway", j.Namespace)}
 		}
 	}
+	for _, f := range d.Plan.Fichiers {
+		if !m.Cfg.NamespaceAutorise(f.Namespace) {
+			return nil, &ErrRequete{fmt.Sprintf("namespace %q non autorisé sur cette gateway", f.Namespace)}
+		}
+	}
+	if len(d.Plan.Fichiers) > 0 && m.Cfg.ZerobyteURL == "" {
+		return nil, &ErrRequete{"le plan contient des jobs `files` mais zerobyte_url n'est pas défini dans sauvegardes de ressources.yaml de la gateway"}
+	}
 	plan := *d.Plan
+	plan.ZerobyteURL = strings.TrimRight(m.Cfg.ZerobyteURL, "/") // l'URL vient de la configuration de la gateway, jamais du plan
 	plan.DatabasusURL, plan.HCURL, plan.HCPingURL = m.Cfg.DatabasusURL, m.Cfg.HCURL, strings.TrimRight(m.Cfg.HCPingURL, "/")
 	plan.HCSiteURL = strings.TrimRight(m.Cfg.HCSiteURL, "/")
 	if manquants := SecretsManquants(&plan, m.env); len(manquants) > 0 {
@@ -123,7 +133,7 @@ func (m *Manager) Lancer(d Demande) (*Op, error) {
 	m.actif = op.ID
 	m.mu.Unlock()
 	if m.Log != nil {
-		m.Log.Info("📥 synchronisation des sauvegardes acceptée", "id", op.ID, "dry_run", dry, "commit", d.Commit, "jobs", len(plan.Jobs))
+		m.Log.Info("📥 synchronisation des sauvegardes acceptée", "id", op.ID, "dry_run", dry, "commit", d.Commit, "jobs", len(plan.Jobs), "fichiers", len(plan.Fichiers))
 	}
 	go m.executer(op, &plan, dry, d.SupprimerOrphelins)
 	return m.copie(op), nil
@@ -136,6 +146,10 @@ func (m *Manager) executer(op *Op, plan *sauvegardes.Plan, dry, supprimer bool) 
 	} else {
 		deps = Dependances{Databasus: databasus.New(plan.DatabasusURL),
 			HC: func(cle string) *healthchecks.Client { return healthchecks.New(plan.HCURL, cle) }}
+		if len(plan.Fichiers) > 0 {
+			cle, _ := m.env(sauvegardes.VarZerobyteAPI)
+			deps.Zerobyte = zerobyte.New(plan.ZerobyteURL, cle)
+		}
 		if m.Coolify != nil {
 			deps.Variables = &lecteurAlias{cfg: m.Cfg, clients: m.Coolify, log: m.Log, op: op.ID}
 		}

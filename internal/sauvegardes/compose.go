@@ -140,6 +140,7 @@ type ServiceCompose struct {
 	EnvFile     listeTexte `yaml:"env_file"`
 	Hostname    string     `yaml:"hostname"`
 	Volumes     []any      `yaml:"volumes"`
+	Labels      variables  `yaml:"labels"`
 }
 
 type Compose struct {
@@ -192,6 +193,16 @@ func (c *Compose) Env(s *ServiceCompose) map[string]string {
 		}
 	}
 	return out
+}
+
+// base : variables servant aux interpolations ${X} (fichier .env du dossier, puis env_file du service ; jamais .env.example).
+func (c *Compose) base(s *ServiceCompose) map[string]string {
+	base := map[string]string{}
+	lireEnvFile(filepath.Join(c.Dossier, ".env"), base)
+	for _, f := range s.EnvFile {
+		lireEnvFile(filepath.Join(c.Dossier, f), base)
+	}
+	return base
 }
 
 // EnvBrut : variables du service sans interpolation (env_file puis environment), pour retrouver les références ${X}.

@@ -3,7 +3,7 @@
 //	deploy-gateway serve [fichier]   démarre le proxy (variables d'environnement ; fichier = ressources.yaml, sinon DEPLOY_RESSOURCES_FILE)
 //	deploy-gateway valider <yaml>   valide un fichier ressources.yaml (utilisé par la CI de cloud-infra)
 //	deploy-gateway valider-sauvegardes <jobs.yaml> --depot <cloud-infra>   valide jobs.yaml contre le dépôt (--secrets, --generer)
-//	deploy-gateway sync-sauvegardes <jobs.yaml> --depot <cloud-infra>   synchronise Databasus et Healthchecks.io (simulation par défaut)
+//	deploy-gateway sync-sauvegardes <jobs.yaml> --depot <cloud-infra>   synchronise Databasus, Zerobyte et Healthchecks.io (simulation par défaut)
 //	deploy-gateway diagnostic <alias> [fichier]   lecture seule de Coolify pour un alias (code HTTP, cause probable)
 //	deploy-gateway sante            sonde /healthz en local (HEALTHCHECK du conteneur)
 package main

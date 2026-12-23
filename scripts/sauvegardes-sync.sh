@@ -39,7 +39,7 @@ ecrire_resume() {
   rm -f "$brut" "$SUMMARY_DIR/.plan-vide.json"
   # Récapitulatif groupé dans les journaux de l'action
   jq -r '.vue | "📊 \(.entete.verdict) · \(.entete.jobs_ok)/\(.entete.jobs_total) job(s) OK",
-         (.par_namespace[]? | "   \(.statut) \(.nom) : \(.jobs | map("\(.cle) \(.resultat)") | join(", "))"),
+         (.par_namespace[]? | "   \(.statut) \(.nom) : \((.jobs + .fichiers) | map("\(.cle) \(.resultat)") | join(", "))"),
          (.a_traiter[]? | "   ❌ \(.titre) : \(.elements | join(", ")) → \(.conseil)"),
          (.avertissements[]? | "   ⚠️ \(.titre) : \(.resume)")' "$SUMMARY_DIR/sauvegardes-sync-summary.json" 2>/dev/null || true
   cat "$SUMMARY_DIR/sauvegardes-sync-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -57,15 +57,16 @@ command -v curl >/dev/null || echec "curl absent"
 command -v jq >/dev/null || echec "jq absent"
 : "${ACTIONS_ID_TOKEN_REQUEST_URL:?permissions: id-token: write requis}" "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}"
 [ -s "$PLAN" ] || echec "plan introuvable ou vide : $PLAN"
-jq -e '.jobs | length > 0' "$PLAN" >/dev/null || echec "plan sans job"
+jq -e '((.jobs // []) | length) + ((.fichiers // []) | length) > 0' "$PLAN" >/dev/null || echec "plan sans job (ni database ni files)"
 
 dry=true
 [ "$APPLIQUER" = true ] && dry=false
 orph=false
 [ "$SUPPRIMER_ORPHELINS" = true ] && orph=true
 echo "::group::🔎 Plan"
-echo "Commit ${COMMIT:0:7} · $(jq '.jobs | length' "$PLAN") job(s) · $(jq '.namespaces | length' "$PLAN") namespace(s) · mode : $([ "$dry" = true ] && echo simulation || echo application)"
-jq -r '.jobs[] | "  • \(.cle) → \(.namespace) (\(.chemin))"' "$PLAN"
+echo "Commit ${COMMIT:0:7} · $(jq '(.jobs // []) | length' "$PLAN") job(s) database · $(jq '(.fichiers // []) | length' "$PLAN") job(s) files · $(jq '.namespaces | length' "$PLAN") namespace(s) · mode : $([ "$dry" = true ] && echo simulation || echo application)"
+jq -r '(.jobs // [])[] | "  • \(.cle) → \(.namespace) (\(.chemin))"' "$PLAN"
+jq -r '(.fichiers // [])[] | "  • \(.cle) (fichiers) → \(.namespace) (\(.machine // "data2") : \(.sources | length) source(s))"' "$PLAN"
 echo "::endgroup::"
 corps="$(jq -c --arg c "$COMMIT" --argjson d "$dry" --argjson o "$orph" '{commit: $c, dry_run: $d, supprimer_orphelins: $o, plan: .}' "$PLAN")"
 

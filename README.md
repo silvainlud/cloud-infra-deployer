@@ -155,16 +155,17 @@ Refus uniforme `403` (alias inconnu ou non autorisé), valeur validée par la re
 champs inconnus refusés, un déploiement actif par ressource, limitation de débit, clé d'idempotence, journal d'audit JSON sans
 jeton. Les jetons Coolify ne sont jamais journalisés ni renvoyés.
 
-## Sauvegardes (Databasus + Healthchecks.io)
+## Sauvegardes (Databasus, Zerobyte + Healthchecks.io)
 
-`jobs.yaml` (cloud-infra, `src/data2/backups/jobs.yaml`) décrit les sauvegardes ; la gateway configure **Databasus v3.67.1** (API `/api/v1`)
-et **Healthchecks.io v5.0.3** (API v3) pour qu'ils y correspondent. Personne ne l'appelle à la main : l'action `sauvegardes/` l'enchaîne.
-Spécification : `cloud-infra/docs/specs/databasus-sync.md`.
+`jobs.yaml` (cloud-infra, `src/data2/backups/jobs.yaml`, **format v2** : `jobs.database` + `jobs.files`) décrit les sauvegardes ; la gateway configure **Databasus v3.67.1** (API `/api/v1`),
+**Zerobyte v0.47.1** (API `/api/v1`, clé `x-api-key`) et **Healthchecks.io v5.0.3** (API v3) pour qu'ils y correspondent. Un fichier v1 est refusé avec un message de migration. Personne ne l'appelle à la main : l'action `sauvegardes/` l'enchaîne.
+Spécification : `cloud-infra/docs/specs/sauvegardes.md` (format v2, Zerobyte, risques) et `databasus-sync.md` (Databasus, historique).
 
 | Commande | Rôle |
 |---|---|
 | `valider-sauvegardes <jobs.yaml> --depot <cloud-infra>` | valide le schéma strict et la cohérence avec les compose (réseau, alias, ports, moteur, base) et BACKUPS.md ; `--secrets` vérifie la présence des variables d'environnement ; `--plan <fichier>` écrit le plan résolu (sans secret) ; `--generer` écrit `jobs.lock.yaml` (ports de passerelle) et le `serve.json` Tailscale |
-| `sync-sauvegardes <jobs.yaml> --depot <cloud-infra>` | réconcilie Databasus et Healthchecks (idempotent). **Simulation par défaut** (`--dry-run=true`) ; `--dry-run=false` écrit ; `--supprimer-orphelins` ; `--rapport <fichier>`. Variables `DATABASUS_URL`, `HC_URL` |
+| `sync-sauvegardes <jobs.yaml> --depot <cloud-infra>` | réconcilie Databasus et Healthchecks (idempotent). **Simulation par défaut** (`--dry-run=true`) ; `--dry-run=false` écrit ; `--supprimer-orphelins` ; `--rapport <fichier>`. Variables `DATABASUS_URL`, `ZEROBYTE_URL`, `HC_URL` |
+| `diagnostic-sauvegardes [ressources.yaml]` | lectures seules : variables Coolify lisibles et, si `zerobyte_url` est défini, API Zerobyte (`ZEROBYTE_API_KEY`) |
 
 Rapport : `créé` / `mis à jour` / `inchangé` / `orphelin` (présent côté outil, absent de `jobs.yaml`). **Rien n'est jamais supprimé dans Databasus** ;
 côté Healthchecks, seuls les checks portant le tag `cloud-infra-deployer` sont supprimés, et seulement avec `--supprimer-orphelins` hors simulation.
@@ -184,6 +185,7 @@ sauvegardes:
   workflows: [.github/workflows/sauvegardes.yml]
   namespaces: [silvain-eu, multimedia]     # seuls ces namespaces (donc leurs secrets) sont traités
   databasus_url: https://databasus.data2.silvain.eu
+  zerobyte_url: https://zerobyte.data2.silvain.eu    # facultative sans job `files`
   healthchecks_url: https://healthcheck.data2.silvain.eu
   healthchecks_ping_url: https://ping.healthcheck.data2.silvain.eu/ping/
   delai_minutes: 15
@@ -192,13 +194,24 @@ sauvegardes:
 Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/sauvegardes@v1` (`jobs`, `depot`, `appliquer`, `supprimer_orphelins`,
 `url_proxy`, `audience`) ; le résumé Markdown/JSON est ajouté au résumé du job et déposé en artefact, même en cas d'échec.
 
+### Jobs `files` (Zerobyte)
+
+- `jobs.files.<clé>` : `nom`, `namespace`, `sources` (liste de `<serveur>/<stack>#<service>:<chemin conteneur>`), `cron`, `retention` (jamais vide), `check`, `stockage`, `agent`, `avant: sqlite|garage-meta`, `a_chaud`, `exclure`, `actif`. Les chemins ne sont jamais saisis : le deployer lit le bind mount du compose, déduit le chemin hôte puis celui vu par Zerobyte (`/mnt/hdd`, `/mnt/app-data`, `/mnt/app`) ; un volume nommé est refusé.
+- Plusieurs sources = **une seule tâche** (un planning, un cron, un check) sur une même racine de disque (sinon « scindez le job »). Un volume Zerobyte `cloud-infra/<local|machine>/<racine>` par racine ; `includePaths` relatifs.
+- Objets créés : dépôt restic S3 (nom = stockage ; jamais modifié ni supprimé), volumes, destinations « generic » `cloud-infra/ping-<slug>/ok` et `/fail` (ping Healthchecks de **fin** seulement), plannings `<namespace>/<nom>`. Upsert par nom, rapport créé / mis à jour / inchangé / orphelin ; suppression des seuls objets portant la marque `cloud-infra/` (avec `--supprimer-orphelins`, hors simulation).
+- Le cron est lu par Zerobyte dans le fuseau de son conteneur (`TZ`) : **pas de conversion UTC** (erreur si `TZ` ≠ `defauts.fuseau`). Les `tags` de l'API ne sont pas conservés par Zerobyte 0.47.1.
+- Avertissements : pas de préfixe S3 côté Zerobyte (dépôt à la racine du bucket, partagé avec Databasus), copie à chaud d'un répertoire de base (`a_chaud`), agent absent (`project/backups-agent`), sidecar d'instantané absent (`avant:` refusé ; `actif: false` en attendant).
+- `sauvegardes.zerobyte_url` de `ressources.yaml` (jamais dans la requête) ; secrets `ZEROBYTE_API_KEY` et `RESTIC_<STOCKAGE>_PASSWORD` (à conserver aussi hors machine) ; faux serveur de test : `internal/fakezerobyte`. Rien n'a été exécuté contre un vrai Zerobyte : voir « Points à tester en conditions réelles » dans `docs/specs/sauvegardes.md`.
+
 ### Secrets (variables d'environnement de la gateway uniquement)
 
 | Variable | Rôle |
 |---|---|
 | `DATABASUS_EMAIL`, `DATABASUS_PASSWORD` | compte technique Databasus (administrateur de l'instance, sans 2FA ni Turnstile) |
 | `HC_API_KEY_<NS>` | clé d'API (lecture/écriture) du projet Healthchecks du namespace. Pas de clé de ping : le webhook utilise l'uuid du check |
-| `S3_<STOCKAGE>_ACCESS_KEY`, `S3_<STOCKAGE>_SECRET_KEY` | stockage S3 (la partie non sensible est dans `jobs.yaml`) |
+| `S3_<STOCKAGE>_ACCESS_KEY`, `S3_<STOCKAGE>_SECRET_KEY` | stockage S3 (la partie non sensible est dans `jobs.yaml`), partagé par Databasus et Zerobyte |
+| `ZEROBYTE_API_KEY` | clé d'API Zerobyte (jobs `files`), créée à la main dans l'interface |
+| `RESTIC_<STOCKAGE>_PASSWORD` | mot de passe du dépôt restic de Zerobyte pour ce stockage (chiffre les snapshots) |
 | `DBADMIN_<JOB>_USER`, `DBADMIN_<JOB>_PASSWORD` | **repli facultatif** : compte administrateur de la base. Normalement inutile : la gateway le lit dans Coolify (ci-dessous). S'ils sont définis tous les deux, ils priment |
 
 Aucun secret n'apparaît dans les journaux, rapports, plans ni messages d'erreur.

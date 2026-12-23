@@ -23,7 +23,9 @@ type Sauvegardes struct {
 	HCURL          string   `yaml:"healthchecks_url"`
 	HCSiteURL      string   `yaml:"healthchecks_site_url"` // facultatif : interface web de Healthchecks, pour les liens du rapport
 	HCPingURL      string   `yaml:"healthchecks_ping_url"` // domaine de ping vu par Databasus (le webhook appelle <domaine>/<uuid du check>)
-	DelaiMinutes   int      `yaml:"delai_minutes"`
+	// ZerobyteURL : URL de l'API Zerobyte (facultatif tant qu'aucun job `files` n'existe) ; la clé d'API ZEROBYTE_API_KEY vient de l'environnement.
+	ZerobyteURL  string `yaml:"zerobyte_url"`
+	DelaiMinutes int    `yaml:"delai_minutes"`
 	// Ressources : liste blanche des ressources Coolify dont la gateway peut lire des variables, par alias libre. Le plan fournit l'uuid
 	// (issu de .coolify.yaml de la stack) ; il doit figurer ici avec le même type, et seules les variables listées sont lues.
 	// Chaque ressource désigne son ÉQUIPE Coolify (« equipe: INFRA » ou « PROJECT ») : c'est l'équipe, donc le jeton, qui compte, pas le serveur.
@@ -110,6 +112,9 @@ func (s *Sauvegardes) valider() []string {
 		if !urlHTTPS(u) {
 			add("%s : URL http(s) sans identifiants attendue", nom)
 		}
+	}
+	if s.ZerobyteURL != "" && !urlHTTPS(s.ZerobyteURL) {
+		add("zerobyte_url : URL http(s) sans identifiants attendue")
 	}
 	if s.HCSiteURL != "" && !urlHTTPS(s.HCSiteURL) {
 		add("healthchecks_site_url : URL http(s) sans identifiants attendue")

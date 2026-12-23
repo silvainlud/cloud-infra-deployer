@@ -87,6 +87,14 @@ JSON
   done
 }
 
+@test "résumé : golden jobs files (Zerobyte), simulation et application" {
+  for cas in simulation-fichiers succes-fichiers; do
+    "$RACINE/scripts/sauvegardes-resume.sh" "$RACINE/tests/golden/$cas.json" "$RACINE/tests/golden/plan-fichiers.json" "$BATS_TEST_TMPDIR/$cas.json" "$BATS_TEST_TMPDIR/$cas.md"
+    diff -u "$RACINE/tests/golden/$cas.md" "$BATS_TEST_TMPDIR/$cas.md"
+    jq -e '[.vue.par_namespace[].fichiers[]] | length == 3' "$BATS_TEST_TMPDIR/$cas.json" >/dev/null
+  done
+}
+
 @test "résumé : le summary de l'action est le même Markdown que l'artefact" {
   cat >"$SCEN/sauv_reponse.json" <<'JSON'
 {"id":"sv1","etat":"reussi","rapport":{"dry_run":true,"elements":[{"type":"base","cle":"keycloak-primary","namespace":"infra","action":"cree (simulation)","detail":""}]}}

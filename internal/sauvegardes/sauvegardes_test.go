@@ -86,20 +86,20 @@ func TestErreursDeCoherence(t *testing.T) {
 	}{
 		{"service absent", [][2]string{{"data2/immich#postgres", "data2/immich#absent"}}, "service \"absent\" absent"},
 		{"stack absente", [][2]string{{"data2/immich#postgres", "data2/nulle#postgres"}}, "aucun compose.yaml"},
-		{"type incohérent", [][2]string{{"source: data2/immich#postgres\n    type: postgres", "source: data2/immich#postgres\n    type: mongodb"}}, "incohérent avec l'image"},
-		{"autre serveur sans via", [][2]string{{"    source: project/riftbound/mongodb#mongodb\n    type: mongodb\n    via: tailscale-db-backup", "    source: project/riftbound/mongodb#mongodb\n    type: mongodb"}}, "précisez via"},
-		{"passerelle inconnue", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: inconnue\n    cron: \"30 2"}}, "n'est pas dans l'agent Tailscale"},
+		{"type incohérent", [][2]string{{"source: data2/immich#postgres\n      type: postgres", "source: data2/immich#postgres\n      type: mongodb"}}, "incohérent avec l'image"},
+		{"autre serveur sans via", [][2]string{{"      source: project/riftbound/mongodb#mongodb\n      type: mongodb\n      via: tailscale-db-backup", "      source: project/riftbound/mongodb#mongodb\n      type: mongodb"}}, "précisez via"},
+		{"passerelle inconnue", [][2]string{{"via: tailscale-db-backup\n      cron: \"30 2", "via: inconnue\n      cron: \"30 2"}}, "n'est pas dans l'agent Tailscale"},
 		{"rétention absente", [][2]string{{"  retention: { horaires: 24, quotidiennes: 7, hebdomadaires: 4, mensuelles: 3, annuelles: 1 }\n  check", "  check"}}, "rétention absente ou vide"},
 		{"rétention vide", [][2]string{{"retention: { horaires: 24, quotidiennes: 10, hebdomadaires: 8, mensuelles: 5, annuelles: 3 }", "retention: { horaires: 0 }"}}, "rétention absente ou vide"},
 		{"slug en double", [][2]string{{"slug: db-immich, grace: 30m", "slug: db-keycloak-primary"}}, "déjà utilisé"},
 		{"cron invalide", [][2]string{{"\"15 2 * * *\"", "\"75 2 * * *\""}}, "hors des bornes"},
-		{"namespace inconnu", [][2]string{{"namespace: media\n    source: data2/immich", "namespace: nulle\n    source: data2/immich"}}, "namespace \"nulle\" non défini"},
+		{"namespace inconnu", [][2]string{{"namespace: media\n      source: data2/immich", "namespace: nulle\n      source: data2/immich"}}, "namespace \"nulle\" non défini"},
 		{"stockage inconnu", [][2]string{{"stockage: s3-test\n  fuseau", "stockage: autre\n  fuseau"}}, "stockage \"autre\" non défini"},
 		{"pas d'alias db-backup", [][2]string{{"source: data2/immich#postgres", "source: data2/immich#postgres-isole"}}, "n'a pas d'alias sur le réseau db-backup"},
 		{"grâce trop courte", [][2]string{{"grace: 30m", "grace: 30s"}}, "inférieure à 1 minute"},
 		{"mode physique", [][2]string{{"mode: logique", "mode: physique"}}, "defauts.mode"},
-		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}}, "serveurs.project.hote"},
-		{"base MongoDB absente", [][2]string{{"check: { slug: db-riftbound }\n    base: riftbound\n", "check: { slug: db-riftbound }\n"}}, "base: obligatoire pour MongoDB"},
+		{"direct sans hôte", [][2]string{{"via: tailscale-db-backup\n      cron: \"30 2", "via: direct\n      cron: \"30 2"}}, "serveurs.project.hote"},
+		{"base MongoDB absente", [][2]string{{"check: { slug: db-riftbound }\n      base: riftbound\n", "check: { slug: db-riftbound }\n"}}, "base: obligatoire pour MongoDB"},
 		{"variable gateway absente", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }\n  neuf: { nom: \"Neuf\" }"}}, "HC_API_KEY_NEUF non déclarée"},
 		{"projet_id invalide", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { projet_id: \"pas-un-uuid\", canaux: [{ nom: \"Email\" }] } }"}}, "UUID attendu"},
 		{"canal A_FOURNIR", [][2]string{{"  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }", "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: A_FOURNIR }] } }"}}, "nom exact de l'intégration à fournir"},
@@ -126,7 +126,7 @@ func TestPasserelleNonTailscale(t *testing.T) {
 
 func TestDirectEtAvertissementDetour(t *testing.T) {
 	// direct : port publié (54930:5432) + hôte du serveur
-	f := jobsTest(t, [2]string{"via: tailscale-db-backup\n    cron: \"30 2", "via: direct\n    cron: \"30 2"}, [2]string{"passerelles:", "serveurs:\n  project: { hote: project.example.test }\npasserelles:"})
+	f := jobsTest(t, [2]string{"via: tailscale-db-backup\n      cron: \"30 2", "via: direct\n      cron: \"30 2"}, [2]string{"passerelles:", "serveurs:\n  project: { hote: project.example.test }\npasserelles:"})
 	r := analyser(t, f, nil, false)
 	if !r.OK() {
 		t.Fatalf("%v", r.Erreurs())
@@ -137,12 +137,12 @@ func TestDirectEtAvertissementDetour(t *testing.T) {
 		}
 	}
 	// direct sans port publié (mongodb de riftbound)
-	f = jobsTest(t, [2]string{"via: tailscale-db-backup\n    cron: \"15 3", "via: direct\n    cron: \"15 3"}, [2]string{"passerelles:", "serveurs:\n  project: { hote: project.example.test }\npasserelles:"})
+	f = jobsTest(t, [2]string{"via: tailscale-db-backup\n      cron: \"15 3", "via: direct\n      cron: \"15 3"}, [2]string{"passerelles:", "serveurs:\n  project: { hote: project.example.test }\npasserelles:"})
 	if r := analyser(t, f, nil, false); !contient(r, Erreur, "ne publie pas le port 27017") {
 		t.Errorf("%v", r.Diagnostics)
 	}
 	// via passerelle sur le serveur de Databasus : avertissement de détour (la passerelle est déclarée sur data2 pour le test)
-	f = jobsTest(t, [2]string{"source: data2/immich#postgres\n    type: postgres", "source: data2/immich#postgres\n    type: postgres\n    via: tailscale-db-backup"})
+	f = jobsTest(t, [2]string{"source: data2/immich#postgres\n      type: postgres", "source: data2/immich#postgres\n      type: postgres\n      via: tailscale-db-backup"})
 	if r := analyser(t, f, nil, false); !contient(r, Erreur, "est sur le serveur \"project\", la source sur \"data2\"") {
 		t.Errorf("%v", r.Diagnostics)
 	}
@@ -151,12 +151,12 @@ func TestDirectEtAvertissementDetour(t *testing.T) {
 func TestSecrets(t *testing.T) {
 	f := jobsTest(t)
 	r := analyser(t, f, nil, true)
-	for _, v := range []string{"DATABASUS_EMAIL", "HC_API_KEY_INFRA", "HC_API_KEY_MEDIA", "S3_S3_TEST_ACCESS_KEY", "S3_S3_TEST_SECRET_KEY"} {
+	for _, v := range []string{"DATABASUS_EMAIL", "HC_API_KEY_INFRA", "HC_API_KEY_MEDIA", "S3_S3_TEST_ACCESS_KEY", "S3_S3_TEST_SECRET_KEY", "ZEROBYTE_API_KEY", "RESTIC_S3_TEST_PASSWORD"} {
 		if !contient(r, Erreur, v+" absente") {
 			t.Errorf("%s doit être signalée : %v", v, r.Erreurs())
 		}
 	}
-	env := map[string]string{"DATABASUS_EMAIL": "x", "DATABASUS_PASSWORD": "x", "S3_S3_TEST_ACCESS_KEY": "x", "S3_S3_TEST_SECRET_KEY": "x"}
+	env := map[string]string{"DATABASUS_EMAIL": "x", "DATABASUS_PASSWORD": "x", "S3_S3_TEST_ACCESS_KEY": "x", "S3_S3_TEST_SECRET_KEY": "x", "ZEROBYTE_API_KEY": "x", "RESTIC_S3_TEST_PASSWORD": "x"}
 	for _, ns := range []string{"INFRA", "MEDIA"} {
 		env["HC_API_KEY_"+ns] = "x"
 	}
@@ -240,7 +240,7 @@ func TestValiderCron(t *testing.T) {
 }
 
 func TestBaseDifferenteDuCompose(t *testing.T) {
-	r := analyser(t, jobsTest(t, [2]string{"check: { slug: db-immich, grace: 30m }\n    base: immich", "check: { slug: db-immich, grace: 30m }\n    base: autre"}), nil, false)
+	r := analyser(t, jobsTest(t, [2]string{"check: { slug: db-immich, grace: 30m }\n      base: immich", "check: { slug: db-immich, grace: 30m }\n      base: autre"}), nil, false)
 	if !r.OK() || !contient(r, Avertissement, `base: "autre" diffère du nom trouvé dans le compose ("immich")`) {
 		t.Errorf("%v", r.Diagnostics)
 	}
@@ -286,7 +286,7 @@ func TestNamespacesExplicitesEtCanaux(t *testing.T) {
 }
 
 func TestBasePostgresParDefaut(t *testing.T) {
-	r := analyser(t, jobsTest(t, [2]string{"check: { slug: db-immich, grace: 30m }\n    base: immich", "check: { slug: db-immich, grace: 30m }"}), nil, false)
+	r := analyser(t, jobsTest(t, [2]string{"check: { slug: db-immich, grace: 30m }\n      base: immich", "check: { slug: db-immich, grace: 30m }"}), nil, false)
 	if !r.OK() {
 		t.Fatalf("%v", r.Diagnostics)
 	}
@@ -325,9 +325,9 @@ func TestIdentifiantsParConvention(t *testing.T) {
 
 func TestIdentifiantsSurcharge(t *testing.T) {
 	f := jobsTest(t)
-	j := f.Jobs["immich"]
+	j := f.Jobs.Database["immich"]
 	j.Identifiants = &Identifiants{Utilisateur: "MON_USER", MotDePasse: "MON_MDP"}
-	f.Jobs["immich"] = j
+	f.Jobs.Database["immich"] = j
 	res := analyser(t, f, nil, false)
 	for _, p := range res.Plan.Jobs {
 		if p.Cle == "immich" && (len(p.Identifiants.Utilisateur) != 1 || p.Identifiants.Utilisateur[0] != "MON_USER" || p.Identifiants.MotDePasse[0] != "MON_MDP") {
@@ -335,7 +335,7 @@ func TestIdentifiantsSurcharge(t *testing.T) {
 		}
 	}
 	j.Identifiants = &Identifiants{Utilisateur: "mauvais nom"}
-	f.Jobs["immich"] = j
+	f.Jobs.Database["immich"] = j
 	if res := analyser(t, f, nil, false); res.OK() {
 		t.Error("nom de variable invalide accepté")
 	}

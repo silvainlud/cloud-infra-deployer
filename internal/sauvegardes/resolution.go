@@ -59,6 +59,7 @@ type StockagePlan struct {
 
 type JobPlan struct {
 	Cle              string           `json:"cle"`
+	Nom              string           `json:"nom"` // libellé : nom du job Databasus et du check Healthchecks
 	Namespace        string           `json:"namespace"`
 	Stockage         string           `json:"stockage"`
 	Slug             string           `json:"slug"`
@@ -112,16 +113,22 @@ type PasserellePlan struct {
 }
 
 type Plan struct {
-	Version      int              `json:"version"`
-	SHA256       string           `json:"sha256"`
-	DatabasusURL string           `json:"databasus_url,omitempty"`
-	HCURL        string           `json:"healthchecks_url,omitempty"`
-	HCPingURL    string           `json:"healthchecks_ping_url,omitempty"`
-	HCSiteURL    string           `json:"-"` // interface web de Healthchecks (liens du rapport) : jamais lue de la requête
-	Namespaces   []NamespacePlan  `json:"namespaces"`
-	Stockages    []StockagePlan   `json:"stockages"`
-	Passerelles  []PasserellePlan `json:"passerelles,omitempty"`
-	Jobs         []JobPlan        `json:"jobs"`
+	Version      int    `json:"version"`
+	SHA256       string `json:"sha256"`
+	DatabasusURL string `json:"databasus_url,omitempty"`
+	HCURL        string `json:"healthchecks_url,omitempty"`
+	HCPingURL    string `json:"healthchecks_ping_url,omitempty"`
+	HCSiteURL    string `json:"-"` // interface web de Healthchecks (liens du rapport) : jamais lue de la requête
+	// ZerobyteURL : URL de l'API Zerobyte, déduite de endpoint.md ; la gateway la remplace par sa propre configuration.
+	ZerobyteURL string           `json:"zerobyte_url,omitempty"`
+	Namespaces  []NamespacePlan  `json:"namespaces"`
+	Stockages   []StockagePlan   `json:"stockages"`
+	Passerelles []PasserellePlan `json:"passerelles,omitempty"`
+	Jobs        []JobPlan        `json:"jobs"` // jobs `database` (Databasus)
+	// Fichiers : jobs `files` (Zerobyte), actifs seulement.
+	Fichiers []FichierPlan `json:"fichiers,omitempty"`
+	// Volumes : volumes Zerobyte (un par machine et racine de disque) référencés par les jobs `files`.
+	Volumes []VolumePlan `json:"volumes,omitempty"`
 }
 
 // Verrou (jobs.lock.yaml) : ports de passerelle attribués, conservés d'une exécution à l'autre.
@@ -235,6 +242,95 @@ func ValiderCron(expr string) error {
 	return nil
 }
 
+// checkResolu : réglages du check Healthchecks d'un job (communs aux jobs `database` et `files`).
+type checkResolu struct {
+	Slug     string
+	GraceSec int
+	Canaux   []CanalAlerte
+	Definis  bool // la clé « canaux » est présente (job ou namespace)
+}
+
+// resoudreCheck valide et résout le check d'un job : slug unique dans TOUT le fichier (database et files), grâce, canaux d'alerte.
+func (r *Resultat) resoudreCheck(f *Fichier, cle, ns string, c CheckJob, defaut *CheckDefaut, slugs, canalNS map[string]string) checkResolu {
+	var out checkResolu
+	out.Slug = c.Slug
+	if !reSlug.MatchString(out.Slug) {
+		r.add(Erreur, cle, "check.slug %q invalide (^[a-z0-9_-]{1,100}$)", out.Slug)
+	} else if autre, dup := slugs[out.Slug]; dup {
+		r.add(Erreur, cle, "check.slug %q déjà utilisé par le job %s", out.Slug, autre)
+	} else {
+		slugs[out.Slug] = cle
+	}
+	grace := time.Duration(0)
+	if c.Grace != nil {
+		grace = c.Grace.Duration
+	} else if defaut != nil {
+		grace = defaut.Grace.Duration
+	}
+	out.GraceSec = int(grace.Seconds())
+	out.Canaux, out.Definis = append([]CanalAlerte(nil), c.Canaux...), c.Canaux != nil
+	if !out.Definis {
+		out.Canaux = append([]CanalAlerte(nil), f.Namespaces[ns].Healthchecks.Canaux...)
+		out.Definis = f.Namespaces[ns].Healthchecks.Canaux != nil
+	}
+	if len(out.Canaux) == 0 {
+		r.add(Avertissement, cle, "aucun canal d'alerte : les échecs ne seront pas notifiés (healthchecks.canaux du namespace %q ou check.canaux ; %s)", ns,
+			map[bool]string{true: "liste vide : les canaux du check seront retirés", false: "clé absente : les canaux d'un check existant ne sont pas modifiés"}[out.Definis])
+	}
+	for i, c := range out.Canaux {
+		c.Nom, c.Type = strings.TrimSpace(c.Nom), strings.ToLower(strings.TrimSpace(c.Type))
+		if c.Type == "" {
+			c.Type = "email"
+		}
+		c.ID = strings.ToLower(strings.TrimSpace(c.ID))
+		out.Canaux[i] = c
+		if autre, ok := canalNS[c.ID]; c.ID != "" && ok && autre != ns {
+			r.add(Erreur, cle, "canal %s déjà utilisé par le namespace %q : un canal Healthchecks appartient à un seul projet (clé d'API du mauvais projet ?)", c.ID, autre)
+		} else if c.ID != "" {
+			canalNS[c.ID] = ns
+		}
+		switch {
+		case c.ID != "" && !reUUID.MatchString(c.ID):
+			r.add(Erreur, cle, "canal id %q : UUID attendu (champ « id » de GET /api/v3/channels/)", c.ID)
+		case c.ID != "" && !reTypeCanal.MatchString(c.Type):
+			r.add(Erreur, cle, "canal %s : type %q invalide (ex. email)", c.ID, c.Type)
+		case c.ID != "":
+			// identifié par id : le nom est facultatif
+		case strings.Contains(c.Nom, "A_FOURNIR"):
+			r.add(Erreur, cle, "canal : nom exact de l'intégration à fournir (A_FOURNIR) : page Integrations du projet Healthchecks")
+		case c.Nom == "" || strings.Contains(c.Nom, ","):
+			r.add(Erreur, cle, "canal : nom d'intégration vide ou contenant une virgule (%q)", c.Nom)
+		case !reTypeCanal.MatchString(c.Type):
+			r.add(Erreur, cle, "canal %q : type %q invalide (ex. email)", c.Nom, c.Type)
+		}
+	}
+	switch {
+	case grace < time.Minute:
+		r.add(Erreur, cle, "grâce absente ou inférieure à 1 minute (minimum de Healthchecks.io)")
+	case grace < 15*time.Minute:
+		r.add(Avertissement, cle, "grâce de %s : courte pour une sauvegarde (une durée de dump plus longue déclenchera une fausse alerte)", grace)
+	}
+	return out
+}
+
+// verifierNom : `nom` obligatoire (libellé lisible), sans caractère de contrôle, unique par namespace dans tout le fichier (database et files).
+func verifierNom(r *Resultat, cle, section, nom, ns string, vus map[string]string) {
+	switch {
+	case nom == "":
+		r.add(Erreur, cle, "nom: obligatoire (libellé lisible du job : nom du job Databasus, du planning Zerobyte et du check Healthchecks)")
+		return
+	case !reTexte.MatchString(nom) || len([]rune(nom)) > 100:
+		r.add(Erreur, cle, "nom %q invalide (100 caractères au plus, sans caractère de contrôle)", nom)
+		return
+	}
+	k := ns + "\x00" + nom
+	if autre, dup := vus[k]; dup {
+		r.add(Erreur, cle, "nom %q déjà utilisé dans le namespace %q par le job %s : les libellés sont uniques", nom, ns, autre)
+		return
+	}
+	vus[k] = section + "/" + cle
+}
+
 // Analyser valide jobs.yaml contre le dépôt et produit le plan résolu. Les erreurs sont dans Diagnostics (niveau erreur).
 func Analyser(f *Fichier, o Options) *Resultat {
 	r := &Resultat{Verrou: &Verrou{Version: 1, Passerelles: map[string]map[string]int{}}}
@@ -242,7 +338,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	if env == nil {
 		env = os.LookupEnv
 	}
-	plan := &Plan{Version: 1, SHA256: f.SHA256}
+	plan := &Plan{Version: VersionPlan, SHA256: f.SHA256}
 	r.Plan = plan
 
 	// ---- sections globales ----
@@ -412,9 +508,10 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	}
 	forwards := map[string][]forward{}
 	canalNS := map[string]string{} // id de canal Healthchecks → namespace : un canal appartient à un seul projet
+	noms := map[string]string{}    // « <namespace>\x00<nom> » → clé du job : un libellé par namespace
 	for _, cle := range f.NomsJobs() {
-		j := f.Jobs[cle]
-		jp := JobPlan{Cle: cle, Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: fuseauDefaut(f), CompteLectureSeule: compte}
+		j := f.Jobs.Database[cle]
+		jp := JobPlan{Cle: cle, Nom: strings.TrimSpace(j.Nom), Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: fuseauDefaut(f), CompteLectureSeule: compte}
 		switch j.CompteLectureSeule {
 		case "":
 		case "creer":
@@ -430,6 +527,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		if !reCle.MatchString(cle) {
 			r.add(Erreur, cle, "nom de job invalide (minuscules, chiffres, tirets)")
 		}
+		verifierNom(r, cle, "database", jp.Nom, j.Namespace, noms)
 		if _, ok := f.Namespaces[j.Namespace]; !ok {
 			r.add(Erreur, cle, "namespace %q non défini", j.Namespace)
 		}
@@ -462,63 +560,8 @@ func Analyser(f *Fichier, o Options) *Resultat {
 				r.add(Info, cle, "cron %q (%s) → %q UTC pour Databasus", j.Cron, jp.Fuseau, utc)
 			}
 		}
-		jp.Slug = j.Check.Slug
-		if !reSlug.MatchString(jp.Slug) {
-			r.add(Erreur, cle, "check.slug %q invalide (^[a-z0-9_-]{1,100}$)", jp.Slug)
-		} else if autre, dup := slugs[jp.Slug]; dup {
-			r.add(Erreur, cle, "check.slug %q déjà utilisé par le job %s", jp.Slug, autre)
-		} else {
-			slugs[jp.Slug] = cle
-		}
-		grace := time.Duration(0)
-		if j.Check.Grace != nil {
-			grace = j.Check.Grace.Duration
-		} else if f.Defauts.Check != nil {
-			grace = f.Defauts.Check.Grace.Duration
-		}
-		jp.GraceSec = int(grace.Seconds())
-		jp.Canaux, jp.CanauxDefinis = j.Check.Canaux, j.Check.Canaux != nil
-		if !jp.CanauxDefinis {
-			jp.Canaux = f.Namespaces[j.Namespace].Healthchecks.Canaux
-			jp.CanauxDefinis = jp.Canaux != nil
-		}
-		if len(jp.Canaux) == 0 {
-			r.add(Avertissement, cle, "aucun canal d'alerte : les échecs ne seront pas notifiés (healthchecks.canaux du namespace %q ou check.canaux ; %s)", j.Namespace,
-				map[bool]string{true: "liste vide : les canaux du check seront retirés", false: "clé absente : les canaux d'un check existant ne sont pas modifiés"}[jp.CanauxDefinis])
-		}
-		for i, c := range jp.Canaux {
-			c.Nom, c.Type = strings.TrimSpace(c.Nom), strings.ToLower(strings.TrimSpace(c.Type))
-			if c.Type == "" {
-				c.Type = "email"
-			}
-			c.ID = strings.ToLower(strings.TrimSpace(c.ID))
-			jp.Canaux[i] = c
-			if autre, ok := canalNS[c.ID]; c.ID != "" && ok && autre != j.Namespace {
-				r.add(Erreur, cle, "canal %s déjà utilisé par le namespace %q : un canal Healthchecks appartient à un seul projet (clé d'API du mauvais projet ?)", c.ID, autre)
-			} else if c.ID != "" {
-				canalNS[c.ID] = j.Namespace
-			}
-			switch {
-			case c.ID != "" && !reUUID.MatchString(c.ID):
-				r.add(Erreur, cle, "canal id %q : UUID attendu (champ « id » de GET /api/v3/channels/)", c.ID)
-			case c.ID != "" && !reTypeCanal.MatchString(c.Type):
-				r.add(Erreur, cle, "canal %s : type %q invalide (ex. email)", c.ID, c.Type)
-			case c.ID != "":
-				// identifié par id : le nom est facultatif
-			case strings.Contains(c.Nom, "A_FOURNIR"):
-				r.add(Erreur, cle, "canal : nom exact de l'intégration à fournir (A_FOURNIR) : page Integrations du projet Healthchecks")
-			case c.Nom == "" || strings.Contains(c.Nom, ","):
-				r.add(Erreur, cle, "canal : nom d'intégration vide ou contenant une virgule (%q)", c.Nom)
-			case !reTypeCanal.MatchString(c.Type):
-				r.add(Erreur, cle, "canal %q : type %q invalide (ex. email)", c.Nom, c.Type)
-			}
-		}
-		switch {
-		case grace < time.Minute:
-			r.add(Erreur, cle, "grâce absente ou inférieure à 1 minute (minimum de Healthchecks.io)")
-		case grace < 15*time.Minute:
-			r.add(Avertissement, cle, "grâce de %s : courte pour une sauvegarde (une durée de dump plus longue déclenchera une fausse alerte)", grace)
-		}
+		ck := r.resoudreCheck(f, cle, j.Namespace, j.Check, f.Defauts.Check, slugs, canalNS)
+		jp.Slug, jp.GraceSec, jp.Canaux, jp.CanauxDefinis = ck.Slug, ck.GraceSec, ck.Canaux, ck.Definis
 		// source
 		src, err := ParserSource(j.Source)
 		if err != nil {
@@ -659,13 +702,17 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		}
 		plan.Jobs = append(plan.Jobs, jp)
 	}
-	if o.VerifierSecrets {
+	if o.VerifierSecrets && len(f.Jobs.Database) > 0 {
 		for _, n := range []string{VarDatabasusEmail, VarDatabasusMdp} {
 			if v, ok := env(n); !ok || v == "" {
 				r.add(Erreur, "", "variable d'environnement %s absente", n)
 			}
 		}
 	}
+
+	// ---- jobs `files` (Zerobyte) : mêmes namespaces, mêmes slugs de check, mêmes canaux ----
+	r.analyserFichiers(f, o, plan, slugs, canalNS, noms, env)
+	controlerVariablesFichiers(f, o, r, plan)
 
 	// ---- ports des passerelles + serve.json ----
 	for _, k := range sortedKeys(pass) {

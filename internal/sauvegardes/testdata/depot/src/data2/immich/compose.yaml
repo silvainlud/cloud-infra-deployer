@@ -1,9 +1,17 @@
 services:
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:v3
+    volumes:
+      - /mnt/hdd/app-data/immich/library:/usr/src/app/upload
+      - model-cache:/cache
+      - ./config/immich.json:/config/immich.json:ro
   postgres:
     image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.1
     environment:
       POSTGRES_USER: postgres
       POSTGRES_DB: immich
+    volumes:
+      - /mnt/hdd/app-data/immich/postgres:/var/lib/postgresql/data
     networks:
       default:
       db-backup:
@@ -17,3 +25,5 @@ services:
           - immich-cache
   postgres-isole:
     image: postgres:16
+volumes:
+  model-cache:

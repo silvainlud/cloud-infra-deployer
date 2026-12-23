@@ -46,7 +46,9 @@ func TestConvertirCronEnUTC(t *testing.T) {
 }
 
 func TestPlanFuseauParis(t *testing.T) {
+	// Zerobyte lit les cron dans son TZ : on supprime les jobs `files` (testés ailleurs) pour ne contrôler que Databasus.
 	f := jobsTest(t, [2]string{"fuseau: UTC", "fuseau: Europe/Paris"})
+	f.Jobs.Files = nil
 	ete := func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }
 	hiver := func() time.Time { return time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC) }
 	for nom, c := range map[string]struct {

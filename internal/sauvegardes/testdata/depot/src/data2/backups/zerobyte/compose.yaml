@@ -1,0 +1,12 @@
+services:
+  zerobyte:
+    image: ghcr.io/nicotsx/zerobyte:v0.47.1
+    environment:
+      - TZ=UTC
+      - WEBHOOK_ALLOWED_ORIGINS=https://ping.hc.example.test
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./rclone.conf:/root/.config/rclone/rclone.conf:ro
+      - /app-data/zerobyte/lib:/var/lib/zerobyte
+      - /mnt/hdd:/mnt/hdd
+      - /app-data:/mnt/app-data
