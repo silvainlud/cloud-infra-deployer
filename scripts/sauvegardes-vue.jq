@@ -67,7 +67,8 @@ def ret:
         planning: "\($j.cron_local) \($j.fuseau)" + (if $j.cron != $j.cron_local then " (UTC \($j.cron))" else "" end),
         retention: ($j | ret), stockage: $j.stockage,
         databasus: (if $b == null then "—" else ($b | lab) + (if ($pl != null and ($pl | cat) != "inchange" and ($pl | lab) != ($b | lab)) then " · planning " + ($pl | lab) else "" end) end),
-        healthchecks: (if $ck == null then "—" else ($ck | lab) + (if ($no != null and ($no | cat) != "inchange" and ($no | lab) != ($ck | lab)) then " · webhook " + ($no | lab) else "" end) end),
+        healthchecks: (if $ck == null then "—" else ($ck | lab) + (if ($no != null and ($no | cat) != "inchange" and ($no | lab) != ($ck | lab)) then " · webhook " + ($no | lab) else "" end) end)
+                        + (if (($j.canaux // []) | length) > 0 then " · " + ([ ($j.canaux // [])[] | "🔔 \(.type // "email") (" + (if (.id // "") != "" then "\(.id[0:8])…" else "« \(.nom) »" end) + ")" ] | join(", ")) else "" end),
         resultat: (if ($es | length) == 0 then "⚪" elif ($es | map(cat) | index("echec")) != null then "❌" else "✅" end) };
   ($jobs | map(vuejob)) as $vj
 | ($vj | map(select(.resultat == "❌")) | length) as $nko

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -310,6 +311,25 @@ func resoudreCanaux(voulus []sauvegardes.CanalAlerte, dispo []healthchecks.Canal
 	vus := map[string]bool{}
 	var ids []string
 	for _, v := range voulus {
+		if v.ID != "" { // identifié par son id : doit exister dans CE projet et avoir le type déclaré
+			var c *healthchecks.Canal
+			for i := range dispo {
+				if strings.EqualFold(dispo[i].ID, v.ID) {
+					c = &dispo[i]
+				}
+			}
+			switch {
+			case c == nil:
+				return "", fmt.Errorf("canal %s introuvable dans le projet « %s » : clé API du mauvais projet ?", v.ID, projet)
+			case !strings.EqualFold(c.Kind, v.Type):
+				return "", fmt.Errorf("canal %s du projet « %s » : type %q, %q attendu dans jobs.yaml", v.ID, projet, c.Kind, v.Type)
+			}
+			if !vus[c.ID] {
+				vus[c.ID] = true
+				ids = append(ids, c.ID)
+			}
+			continue
+		}
 		var trouves, memeNom, memeType []healthchecks.Canal
 		for _, c := range dispo {
 			bonNom, bonType := c.Name == v.Nom, strings.EqualFold(c.Kind, v.Type)
@@ -436,7 +456,7 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 				}
 				s.noterUUID(j, nouveau.UUID)
 			}
-			s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true)})
+			s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(true), Detail: detailCanaux(spec, s.o.DryRun)})
 		default:
 			s.noterUUID(j, ck.UUID)
 			if d := spec.Differences(*ck); len(d) > 0 {
@@ -446,7 +466,12 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []sauvegardes.JobPla
 						continue
 					}
 				}
-				s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ")})
+				s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: s.simule(false), Detail: strings.Join(d, ", ") + func() string {
+					if x := detailCanaux(spec, s.o.DryRun); x != "" && slices.Contains(d, "channels") {
+						return " ; " + x
+					}
+					return ""
+				}()})
 			} else {
 				s.ajoute(Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: j.Slug, Namespace: ns.Cle, Action: Inchange})
 			}
@@ -1008,4 +1033,23 @@ func (s *synchro) annoterAuth(j sauvegardes.JobPlan, user string, err error) err
 	s.o.journal().Error("❌ authentification MongoDB refusée : authSource, utilisateur ou mot de passe ?", "job", j.Cle, "auth_source", auth,
 		"utilisateur", masque, "hote_port", fmt.Sprintf("%s:%d", j.Hote, j.Port), "direct", true)
 	return &diag.Annotee{Err: err, Note: "échec d'authentification MongoDB : vérifier l'utilisateur, le mot de passe et la base d'authentification (auth_database, actuellement « " + auth + " »)"}
+}
+
+// detailCanaux : « rattacherait / rattaché : canal e-mail (5dff4735…) » : identifiants abrégés, jamais d'adresse.
+func detailCanaux(spec healthchecks.Spec, simulation bool) string {
+	if !spec.ChannelsSet || spec.Channels == "" {
+		return ""
+	}
+	var ab []string
+	for _, id := range strings.Split(spec.Channels, ",") {
+		if len(id) > 8 {
+			id = id[:8] + "…"
+		}
+		ab = append(ab, id)
+	}
+	verbe := "canal rattaché"
+	if simulation {
+		verbe = "rattacherait le canal"
+	}
+	return verbe + " (" + strings.Join(ab, ", ") + ")"
 }

@@ -436,3 +436,24 @@ func TestStockageStylePathParDefaut(t *testing.T) {
 		t.Errorf("défaut = path ; false explicite = virtual-hosted : %v %v %v", s.A.StylePath(), s.B.StylePath(), s.C.StylePath())
 	}
 }
+
+func TestCanalIDValidation(t *testing.T) {
+	const id = "5dff4735-f074-4b4d-857e-acf758def289"
+	media := "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ nom: \"Email\" }] } }"
+	avec := func(canal string) *Resultat {
+		f := jobsTest(t, [2]string{media, "  media: { nom: \"Multimédia\", healthchecks: { canaux: [" + canal + "] } }"})
+		return analyser(t, f, map[string]string{}, false)
+	}
+	if r := avec("{ id: " + id + ", type: email }"); contient(r, Erreur, "canal") {
+		t.Errorf("id sans nom refusé : %v", r.Erreurs())
+	}
+	if r := avec("{ id: pas-un-uuid, type: email }"); !contient(r, Erreur, "UUID attendu") {
+		t.Errorf("uuid invalide accepté : %v", r.Diagnostics)
+	}
+	// même id dans deux namespaces : un canal appartient à un seul projet
+	f := jobsTest(t, [2]string{media, "  media: { nom: \"Multimédia\", healthchecks: { canaux: [{ id: " + id + " }] } }"},
+		[2]string{"healthchecks: { canaux: [{ nom: \"Email\" }] } }", "healthchecks: { canaux: [{ id: " + id + " }] } }"})
+	if r := analyser(t, f, map[string]string{}, false); !contient(r, Erreur, "un seul projet") {
+		t.Errorf("même id dans deux namespaces accepté : %v", r.Diagnostics)
+	}
+}

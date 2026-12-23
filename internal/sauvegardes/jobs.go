@@ -63,7 +63,9 @@ type Namespace struct {
 }
 
 // CanalAlerte : une intégration du projet Healthchecks (Integrations → Add Integration → Email, puis nom exact sur la ligne).
+// ID (UUID du canal, champ « id » de GET /api/v3/channels/) est prioritaire sur le nom, qui devient facultatif et informatif.
 type CanalAlerte struct {
+	ID   string `yaml:"id" json:"id,omitempty"`
 	Nom  string `yaml:"nom" json:"nom"`
 	Type string `yaml:"type" json:"type"` // type d'intégration (« email »), défaut email
 }

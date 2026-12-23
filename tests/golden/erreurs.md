@@ -31,7 +31,7 @@ Workspace Databasus « Silvain.EU | Infra » · projet Healthchecks [Infra](http
 
 | Job | Source · accès | Base | Planning (Paris) | Rétention | Databasus | Healthchecks | |
 |---|---|---|---|---|---|---|---|
-| `keycloak-primary` | data2/keycloak/database#postgres · reseau | postgres · keycloak | 0 2 * * * Europe/Paris (UTC 0 1 * * *) | 24h/7j/4s/6m/1a | ⏭️ inchangé | ⏭️ inchangé | ✅ |
+| `keycloak-primary` | data2/keycloak/database#postgres · reseau | postgres · keycloak | 0 2 * * * Europe/Paris (UTC 0 1 * * *) | 24h/7j/4s/6m/1a | ⏭️ inchangé | ⏭️ inchangé · 🔔 email (5dff4735…) | ✅ |
 | `keycloak-secondary` | project/keycloak/database#postgres · passerelle passerelle-db:5440 | postgres · keycloak | 30 2 * * * Europe/Paris (UTC 30 1 * * *) | 24h/10j/8s/5m/3a | ❌ échec | — | ❌ |
 
 ### ❌ Riftbound

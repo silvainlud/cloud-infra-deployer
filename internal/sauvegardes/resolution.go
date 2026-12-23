@@ -410,6 +410,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		seed       int
 	}
 	forwards := map[string][]forward{}
+	canalNS := map[string]string{} // id de canal Healthchecks → namespace : un canal appartient à un seul projet
 	for _, cle := range f.NomsJobs() {
 		j := f.Jobs[cle]
 		jp := JobPlan{Cle: cle, Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: fuseauDefaut(f), CompteLectureSeule: compte}
@@ -489,8 +490,20 @@ func Analyser(f *Fichier, o Options) *Resultat {
 			if c.Type == "" {
 				c.Type = "email"
 			}
+			c.ID = strings.ToLower(strings.TrimSpace(c.ID))
 			jp.Canaux[i] = c
+			if autre, ok := canalNS[c.ID]; c.ID != "" && ok && autre != j.Namespace {
+				r.add(Erreur, cle, "canal %s déjà utilisé par le namespace %q : un canal Healthchecks appartient à un seul projet (clé d'API du mauvais projet ?)", c.ID, autre)
+			} else if c.ID != "" {
+				canalNS[c.ID] = j.Namespace
+			}
 			switch {
+			case c.ID != "" && !reUUID.MatchString(c.ID):
+				r.add(Erreur, cle, "canal id %q : UUID attendu (champ « id » de GET /api/v3/channels/)", c.ID)
+			case c.ID != "" && !reTypeCanal.MatchString(c.Type):
+				r.add(Erreur, cle, "canal %s : type %q invalide (ex. email)", c.ID, c.Type)
+			case c.ID != "":
+				// identifié par id : le nom est facultatif
 			case strings.Contains(c.Nom, "A_FOURNIR"):
 				r.add(Erreur, cle, "canal : nom exact de l'intégration à fournir (A_FOURNIR) : page Integrations du projet Healthchecks")
 			case c.Nom == "" || strings.Contains(c.Nom, ","):
@@ -885,6 +898,10 @@ func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(stri
 				t := x.Type
 				if t == "" {
 					t = "email"
+				}
+				if len(x.ID) >= 8 {
+					noms = append(noms, fmt.Sprintf("canal %s… (%s)", x.ID[:8], t))
+					continue
 				}
 				noms = append(noms, fmt.Sprintf("« %s » (%s)", x.Nom, t))
 			}

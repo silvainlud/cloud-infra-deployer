@@ -1128,3 +1128,62 @@ func TestCompteExistantEtReplique(t *testing.T) {
 		t.Errorf("message : %s", m)
 	}
 }
+
+// Canal identifié par son id (intégration e-mail créée à la main) : id prioritaire, vérifié dans CE projet, rattaché sans jamais « * ».
+func TestCanalParID(t *testing.T) {
+	const id = "5dff4735-f074-4b4d-857e-acf758def289"
+	pose := func(b *banc, canal sauvegardes.CanalAlerte) {
+		for i := range b.plan.Jobs {
+			if b.plan.Jobs[i].Namespace == "infra" {
+				b.plan.Jobs[i].Canaux = []sauvegardes.CanalAlerte{canal}
+				b.plan.Jobs[i].CanauxDefinis = true
+			}
+		}
+	}
+	b := nouveauBanc(t)
+	b.hc.Canaux[cleAPIInfra] = append(b.hc.Canaux[cleAPIInfra], fakehc.Canal{ID: id, Name: "Courriel perso", Kind: "email"})
+	pose(b, sauvegardes.CanalAlerte{ID: id, Type: "email"}) // sans nom
+	// simulation : « rattacherait le canal »
+	r, err := b.lancer(true, false)
+	if err != nil || !strings.Contains(r.Texte(), "rattacherait le canal (5dff4735…)") {
+		t.Fatalf("simulation : %v\n%s", err, r.Texte())
+	}
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range b.hc.Checks(cleAPIInfra) {
+		if c.Channels != id || strings.Contains(c.Channels, "*") {
+			t.Errorf("canal rattaché : %q", c.Channels)
+		}
+	}
+	// idempotence : rien à modifier, aucun texte ne révèle d'adresse
+	r, err = b.lancer(false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range r.Elements {
+		if e.Type == "check" && e.Namespace == "infra" && e.Action != Inchange {
+			t.Errorf("deuxième passe : %+v", e)
+		}
+	}
+	// id absent du projet, type différent
+	for nom, c := range map[string]sauvegardes.CanalAlerte{
+		"id absent":      {ID: "99999999-0000-4000-8000-000000000009", Type: "email"},
+		"type différent": {ID: id, Type: "slack"},
+	} {
+		b2 := nouveauBanc(t)
+		b2.hc.Canaux[cleAPIInfra] = append(b2.hc.Canaux[cleAPIInfra], fakehc.Canal{ID: id, Name: "x", Kind: "email"})
+		pose(b2, c)
+		r, err := b2.lancer(false, false)
+		attendu := "introuvable dans le projet"
+		if nom == "type différent" {
+			attendu = "type \"email\""
+		}
+		if err == nil || !strings.Contains(r.Texte(), attendu) {
+			t.Errorf("%s : %v\n%s", nom, err, r.Texte())
+		}
+		if len(b2.hc.Checks(cleAPIInfra)) != 0 {
+			t.Errorf("%s : aucun check sans alerte", nom)
+		}
+	}
+}

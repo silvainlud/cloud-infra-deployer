@@ -67,7 +67,14 @@
     "Mensuelles": 6,
     "Annuelles": 1
    },
-   "compte_lecture_seule": "creer"
+   "compte_lecture_seule": "creer",
+   "canaux": [
+    {
+     "id": "5dff4735-f074-4b4d-857e-acf758def289",
+     "type": "email"
+    }
+   ],
+   "canaux_definis": true
   },
   {
    "cle": "keycloak-secondary",
