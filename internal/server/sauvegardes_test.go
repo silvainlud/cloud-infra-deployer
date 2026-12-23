@@ -57,12 +57,12 @@ func nouveauSauv(t *testing.T) *bancSauv {
 		t.Fatal(res.Erreurs())
 	}
 	env := map[string]string{"DATABASUS_EMAIL": "tech@example.test", "DATABASUS_PASSWORD": mdpTech,
-		"HC_API_KEY_INFRA": cleAPI, "HC_API_KEY_MEDIA": cleAPI,
+		"HC_API_KEY_INFRA": cleAPI, "HC_API_KEY_MEDIA": cleAPI + "-media",
 		"S3_S3_TEST_ACCESS_KEY": "a", "S3_S3_TEST_SECRET_KEY": "b"}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		env["DBADMIN_"+j+"_USER"], env["DBADMIN_"+j+"_PASSWORD"] = "adm", "pw"
 	}
-	b := &bancSauv{db: fakedatabasus.New("tech@example.test", mdpTech), hc: fakehc.New(cleAPI), plan: res.Plan}
+	b := &bancSauv{db: fakedatabasus.New("tech@example.test", mdpTech), hc: fakehc.New(cleAPI, cleAPI+"-media"), plan: res.Plan}
 	sdb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if b.porte != nil && r.URL.Path == "/api/v1/sessions" {
 			<-b.porte
@@ -165,7 +165,7 @@ func TestSauvegardesSimulationParDefautPuisApplication(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	json.Unmarshal(w.Body.Bytes(), &r)
-	if fin := b.attendre(t, r["id"].(string)); fin["etat"] != "reussi" || len(b.db.Bases) != 4 || len(b.hc.Checks(cleAPI)) != 4 {
+	if fin := b.attendre(t, r["id"].(string)); fin["etat"] != "reussi" || len(b.db.Bases) != 4 || len(b.hc.Checks(cleAPI))+len(b.hc.Checks(cleAPI+"-media")) != 4 {
 		t.Fatalf("%v (bases %d)", fin, len(b.db.Bases))
 	}
 	// la réponse ne contient aucun secret

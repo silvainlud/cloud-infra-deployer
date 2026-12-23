@@ -58,7 +58,7 @@ func TestValiderSauvegardesRefuse(t *testing.T) {
 
 func TestSyncSauvegardesCLI(t *testing.T) {
 	db := fakedatabasus.New("tech@example.test", "mdp")
-	hc := fakehc.New("cle-api")
+	hc := fakehc.New("cle-api-INFRA", "cle-api-MEDIA")
 	sdb, shc := httptest.NewServer(db), httptest.NewServer(hc)
 	defer sdb.Close()
 	defer shc.Close()
@@ -69,7 +69,7 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	t.Setenv("S3_S3_TEST_ACCESS_KEY", "a")
 	t.Setenv("S3_S3_TEST_SECRET_KEY", "b")
 	for _, ns := range []string{"INFRA", "MEDIA"} {
-		t.Setenv("HC_API_KEY_"+ns, "cle-api")
+		t.Setenv("HC_API_KEY_"+ns, "cle-api-"+ns)
 	}
 	for _, j := range []string{"KEYCLOAK_PRIMARY", "KEYCLOAK_SECONDARY", "IMMICH", "RIFTBOUND_MONGODB"} {
 		t.Setenv("DBADMIN_"+j+"_USER", "adm")
@@ -83,7 +83,7 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	if err := cmdSyncSauvegardes([]string{jobs, "--depot", depot, "--rapport", rap}); err != nil {
 		t.Fatal(err)
 	}
-	if len(db.Bases) != 0 || len(hc.Checks("cle-api")) != 0 {
+	if len(db.Bases) != 0 || len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")) != 0 {
 		t.Fatal("la simulation ne doit rien écrire")
 	}
 	b, _ := os.ReadFile(rap)
@@ -94,8 +94,8 @@ func TestSyncSauvegardesCLI(t *testing.T) {
 	if err := cmdSyncSauvegardes([]string{jobs, "--depot", depot, "--dry-run=false"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(db.Bases) != 4 || len(hc.Checks("cle-api")) != 4 {
-		t.Errorf("bases %d, checks %d", len(db.Bases), len(hc.Checks("cle-api")))
+	if len(db.Bases) != 4 || len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")) != 4 {
+		t.Errorf("bases %d, checks %d", len(db.Bases), len(hc.Checks("cle-api-INFRA"))+len(hc.Checks("cle-api-MEDIA")))
 	}
 	// secret manquant : refus avant tout appel
 	t.Setenv("HC_API_KEY_MEDIA", "")
