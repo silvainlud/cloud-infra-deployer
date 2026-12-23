@@ -155,6 +155,73 @@ Refus uniforme `403` (alias inconnu ou non autorisé), valeur validée par la re
 champs inconnus refusés, un déploiement actif par ressource, limitation de débit, clé d'idempotence, journal d'audit JSON sans
 jeton. Les jetons Coolify ne sont jamais journalisés ni renvoyés.
 
+## Sauvegardes (Databasus + Healthchecks.io)
+
+`jobs.yaml` (cloud-infra, `src/data2/backups/jobs.yaml`) décrit les sauvegardes ; la gateway configure **Databasus v3.67.1** (API `/api/v1`)
+et **Healthchecks.io v5.0.3** (API v3) pour qu'ils y correspondent. Personne ne l'appelle à la main : l'action `sauvegardes/` l'enchaîne.
+Spécification : `cloud-infra/docs/specs/databasus-sync.md`.
+
+| Commande | Rôle |
+|---|---|
+| `valider-sauvegardes <jobs.yaml> --depot <cloud-infra>` | valide le schéma strict et la cohérence avec les compose (réseau, alias, ports, moteur, base) et BACKUPS.md ; `--secrets` vérifie la présence des variables d'environnement ; `--plan <fichier>` écrit le plan résolu (sans secret) ; `--generer` écrit `jobs.lock.yaml` (ports de passerelle) et le `serve.json` Tailscale |
+| `sync-sauvegardes <jobs.yaml> --depot <cloud-infra>` | réconcilie Databasus et Healthchecks (idempotent). **Simulation par défaut** (`--dry-run=true`) ; `--dry-run=false` écrit ; `--supprimer-orphelins` ; `--rapport <fichier>`. Variables `DATABASUS_URL`, `HC_URL` |
+
+Rapport : `créé` / `mis à jour` / `inchangé` / `orphelin` (présent côté outil, absent de `jobs.yaml`). **Rien n'est jamais supprimé dans Databasus** ;
+côté Healthchecks, seuls les checks portant le tag `cloud-infra-deployer` sont supprimés, et seulement avec `--supprimer-orphelins` hors simulation.
+
+### Via la gateway
+
+`POST /v1/sauvegardes/syncs` (puis `GET /v1/sauvegardes/syncs/{id}`) : le client envoie le **plan résolu** (contrôlé : bornes, jeux de caractères)
+et non des URL ; celles de Databasus, de Healthchecks et du domaine de ping viennent uniquement de la section `sauvegardes:` de `ressources.yaml`.
+Jeton OIDC GitHub, liste blanche dépôt × ref × environnement × workflow, namespaces autorisés, une opération à la fois (`409` + `Retry-After`),
+journal d'audit sans secret.
+
+```yaml
+sauvegardes:
+  depots: [silvainlud/cloud-infra]
+  refs: [main]
+  environnements: [production]
+  workflows: [.github/workflows/sauvegardes.yml]
+  namespaces: [silvain-eu, multimedia]     # seuls ces namespaces (donc leurs secrets) sont traités
+  databasus_url: https://databasus.data2.silvain.eu
+  healthchecks_url: https://healthcheck.data2.silvain.eu
+  healthchecks_ping_url: https://ping.healthcheck.data2.silvain.eu/ping/
+  delai_minutes: 15
+```
+
+Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/sauvegardes@v1` (`jobs`, `depot`, `appliquer`, `supprimer_orphelins`,
+`url_proxy`, `audience`) ; le résumé Markdown/JSON est ajouté au résumé du job et déposé en artefact, même en cas d'échec.
+
+### Secrets (variables d'environnement de la gateway uniquement)
+
+| Variable | Rôle |
+|---|---|
+| `DATABASUS_EMAIL`, `DATABASUS_PASSWORD` | compte technique Databasus (administrateur de l'instance, sans 2FA ni Turnstile) |
+| `HC_API_KEY_<NS>`, `HC_PING_KEY_<NS>` | clé d'API et clé de ping du projet Healthchecks du namespace |
+| `S3_<STOCKAGE>_ACCESS_KEY`, `S3_<STOCKAGE>_SECRET_KEY` | stockage S3 (la partie non sensible est dans `jobs.yaml`) |
+| `DBADMIN_<JOB>_USER`, `DBADMIN_<JOB>_PASSWORD` | compte capable de créer le compte en lecture seule (`compte_lecture_seule: creer`) |
+| `DBBASE_<JOB>` | optionnel : nom de la base quand elle ne se déduit pas du compose (sinon `base:` dans `jobs.yaml`) |
+
+Aucun secret n'apparaît dans les journaux, rapports, plans ni messages d'erreur.
+
+### Choix de conception
+
+- Cron appliqué tel quel en **UTC** des deux côtés (Databasus lit les cron en UTC) ; un avertissement est émis si `fuseau` ≠ UTC.
+- Base Databasus nommée comme le job ; notifier webhook `ping-<slug>` qui appelle `<ping>/<clé>/<slug>` ; check Healthchecks « Sauvegarde <job> »
+  filtré sur le corps (`Backup completed` / `Backup failed`).
+- Chiffrement `NONE`, `sslMode` désactivé, rétention GFS plus valeurs neutres `period`/`count` : à confirmer (voir « Points à confirmer »).
+- Préfixe S3 `<préfixe>/<namespace>` (figé à la création côté Databasus) ; `path_style` → `isVirtualHostedStyle` inversé.
+- Compte en lecture seule : créé uniquement à la création de la base ou si son adresse change (le mot de passe n'est renvoyé qu'une fois).
+- Adresses : aucune dans `jobs.yaml` ; déduites des compose. Les bases d'un autre serveur passent par la passerelle Tailscale
+  (ports attribués dès 5440, stables via `jobs.lock.yaml`, `serve.json` existant préservé, redirections non gérées conservées avec avertissement).
+- Pas de dépendance à l'opérateur Kubernetes tiers archivé.
+
+### À tester sur de vraies instances (non faits ici)
+
+Le contrat Databasus est figé par des fixtures et un faux serveur validé contre l'OpenAPI de la v3.67.1 ; aucune instance réelle n'a été contactée.
+À vérifier : le corps exact du webhook (mots-clés lus dans le code source de Databasus), la création réelle d'un compte limité,
+l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak, le compte technique sans 2FA, l'API Healthchecks en production.
+
 ## Lancer en local
 
 Sans Coolify ni GitHub : un faux Coolify et un faux émetteur OIDC fournissent tout ce qu'il faut (dans le dev container ou avec Go 1.23).
