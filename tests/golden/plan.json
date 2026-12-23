@@ -1,0 +1,119 @@
+{
+ "version": 1,
+ "sha256": "x",
+ "namespaces": [
+  {
+   "cle": "infra",
+   "nom": "Infra",
+   "workspace": "Silvain.EU | Infra",
+   "projet_healthchecks_id": "00000000-0000-0000-0000-000000000001",
+   "projet_healthchecks": "Infra"
+  },
+  {
+   "cle": "riftbound",
+   "nom": "Riftbound",
+   "workspace": "Riftbound",
+   "projet_healthchecks_id": "00000000-0000-0000-0000-000000000002",
+   "projet_healthchecks": "Riftbound"
+  }
+ ],
+ "stockages": [
+  {
+   "cle": "s3-exemple",
+   "type": "s3",
+   "endpoint": "https://s3.exemple.test",
+   "region": "us-east-1",
+   "bucket": "databasus",
+   "prefix": "",
+   "path_style": true
+  }
+ ],
+ "passerelles": [
+  {
+   "cle": "passerelle-db",
+   "serveur": "project",
+   "hote": "100.64.0.5",
+   "redirections": [
+    {
+     "port": 5440,
+     "cible": "keycloak-postgres:5432",
+     "job": "keycloak-secondary"
+    },
+    {
+     "port": 5442,
+     "cible": "riftbound-database:27017",
+     "job": "riftbound-mongodb"
+    }
+   ]
+  }
+ ],
+ "jobs": [
+  {
+   "cle": "keycloak-primary",
+   "namespace": "infra",
+   "stockage": "s3-exemple",
+   "slug": "db-keycloak-primary",
+   "type": "postgres",
+   "source": "data2/keycloak/database#postgres",
+   "chemin": "reseau",
+   "base": "keycloak",
+   "cron": "0 1 * * *",
+   "cron_local": "0 2 * * *",
+   "fuseau": "Europe/Paris",
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 6,
+    "Annuelles": 1
+   },
+   "compte_lecture_seule": "creer"
+  },
+  {
+   "cle": "keycloak-secondary",
+   "namespace": "infra",
+   "stockage": "s3-exemple",
+   "slug": "db-keycloak-secondary",
+   "type": "postgres",
+   "source": "project/keycloak/database#postgres",
+   "chemin": "passerelle",
+   "passerelle": "passerelle-db",
+   "port": 5440,
+   "base": "keycloak",
+   "cron": "30 1 * * *",
+   "cron_local": "30 2 * * *",
+   "fuseau": "Europe/Paris",
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 10,
+    "Hebdomadaires": 8,
+    "Mensuelles": 5,
+    "Annuelles": 3
+   },
+   "compte_lecture_seule": "utiliser_existant"
+  },
+  {
+   "cle": "riftbound-mongodb",
+   "namespace": "riftbound",
+   "stockage": "s3-exemple",
+   "slug": "db-riftbound-mongodb",
+   "type": "mongodb",
+   "source": "project/riftbound/mongodb#mongodb",
+   "chemin": "passerelle",
+   "passerelle": "passerelle-db",
+   "port": 5442,
+   "base": "riftbound",
+   "cron": "15 1 * * *",
+   "cron_local": "15 2 * * *",
+   "fuseau": "Europe/Paris",
+   "retention": {
+    "Horaires": 24,
+    "Quotidiennes": 7,
+    "Hebdomadaires": 4,
+    "Mensuelles": 6,
+    "Annuelles": 1
+   },
+   "compte_lecture_seule": "creer"
+  }
+ ]
+}

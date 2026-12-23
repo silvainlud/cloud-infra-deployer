@@ -1,0 +1,146 @@
+{
+ "commit": "abc1234def",
+ "workflow": "Sync sauvegardes",
+ "run_url": "https://github.com/exemple/depot/actions/runs/77",
+ "operation": "11c66a684131500a",
+ "duree_s": 42,
+ "etat": "reussi",
+ "rapport": {
+  "dry_run": true,
+  "version_databasus": "v3.67.1",
+  "elements": [
+   {
+    "type": "base",
+    "cle": "keycloak-primary",
+    "namespace": "infra",
+    "action": "cree (simulation)",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "planning",
+    "cle": "keycloak-primary",
+    "namespace": "infra",
+    "action": "cree (simulation)",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-keycloak-primary",
+    "namespace": "infra",
+    "action": "cree (simulation)",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "check",
+    "cle": "db-keycloak-primary",
+    "namespace": "infra",
+    "action": "cree (simulation)",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "base",
+    "cle": "keycloak-secondary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "planning",
+    "cle": "keycloak-secondary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-keycloak-secondary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "check",
+    "cle": "db-keycloak-secondary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "base",
+    "cle": "riftbound-mongodb",
+    "namespace": "riftbound",
+    "action": "mis_a_jour (simulation)",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "planning",
+    "cle": "riftbound-mongodb",
+    "namespace": "riftbound",
+    "action": "mis_a_jour (simulation)",
+    "detail": "rétention",
+    "projet_id": ""
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-riftbound-mongodb",
+    "namespace": "riftbound",
+    "action": "mis_a_jour (simulation)",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "check",
+    "cle": "db-riftbound-mongodb",
+    "namespace": "riftbound",
+    "action": "mis_a_jour (simulation)",
+    "detail": "",
+    "projet_id": ""
+   }
+  ],
+  "echecs": 0,
+  "avertissements": [
+   "namespace infra : 2 job(s) sans canal d'alerte : les échecs ne seront pas notifiés",
+   "namespace riftbound : 1 job(s) sans canal d'alerte : les échecs ne seront pas notifiés"
+  ],
+  "projets_healthchecks": [
+   {
+    "namespace": "infra",
+    "nom": "Infra",
+    "id": "00000000-0000-0000-0000-000000000001",
+    "lien": "https://hc.exemple.test/projects/00000000-0000-0000-0000-000000000001/checks/",
+    "jobs": [
+     "keycloak-primary",
+     "keycloak-secondary"
+    ]
+   },
+   {
+    "namespace": "riftbound",
+    "nom": "Riftbound",
+    "id": "00000000-0000-0000-0000-000000000002",
+    "lien": "https://hc.exemple.test/projects/00000000-0000-0000-0000-000000000002/checks/",
+    "jobs": [
+     "riftbound-mongodb"
+    ]
+   }
+  ],
+  "identifiants_bases": [
+   {
+    "job": "keycloak-primary",
+    "origine": "utilisateur ← POSTGRES_USER (ressource keycloak-data2-database) ; mot de passe ← KEYCLOAK_DB_PASSWORD (ressource keycloak-data2-database)"
+   },
+   {
+    "job": "riftbound-mongodb",
+    "origine": "utilisateur ← MONGO_INITDB_ROOT_USERNAME (ressource riftbound-mongodb) ; mot de passe ← MONGO_INITDB_ROOT_PASSWORD (ressource riftbound-mongodb)"
+   }
+  ]
+ }
+}

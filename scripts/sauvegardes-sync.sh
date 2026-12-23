@@ -28,24 +28,20 @@ ecrire_resume() {
   [ "$code" = 0 ] && etat=reussi || etat=echec
   local base='{}'
   if [ -n "$reponse" ] && [ -s "$reponse" ]; then base="$(cat "$reponse")"; fi
+  local brut="$SUMMARY_DIR/.resume-brut.json" plan="${PLAN:-}"
+  [ -s "${plan:-}" ] || { plan="$SUMMARY_DIR/.plan-vide.json"; echo '{}' >"$plan"; }
   jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" \
-    --arg e "$etape" --arg m "$message" --arg s "$etat" \
-    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u}
-     + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$SUMMARY_DIR/sauvegardes-sync-summary.json"
-  {
-    jq -r "$EMOJI"'
-      (if .etat == "reussi" then "✅" else "❌" end) as $i
-      | "### \($i) Synchronisation des sauvegardes" + (if .rapport.dry_run then " (simulation)" else "" end) + (if .operation then " `\(.operation)`" else "" end) + " : \(.etat)",
-        "",
-        "Commit `\(.commit[0:7])` · [exécution](\(.run_url))" + (if .workflow != "" then " · \(.workflow)" else "" end),
-        (if .rapport then
-          "", "| Type | Élément | Namespace | Action | Détail |", "|---|---|---|---|---|",
-          (.rapport.elements[] | "| \(.type) | `\(.cle)` | \(.namespace // "")\(if (.projet_id // "") != "" then " (projet `\(.projet_id)`)" else "" end) | \(if (.action | contains("simulation")) then "simulation" else (.action | split(" ")[0]) end | emoji) \(.action) | \(.detail // "") |"),
-          (.rapport.projets_healthchecks // [] | .[] | "", "🩺 Projet Healthchecks « \(.nom // .namespace) » (\(.namespace)) : " + (if (.lien // "") != "" then "[\(.id)](\(.lien))" else "`\(.id)`" end) + " · jobs : \((.jobs // []) | join(", "))"),
-          (.rapport.avertissements // [] | .[] | "", "⚠️ \(.)"),
-          (if (.erreur // "") != "" then "", "❌ \(.erreur)" else empty end)
-        else "", "Interrompue (étape \(.etape // "?")) : \(.message // "")" end)' "$SUMMARY_DIR/sauvegardes-sync-summary.json"
-  } >"$SUMMARY_DIR/sauvegardes-sync-summary.md"
+    --arg e "$etape" --arg m "$message" --arg s "$etat" --argjson d "$SECONDS" \
+    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u, duree_s: $d}
+     + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$brut"
+  # Vue groupée (par namespace, par type d'avertissement, par action) et Markdown : scripts/sauvegardes-resume.sh
+  "$(dirname "${BASH_SOURCE[0]}")/sauvegardes-resume.sh" "$brut" "$plan" "$SUMMARY_DIR/sauvegardes-sync-summary.json" "$SUMMARY_DIR/sauvegardes-sync-summary.md"
+  rm -f "$brut" "$SUMMARY_DIR/.plan-vide.json"
+  # Récapitulatif groupé dans les journaux de l'action
+  jq -r '.vue | "📊 \(.entete.verdict) · \(.entete.jobs_ok)/\(.entete.jobs_total) job(s) OK",
+         (.par_namespace[]? | "   \(.statut) \(.nom) : \(.jobs | map("\(.cle) \(.resultat)") | join(", "))"),
+         (.a_traiter[]? | "   ❌ \(.titre) : \(.elements | join(", ")) → \(.conseil)"),
+         (.avertissements[]? | "   ⚠️ \(.titre) : \(.resume)")' "$SUMMARY_DIR/sauvegardes-sync-summary.json" 2>/dev/null || true
   cat "$SUMMARY_DIR/sauvegardes-sync-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 }
 a_la_sortie() {

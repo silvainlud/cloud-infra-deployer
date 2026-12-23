@@ -1,0 +1,100 @@
+{
+ "commit": "abc1234def",
+ "workflow": "Sync sauvegardes",
+ "run_url": "https://github.com/exemple/depot/actions/runs/77",
+ "operation": "11c66a684131500a",
+ "duree_s": 42,
+ "etat": "echec",
+ "erreur": "2 élément(s) en échec",
+ "rapport": {
+  "dry_run": false,
+  "version_databasus": "v3.67.1",
+  "elements": [
+   {
+    "type": "base",
+    "cle": "keycloak-primary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "planning",
+    "cle": "keycloak-primary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "notifier",
+    "cle": "ping-db-keycloak-primary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "check",
+    "cle": "db-keycloak-primary",
+    "namespace": "infra",
+    "action": "inchange",
+    "detail": "",
+    "projet_id": ""
+   },
+   {
+    "type": "base",
+    "cle": "keycloak-secondary",
+    "namespace": "infra",
+    "action": "echec",
+    "detail": "Échec d'une API Databasus [echec_databasus] ; la base est en lecture seule (réplique ?) : définir compte_lecture_seule: utiliser_existant pour ce job : voir les logs de la gateway (opération 11c66a684131500a)",
+    "projet_id": ""
+   },
+   {
+    "type": "base",
+    "cle": "riftbound-mongodb",
+    "namespace": "riftbound",
+    "action": "echec",
+    "detail": "Échec d'une API Databasus [echec_databasus] ; échec d'authentification MongoDB : vérifier l'utilisateur, le mot de passe et la base d'authentification (auth_database, actuellement « admin ») : voir les logs de la gateway (opération 11c66a684131500a)",
+    "projet_id": ""
+   }
+  ],
+  "echecs": 2,
+  "avertissements": [
+   "namespace infra : 2 job(s) sans canal d'alerte : les échecs ne seront pas notifiés",
+   "namespace riftbound : 1 job(s) sans canal d'alerte : les échecs ne seront pas notifiés",
+   "check \"db-ancien\" du projet du namespace infra : marqué cloud-infra-deployer mais sans job dans jobs.yaml (orphelin)"
+  ],
+  "projets_healthchecks": [
+   {
+    "namespace": "infra",
+    "nom": "Infra",
+    "id": "00000000-0000-0000-0000-000000000001",
+    "lien": "https://hc.exemple.test/projects/00000000-0000-0000-0000-000000000001/checks/",
+    "jobs": [
+     "keycloak-primary",
+     "keycloak-secondary"
+    ]
+   },
+   {
+    "namespace": "riftbound",
+    "nom": "Riftbound",
+    "id": "00000000-0000-0000-0000-000000000002",
+    "lien": "https://hc.exemple.test/projects/00000000-0000-0000-0000-000000000002/checks/",
+    "jobs": [
+     "riftbound-mongodb"
+    ]
+   }
+  ],
+  "identifiants_bases": [
+   {
+    "job": "keycloak-primary",
+    "origine": "utilisateur ← POSTGRES_USER (ressource keycloak-data2-database) ; mot de passe ← KEYCLOAK_DB_PASSWORD (ressource keycloak-data2-database)"
+   },
+   {
+    "job": "riftbound-mongodb",
+    "origine": "utilisateur ← MONGO_INITDB_ROOT_USERNAME (ressource riftbound-mongodb) ; mot de passe ← MONGO_INITDB_ROOT_PASSWORD (ressource riftbound-mongodb)"
+   }
+  ]
+ }
+}

@@ -20,7 +20,8 @@ JSON
   [ "$(sortie id)" = sv1 ]
   grep -q '"dry_run":true' "$SCEN/appels.log"
   grep -q '"supprimer_orphelins":false' "$SCEN/appels.log"
-  grep -q 'Synchronisation des sauvegardes (simulation)' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
+  grep -q 'Simulation réussie' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
+  grep -q 'simulation (appliquer: false)' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
   grep -q 'keycloak-primary' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
   [[ "$output" == *"::add-mask::jeton-oidc-test"* ]]
   # le plan est envoyé tel quel, sans variable d'environnement ni secret
@@ -57,7 +58,7 @@ JSON
   lancer
   [ "$status" -eq 1 ]
   grep -q 'database_connection_failed' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
-  grep -q 'En échec\|en échec\|echec' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
+  grep -q 'Échec' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
 }
 
 @test "plan absent : échec sans appel à la gateway" {
@@ -73,4 +74,25 @@ JSON
   [ "$status" -ne 0 ]
   [[ "$output" == *"HTTP 413"* ]]
   [[ "$output" == *"plan envoyé : "*" octets"* ]]
+}
+
+# Résumé groupé : golden files (succès appliqué, simulation, erreurs + avertissements). Régénérer avec :
+#   scripts/sauvegardes-resume.sh tests/golden/<cas>.json tests/golden/plan.json /tmp/x.json tests/golden/<cas>.md
+@test "résumé : golden succès, simulation, erreurs" {
+  for cas in succes simulation erreurs; do
+    "$RACINE/scripts/sauvegardes-resume.sh" "$RACINE/tests/golden/$cas.json" "$RACINE/tests/golden/plan.json" "$BATS_TEST_TMPDIR/$cas.json" "$BATS_TEST_TMPDIR/$cas.md"
+    diff -u "$RACINE/tests/golden/$cas.md" "$BATS_TEST_TMPDIR/$cas.md"
+    # la vue groupée est dans l'artefact JSON
+    jq -e '.vue.par_namespace | length > 0' "$BATS_TEST_TMPDIR/$cas.json" >/dev/null
+  done
+}
+
+@test "résumé : le summary de l'action est le même Markdown que l'artefact" {
+  cat >"$SCEN/sauv_reponse.json" <<'JSON'
+{"id":"sv1","etat":"reussi","rapport":{"dry_run":true,"elements":[{"type":"base","cle":"keycloak-primary","namespace":"infra","action":"cree (simulation)","detail":""}]}}
+JSON
+  lancer
+  [ "$status" -eq 0 ]
+  diff "$GITHUB_STEP_SUMMARY" "$SUMMARY_DIR/sauvegardes-sync-summary.md"
+  grep -q '📊' <<<"$output"
 }
