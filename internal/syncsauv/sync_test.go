@@ -926,3 +926,15 @@ func TestChecksRepartisParProjet(t *testing.T) {
 		}
 	}
 }
+
+func TestMemeCleApiPourDeuxNamespacesRefusee(t *testing.T) {
+	b := nouveauBanc(t)
+	b.env["HC_API_KEY_MEDIA"] = b.env["HC_API_KEY_INFRA"]
+	_, err := b.lancer(false, false)
+	if err == nil || !strings.Contains(err.Error(), "même clé") || strings.Contains(err.Error(), cleAPIInfra) {
+		t.Fatalf("%v", err)
+	}
+	if len(b.ecritures()) != 0 {
+		t.Error("écriture malgré la clé dupliquée")
+	}
+}

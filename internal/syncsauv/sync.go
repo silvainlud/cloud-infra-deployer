@@ -208,6 +208,19 @@ func Synchroniser(ctx context.Context, p *sauvegardes.Plan, d Dependances, o Opt
 	if manquants := SecretsManquants(p, o.Env); len(manquants) > 0 {
 		return r, fmt.Errorf("variables d'environnement absentes : %s", strings.Join(manquants, ", "))
 	}
+	// Une même clé d'API pour deux namespaces rangerait les checks de l'un dans le projet de l'autre : refus avant toute écriture (noms seulement).
+	vues := map[string]string{}
+	for _, ns := range p.Namespaces {
+		nom := sauvegardes.VarAPIHC(ns.Cle)
+		v := o.env(nom)
+		if v == "" {
+			continue
+		}
+		if autre, dup := vues[v]; dup {
+			return r, fmt.Errorf("%s et %s contiennent la même clé d'API Healthchecks : chaque namespace doit avoir la clé de son propre projet", autre, nom)
+		}
+		vues[v] = nom
+	}
 	s := &synchro{p: p, d: d, o: o, r: r, ctx: ctx}
 	lg := o.journal()
 	mode := "application"
