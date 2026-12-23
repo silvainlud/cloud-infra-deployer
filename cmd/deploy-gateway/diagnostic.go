@@ -111,20 +111,17 @@ func cmdDiagnosticSauvegardes(args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Sauvegardes == nil || len(cfg.Sauvegardes.Coolify) == 0 {
+	if cfg.Sauvegardes == nil || len(cfg.Sauvegardes.Ressources) == 0 {
 		return errors.New("aucune ressource dans sauvegardes.ressources")
 	}
 	clients := map[string]lecteurDiag{}
 	hotes := map[string]string{}
-	for alias, r := range cfg.Sauvegardes.Coolify {
+	for alias, r := range cfg.Sauvegardes.Ressources {
 		cle := syncsauv.CleClient(r)
 		if _, ok := clients[cle]; ok {
 			continue
 		}
-		nom := r.Coolify
-		if nom == "" {
-			nom = cfg.Serveurs[r.Serveur].Coolify
-		}
+		nom := r.Equipe
 		u, t := os.Getenv("COOLIFY_"+nom+"_URL"), os.Getenv("COOLIFY_"+nom+"_TOKEN")
 		if u == "" || t == "" {
 			fmt.Fprintf(os.Stdout, "⚠️ %s : COOLIFY_%s_URL / _TOKEN absents de l'environnement local : ressource %s ignorée\n", cle, nom, alias)
@@ -135,7 +132,7 @@ func cmdDiagnosticSauvegardes(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	if !diagnostiquerSauvegardes(ctx, os.Stdout, cfg.Sauvegardes.Coolify, clients, hotes) {
+	if !diagnostiquerSauvegardes(ctx, os.Stdout, cfg.Sauvegardes.Ressources, clients, hotes) {
 		return errors.New("diagnostic : problème détecté")
 	}
 	return nil
@@ -156,7 +153,7 @@ func diagnostiquerSauvegardes(ctx context.Context, w io.Writer, res map[string]c
 			tout = false
 			continue
 		}
-		fmt.Fprintf(w, "Ressource %s : serveur %s, instance %s (%s), uuid %s, type déclaré %s\n", a, r.Serveur, cle, hotes[cle], r.UUID, r.Type)
+		fmt.Fprintf(w, "Ressource %s : équipe %s (%s), uuid %s, type déclaré %s\n", a, r.Equipe, hotes[cle], r.UUID, r.Type)
 		reponse := ""
 		for _, typ := range []string{"application", "service"} {
 			okType := true
@@ -186,7 +183,7 @@ func diagnostiquerSauvegardes(ctx context.Context, w io.Writer, res map[string]c
 		switch {
 		case reponse == "":
 			tout = false
-			fmt.Fprintf(w, "  ❌ ni application ni service pour cet uuid sur l'instance %s : mauvaise instance/jeton (champ coolify), uuid mal copié, ressource de type database (non lisible) ou jeton d'une autre équipe\n", cle)
+			fmt.Fprintf(w, "  ❌ ni application ni service pour cet uuid dans l'équipe %s : mauvais jeton/équipe (champ equipe), uuid mal copié ou ressource de type database (non lisible)\n", r.Equipe)
 		case reponse != r.Type:
 			tout = false
 			fmt.Fprintf(w, "  ⚠️ la ressource répond comme %s alors que le type déclaré est %s : corrigez type: dans .coolify.yaml et dans sauvegardes.ressources\n", reponse, r.Type)

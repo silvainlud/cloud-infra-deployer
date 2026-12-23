@@ -657,11 +657,11 @@ func (c *clientCoolifyFaux) LireVariable(_ context.Context, typ, uuid, nom strin
 
 func TestListeBlancheRessourcesCoolify(t *testing.T) {
 	cl := &clientCoolifyFaux{vars: map[string]string{"POSTGRES_PASSWORD": "mdp-secret", "KC_DB_USERNAME": "admin", "MASQUE": "********"}}
-	cfg := &config.Sauvegardes{Coolify: map[string]config.RessourceCoolify{
-		"kc-db":  {Serveur: "data2", UUID: "uuid-db-1111", Type: "service", Variables: []string{"POSTGRES_PASSWORD"}},
-		"kc-app": {Serveur: "data2", UUID: "uuid-app-2222", Type: "service", Variables: []string{"KC_DB_USERNAME"}},
+	cfg := &config.Sauvegardes{Ressources: map[string]config.RessourceCoolify{
+		"kc-db":  {Serveur: "data2", Equipe: "INFRA", UUID: "uuid-db-1111", Type: "service", Variables: []string{"POSTGRES_PASSWORD"}},
+		"kc-app": {Serveur: "data2", Equipe: "INFRA", UUID: "uuid-app-2222", Type: "service", Variables: []string{"KC_DB_USERNAME"}},
 	}}
-	l := &lecteurAlias{cfg: cfg, clients: map[string]LecteurCoolify{"data2": cl}}
+	l := &lecteurAlias{cfg: cfg, clients: map[string]LecteurCoolify{"INFRA": cl}}
 	db := sauvegardes.RessourceLien{Stack: "data2/keycloak/database", Serveur: "data2", Type: "service", UUID: "uuid-db-1111"}
 	app := sauvegardes.RessourceLien{Stack: "data2/keycloak/keycloak", Serveur: "data2", Type: "service", UUID: "uuid-app-2222"}
 	ctx := context.Background()
@@ -691,7 +691,7 @@ func TestListeBlancheRessourcesCoolify(t *testing.T) {
 		t.Errorf("aucun appel Coolify avant le contrôle : %v", cl.appel)
 	}
 	// valeur masquée (jeton sans read:sensitive)
-	cfg.Coolify["kc-db"] = config.RessourceCoolify{Serveur: "data2", UUID: "uuid-db-1111", Type: "service", Variables: []string{"MASQUE"}}
+	cfg.Ressources["kc-db"] = config.RessourceCoolify{Serveur: "data2", Equipe: "INFRA", UUID: "uuid-db-1111", Type: "service", Variables: []string{"MASQUE"}}
 	if _, err := l.Lire(ctx, []sauvegardes.RessourceLien{db}, []string{"MASQUE"}); err == nil || !strings.Contains(err.Error(), "read:sensitive") || strings.Contains(err.Error(), "********") {
 		t.Errorf("masquée : %v", err)
 	}
@@ -958,14 +958,14 @@ func (c *clientParType) LireVariable(_ context.Context, typ, uuid, nom string) (
 func TestRessourceCoolifyInstanceEtRepli404(t *testing.T) {
 	var logs bytes.Buffer
 	lg := slog.New(slog.NewJSONHandler(&logs, nil))
-	r := config.RessourceCoolify{Serveur: "project", Coolify: "INFRA", UUID: "uuid-kc-1234", Type: "application", Variables: []string{"KEYCLOAK_DB_PASSWORD"}}
-	cfg := &config.Sauvegardes{Coolify: map[string]config.RessourceCoolify{"kc": r}}
+	r := config.RessourceCoolify{Serveur: "project", Equipe: "INFRA", UUID: "uuid-kc-1234", Type: "application", Variables: []string{"KEYCLOAK_DB_PASSWORD"}}
+	cfg := &config.Sauvegardes{Ressources: map[string]config.RessourceCoolify{"kc": r}}
 	lien := sauvegardes.RessourceLien{Stack: "project/keycloak/database", Serveur: "project", Type: "application", UUID: "uuid-kc-1234"}
 	ctx := context.Background()
 
 	// l'instance désignée par « coolify » est utilisée, pas celle du serveur
 	infra, projet := &clientParType{existe: map[string]bool{"application": true}}, &clientParType{}
-	l := &lecteurAlias{cfg: cfg, log: lg, op: "op1", clients: map[string]LecteurCoolify{"coolify:INFRA": infra, "project": projet}}
+	l := &lecteurAlias{cfg: cfg, log: lg, op: "op1", clients: map[string]LecteurCoolify{"INFRA": infra, "PROJECT": projet}}
 	v, err := l.Lire(ctx, []sauvegardes.RessourceLien{lien}, []string{"KEYCLOAK_DB_PASSWORD"})
 	if err != nil || v.Valeur != "mdp-reel" || len(projet.appel) != 0 {
 		t.Fatalf("%+v %v projet=%v", v, err, projet.appel)
@@ -982,12 +982,12 @@ func TestRessourceCoolifyInstanceEtRepli404(t *testing.T) {
 	if err == nil {
 		t.Fatal("erreur attendue")
 	}
-	for _, w := range []string{"❌", "coolify:INFRA", "coolify.exemple.test", "uuid inconnu de cette instance", "op1", "Application not found."} {
+	for _, w := range []string{"❌", "INFRA", "coolify.exemple.test", "uuid inconnu de cette équipe Coolify", "op1", "Application not found."} {
 		if !strings.Contains(logs.String(), w) {
 			t.Errorf("journaux sans %q : %s", w, logs.String())
 		}
 	}
-	if red := diag.Reduit(err, "op1"); !strings.Contains(red, "instance coolify:INFRA") || strings.Contains(red, "/api/v1") || strings.Contains(red, "Application not found") {
+	if red := diag.Reduit(err, "op1"); !strings.Contains(red, "équipe INFRA") || strings.Contains(red, "/api/v1") || strings.Contains(red, "Application not found") {
 		t.Errorf("réponse : %q", red)
 	}
 }

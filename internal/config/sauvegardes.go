@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"net/url"
 	"regexp"
 	"strings"
@@ -23,21 +24,46 @@ type Sauvegardes struct {
 	HCSiteURL      string   `yaml:"healthchecks_site_url"` // facultatif : interface web de Healthchecks, pour les liens du rapport
 	HCPingURL      string   `yaml:"healthchecks_ping_url"` // domaine de ping vu par Databasus (le webhook appelle <domaine>/<uuid du check>)
 	DelaiMinutes   int      `yaml:"delai_minutes"`
-	// Coolify : liste blanche des ressources Coolify dont la gateway peut lire des variables, par alias libre. Le plan fournit l'uuid
-	// (issu de coolify.yaml de la stack) ; il doit figurer ici avec le même serveur et le même type, et seules les variables listées
-	// sont lues.
-	Coolify map[string]RessourceCoolify `yaml:"ressources"`
+	// Ressources : liste blanche des ressources Coolify dont la gateway peut lire des variables, par alias libre. Le plan fournit l'uuid
+	// (issu de .coolify.yaml de la stack) ; il doit figurer ici avec le même type, et seules les variables listées sont lues.
+	// Chaque ressource désigne son ÉQUIPE Coolify (« equipe: INFRA » ou « PROJECT ») : c'est l'équipe, donc le jeton, qui compte, pas le serveur.
+	Ressources map[string]RessourceCoolify `yaml:"ressources"`
 }
 
 // RessourceCoolify : une application ou un service Docker Compose de Coolify.
 type RessourceCoolify struct {
-	Serveur string `yaml:"serveur"` // clé de « serveurs » (paire COOLIFY_<NOM>_URL / _TOKEN)
-	// Coolify : facultatif, nom de la paire COOLIFY_<NOM>_URL / _TOKEN de l'instance qui gère cette ressource, quand ce n'est pas celle
-	// de « serveur » (ex. la stack project/keycloak est gérée par l'instance INFRA : « coolify: infra » dans son .coolify.yaml).
-	Coolify   string   `yaml:"coolify"`
+	// Serveur : facultatif, purement informatif ; s'il est renseigné, il doit correspondre à celui du .coolify.yaml de la stack.
+	// Il ne choisit jamais le jeton.
+	Serveur string `yaml:"serveur"`
+	// Equipe : équipe Coolify qui possède la ressource = nom de la paire COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN (INFRA, PROJECT…).
+	// Obligatoire. L'ancien nom « coolify » est accepté.
+	Equipe    string   `yaml:"equipe"`
 	UUID      string   `yaml:"uuid"`
 	Type      string   `yaml:"type"` // application | service
 	Variables []string `yaml:"variables"`
+}
+
+// UnmarshalYAML accepte « coolify » comme ancien nom de « equipe ».
+func (r *RessourceCoolify) UnmarshalYAML(n *yaml.Node) error {
+	var aux struct {
+		Serveur   string   `yaml:"serveur"`
+		Equipe    string   `yaml:"equipe"`
+		Coolify   string   `yaml:"coolify"`
+		UUID      string   `yaml:"uuid"`
+		Type      string   `yaml:"type"`
+		Variables []string `yaml:"variables"`
+	}
+	if err := n.Decode(&aux); err != nil {
+		return err
+	}
+	if aux.Equipe != "" && aux.Coolify != "" && aux.Equipe != aux.Coolify {
+		return errors.New("equipe et coolify (ancien nom) divergent : gardez equipe")
+	}
+	if aux.Equipe == "" {
+		aux.Equipe = aux.Coolify
+	}
+	*r = RessourceCoolify{Serveur: aux.Serveur, Equipe: aux.Equipe, UUID: aux.UUID, Type: aux.Type, Variables: aux.Variables}
+	return nil
 }
 
 var reVarNom = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,99}$`)
@@ -78,7 +104,7 @@ func (s *Sauvegardes) valider() []string {
 	if s.HCSiteURL != "" && !urlHTTPS(s.HCSiteURL) {
 		add("healthchecks_site_url : URL http(s) sans identifiants attendue")
 	}
-	for alias, r := range s.Coolify {
+	for alias, r := range s.Ressources {
 		if !reNamespace.MatchString(alias) {
 			add("coolify %q : alias invalide", alias)
 		}
@@ -88,8 +114,8 @@ func (s *Sauvegardes) valider() []string {
 		if r.Type != "application" && r.Type != "service" {
 			add("coolify %q : type application ou service attendu", alias)
 		}
-		if r.Coolify != "" && !reCoolify.MatchString(r.Coolify) {
-			add("coolify %q : nom de paire Coolify invalide %q (majuscules, ex. INFRA)", alias, r.Coolify)
+		if !reCoolify.MatchString(r.Equipe) {
+			add("coolify %q : « equipe » (paire COOLIFY_<NOM> de l'équipe Coolify, ex. INFRA ou PROJECT) obligatoire", alias)
 		}
 		if len(r.Variables) == 0 {
 			add("coolify %q : liste blanche de variables obligatoire", alias)

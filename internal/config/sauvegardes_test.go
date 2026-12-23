@@ -78,18 +78,20 @@ func TestSauvegardesInvalides(t *testing.T) {
 
 func TestSauvegardesRessourcesCoolify(t *testing.T) {
 	ok := sauv + `  ressources:
-    keycloak-db: { serveur: data2, uuid: abcdef12, type: service, variables: [POSTGRES_PASSWORD] }
-    keycloak-app: { serveur: data2, uuid: abcdef34, type: application, variables: [KC_DB_USERNAME] }
+    keycloak-db: { equipe: INFRA, uuid: abcdef12, type: service, variables: [POSTGRES_PASSWORD] }
+    keycloak-app: { coolify: INFRA, uuid: abcdef34, type: application, variables: [KC_DB_USERNAME] }
 `
 	if _, err := Parse([]byte(ok)); err != nil {
 		t.Fatalf("%v", err)
 	}
 	for nom, mod := range map[string][2]string{
-		"serveur inconnu": {"serveur: data2, uuid: abcdef12", "serveur: autre, uuid: abcdef12"},
-		"sans liste":      {"variables: [POSTGRES_PASSWORD]", "variables: []"},
-		"variable":        {"[POSTGRES_PASSWORD]", "[postgres password]"},
-		"type":            {"type: service", "type: database"},
-		"uuid":            {"uuid: abcdef12", "uuid: a"},
+		"sans équipe":         {"equipe: INFRA, uuid: abcdef12", "uuid: abcdef12"},
+		"équipe invalide":     {"equipe: INFRA, uuid: abcdef12", "equipe: infra, uuid: abcdef12"},
+		"équipes divergentes": {"coolify: INFRA, uuid: abcdef34", "coolify: INFRA, equipe: PROJECT, uuid: abcdef34"},
+		"sans liste":          {"variables: [POSTGRES_PASSWORD]", "variables: []"},
+		"variable":            {"[POSTGRES_PASSWORD]", "[postgres password]"},
+		"type":                {"type: service", "type: database"},
+		"uuid":                {"uuid: abcdef12", "uuid: a"},
 	} {
 		if _, err := Parse([]byte(strings.Replace(ok, mod[0], mod[1], 1))); err == nil {
 			t.Errorf("%s : accepté", nom)

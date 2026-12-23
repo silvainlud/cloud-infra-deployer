@@ -207,13 +207,8 @@ type lecteurAlias struct {
 	op      string
 }
 
-// CleClient : clé du client Coolify d'une ressource : l'instance désignée par « coolify » si présente, sinon celle du serveur.
-func CleClient(r config.RessourceCoolify) string {
-	if r.Coolify != "" {
-		return "coolify:" + r.Coolify
-	}
-	return r.Serveur
-}
+// CleClient : clé du client Coolify d'une ressource : son équipe (paire COOLIFY_<NOM>), jamais son serveur.
+func CleClient(r config.RessourceCoolify) string { return r.Equipe }
 
 // lireVariable lit une variable ; sur un 404 (uuid inconnu de cette instance pour ce type), essaie l'autre type (application ↔ service)
 // et journalise dans la gateway la route qui répond, l'instance et son hôte (jamais le jeton).
@@ -241,16 +236,16 @@ func (l *lecteurAlias) lireVariable(ctx context.Context, c LecteurCoolify, alias
 		return v2, ok2, nil
 	}
 	if l.log != nil {
-		l.log.Error("❌ ressource Coolify introuvable (application et service)", "operation", l.op, "ressource", alias, "uuid", r.UUID, "type_declare", r.Type,
-			"serveur", r.Serveur, "instance", instance, "hote_coolify", hote, "route_essayee", h.Chemin, "http", h.Code, "message_coolify", h.Message,
-			"indice", "uuid inconnu de cette instance : mauvaise instance/jeton (champ coolify de sauvegardes.ressources, aligné sur « coolify: » du .coolify.yaml) ? uuid mal copié ? ressource de type database (non lisible) ? jeton d'une autre équipe ?")
+		l.log.Error("❌ ressource Coolify introuvable dans l'équipe (application et service)", "operation", l.op, "ressource", alias, "uuid", r.UUID, "type_declare", r.Type,
+			"equipe", r.Equipe, "instance", instance, "hote_coolify", hote, "route_essayee", h.Chemin, "http", h.Code, "message_coolify", h.Message,
+			"indice", "uuid inconnu de cette équipe Coolify : mauvais jeton/équipe (champ equipe de sauvegardes.ressources : INFRA ou PROJECT, aligné sur « coolify: » du .coolify.yaml) ? uuid mal copié ? ressource de type database (non lisible) ?")
 	}
-	return "", false, &diag.Annotee{Err: err, Note: "ressource Coolify " + alias + " introuvable sur l'instance " + instance + " : vérifier l'uuid et l'instance (champ coolify)"}
+	return "", false, &diag.Annotee{Err: err, Note: "ressource Coolify " + alias + " introuvable dans l'équipe " + instance + " : mauvais jeton/équipe ? (champ equipe)"}
 }
 
 func (l *lecteurAlias) autorisee(rl sauvegardes.RessourceLien) (string, config.RessourceCoolify, bool) {
-	for alias, r := range l.cfg.Coolify {
-		if r.UUID == rl.UUID && r.Serveur == rl.Serveur && r.Type == rl.Type {
+	for alias, r := range l.cfg.Ressources {
+		if r.UUID == rl.UUID && r.Type == rl.Type && (r.Serveur == "" || r.Serveur == rl.Serveur) {
 			return alias, r, true
 		}
 	}
@@ -296,7 +291,7 @@ func (l *lecteurAlias) Lire(ctx context.Context, ressources []sauvegardes.Ressou
 			case !ok:
 				continue
 			case valeurMasquee(v):
-				return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : valeur vide ou masquée : le jeton Coolify du serveur %s doit avoir la permission read:sensitive", nom, alias, r.Serveur)
+				return Valeur{}, fmt.Errorf("variable %s de la ressource Coolify %s : valeur vide ou masquée : le jeton Coolify de l'équipe %s doit avoir la permission read:sensitive", nom, alias, r.Serveur)
 			}
 			return Valeur{Valeur: v, Variable: nom, Ressource: alias}, nil
 		}

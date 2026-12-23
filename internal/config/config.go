@@ -191,11 +191,6 @@ func (c *Config) valider() error {
 	}
 	if c.Sauvegardes != nil {
 		errs = append(errs, c.Sauvegardes.valider()...)
-		for alias, r := range c.Sauvegardes.Coolify {
-			if _, ok := c.Serveurs[r.Serveur]; !ok {
-				errs = append(errs, fmt.Sprintf("sauvegardes : coolify %q : serveur %q non déclaré", alias, r.Serveur))
-			}
-		}
 	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "\n"))
@@ -262,34 +257,27 @@ func glob(motif, s string) bool {
 }
 
 // ServeurUtilise indique si au moins une ressource cible ce serveur.
-// PairesSauvegardes : paires COOLIFY_<NOM> demandées explicitement (champ coolify) par la liste blanche des sauvegardes.
-func (c *Config) PairesSauvegardes() []string {
-	var o []string
-	seen := map[string]bool{}
-	if c.Sauvegardes != nil {
-		for _, r := range c.Sauvegardes.Coolify {
-			if r.Coolify != "" && !seen[r.Coolify] {
-				seen[r.Coolify] = true
-				o = append(o, r.Coolify)
-			}
-		}
-	}
-	sort.Strings(o)
-	return o
-}
-
 func (c *Config) ServeurUtilise(nom string) bool {
 	for _, r := range c.Ressources {
 		if r.Serveur == nom {
 			return true
 		}
 	}
+	return false
+}
+
+// PairesSauvegardes : équipes Coolify (paires COOLIFY_<NOM>) désignées par la liste blanche des sauvegardes.
+func (c *Config) PairesSauvegardes() []string {
+	var o []string
 	if c.Sauvegardes != nil {
-		for _, r := range c.Sauvegardes.Coolify {
-			if r.Serveur == nom {
-				return true
+		seen := map[string]bool{}
+		for _, r := range c.Sauvegardes.Ressources {
+			if !seen[r.Equipe] {
+				seen[r.Equipe] = true
+				o = append(o, r.Equipe)
 			}
 		}
 	}
-	return false
+	sort.Strings(o)
+	return o
 }

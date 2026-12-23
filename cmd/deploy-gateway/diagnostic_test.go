@@ -94,23 +94,23 @@ func (d diagFaux) LireVariable(_ context.Context, typ, uuid, nom string) (string
 
 func TestDiagnosticSauvegardes(t *testing.T) {
 	res := map[string]config.RessourceCoolify{
-		"ok":      {Serveur: "data2", UUID: "u-ok-1111", Type: "application", Variables: []string{"A"}},
-		"service": {Serveur: "data2", UUID: "u-svc-222", Type: "application", Variables: []string{"A"}},
-		"masque":  {Serveur: "data2", UUID: "u-msq-333", Type: "application", Variables: []string{"A"}},
-		"perdu":   {Serveur: "project", Coolify: "INFRA", UUID: "u-prd-444", Type: "application", Variables: []string{"A"}},
+		"ok":      {Equipe: "DATA", UUID: "u-ok-1111", Type: "application", Variables: []string{"A"}},
+		"service": {Equipe: "svc", UUID: "u-svc-222", Type: "application", Variables: []string{"A"}},
+		"masque":  {Equipe: "msq", UUID: "u-msq-333", Type: "application", Variables: []string{"A"}},
+		"perdu":   {Serveur: "project", Equipe: "INFRA", UUID: "u-prd-444", Type: "application", Variables: []string{"A"}},
 	}
-	clients := map[string]lecteurDiag{"data2": diagFaux{map[string]string{"application": "secret-xyz"}}, "coolify:INFRA": diagFaux{}}
+	clients := map[string]lecteurDiag{"DATA": diagFaux{map[string]string{"application": "secret-xyz"}}, "INFRA": diagFaux{}}
 	// « service » et « masque » partagent le client data2 : on les distingue par client dédié via la clé d'instance
-	res["service"] = config.RessourceCoolify{Serveur: "svc", UUID: "u-svc-222", Type: "application", Variables: []string{"A"}}
-	res["masque"] = config.RessourceCoolify{Serveur: "msq", UUID: "u-msq-333", Type: "application", Variables: []string{"A"}}
+	res["service"] = config.RessourceCoolify{Equipe: "svc", UUID: "u-svc-222", Type: "application", Variables: []string{"A"}}
+	res["masque"] = config.RessourceCoolify{Equipe: "msq", UUID: "u-msq-333", Type: "application", Variables: []string{"A"}}
 	clients["svc"] = diagFaux{map[string]string{"service": "secret-xyz"}}
 	clients["msq"] = diagFaux{map[string]string{"application": "********"}}
 	var b strings.Builder
-	if diagnostiquerSauvegardes(context.Background(), &b, res, clients, map[string]string{"coolify:INFRA": "infra.exemple.test"}) {
+	if diagnostiquerSauvegardes(context.Background(), &b, res, clients, map[string]string{"INFRA": "infra.exemple.test"}) {
 		t.Error("problèmes attendus")
 	}
 	s := b.String()
-	for _, w := range []string{"✅ application : variable A lisible", "répond comme service", "masquée", "ni application ni service", "instance coolify:INFRA (infra.exemple.test)"} {
+	for _, w := range []string{"✅ application : variable A lisible", "répond comme service", "masquée", "ni application ni service", "équipe INFRA (infra.exemple.test)"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("%q absent :\n%s", w, s)
 		}
