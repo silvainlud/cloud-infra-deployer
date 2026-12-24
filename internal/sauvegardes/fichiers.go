@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -313,7 +314,7 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 	planningsVus := map[string]string{}
 	for _, cle := range f.NomsFichiers() {
 		j := f.Jobs.Files[cle]
-		fp := FichierPlan{Cle: cle, Nom: strings.TrimSpace(j.Nom), Namespace: j.Namespace, Fuseau: fuseauDefaut(f), Cron: j.Cron, AChaud: j.AChaud, Avant: j.Avant, Exclure: j.Exclure}
+		fp := FichierPlan{Cle: cle, Nom: strings.TrimSpace(j.Nom), Namespace: j.Namespace, Fuseau: fuseauDefaut(f), Cron: j.Cron, AChaud: j.AChaud, Avant: j.Avant, Exclure: slices.Clone(j.Exclure)}
 		if !reCle.MatchString(cle) {
 			r.add(Erreur, cle, "nom de job invalide (minuscules, chiffres, tirets)")
 		}
@@ -479,13 +480,21 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 				aChaudRequis = true
 			}
 			// instantané cohérent requis (sidecar du compose de la stack)
-			if cleAvant := src.Serveur + "/" + src.Stack; j.Avant != "" && !sidecarVu[cleAvant] && !sidecarInstantane(c, j.Avant) {
+			// garage-meta : l'instantané automatique de Garage (metadata_auto_snapshot_interval, répertoire meta/snapshots) est la copie cohérente ;
+			// la base vive (meta/db.lmdb) est exclue d'office : une copie à chaud de LMDB est incohérente.
+			if j.Avant == "garage-meta" && path.Base(src.Chemin) == "meta" {
+				fp.Exclure = append(fp.Exclure, rel+"/db.lmdb")
+			}
+			if cleAvant := src.Serveur + "/" + src.Stack; j.Avant == "garage-meta" && !sidecarVu[cleAvant] && !sidecarInstantane(c, j.Avant) {
 				sidecarVu[cleAvant] = true // une seule erreur par stack, même si plusieurs sources en viennent
-				r.add(Erreur, cle, "avant: %s : le compose de %s/%s ne porte aucun service avec le label %s=%s (sidecar d'instantané à ajouter à la stack, voir docs/specs/sauvegardes.md) ; ou désactivez le job (actif: false) en attendant", j.Avant, src.Serveur, src.Stack, LabelInstantane, j.Avant)
+				r.add(Erreur, cle, "avant: %s : le compose de %s/%s ne porte aucun service avec le label %s=%s (label sur le service garage et metadata_auto_snapshot_interval dans garage.toml, instantané : voir docs/specs/sauvegardes.md) ; ou désactivez le job (actif: false) en attendant", j.Avant, src.Serveur, src.Stack, LabelInstantane, j.Avant)
 				okJob = false
 			}
 		}
 		sort.Strings(fp.IncludePaths)
+		if j.Avant == "sqlite" && okJob {
+			r.add(Info, cle, "avant: sqlite : base SQLite copiée à chaud, sans sidecar d'instantané (mode WAL : la copie est celle d'un arrêt brutal, récupérable au redémarrage de la base)")
+		}
 		if aChaudRequis && !j.AChaud {
 			r.add(Avertissement, cle, "une source est un répertoire de données de base (PostgreSQL/MongoDB) copié en marche : cohérent seulement « après crash », jamais garanti (le dump Databasus reste la référence) ; ajoutez a_chaud: true pour accepter ce risque")
 		}

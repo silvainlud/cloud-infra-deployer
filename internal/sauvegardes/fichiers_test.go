@@ -392,3 +392,53 @@ func TestAgentStackExistanteDossiersDEtat(t *testing.T) {
 		t.Errorf("aucun avertissement attendu : %v", r.Diagnostics)
 	}
 }
+
+func TestGarageMetaExclutLaBaseVive(t *testing.T) {
+	f := jobsTest(t)
+	f.Jobs.Files["garage"] = JobFichiers{
+		Nom: "Garage", Namespace: "infra", Sources: []string{"data2/garage#garage:/var/lib/garage/meta"},
+		Cron: "0 5 * * *", Avant: "garage-meta", Exclure: []string{"*.tmp"}, Check: CheckJob{Slug: "files-garage"},
+	}
+	r := analyser(t, f, nil, false)
+	if !r.OK() {
+		t.Fatalf("erreurs : %v", r.Erreurs())
+	}
+	for _, fp := range r.Plan.Fichiers {
+		if fp.Cle == "garage" {
+			if len(fp.Exclure) != 2 || fp.Exclure[0] != "*.tmp" || !strings.HasSuffix(fp.Exclure[1], "garage/meta/db.lmdb") {
+				t.Errorf("la base vive LMDB doit être exclue d'office : %v", fp.Exclure)
+			}
+			if len(f.Jobs.Files["garage"].Exclure) != 1 {
+				t.Error("la liste du job ne doit pas être modifiée")
+			}
+			return
+		}
+	}
+	t.Fatal("job garage absent du plan")
+}
+
+func TestGarageMetaSansLabelRefuse(t *testing.T) {
+	f := jobsTest(t)
+	f.Jobs.Files["garage"] = JobFichiers{
+		Nom: "Garage", Namespace: "infra", Sources: []string{"data2/immich#immich-server:/usr/src/app/upload"},
+		Cron: "0 5 * * *", Avant: "garage-meta", Check: CheckJob{Slug: "files-garage"},
+	}
+	if r := analyser(t, f, nil, false); r.OK() || !contient(r, Erreur, "garage-meta") {
+		t.Errorf("le label garage-meta manquant doit être une erreur : %v", r.Diagnostics)
+	}
+}
+
+func TestSqliteACHaudSansSidecar(t *testing.T) {
+	f := jobsTest(t)
+	f.Jobs.Files["sq"] = JobFichiers{
+		Nom: "SQLite", Namespace: "infra", Sources: []string{"data2/immich#immich-server:/usr/src/app/upload"},
+		Cron: "0 5 * * *", Avant: "sqlite", Check: CheckJob{Slug: "files-sq"},
+	}
+	r := analyser(t, f, nil, false)
+	if !r.OK() {
+		t.Fatalf("avant: sqlite n'exige aucun sidecar : %v", r.Erreurs())
+	}
+	if !contient(r, Info, "copiée à chaud") {
+		t.Errorf("information sur la copie à chaud attendue : %v", r.Diagnostics)
+	}
+}
