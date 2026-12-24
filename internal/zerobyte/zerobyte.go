@@ -189,7 +189,7 @@ type CreationVolume struct {
 	Config        *ConfigVolume `json:"config,omitempty"`        // managed
 	AgentID       string        `json:"agentId,omitempty"`       // filesystem
 	TrustedRootID string        `json:"trustedRootId,omitempty"` // filesystem
-	RelativePath  string        `json:"relativePath,omitempty"`  // filesystem
+	RelativePath  string        `json:"relativePath,omitempty"`  // filesystem : RELATIF à la racine de confiance, jamais « / » (« Trusted source path must be relative ») ; vide = la racine
 }
 
 type RacineMachine struct {

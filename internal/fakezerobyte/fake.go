@@ -209,6 +209,17 @@ func (f *Fake) volumes(w http.ResponseWriter, r *http.Request, p []string, c map
 			erreur(w, 409, "Volume already exists")
 			return
 		}
+		// Corps strict comme Zerobyte (createVolumeBody : z.strictObject) : un champ inconnu est refusé.
+		autorises := map[string]bool{"sourceKind": true, "name": true, "config": true}
+		if c["sourceKind"] == "filesystem" {
+			autorises = map[string]bool{"sourceKind": true, "name": true, "agentId": true, "trustedRootId": true, "relativePath": true}
+		}
+		for k := range c {
+			if !autorises[k] {
+				erreur(w, 400, "Validation failed : champ inconnu "+k)
+				return
+			}
+		}
 		f.n++
 		v := map[string]any{"id": f.n, "shortId": f.id("v"), "name": nom, "status": "mounted", "sourceKind": c["sourceKind"]}
 		switch c["sourceKind"] {
@@ -223,6 +234,30 @@ func (f *Fake) volumes(w http.ResponseWriter, r *http.Request, p []string, c map
 			ag, _ := c["agentId"].(string)
 			racine, _ := c["trustedRootId"].(string)
 			rel, _ := c["relativePath"].(string)
+			// normalizeTrustedSourceRelativePath (packages/contracts/src/volumes.ts)
+			msg := ""
+			switch {
+			case strings.Contains(rel, "\x00"):
+				msg = "Trusted source path contains a null byte"
+			case strings.Contains(rel, "\\"):
+				msg = "Trusted source path contains an invalid separator"
+			case strings.HasPrefix(rel, "/"):
+				msg = "Trusted source path must be relative"
+			}
+			var segs []string
+			for _, s := range strings.Split(rel, "/") {
+				if s == ".." && msg == "" {
+					msg = "Trusted source path cannot traverse outside its root"
+				}
+				if s != "" && s != "." {
+					segs = append(segs, s)
+				}
+			}
+			if msg != "" {
+				erreur(w, 400, `{"error":[{"code":"custom","message":"`+msg+`","path":["relativePath"]}]}`)
+				return
+			}
+			rel = strings.Join(segs, "/")
 			var m map[string]any
 			for _, x := range f.Machines {
 				if x["id"] == ag {
@@ -234,7 +269,23 @@ func (f *Fake) volumes(w http.ResponseWriter, r *http.Request, p []string, c map
 				return
 			}
 			v["config"] = map[string]any{}
-			v["sourceLocation"] = map[string]any{"machine": m["name"], "location": racine, "path": "/" + strings.TrimLeft(rel, "/")}
+			// volume-presentation.ts : location = libellé de la racine (sinon son id), path = location[/relativePath]
+			location := racine
+			if rs, ok := m["trustedRoots"].([]map[string]any); ok {
+				for _, x := range rs {
+					if x["id"] == racine {
+						if l, ok := x["label"].(string); ok && l != "" {
+							location = l
+						}
+					}
+				}
+			}
+			chemin := location
+			if rel != "" {
+				chemin += "/" + rel
+			}
+			v["relativePath"] = rel
+			v["sourceLocation"] = map[string]any{"machine": m["name"], "location": location, "path": chemin}
 		default:
 			erreur(w, 400, "Validation failed : sourceKind")
 			return

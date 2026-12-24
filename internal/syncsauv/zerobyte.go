@@ -315,7 +315,7 @@ func (s *synchro) zbVolumes(existants []zerobyte.Volume) map[string]refVolume {
 			if v.Machine == "" {
 				ok = ex.SourceKind == "managed" && ex.Config.Path == v.Racine
 			} else {
-				ok = ex.SourceLocation != nil && ex.SourceLocation.Machine == v.Machine && (racine.Label == "" || ex.SourceLocation.Location == racine.Label || ex.SourceLocation.Location == racine.ID)
+				ok = ex.SourceLocation != nil && ex.SourceLocation.Machine == v.Machine && (racine.Label == "" || ex.SourceLocation.Location == racine.Label || ex.SourceLocation.Location == racine.ID) && cheminRacine(ex.SourceLocation)
 			}
 			if !ok {
 				s.echec("volume", v.Nom, "", errors.New("le volume existe mais pointe ailleurs que la racine attendue (non modifiable par l'API) : supprimez-le dans Zerobyte pour qu'il soit recréé"))
@@ -328,7 +328,7 @@ func (s *synchro) zbVolumes(existants []zerobyte.Volume) map[string]refVolume {
 		corps := zerobyte.CreationVolume{SourceKind: "managed", Name: v.Nom, Config: &zerobyte.ConfigVolume{Backend: "directory", Path: v.Racine}}
 		if v.Machine != "" {
 			detail = "racine " + racine.Label + " de la machine " + v.Machine
-			corps = zerobyte.CreationVolume{SourceKind: "filesystem", Name: v.Nom, AgentID: machine.ID, TrustedRootID: racine.ID, RelativePath: "/"}
+			corps = zerobyte.CreationVolume{SourceKind: "filesystem", Name: v.Nom, AgentID: machine.ID, TrustedRootID: racine.ID}
 		}
 		ref := refVolume{short: aCreer}
 		if !s.o.DryRun {
@@ -701,4 +701,10 @@ func (s *synchro) bucketDeDatabasus(endpoint, bucket string) string {
 		}
 	}
 	return ""
+}
+
+// cheminRacine : le volume relu désigne bien la racine de confiance elle-même (relativePath vide : chemin = emplacement, sans sous-dossier).
+// Zerobyte présente path = location[/relativePath] ; un « / » final ou initial est toléré.
+func cheminRacine(e *zerobyte.EmplacementVolume) bool {
+	return e.Path == "" || strings.Trim(e.Path, "/") == strings.Trim(e.Location, "/")
 }

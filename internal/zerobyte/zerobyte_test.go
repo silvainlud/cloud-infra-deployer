@@ -70,7 +70,7 @@ func TestVolumesPlanningsEtNotifications(t *testing.T) {
 	if err != nil || vol.Config.Path != "/mnt/hdd" {
 		t.Fatalf("%+v %v", vol, err)
 	}
-	vr, err := c.CreerVolume(ctx, zerobyte.CreationVolume{SourceKind: "filesystem", Name: "cloud-infra/project/app", AgentID: "agent-1", TrustedRootID: "root-app", RelativePath: "/"})
+	vr, err := c.CreerVolume(ctx, zerobyte.CreationVolume{SourceKind: "filesystem", Name: "cloud-infra/project/app", AgentID: "agent-1", TrustedRootID: "root-app"})
 	if err != nil || vr.SourceLocation == nil || vr.SourceLocation.Machine != "project" {
 		t.Fatalf("%+v %v", vr, err)
 	}

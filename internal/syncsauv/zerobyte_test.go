@@ -1,12 +1,15 @@
 package syncsauv
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/silvainlud/cloud-infra-deployer/internal/sauvegardes"
+	"github.com/silvainlud/cloud-infra-deployer/internal/zerobyte"
 )
 
 func (b *banc) ecrituresZB() []string {
@@ -991,4 +994,46 @@ func TestMachineHorsLigne(t *testing.T) {
 	b := nouveauBancComplet(t)
 	b.zb.Machines[0]["status"] = "offline"
 	verifierNonSynchronise(t, b, "hors ligne")
+}
+
+func TestVolumeAgentRelativePathRacineEtIdempotence(t *testing.T) {
+	b := nouveauBancComplet(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	var vol map[string]any
+	for _, v := range b.zb.Volumes {
+		if v["name"] == "cloud-infra/project/app-data" {
+			vol = v
+		}
+	}
+	if vol == nil {
+		t.Fatalf("volume de l'agent absent : %v", b.zb.Volumes)
+	}
+	if vol["relativePath"] != "" {
+		t.Errorf("la racine de confiance est désignée par un chemin relatif vide : %q", vol["relativePath"])
+	}
+	if loc := vol["sourceLocation"].(map[string]any); loc["location"] != "app-data" || loc["path"] != "app-data" {
+		t.Errorf("emplacement relu : %v", loc)
+	}
+	// rejeu : la comparaison avec le volume relu ne recrée ni ne modifie rien
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err != nil || len(b.ecrituresZB()) != 0 {
+		t.Errorf("rejeu : %v %v", err, b.ecrituresZB())
+	}
+}
+
+func TestFauxZerobyteRefuseUnCheminAbsolu(t *testing.T) {
+	b := nouveauBancComplet(t)
+	srv := httptest.NewServer(b.zb)
+	defer srv.Close()
+	c := zerobyte.New(srv.URL, cleZerobyte)
+	_, err := c.CreerVolume(context.Background(), zerobyte.CreationVolume{SourceKind: "filesystem", Name: "x", AgentID: "agent-1", TrustedRootID: "root-1", RelativePath: "/"})
+	if err == nil || !strings.Contains(err.Error(), "Trusted source path must be relative") {
+		t.Errorf("« / » doit être refusé comme par Zerobyte : %v", err)
+	}
+	v, err := c.CreerVolume(context.Background(), zerobyte.CreationVolume{SourceKind: "filesystem", Name: "y", AgentID: "agent-1", TrustedRootID: "root-1", RelativePath: "./sous//dossier/"})
+	if err != nil || v.SourceLocation == nil || v.SourceLocation.Path != "app-data/sous/dossier" {
+		t.Errorf("sous-chemin normalisé : %+v %v", v, err)
+	}
 }
