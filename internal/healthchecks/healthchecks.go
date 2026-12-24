@@ -39,12 +39,14 @@ func New(base, cle string) *Client {
 
 // Spec : état voulu d'un check (champs de POST /api/v3/checks/).
 type Spec struct {
-	Name              string
-	Slug              string
-	Tags              string
-	Desc              string
-	Schedule          string // cron à cinq champs
-	Tz                string
+	Name     string
+	Slug     string
+	Tags     string
+	Desc     string
+	Schedule string // cron à cinq champs
+	Tz       string
+	// TimeoutSec : période attendue entre deux pings (check « simple »). Exclusif de Schedule : s'il est non nul, schedule et tz ne sont pas envoyés.
+	TimeoutSec        int
 	GraceSec          int
 	Methods           string // "POST" : seules les requêtes POST comptent
 	FilterHTTPBody    bool
@@ -72,6 +74,7 @@ type Check struct {
 	Desc              string `json:"desc"`
 	Schedule          string `json:"schedule"`
 	Tz                string `json:"tz"`
+	Timeout           int    `json:"timeout"`
 	Grace             int    `json:"grace"`
 	Methods           string `json:"methods"`
 	FilterHTTPBody    bool   `json:"filter_http_body"`
@@ -93,8 +96,12 @@ func (s Spec) Differences(c Check) []string {
 	add(s.Name == c.Name, "name")
 	add(s.Tags == c.Tags, "tags")
 	add(s.Desc == c.Desc, "desc")
-	add(s.Schedule == c.Schedule, "schedule")
-	add(s.Tz == c.Tz, "tz")
+	if s.TimeoutSec > 0 {
+		add(s.TimeoutSec == c.Timeout && c.Schedule == "", "timeout")
+	} else {
+		add(s.Schedule == c.Schedule, "schedule")
+		add(s.Tz == c.Tz, "tz")
+	}
 	add(s.GraceSec == c.Grace, "grace")
 	add(s.Methods == c.Methods, "methods")
 	add(s.FilterHTTPBody == c.FilterHTTPBody, "filter_http_body")
@@ -219,16 +226,13 @@ func (c *Client) Lire(ctx context.Context, slug string) (*Check, error) {
 	return nil, nil
 }
 
-// Upsert crée ou met à jour le check de ce slug (unique: ["slug"]) ; cree vaut vrai pour un code 201.
-func (c *Client) Upsert(ctx context.Context, s Spec) (Check, bool, error) {
+// corps construit le corps JSON d'un check ; unique non vide = upsert par ces champs.
+func (s Spec) corps(unique bool) map[string]any {
 	corps := map[string]any{
-		"unique":              []string{"slug"},
 		"name":                s.Name,
 		"slug":                s.Slug,
 		"tags":                s.Tags,
 		"desc":                s.Desc,
-		"schedule":            s.Schedule,
-		"tz":                  s.Tz,
 		"grace":               s.GraceSec,
 		"methods":             s.Methods,
 		"filter_http_body":    s.FilterHTTPBody,
@@ -236,15 +240,56 @@ func (c *Client) Upsert(ctx context.Context, s Spec) (Check, bool, error) {
 		"failure_kw":          s.FailureKw,
 		"filter_default_fail": s.FilterDefaultFail,
 	}
+	if unique {
+		corps["unique"] = []string{"slug"}
+	}
+	if s.TimeoutSec > 0 {
+		corps["timeout"] = s.TimeoutSec
+	} else {
+		corps["schedule"] = s.Schedule
+		corps["tz"] = s.Tz
+	}
 	if s.ChannelsSet {
 		corps["channels"] = s.Channels
 	}
+	return corps
+}
+
+// Upsert crée ou met à jour le check de ce slug (unique: ["slug"]) ; cree vaut vrai pour un code 201.
+func (c *Client) Upsert(ctx context.Context, s Spec) (Check, bool, error) {
 	var ck Check
-	code, err := c.do(ctx, "POST", "/api/v3/checks/", corps, &ck)
+	code, err := c.do(ctx, "POST", "/api/v3/checks/", s.corps(true), &ck)
 	if err != nil {
 		return Check{}, false, err
 	}
 	return ck, code == 201, nil
+}
+
+// LireUUID renvoie le check de cet uuid dans le projet de la clé, nil s'il n'existe pas (404).
+func (c *Client) LireUUID(ctx context.Context, uuid string) (*Check, error) {
+	var ck Check
+	if _, err := c.do(ctx, "GET", "/api/v3/checks/"+url.PathEscape(uuid), nil, &ck); err != nil {
+		var h *ErreurHTTP
+		if errors.As(err, &h) && h.Code == 404 {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &ck, nil
+}
+
+// MettreAJour modifie le check de cet uuid (POST /api/v3/checks/<uuid>) : sert à reprendre un check existant (lui donner son slug,
+// ses tags) sans changer son uuid, donc son URL de ping et son historique.
+func (c *Client) MettreAJour(ctx context.Context, uuid string, s Spec) (Check, error) {
+	var ck Check
+	_, err := c.do(ctx, "POST", "/api/v3/checks/"+url.PathEscape(uuid), s.corps(false), &ck)
+	return ck, err
+}
+
+// Pause met le check en pause (aucune alerte) ; un nouveau ping le réactive.
+func (c *Client) Pause(ctx context.Context, uuid string) error {
+	_, err := c.do(ctx, "POST", "/api/v3/checks/"+url.PathEscape(uuid)+"/pause", map[string]any{}, nil)
+	return err
 }
 
 // Supprimer retire un check par uuid.
@@ -257,6 +302,16 @@ func (c *Client) Supprimer(ctx context.Context, uuid string) error {
 func (ck Check) Gere() bool {
 	for _, t := range strings.Fields(ck.Tags) {
 		if t == TagGere {
+			return true
+		}
+	}
+	return false
+}
+
+// APourTag : le check porte exactement ce tag (les tags sont séparés par des espaces).
+func (ck Check) APourTag(tag string) bool {
+	for _, t := range strings.Fields(ck.Tags) {
+		if t == tag {
 			return true
 		}
 	}

@@ -19,6 +19,7 @@ type Check struct {
 	Desc              string `json:"desc"`
 	Schedule          string `json:"schedule"`
 	Tz                string `json:"tz"`
+	Timeout           int    `json:"timeout"`
 	Grace             int    `json:"grace"`
 	Methods           string `json:"methods"`
 	FilterHTTPBody    bool   `json:"filter_http_body"`
@@ -97,81 +98,52 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rep(400, map[string]string{"error": "could not parse request body"})
 			return
 		}
-		str := func(k string) (string, bool) { v, ok := spec[k].(string); return v, ok }
-		slug, _ := str("slug")
-		if !reSlug.MatchString(slug) {
-			rep(400, map[string]string{"error": "json validation error: slug: String should match pattern '^[a-z0-9-_]*$'"})
+		code, ck, msg := f.ecrire(cle, spec, nil)
+		if msg != "" {
+			rep(code, map[string]string{"error": msg})
 			return
 		}
-		if g, ok := spec["grace"].(float64); ok && (g < 60 || g > 31536000) {
-			rep(400, map[string]string{"error": "json validation error: grace: Input should be greater than or equal to 1 minute"})
-			return
-		}
-		if s, ok := str("schedule"); ok && len(strings.Fields(s)) != 5 {
-			rep(400, map[string]string{"error": "json validation error: schedule: not a valid cron expression"})
-			return
-		}
-		canaux, avecCanaux := spec["channels"].(string)
-		if avecCanaux && canaux != "*" && canaux != "" {
-			for _, id := range strings.Split(canaux, ",") {
-				ok := false
-				for _, c := range f.Canaux[cle] {
-					ok = ok || c.ID == id || c.Name == id
-				}
-				if !ok {
-					rep(400, map[string]string{"error": "invalid channel identifier: " + id})
-					return
-				}
-			}
-		}
-		var ck *Check
+		rep(code, ck)
+	case strings.HasPrefix(r.URL.Path, "/api/v3/checks/") && strings.HasSuffix(r.URL.Path, "/pause") && r.Method == "POST":
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v3/checks/"), "/pause")
 		for _, c := range f.Projets[cle] {
-			if c.Slug == slug && slug != "" {
-				ck = c
+			if c.UUID == id {
+				c.Status = "paused"
+				rep(200, c)
+				return
 			}
 		}
-		code := 200
-		if ck == nil {
-			f.n++
-			ck = &Check{UUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", f.n), Status: "new"}
-			f.Projets[cle] = append(f.Projets[cle], ck)
-			code = 201
-		}
-		set := func(k string, dst *string) {
-			if v, ok := str(k); ok {
-				*dst = v
+		rep(404, map[string]string{"error": "not found"})
+	case strings.HasPrefix(r.URL.Path, "/api/v3/checks/") && r.Method == "GET":
+		id := strings.TrimPrefix(r.URL.Path, "/api/v3/checks/")
+		for _, c := range f.Projets[cle] {
+			if c.UUID == id {
+				rep(200, c)
+				return
 			}
 		}
-		setB := func(k string, dst *bool) {
-			if v, ok := spec[k].(bool); ok {
-				*dst = v
+		rep(404, map[string]string{"error": "not found"})
+	case strings.HasPrefix(r.URL.Path, "/api/v3/checks/") && r.Method == "POST":
+		id := strings.TrimPrefix(r.URL.Path, "/api/v3/checks/")
+		var cible *Check
+		for _, c := range f.Projets[cle] {
+			if c.UUID == id {
+				cible = c
 			}
 		}
-		if avecCanaux {
-			switch canaux {
-			case "*":
-				var ids []string
-				for _, c := range f.Canaux[cle] {
-					ids = append(ids, c.ID)
-				}
-				ck.Channels = strings.Join(ids, ",")
-			default:
-				ck.Channels = canaux
-			}
+		if cible == nil {
+			rep(404, map[string]string{"error": "not found"})
+			return
 		}
-		set("name", &ck.Name)
-		ck.Slug = slug
-		set("tags", &ck.Tags)
-		set("desc", &ck.Desc)
-		set("schedule", &ck.Schedule)
-		set("tz", &ck.Tz)
-		set("methods", &ck.Methods)
-		set("success_kw", &ck.SuccessKw)
-		set("failure_kw", &ck.FailureKw)
-		setB("filter_http_body", &ck.FilterHTTPBody)
-		setB("filter_default_fail", &ck.FilterDefaultFail)
-		if g, ok := spec["grace"].(float64); ok {
-			ck.Grace = int(g)
+		var spec map[string]any
+		if json.NewDecoder(r.Body).Decode(&spec) != nil {
+			rep(400, map[string]string{"error": "could not parse request body"})
+			return
+		}
+		code, ck, msg := f.ecrire(cle, spec, cible)
+		if msg != "" {
+			rep(code, map[string]string{"error": msg})
+			return
 		}
 		rep(code, ck)
 	case strings.HasPrefix(r.URL.Path, "/api/v3/checks/") && r.Method == "DELETE":
@@ -187,4 +159,97 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// ecrire applique un corps de création/mise à jour : cible nil = création ou upsert par slug (mutex déjà pris).
+func (f *Fake) ecrire(cle string, spec map[string]any, cible *Check) (int, *Check, string) {
+	str := func(k string) (string, bool) { v, ok := spec[k].(string); return v, ok }
+	slug, _ := str("slug")
+	if !reSlug.MatchString(slug) {
+		return 400, nil, "json validation error: slug: String should match pattern '^[a-z0-9-_]*$'"
+	}
+	if g, ok := spec["grace"].(float64); ok && (g < 60 || g > 31536000) {
+		return 400, nil, "json validation error: grace: Input should be greater than or equal to 1 minute"
+	}
+	if t, ok := spec["timeout"].(float64); ok && (t < 60 || t > 31536000) {
+		return 400, nil, "json validation error: timeout: Input should be greater than or equal to 1 minute"
+	}
+	if s, ok := str("schedule"); ok && len(strings.Fields(s)) != 5 {
+		return 400, nil, "json validation error: schedule: not a valid cron expression"
+	}
+	canaux, avecCanaux := spec["channels"].(string)
+	if avecCanaux && canaux != "*" && canaux != "" {
+		for _, id := range strings.Split(canaux, ",") {
+			ok := false
+			for _, c := range f.Canaux[cle] {
+				ok = ok || c.ID == id || c.Name == id
+			}
+			if !ok {
+				return 400, nil, "invalid channel identifier: " + id
+			}
+		}
+	}
+	ck := cible
+	if ck == nil {
+		for _, c := range f.Projets[cle] {
+			if c.Slug == slug && slug != "" {
+				ck = c
+			}
+		}
+	} else if slug != "" {
+		for _, c := range f.Projets[cle] {
+			if c.Slug == slug && c != ck {
+				return 400, nil, "json validation error: slug already in use"
+			}
+		}
+	}
+	code := 200
+	if ck == nil {
+		f.n++
+		ck = &Check{UUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", f.n), Status: "new", Timeout: 86400}
+		f.Projets[cle] = append(f.Projets[cle], ck)
+		code = 201
+	}
+	set := func(k string, dst *string) {
+		if v, ok := str(k); ok {
+			*dst = v
+		}
+	}
+	setB := func(k string, dst *bool) {
+		if v, ok := spec[k].(bool); ok {
+			*dst = v
+		}
+	}
+	if avecCanaux {
+		switch canaux {
+		case "*":
+			var ids []string
+			for _, c := range f.Canaux[cle] {
+				ids = append(ids, c.ID)
+			}
+			ck.Channels = strings.Join(ids, ",")
+		default:
+			ck.Channels = canaux
+		}
+	}
+	set("name", &ck.Name)
+	ck.Slug = slug
+	set("tags", &ck.Tags)
+	set("desc", &ck.Desc)
+	if _, ok := spec["schedule"]; ok {
+		set("schedule", &ck.Schedule)
+		set("tz", &ck.Tz)
+	}
+	if t, ok := spec["timeout"].(float64); ok { // une période remplace le planning cron (check « simple »)
+		ck.Timeout, ck.Schedule, ck.Tz = int(t), "", ""
+	}
+	set("methods", &ck.Methods)
+	set("success_kw", &ck.SuccessKw)
+	set("failure_kw", &ck.FailureKw)
+	setB("filter_http_body", &ck.FilterHTTPBody)
+	setB("filter_default_fail", &ck.FilterDefaultFail)
+	if g, ok := spec["grace"].(float64); ok {
+		ck.Grace = int(g)
+	}
+	return code, ck, ""
 }

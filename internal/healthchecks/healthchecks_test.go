@@ -85,3 +85,69 @@ func TestSupprimerEtMarque(t *testing.T) {
 		t.Error("sans marque")
 	}
 }
+
+func TestPeriodeTimeoutExclusiveDuPlanning(t *testing.T) {
+	f := fakehc.New("k")
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := New(srv.URL, "k")
+	ctx := context.Background()
+	s := Spec{Name: "Prix", Slug: "batch-prix", Tags: "cloud-infra-crons", TimeoutSec: 6 * 3600, GraceSec: 3600}
+	ck, cree, err := c.Upsert(ctx, s)
+	if err != nil || !cree || ck.Timeout != 6*3600 || ck.Schedule != "" {
+		t.Fatalf("création : %+v %v %v", ck, cree, err)
+	}
+	if d := s.Differences(ck); len(d) != 0 {
+		t.Errorf("aucune différence attendue : %v", d)
+	}
+	s.TimeoutSec = 3600
+	if d := s.Differences(ck); strings.Join(d, ",") != "timeout" {
+		t.Errorf("différences : %v", d)
+	}
+	// passage à un planning cron puis retour à une période : le planning disparaît
+	cron := Spec{Name: "Prix", Slug: "batch-prix", Tags: "cloud-infra-crons", Schedule: "0 6 * * *", Tz: "UTC", GraceSec: 3600}
+	ck, _, err = c.Upsert(ctx, cron)
+	if err != nil || ck.Schedule != "0 6 * * *" {
+		t.Fatalf("passage au cron : %+v %v", ck, err)
+	}
+	if d := s.Differences(ck); !strings.Contains(strings.Join(d, ","), "timeout") {
+		t.Errorf("le retour à la période doit être détecté : %v", d)
+	}
+	ck, _, err = c.Upsert(ctx, s)
+	if err != nil || ck.Schedule != "" || ck.Timeout != 3600 {
+		t.Fatalf("retour à la période : %+v %v", ck, err)
+	}
+}
+
+func TestAdoptionParUUIDEtPause(t *testing.T) {
+	f := fakehc.New("k")
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := New(srv.URL, "k")
+	ctx := context.Background()
+	// check créé à la main : sans slug ni tags
+	manuel, _, err := c.Upsert(ctx, Spec{Name: "à la main", Schedule: "0 1 * * *", Tz: "UTC", GraceSec: 600})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ck, err := c.LireUUID(ctx, "inconnu"); err != nil || ck != nil {
+		t.Fatalf("uuid inconnu : %v %v", ck, err)
+	}
+	lu, err := c.LireUUID(ctx, manuel.UUID)
+	if err != nil || lu == nil || lu.Name != "à la main" {
+		t.Fatalf("lecture par uuid : %+v %v", lu, err)
+	}
+	ad, err := c.MettreAJour(ctx, manuel.UUID, Spec{Name: "Prix", Slug: "batch-prix", Tags: "cloud-infra-crons cron-source:batch", Schedule: "0 6 * * *", Tz: "UTC", GraceSec: 7200})
+	if err != nil || ad.UUID != manuel.UUID || ad.Slug != "batch-prix" || !ad.APourTag("cron-source:batch") || ad.APourTag("cron-source") {
+		t.Fatalf("adoption : %+v %v", ad, err)
+	}
+	if err := c.Pause(ctx, manuel.UUID); err != nil {
+		t.Fatal(err)
+	}
+	if lu, _ := c.LireUUID(ctx, manuel.UUID); lu.Status != "paused" {
+		t.Errorf("statut : %s", lu.Status)
+	}
+	if err := c.Pause(ctx, "inconnu"); err == nil {
+		t.Error("pause d'un check inconnu : erreur attendue")
+	}
+}
