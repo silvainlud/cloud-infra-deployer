@@ -60,6 +60,8 @@ type Ressource struct {
 	DelaiDeploiement int      `yaml:"delai_deploiement"`
 	DelaiSante       int      `yaml:"delai_sante"`
 	URLSante         string   `yaml:"url_sante"`
+	// Crons : bloc facultatif ; absent = ce dépôt ne peut pas déclarer de crons Healthchecks (routes /v1/crons refusées).
+	Crons *Crons `yaml:"crons"`
 }
 
 type Config struct {
@@ -186,6 +188,11 @@ func (c *Config) valider() error {
 		}
 		if r.URLSante != "" && !strings.HasPrefix(r.URLSante, "https://") {
 			add("%surl_sante doit être en https", p)
+		}
+		if r.Crons != nil {
+			for _, m := range r.Crons.valider(c.Sauvegardes) {
+				add("%scrons : %s", p, m)
+			}
 		}
 		c.Ressources[a] = r
 	}

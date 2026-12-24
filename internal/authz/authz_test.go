@@ -99,3 +99,65 @@ func TestRaisonsDuRefus(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoriserCrons(t *testing.T) {
+	c, err := config.Parse([]byte(`
+version: 1
+serveurs: { project: { coolify: PROJECT } }
+ressources:
+  riftbound-batch:
+    serveur: project
+    uuid: "aaaaaaaaaaaaaaaaaaaaaaaa"
+    depots: [silvainlud/riftbound-tracker-batch]
+    environnements: [production]
+    variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$' }
+    crons:
+      namespace: riftbound
+      workflows: [".github/workflows/deploy.yml@refs/heads/main"]
+  riftbound-api:
+    serveur: project
+    uuid: "bbbbbbbbbbbbbbbbbbbbbbbb"
+    depots: [silvainlud/riftbound-api]
+    environnements: [production]
+    variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$' }
+sauvegardes:
+  depots: [silvainlud/cloud-infra]
+  refs: [refs/heads/main]
+  environnements: [infra]
+  workflows: [".github/workflows/s.yml@refs/heads/main"]
+  namespaces: [riftbound]
+  databasus_url: https://d.example.test
+  healthchecks_url: https://h.example.test
+  healthchecks_ping_url: https://h.example.test/ping
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bon := cl("silvainlud/riftbound-tracker-batch", "refs/heads/main", "production")
+	bon.JobWorkflowRef = "silvainlud/riftbound-tracker-batch/.github/workflows/deploy.yml@refs/heads/main"
+	if r, raison, err := AutoriserCrons(c, bon, "riftbound-batch"); err != nil || r == nil || r.Crons.Namespace != "riftbound" {
+		t.Fatalf("nominal : %v %s", err, raison)
+	}
+	autre := *bon
+	autre.JobWorkflowRef = "silvainlud/riftbound-tracker-batch/.github/workflows/build.yml@refs/heads/main"
+	if _, raison, err := AutoriserCrons(c, &autre, "riftbound-batch"); err == nil || !strings.Contains(raison, "workflow") {
+		t.Errorf("workflow non listé : %v %s", err, raison)
+	}
+	// ressource sans bloc crons, même pour un appelant légitime
+	api := cl("silvainlud/riftbound-api", "refs/heads/main", "production")
+	if _, raison, err := AutoriserCrons(c, api, "riftbound-api"); err == nil || !strings.Contains(raison, "sans bloc crons") {
+		t.Errorf("sans bloc : %v %s", err, raison)
+	}
+	// un dépôt ne peut pas viser la ressource d'un autre
+	if _, _, err := AutoriserCrons(c, api, "riftbound-batch"); err == nil {
+		t.Error("dépôt d'une autre ressource")
+	}
+	if _, _, err := AutoriserCrons(c, bon, "inconnue"); err == nil {
+		t.Error("alias inconnu")
+	}
+	mauvaiseRef := *bon
+	mauvaiseRef.Ref = "refs/heads/dev"
+	if _, _, err := AutoriserCrons(c, &mauvaiseRef, "riftbound-batch"); err == nil {
+		t.Error("ref non autorisée")
+	}
+}

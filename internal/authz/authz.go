@@ -42,6 +42,22 @@ func AutoriserDetail(c *config.Config, cl *oidc.Claims, alias string) (*config.R
 	return &r, "", nil
 }
 
+// AutoriserCrons ajoute à AutoriserDetail l'exigence d'un bloc `crons` dans la ressource et, s'il liste des workflows, que le
+// job_workflow_ref y figure. Même discrétion : la raison n'est destinée qu'au journal d'audit.
+func AutoriserCrons(c *config.Config, cl *oidc.Claims, alias string) (*config.Ressource, string, error) {
+	r, raison, err := AutoriserDetail(c, cl, alias)
+	if err != nil {
+		return nil, raison, err
+	}
+	if r.Crons == nil {
+		return nil, "ressource sans bloc crons : " + court(alias), ErrNonAutorise
+	}
+	if !r.Crons.WorkflowAutorise(cl.Repository, cl.JobWorkflowRef) {
+		return nil, "workflow non autorisé pour les crons : " + court(cl.JobWorkflowRef), ErrNonAutorise
+	}
+	return r, "", nil
+}
+
 func court(s string) string {
 	if len(s) > 80 {
 		return s[:80] + "…"
