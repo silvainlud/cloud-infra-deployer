@@ -135,12 +135,20 @@ func ControlerBackupsMD(r *Resultat, f *Fichier, depot string) {
 			stacks[s.Serveur+"/"+s.Stack] = true
 		}
 	}
+	// Une réplique sauvegardée n'est un problème que si elle est la SEULE sauvegarde de la base : un dump du primaire (ligne « DB » non réplique de la même
+	// stack) reste la référence.
+	primaire := map[string]bool{}
+	for _, l := range lignes {
+		if !strings.Contains(strings.ToLower(l.Type), "réplique") && strings.HasPrefix(l.Outil, "DB") {
+			primaire[l.Stack] = true
+		}
+	}
 	vus := map[string]bool{}
 	for _, l := range lignes {
 		vus[l.Slug] = true
 		replique := strings.Contains(strings.ToLower(l.Type), "réplique")
-		if replique && strings.HasPrefix(l.Outil, "DB") {
-			r.add(Avertissement, "", "BACKUPS.md : %s est une réplique déclarée comme sauvegardée (« %s ») : une réplique copie les suppressions", l.Stack, l.Outil)
+		if replique && strings.HasPrefix(l.Outil, "DB") && !primaire[l.Stack] {
+			r.add(Avertissement, "", "BACKUPS.md : %s est une réplique déclarée comme seule sauvegarde (« %s », aucun dump d'un primaire dans BACKUPS.md pour cette stack) : une réplique copie les suppressions", l.Stack, l.Outil)
 		}
 		if _, ok := slugs[l.Slug]; !ok && !replique {
 			r.add(Avertissement, "", "BACKUPS.md : la base %s (check %q) n'a pas de job dans jobs.yaml", l.Stack, l.Slug)

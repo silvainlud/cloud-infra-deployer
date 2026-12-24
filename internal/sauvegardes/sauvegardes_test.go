@@ -457,3 +457,25 @@ func TestCanalIDValidation(t *testing.T) {
 		t.Errorf("même id dans deux namespaces accepté : %v", r.Diagnostics)
 	}
 }
+
+// Une réplique sauvegardée n'est signalée que si elle est la seule sauvegarde de la base (aucun dump d'un primaire dans la même stack).
+func TestReplicaSauvegardeeAvecPrimaire(t *testing.T) {
+	entete := "## data2.silvain.eu\n\n| Stack | Chemin | Contenu | Type | Outil | Cron | Rétention | Check | Manque |\n|---|---|---|---|---|---|---|---|---|\n"
+	primaire := "| keycloak/database | `/a` | primaire | base de données | DB | `0 2 * * *` | 7 | `db-keycloak-primary` | |\n"
+	replique := "| keycloak/database | `/b` | réplique | base de données (réplique) | DB via la passerelle | `30 2 * * *` | 7 | `db-keycloak-secondary` | |\n"
+	for _, c := range []struct {
+		nom, lignes string
+		avertit     bool
+	}{{"réplique seule", replique, true}, {"réplique avec primaire", primaire + replique, false}} {
+		d := t.TempDir()
+		if err := os.WriteFile(filepath.Join(d, "BACKUPS.md"), []byte(entete+c.lignes), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f := jobsTest(t)
+		r := analyser(t, f, nil, false)
+		ControlerBackupsMD(r, f, d)
+		if got := contient(r, Avertissement, "réplique déclarée comme seule sauvegarde"); got != c.avertit {
+			t.Errorf("%s : avertissement %v attendu %v : %v", c.nom, got, c.avertit, r.Diagnostics)
+		}
+	}
+}
