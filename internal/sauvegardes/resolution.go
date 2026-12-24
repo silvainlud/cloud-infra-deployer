@@ -418,9 +418,6 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	if _, err := time.LoadLocation(fuseau); err != nil {
 		r.add(Erreur, "", "defauts.fuseau %q inconnu", fuseau)
 	}
-	if fuseau != "UTC" {
-		r.add(Avertissement, "", "fuseau %q : Databasus évalue ses cron en UTC (le TZ du conteneur est sans effet) : le cron de jobs.yaml est converti en UTC avec le décalage actuel, et Healthchecks reçoit le cron d'origine avec tz=%s. Au changement d'heure (mars, octobre) la sauvegarde glisse d'une heure tant que la synchronisation n'a pas été relancée : la relancer après chaque changement d'heure", fuseau, fuseau)
-	}
 	switch m := f.Defauts.Database.Mode; m {
 	case "", "logique":
 	default:
@@ -582,14 +579,9 @@ func Analyser(f *Fichier, o Options) *Resultat {
 		// planning et check
 		if err := ValiderCron(j.Cron); err != nil {
 			r.add(Erreur, cle, "%v", err)
-		} else if utc, err := ConvertirCronEnUTC(j.Cron, jp.Fuseau, maintenant(o)); err != nil {
-			r.add(Erreur, cle, "%v", err)
-		} else {
-			jp.Cron = utc // cron lu par Databasus (UTC) ; CronLocal : cron d'origine, lu par Healthchecks avec tz=Fuseau
-			if utc != j.Cron {
-				r.add(Info, cle, "cron %q (%s) → %q UTC pour Databasus", j.Cron, jp.Fuseau, utc)
-			}
 		}
+		// Databasus lit le cron dans le fuseau de son conteneur (TZ, Europe/Paris sur data2 : dump observé à 01:00 heure de Paris pour « 0 1 * * * ») :
+		// aucune conversion, le même cron est envoyé à Databasus et à Healthchecks (tz = fuseau).
 		ck := r.resoudreCheck(f, cle, j.Namespace, j.Check, f.Defauts.Database.Check, slugs, canalNS)
 		jp.Slug, jp.GraceSec, jp.Canaux, jp.CanauxDefinis = ck.Slug, ck.GraceSec, ck.Canaux, ck.Definis
 		// source

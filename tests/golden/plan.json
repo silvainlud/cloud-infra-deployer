@@ -57,7 +57,7 @@
    "source": "data2/keycloak/database#postgres",
    "chemin": "reseau",
    "base": "keycloak",
-   "cron": "0 1 * * *",
+   "cron": "0 2 * * *",
    "cron_local": "0 2 * * *",
    "fuseau": "Europe/Paris",
    "retention": {
@@ -87,7 +87,7 @@
    "passerelle": "passerelle-db",
    "port": 5440,
    "base": "keycloak",
-   "cron": "30 1 * * *",
+   "cron": "30 2 * * *",
    "cron_local": "30 2 * * *",
    "fuseau": "Europe/Paris",
    "retention": {
@@ -110,7 +110,7 @@
    "passerelle": "passerelle-db",
    "port": 5442,
    "base": "riftbound",
-   "cron": "15 1 * * *",
+   "cron": "15 2 * * *",
    "cron_local": "15 2 * * *",
    "fuseau": "Europe/Paris",
    "retention": {

@@ -64,7 +64,7 @@ def ret:
     | { cle: $j.cle, namespace: $j.namespace, source: $j.source,
         via: (if $j.chemin == "passerelle" then "passerelle \($j.passerelle):\($j.port)" else ($j.chemin // "") end),
         moteur: "\($j.type) · \($j.base)",
-        planning: "\($j.cron_local) \($j.fuseau)" + (if $j.cron != $j.cron_local then " (UTC \($j.cron))" else "" end),
+        planning: "\($j.cron_local) \($j.fuseau)",
         retention: ($j | ret), stockage: $j.stockage,
         databasus: (if $b == null then "—" else ($b | lab) + (if ($pl != null and ($pl | cat) != "inchange" and ($pl | lab) != ($b | lab)) then " · planning " + ($pl | lab) else "" end) end),
         healthchecks: (if $ck == null then "—" else ($ck | lab) + (if ($no != null and ($no | cat) != "inchange" and ($no | lab) != ($ck | lab)) then " · webhook " + ($no | lab) else "" end) end)
@@ -111,11 +111,8 @@ def ret:
       ( [ $av[] | select((test("sans canal") or contains("orphelin") or contains("mal rangé") or contains("autre projet") or contains("non synchronisé")) | not) ] as $autres
         | if ($autres | length) > 0 then {titre: "Autres avertissements", resume: "\($autres | length)", detail: ($autres | join(" · "))} else empty end) ]) as $avg
 # --- notes tirées du plan (informations, pas des problèmes)
-| ([ $jobs[] | select(.cron != .cron_local) | .cle ]) as $conv
 | ([ $jobs[] | select(.compte_lecture_seule == "utiliser_existant") | .cle ]) as $exist
-| ( [ (if ($conv | length) > 0 then {titre: "Cron converti en UTC (Databasus lit l'UTC)", resume: "\($conv | length) job(s)", jobs: $conv,
-         detail: "Au changement d'heure (mars, octobre) la sauvegarde glisse d'une heure tant que la synchronisation n'est pas relancée"} else empty end),
-      (if ($exist | length) > 0 then {titre: "Compte existant utilisé (pas de compte en lecture seule)", resume: "\($exist | length) job(s)", jobs: $exist,
+| ( [ (if ($exist | length) > 0 then {titre: "Compte existant utilisé (pas de compte en lecture seule)", resume: "\($exist | length) job(s)", jobs: $exist,
          detail: "Les identifiants lus dans Coolify sont enregistrés tels quels dans Databasus (privilèges plus larges que nécessaire)"} else empty end) ]) as $notes
 # --- erreurs groupées par cause
 | ( [ $E[] | select(cat == "echec") ] ) as $ech

@@ -31,22 +31,21 @@ Workspace Databasus « Silvain.EU | Infra » · projet Healthchecks [Infra](http
 
 | Job | Source · accès | Base | Planning (Paris) | Rétention | Databasus | Healthchecks | |
 |---|---|---|---|---|---|---|---|
-| `keycloak-primary` | data2/keycloak/database#postgres · reseau | postgres · keycloak | 0 2 * * * Europe/Paris (UTC 0 1 * * *) | 24h/7j/4s/6m/1a | ⏭️ inchangé | ⏭️ inchangé · 🔔 email (5dff4735…) | ✅ |
-| `keycloak-secondary` | project/keycloak/database#postgres · passerelle passerelle-db:5440 | postgres · keycloak | 30 2 * * * Europe/Paris (UTC 30 1 * * *) | 24h/10j/8s/5m/3a | ❌ échec | — | ❌ |
+| `keycloak-primary` | data2/keycloak/database#postgres · reseau | postgres · keycloak | 0 2 * * * Europe/Paris | 24h/7j/4s/6m/1a | ⏭️ inchangé | ⏭️ inchangé · 🔔 email (5dff4735…) | ✅ |
+| `keycloak-secondary` | project/keycloak/database#postgres · passerelle passerelle-db:5440 | postgres · keycloak | 30 2 * * * Europe/Paris | 24h/10j/8s/5m/3a | ❌ échec | — | ❌ |
 
 ### ❌ Riftbound
 Workspace Databasus « Riftbound » · projet Healthchecks [Riftbound](https://hc.exemple.test/projects/00000000-0000-0000-0000-000000000002/checks/) · stockage `s3-exemple`
 
 | Job | Source · accès | Base | Planning (Paris) | Rétention | Databasus | Healthchecks | |
 |---|---|---|---|---|---|---|---|
-| `riftbound-mongodb` | project/riftbound/mongodb#mongodb · passerelle passerelle-db:5442 | mongodb · riftbound | 15 2 * * * Europe/Paris (UTC 15 1 * * *) | 24h/7j/4s/6m/1a | ❌ échec | — | ❌ |
+| `riftbound-mongodb` | project/riftbound/mongodb#mongodb · passerelle passerelle-db:5442 | mongodb · riftbound | 15 2 * * * Europe/Paris | 24h/7j/4s/6m/1a | ❌ échec | — | ❌ |
 
 ## 🔄 Ce qui a changé
 
 ⏭️ **Inchangés : 4**
 
 ## ℹ️ À savoir
-- **Cron converti en UTC (Databasus lit l'UTC)** — 3 job(s) : `keycloak-primary`, `keycloak-secondary`, `riftbound-mongodb`. Au changement d'heure (mars, octobre) la sauvegarde glisse d'une heure tant que la synchronisation n'est pas relancée.
 - **Compte existant utilisé (pas de compte en lecture seule)** — 1 job(s) : `keycloak-secondary`. Les identifiants lus dans Coolify sont enregistrés tels quels dans Databasus (privilèges plus larges que nécessaire).
 - 🔑 Identifiants lus dans Coolify : 2 job(s), 2 ressource(s) (aucune valeur affichée)
 
