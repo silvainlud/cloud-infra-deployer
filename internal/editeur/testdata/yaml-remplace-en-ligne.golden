@@ -1,0 +1,16 @@
+# configuration de l'application
+app:
+  nom: batch   # nom court
+  jobs:
+    prices:
+      cron: "0 6 * * *"
+      healthcheck-uuid: 05712bf6-23b8-4713-ac4d-ff3aec11f734   # à reprendre
+    news:
+      healthcheck-uuid: "6a720d1f-8921-4207-a2d3-dc9416b71552"
+    liste:
+      - un
+      - deux
+
+# base de données
+db:
+  url: jdbc:postgresql://db/app
