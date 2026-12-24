@@ -241,7 +241,7 @@ type JobFichiers struct {
 	Stockage  string     `yaml:"stockage"`
 	// Agent : nom d'une entrée de `agents` (machine distante) ; absent = agent local de data2.
 	Agent string `yaml:"agent"`
-	// Avant : `garage-meta` = instantanés automatiques de Garage (service garage avec le label d'instantané, base vive exclue) ;
+	// Avant : `garage-meta` = instantanés automatiques de Garage (option metadata_auto_snapshot_interval de garage.toml ; base vive exclue d'office, aucun label exigé) ;
 	// `sqlite` = base SQLite copiée à chaud (mode WAL), aucun sidecar exigé.
 	Avant string `yaml:"avant"`
 	// AChaud : accepte qu'un répertoire de données de base (PostgreSQL, MongoDB) soit copié en marche (cohérence « après crash » seulement).

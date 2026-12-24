@@ -72,7 +72,6 @@ func TestErreursFichiers(t *testing.T) {
 		{"slug en double", `slug: files-paperless, grace: 4h`, `slug: files-immich, grace: 4h`, "files-immich"},
 		{"nom absent", `      nom: "Immich : photos"` + "\n", ``, "nom"},
 		{"nom en double", `nom: "Paperless : documents"`, `nom: "Immich : photos"`, "Immich : photos"},
-		{"sidecar absent", `      avant: sqlite`, `      avant: garage-meta`, "instantané"},
 		{"avant inconnu", `      avant: sqlite`, `      avant: zip`, "avant"},
 		{"agent inconnu", `      agent: project`, `      agent: lune`, "lune"},
 		{"stockage inconnu", `      cron: "30 4 * * *"`, `      cron: "30 4 * * *"` + "\n      stockage: nulle-part", "nulle-part"},
@@ -417,14 +416,10 @@ func TestGarageMetaExclutLaBaseVive(t *testing.T) {
 	t.Fatal("job garage absent du plan")
 }
 
-func TestGarageMetaSansLabelRefuse(t *testing.T) {
-	f := jobsTest(t)
-	f.Jobs.Files["garage"] = JobFichiers{
-		Nom: "Garage", Namespace: "infra", Sources: []string{"data2/immich#immich-server:/usr/src/app/upload"},
-		Cron: "0 5 * * *", Avant: "garage-meta", Check: CheckJob{Slug: "files-garage"},
-	}
-	if r := analyser(t, f, nil, false); r.OK() || !contient(r, Erreur, "garage-meta") {
-		t.Errorf("le label garage-meta manquant doit être une erreur : %v", r.Diagnostics)
+func TestGarageMetaSansLabelAccepte(t *testing.T) {
+	f := jobsTest(t, [2]string{`      avant: sqlite`, `      avant: garage-meta`})
+	if r := analyser(t, f, nil, false); !r.OK() {
+		t.Errorf("aucun label n'est exigé : %v", r.Erreurs())
 	}
 }
 

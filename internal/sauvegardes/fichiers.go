@@ -20,9 +20,6 @@ const VersionPlan = 2
 // supprimés par lui. Les dépôts restic ne sont jamais supprimés.
 const PrefixeObjetGere = "cloud-infra/"
 
-// Sidecar d'instantané : un service de la stack porte ce label, de valeur « sqlite » ou « garage-meta ».
-const LabelInstantane = "cloud-infra.sauvegarde.instantane"
-
 // SourceFichier : une source d'un job `files`, résolue.
 type SourceFichier struct {
 	Declaree string `json:"source"`          // « <serveur>/<stack>#<service>:<chemin dans le conteneur> »
@@ -403,7 +400,6 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		}
 		var racine *racineSource
 		aChaudRequis, aBase := false, false
-		sidecarVu := map[string]bool{}
 		okJob := true
 		vu := map[string]bool{}
 		for _, decl := range j.Sources {
@@ -485,11 +481,6 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 			if j.Avant == "garage-meta" && path.Base(src.Chemin) == "meta" {
 				fp.Exclure = append(fp.Exclure, rel+"/db.lmdb")
 			}
-			if cleAvant := src.Serveur + "/" + src.Stack; j.Avant == "garage-meta" && !sidecarVu[cleAvant] && !sidecarInstantane(c, j.Avant) {
-				sidecarVu[cleAvant] = true // une seule erreur par stack, même si plusieurs sources en viennent
-				r.add(Erreur, cle, "avant: %s : le compose de %s/%s ne porte aucun service avec le label %s=%s (label sur le service garage et metadata_auto_snapshot_interval dans garage.toml, instantané : voir docs/specs/sauvegardes.md) ; ou désactivez le job (actif: false) en attendant", j.Avant, src.Serveur, src.Stack, LabelInstantane, j.Avant)
-				okJob = false
-			}
 		}
 		sort.Strings(fp.IncludePaths)
 		if j.Avant == "sqlite" && okJob {
@@ -532,16 +523,6 @@ func (r *Resultat) analyserFichiers(f *Fichier, o Options, plan *Plan, slugs, ca
 		}
 	}
 	_ = desactives
-}
-
-// sidecarInstantane : un service de la stack porte le label d'instantané de ce type.
-func sidecarInstantane(c *Compose, avant string) bool {
-	for _, s := range c.Services {
-		if s != nil && s.Labels[LabelInstantane] == avant {
-			return true
-		}
-	}
-	return false
 }
 
 // controlerVariablesFichiers : variables propres aux jobs `files` déclarées dans l'environnement du service de la gateway.
