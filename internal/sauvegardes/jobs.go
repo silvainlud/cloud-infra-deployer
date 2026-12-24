@@ -241,7 +241,7 @@ type JobFichiers struct {
 	Stockage  string     `yaml:"stockage"`
 	// Agent : nom d'une entrée de `agents` (machine distante) ; absent = agent local de data2.
 	Agent string `yaml:"agent"`
-	// Avant : instantané cohérent requis avant la copie (`sqlite` ou `garage-meta`) : le compose de la stack doit porter le sidecar.
+	// Avant : `sqlite` ou `garage-meta` = base embarquée copiée À CHAUD (risque accepté, aucun sidecar ni instantané) ; le deployer le signale en information.
 	Avant string `yaml:"avant"`
 	// AChaud : accepte qu'un répertoire de données de base (PostgreSQL, MongoDB) soit copié en marche (cohérence « après crash » seulement).
 	AChaud bool `yaml:"a_chaud"`

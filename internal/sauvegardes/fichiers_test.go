@@ -72,7 +72,6 @@ func TestErreursFichiers(t *testing.T) {
 		{"slug en double", `slug: files-paperless, grace: 4h`, `slug: files-immich, grace: 4h`, "files-immich"},
 		{"nom absent", `      nom: "Immich : photos"` + "\n", ``, "nom"},
 		{"nom en double", `nom: "Paperless : documents"`, `nom: "Immich : photos"`, "Immich : photos"},
-		{"sidecar absent", `      avant: sqlite`, `      avant: garage-meta`, "instantané"},
 		{"avant inconnu", `      avant: sqlite`, `      avant: zip`, "avant"},
 		{"agent inconnu", `      agent: project`, `      agent: lune`, "lune"},
 		{"stockage inconnu", `      cron: "30 4 * * *"`, `      cron: "30 4 * * *"` + "\n      stockage: nulle-part", "nulle-part"},
@@ -390,5 +389,27 @@ func TestAgentStackExistanteDossiersDEtat(t *testing.T) {
 	r := Analyser(jobsTest(t), Options{Depot: depot, Env: func(string) (string, bool) { return "", false }})
 	if contient(r, Avertissement, "ne déclare pas") || contient(r, Avertissement, "n'existe pas encore") {
 		t.Errorf("aucun avertissement attendu : %v", r.Diagnostics)
+	}
+}
+
+func TestGarageMetaEtSqliteACHaudSansSidecar(t *testing.T) {
+	for _, avant := range []string{"garage-meta", "sqlite"} {
+		f := jobsTest(t)
+		f.Jobs.Files["x"] = JobFichiers{
+			Nom: "Copie à chaud", Namespace: "infra", Sources: []string{"data2/immich#immich-server:/usr/src/app/upload"},
+			Cron: "0 5 * * *", Avant: avant, Check: CheckJob{Slug: "files-x"},
+		}
+		r := analyser(t, f, nil, false)
+		if !r.OK() {
+			t.Fatalf("avant: %s n'exige aucun sidecar : %v", avant, r.Erreurs())
+		}
+		if !contient(r, Info, "copi") {
+			t.Errorf("information sur la copie à chaud attendue (%s) : %v", avant, r.Diagnostics)
+		}
+		for _, fp := range r.Plan.Fichiers {
+			if fp.Cle == "x" && len(fp.Exclure) != 0 {
+				t.Errorf("aucune exclusion automatique : %v", fp.Exclure)
+			}
+		}
 	}
 }
