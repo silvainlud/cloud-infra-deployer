@@ -67,6 +67,10 @@ func (s *synchro) zerobyte() {
 		return
 	}
 
+	// Migration du nommage « <namespace>/<nom> » → « <nom> » : renommage sur place des plannings gérés (aucun doublon, historique conservé).
+	if !s.zbMigrerNoms(fichiers, plannings) {
+		return
+	}
 	// Collision : un planning non géré porte déjà le nom d'un job. Jamais adopté ni écrasé : erreur avant toute écriture, ou (RETIRER_ANCIENS=true)
 	// passage en [OLD] AVANT la création des nouveaux.
 	var collisions []string

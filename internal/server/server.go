@@ -23,6 +23,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/diag"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
+	"github.com/silvainlud/cloud-infra-deployer/internal/synccrons"
 	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
 	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
 )
@@ -75,6 +76,8 @@ type Options struct {
 	Traefik *traefik.Manager
 	// Sauvegardes active la synchronisation Databasus + Healthchecks.io (routes /v1/sauvegardes/*) ; nil = désactivée.
 	Sauvegardes *syncsauv.Manager
+	// Crons active la synchronisation des crons Healthchecks (routes /v1/crons/*) ; nil = désactivée.
+	Crons *synccrons.Manager
 }
 
 type Server struct {
@@ -121,6 +124,7 @@ func New(o Options) (*Server, error) {
 	s.mux.HandleFunc("POST /v1/deployments/{id}/rollback", s.rollback)
 	s.routesTraefik()
 	s.routesSauvegardes()
+	s.routesCrons()
 	return s, nil
 }
 
@@ -129,6 +133,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/v1/traefik/"):
 		limite = tailleCorpsTraefik
+	case strings.HasPrefix(r.URL.Path, "/v1/crons/"):
+		limite = tailleCorpsCrons
 	case strings.HasPrefix(r.URL.Path, "/v1/sauvegardes/"):
 		// Le plan de sauvegardes (jobs, namespaces, passerelles) dépasse 8 Ko : sans cette branche, la limite globale ci-dessus
 		// coupait le corps AVANT celle du handler (512 Ko) et la réponse annonçait pourtant « limite 512 Ko ».

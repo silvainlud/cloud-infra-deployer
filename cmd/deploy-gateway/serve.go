@@ -19,6 +19,7 @@ import (
 	"github.com/silvainlud/cloud-infra-deployer/internal/coolify"
 	"github.com/silvainlud/cloud-infra-deployer/internal/oidc"
 	"github.com/silvainlud/cloud-infra-deployer/internal/server"
+	"github.com/silvainlud/cloud-infra-deployer/internal/synccrons"
 	"github.com/silvainlud/cloud-infra-deployer/internal/syncsauv"
 	"github.com/silvainlud/cloud-infra-deployer/internal/traefik"
 )
@@ -122,7 +123,13 @@ func cmdServe(args []string) error {
 		sauv = &syncsauv.Manager{Cfg: cfg.Sauvegardes, Log: log, Coolify: lecteurs}
 		log.Info("synchronisation des sauvegardes activée", "namespaces", len(cfg.Sauvegardes.Namespaces), "databasus", cfg.Sauvegardes.DatabasusURL)
 	}
-	srv, err := server.New(server.Options{Version: version, Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire, Sauvegardes: sauv})
+	var crs *synccrons.Manager
+	if n := ressourcesAvecCrons(cfg); n > 0 {
+		// Clé d'API du projet Healthchecks : HC_API_KEY_<NAMESPACE> (celle des sauvegardes), vérifiée à chaque demande.
+		crs = &synccrons.Manager{Cfg: cfg, Log: log}
+		log.Info("synchronisation des crons Healthchecks activée", "ressources", n)
+	}
+	srv, err := server.New(server.Options{Version: version, Cfg: cfg, Auth: ver, Coolify: clients, Etat: etat, Log: log, LimiteDepot: rd, LimiteRessource: rr, DelaiInconnu: time.Duration(gi) * time.Second, Traefik: gestionnaire, Sauvegardes: sauv, Crons: crs})
 	if err != nil {
 		return err
 	}
@@ -248,4 +255,17 @@ func lecteursEquipes(cfg *config.Config, env func(string) string) (map[string]*c
 		res[nom] = c
 	}
 	return res, nil
+}
+
+// ressourcesAvecCrons : nombre de ressources dotées d'un bloc crons (avec la section sauvegardes qui porte les URL de Healthchecks).
+func ressourcesAvecCrons(cfg *config.Config) int {
+	n := 0
+	if cfg.Sauvegardes != nil {
+		for _, r := range cfg.Ressources {
+			if r.Crons != nil {
+				n++
+			}
+		}
+	}
+	return n
 }

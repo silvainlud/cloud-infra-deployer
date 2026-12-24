@@ -20,6 +20,9 @@ import (
 // Marque du deployer : seuls les checks qui la portent peuvent être supprimés par lui.
 const TagGere = "cloud-infra-deployer"
 
+// TagCrons marque les checks des crons applicatifs (internal/synccrons) : la synchronisation des sauvegardes les ignore et ne les écrase jamais.
+const TagCrons = "cloud-infra-crons"
+
 // Mots-clés des corps du webhook Databasus (backup_notification_service.go) : « ❌ Backup failed for database … » et
 // « ✅ Backup completed for database … ».
 const (

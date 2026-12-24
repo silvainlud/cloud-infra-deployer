@@ -1237,3 +1237,38 @@ func TestMongoConnexionDirecteParDefaut(t *testing.T) {
 		t.Errorf("connexion_directe: true ignoré : %+v", r)
 	}
 }
+
+// Les checks des crons applicatifs (tag cloud-infra-crons) ne sont jamais des orphelins des sauvegardes, même s'ils portent aussi
+// leur marque, et un job de sauvegarde ne les écrase jamais.
+func TestSauvegardesIgnoreLesChecksDesCrons(t *testing.T) {
+	b := nouveauBanc(t)
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	hc := b.dep.HC(cleAPIInfra)
+	ctx := context.Background()
+	hc.Upsert(ctx, healthchecks.Spec{Name: "cron", Slug: "batch-prices", Tags: "cloud-infra-crons cron-source:batch", Schedule: "0 6 * * *", Tz: "UTC", GraceSec: 600})
+	hc.Upsert(ctx, healthchecks.Spec{Name: "double marque", Slug: "batch-double", Tags: healthchecks.TagGere + " cloud-infra-crons", Schedule: "0 6 * * *", Tz: "UTC", GraceSec: 600})
+	n := len(b.hc.Checks(cleAPIInfra))
+	r, err := b.lancer(false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.hc.Checks(cleAPIInfra)) != n || actions(r, "check")[Orphelin] != 0 || actions(r, "check")[Supprime] != 0 {
+		t.Errorf("les checks des crons doivent survivre à la purge des sauvegardes : %v", r.Elements)
+	}
+	// collision de slug : le job de sauvegarde refuse d'écraser un check de cron
+	for i := range b.plan.Jobs {
+		if b.plan.Jobs[i].Namespace == "infra" {
+			b.plan.Jobs[i].Slug = "batch-prices"
+			break
+		}
+	}
+	r, err = b.lancer(false, false)
+	if err == nil || actions(r, "check")[Echec] == 0 {
+		t.Errorf("collision attendue en échec : %v %v", err, r.Elements)
+	}
+	if ck, _ := hc.Lire(ctx, "batch-prices"); ck == nil || ck.Name != "cron" {
+		t.Errorf("le check du cron ne doit pas être modifié : %+v", ck)
+	}
+}

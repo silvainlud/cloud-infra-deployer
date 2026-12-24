@@ -557,6 +557,10 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []checkJob) {
 			s.echec("check", j.Slug, ns.Cle, err)
 			continue
 		}
+		if ck != nil && ck.APourTag(healthchecks.TagCrons) {
+			s.echec("check", j.Slug, ns.Cle, fmt.Errorf("le check de ce slug appartient aux crons applicatifs (tag %s) : jamais écrasé par les sauvegardes", healthchecks.TagCrons))
+			continue
+		}
 		switch {
 		case ck == nil:
 			if !s.o.DryRun {
@@ -594,8 +598,8 @@ func (s *synchro) checks(ns sauvegardes.NamespacePlan, jobs []checkJob) {
 		return
 	}
 	for _, ck := range tous {
-		if voulus[ck.Slug] || !ck.Gere() {
-			continue
+		if voulus[ck.Slug] || !ck.Gere() || ck.APourTag(healthchecks.TagCrons) {
+			continue // jamais un check des crons applicatifs, même s'il portait aussi la marque des sauvegardes
 		}
 		e := Element{ProjetID: ns.ProjetHCID, Type: "check", Cle: ck.Slug, Namespace: ns.Cle, Action: Orphelin, Detail: "marqué cloud-infra-deployer, absent de jobs.yaml"}
 		malRange := false
