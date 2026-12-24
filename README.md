@@ -288,7 +288,7 @@ Le résumé (résumé du job GitHub et artefact `sauvegardes-sync-resume`, même
 
 ### Taille du corps des requêtes
 
-La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko pour `/v1/traefik/` et pour `/v1/sauvegardes/`. Le plan de sauvegardes réel pèse environ 8,3 Ko (7 Ko pour les jobs) : il dépassait la limite globale de 8 Ko, qui coupait le corps avant celle du volet sauvegardes et provoquait un `HTTP 413` annonçant pourtant « limite 512 Ko ». Désormais le 413 indique la limite appliquée et la taille annoncée (journaux : `limite_octets`, `taille_annoncee_octets`), et l'action affiche la taille du plan envoyé. **Redéployer la gateway** (le correctif est côté gateway ; l'action seule ne suffit pas).
+La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko pour `/v1/traefik/` et pour `/v1/sauvegardes/`, 64 Ko pour `/v1/crons/`. Le plan de sauvegardes réel pèse environ 8,3 Ko (7 Ko pour les jobs) : il dépassait la limite globale de 8 Ko, qui coupait le corps avant celle du volet sauvegardes et provoquait un `HTTP 413` annonçant pourtant « limite 512 Ko ». Désormais le 413 indique la limite appliquée et la taille annoncée (journaux : `limite_octets`, `taille_annoncee_octets`), et l'action affiche la taille du plan envoyé. **Redéployer la gateway** (le correctif est côté gateway ; l'action seule ne suffit pas).
 
 ### Lecture des variables dans Coolify : équipe, repli, diagnostic
 
@@ -301,6 +301,56 @@ La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko po
 - Chaque check est lu, créé et mis à jour avec la clé `HC_API_KEY_<NS>` du namespace de son job, jamais une autre (un test sur le faux Healthchecks à trois projets le verrouille). Le rapport, le résumé et les journaux donnent pour chaque check le namespace et le `projet_id` attendu, et pour chaque projet son lien et la liste des jobs.
 - Un slug de check ne peut pas être partagé entre deux jobs, même de namespaces différents (erreur de validation).
 - **Limite** : l'API d'un projet ne voit que ses propres checks ; un check de même slug créé dans un *autre* projet est invisible avec la clé du bon projet. Contrôle après synchronisation : avec la clé de chaque namespace, les checks marqués `cloud-infra-deployer` qui ne correspondent à aucun job de ce namespace sont signalés (⚠️ orphelin, ou « mal rangé » quand le slug appartient à un job d'un autre namespace) ; un check mal rangé n'est jamais supprimé automatiquement.
+
+## Crons des dépôts applicatifs (Healthchecks)
+
+Un dépôt applicatif déclare ses crons dans `.cloud-infra/crons.yaml` ([exemple](docs/exemples/crons.yaml)) ; l'action `crons/` envoie à la gateway un **plan résolu, sans secret ni destination**
+(`POST /v1/crons/syncs`, puis `GET /v1/crons/syncs/{id}`, 64 Ko au plus), qui crée, met à jour et **purge** les checks du projet Healthchecks du namespace. La gateway revalide tout
+(plan, empreinte `sha256`, bornes), construit elle-même les URL de ping depuis `sauvegardes.healthchecks_ping_url` et ne rend ces URL **qu'à l'appelant authentifié du même dépôt** (jamais dans les journaux, l'audit, le résumé ni l'artefact).
+Spécification : `cloud-infra/docs/specs/crons-healthchecks.md`.
+
+```yaml
+# ressources.yaml : bloc facultatif d'une ressource ; absent = ce dépôt ne peut pas déclarer de crons
+ressources:
+  riftbound-batch:
+    # … serveur, uuid, depots, environnements, variable
+    crons:
+      namespace: riftbound        # DOIT figurer dans sauvegardes.namespaces (HC_API_KEY_<NS> existe déjà)
+      maximum: 20                 # défaut 20, au plus 200
+      workflows: [.github/workflows/deploy.yml@refs/heads/main]   # facultatif : restreint job_workflow_ref
+```
+
+- **Marque d'appartenance** : tags `cloud-infra-crons` et `cron-source:<alias>` ; slug forcé `<ressource>-<clé>`. Seuls les checks portant les deux tags sont modifiés ou purgés ; un check de même slug sans la marque est une erreur (jamais écrasé). Les tags utilisateur commençant par `cloud-infra` ou `cron-source:` sont refusés. La synchronisation des sauvegardes ignore les checks `cloud-infra-crons`.
+- **Purge** (`supprimer_orphelins`, vrai par défaut) : un cron retiré du fichier est supprimé. Gardes : jamais en simulation, refus d'un plan vide sauf `purge_complete: true`, refus de supprimer plus de la moitié des checks existants, aucune suppression si un cron est en échec. `actif: false` met en pause sans supprimer.
+- **Reprise** (`adopter: <uuid>`) : reprend un check créé à la main (même UUID, donc même URL de ping et historique).
+- **Canaux** : tous ceux du projet du namespace par défaut ; `canaux: [Email]` en choisit un sous-ensemble par nom.
+- **Fuseau** : décrit celui dans lequel l'application s'exécute réellement ; il devient le `tz` du check et n'est écrit nulle part ailleurs (défaut `UTC`).
+
+| Sous-commande | Rôle |
+|---|---|
+| `valider-crons <crons.yaml> --racine <dépôt> [--ressource alias] [--maximum n] [--plan plan.json]` | schéma strict, fuseaux, chemins, fichiers de destination existants et confinés au dépôt ; écrit le plan (sans secret). Utilisable seule dans la CI du dépôt applicatif |
+| `ecrire-crons <crons.yaml> --racine <dépôt> --reponse <reponse.json> [--sortie sortie.json]` | écrit l'URL (ou l'UUID) de ping de la réponse de la gateway dans les fichiers de destination ; n'affiche jamais une valeur |
+
+**Destinations** : fichiers du dépôt (5 au plus), au format `properties` (Spring), `dotenv` ou `yaml`, avec un chemin par cron (`app.job.prices.healthcheck-uuid`, `HC_PRICES`, `a.b[0].c`). L'édition (`internal/editeur`) est minimale et idempotente :
+`properties` et `dotenv` remplacent la ligne de la clé (la dernière occurrence) ou l'ajoutent en fin de fichier ; une valeur Spring `${NOM:défaut}` voit seulement son défaut remplacé (la surcharge par variable d'environnement reste possible) ;
+`yaml` remplace en place un scalaire sur une seule ligne, sinon ré-encode le document avec `yaml.v3` (commentaires et ordre conservés ; lignes vides et espaces avant les commentaires normalisés). Le fichier doit exister, rester dans le dépôt (liens symboliques sortants refusés) et faire 1 Mo au plus.
+
+**Action** (`uses: silvainlud/cloud-infra-deployer/crons@v1`, entrées `fichier`, `ressource`, `appliquer` (défaut `false` = simulation), `supprimer_orphelins`, `pr`, `github_token`, `url_proxy`, `audience`, `delai`, `nom-artefact` ; sorties `id`, `summary-dir`, `urls` (masquée), `modifie`, `pr`) :
+validation locale, appel de la gateway, puis, si `appliquer: true`, écriture des destinations dans le workspace et, si `pr: true`, **un seul commit sur la branche `cloud-infra/crons` et une pull request** vers la branche du workflow (jamais de push sur cette branche, jamais depuis un tag ni une pull request ; commit limité aux fichiers de destination, HEAD et workspace intacts pour que le build qui suit les embarque).
+Idempotente : branche non repoussée si identique, PR réutilisée, PR fermée avec un commentaire quand la base est à jour. Une PR ouverte avec `GITHUB_TOKEN` ne lance pas la CI (limite de GitHub) ; fournir un jeton d'App ou un PAT fin via `github_token` pour la lancer. Réglage requis : « Allow GitHub Actions to create and approve pull requests ».
+L'URL de ping est une capacité (connaître l'UUID suffit à pinguer ce check) et entre dans l'historique Git : réservez cette fonction à un dépôt **privé** (avertissement si le dépôt est public). Ordre imposé dans le workflow : `crons`, puis build de l'image, puis déploiement.
+
+```yaml
+permissions: { id-token: write, deployments: write, contents: write, pull-requests: write }
+steps:
+  - uses: actions/checkout@v4
+  - uses: silvainlud/cloud-infra-deployer/crons@v1
+    with: { appliquer: true }
+  - run: ./build-image.sh                 # embarque les fichiers de destination modifiés
+  - uses: silvainlud/cloud-infra-deployer@v1
+```
+
+Sur une pull request, seule la validation locale (`valider-crons`) peut tourner : les refs de PR n'ont pas d'autorisation OIDC. Rien n'a été exécuté contre un vrai Healthchecks : la mise en pause, la reprise par UUID (`POST /api/v3/checks/<uuid>`), `timeout` et la liste des canaux sont ceux de l'API v3 documentée et du faux `internal/fakehc` (à confirmer sur la v5.0.3 en place).
 
 ## Où voir les erreurs
 

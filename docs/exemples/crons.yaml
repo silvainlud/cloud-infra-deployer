@@ -1,0 +1,26 @@
+# .cloud-infra/crons.yaml d'un dépôt applicatif (exemple : riftbound-batch)
+version: 1
+ressource: riftbound-batch        # alias de ressources.yaml (celui du déploiement du même dépôt)
+defauts:
+  fuseau: UTC                     # fuseau dans lequel l'application exécute réellement ses crons (défaut UTC)
+  grace: 2h
+destinations:                     # facultatif, 5 au plus
+  spring:
+    fichier: src/main/resources/application.properties
+    format: properties            # properties | dotenv | yaml
+    valeur: uuid                  # uuid | url (défaut) : l'application ajoute elle-même le domaine de ping
+crons:
+  prices:                         # clé stable : le slug du check est riftbound-batch-prices
+    nom: "Mise à jour des prix"
+    cron: "0 6 * * *"             # cinq champs (pas de secondes), lu dans le fuseau
+    adopter: 05712bf6-23b8-4713-ac4d-ff3aec11f734   # reprend un check existant (UUID, URL de ping inchangés)
+    chemins: { spring: app.job.prices.healthcheck-uuid }
+  sync-news:
+    nom: "Actualités"
+    cron: "0 * * * *"
+    grace: 30m
+    chemins: { spring: app.job.sync-news.healthcheck-uuid }
+  backfill:
+    nom: "Rattrapage"
+    periode: 6h                   # intervalle plutôt que cron
+    actif: false                  # en pause, sans alerte ni suppression

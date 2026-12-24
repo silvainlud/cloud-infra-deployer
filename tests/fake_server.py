@@ -3,6 +3,8 @@
 Usage: fake_server.py PORT SCENARIO_DIR
 Volet sauvegardes : POST /v1/sauvegardes/syncs (sauv_post_code, défaut 202 ; sauv_busy = nombre de 409 avant d'accepter),
 GET /v1/sauvegardes/syncs/sv1 (corps = sauv_reponse.json).
+Volet crons : POST /v1/crons/syncs (crons_post_code, crons_busy), GET /v1/crons/syncs/cr1 (crons_reponse.json) ; API GitHub : GET /repos/o/r (repo.json),
+GET .../pulls (pulls.json), POST .../pulls (pr_post_code, défaut 201).
 Fichiers de SCENARIO_DIR : statuts.txt (un statut par GET /v1/deployments/dep1, le dernier se répète),
 rollback_statuts.txt, post_code (code du POST /v1/deployments, défaut 202), health.json (corps de /health), appels.log.
 """
@@ -56,6 +58,12 @@ class H(BaseHTTPRequestHandler):
             return self.rep(code, brut=lire("health.json", "{}").encode())
         if p == "/v1/sauvegardes/syncs/sv1":
             return self.rep(200, brut=lire("sauv_reponse.json", '{"id":"sv1","etat":"reussi","rapport":{"dry_run":true,"elements":[]}}').encode())
+        if p == "/v1/crons/syncs/cr1":
+            return self.rep(200, brut=lire("crons_reponse.json", '{"id":"cr1","etat":"reussi","dry_run":true,"rapport":{"dry_run":true,"ressource":"riftbound-batch","elements":[]}}').encode())
+        if p.startswith("/repos/") and p.count("/") == 3:
+            return self.rep(200, brut=lire("repo.json", '{"private":true}').encode())
+        if p.startswith("/repos/") and p.endswith("/pulls"):
+            return self.rep(200, brut=lire("pulls.json", "[]").encode())
         if p.startswith("/v1/deployments/") and lire("get_raw"):
             return self.rep(int(lire("get_code", "404")), brut=lire("get_raw").encode())
         if p.startswith("/v1/deployments/"):
@@ -80,6 +88,18 @@ class H(BaseHTTPRequestHandler):
             if code == 202:
                 return self.rep(202, {"id": "sv1", "etat": "en_cours"})
             return self.rep(code, {"code": "requete_invalide", "message": "plan refusé"})
+        if p == "/v1/crons/syncs":
+            if compteur("crons_busy") < int(lire("crons_busy", "0")):
+                return self.rep(409, {"code": "conflit", "message": "occupée"})
+            code = int(lire("crons_post_code", "202"))
+            if code == 202:
+                return self.rep(202, {"id": "cr1", "etat": "en_cours"})
+            return self.rep(code, {"code": "requete_invalide", "message": "plan refusé"})
+        if p.startswith("/repos/") and p.endswith("/pulls"):
+            code = int(lire("pr_post_code", "201"))
+            if code == 201:
+                return self.rep(201, {"number": 7, "html_url": "https://github.example/pull/7"})
+            return self.rep(code, {"message": "Resource not accessible by integration"})
         if p == "/v1/deployments" and os.path.exists(os.path.join(d, "post_raw")):
             return self.rep(int(lire("post_code", "200")), brut=lire("post_raw").encode())
         if p == "/v1/deployments":
