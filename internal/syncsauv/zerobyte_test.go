@@ -1037,3 +1037,125 @@ func TestFauxZerobyteRefuseUnCheminAbsolu(t *testing.T) {
 		t.Errorf("sous-chemin normalisé : %+v %v", v, err)
 	}
 }
+
+// ---- migration du nommage « <namespace>/<nom> » → « <nom> » ----
+
+func premierFichier(b *banc) sauvegardes.FichierPlan {
+	for _, f := range b.plan.Fichiers {
+		if f.Machine == "" {
+			return f
+		}
+	}
+	panic("aucun job files local dans le plan")
+}
+
+// vieillirPlanning : synchronise une première fois puis redonne à un planning créé son ancien nom « <namespace>/<nom> » (état laissé par l'ancienne version).
+func (b *banc) vieillirPlanning(f sauvegardes.FichierPlan) int {
+	b.t.Helper()
+	if _, err := b.lancer(false, false); err != nil {
+		b.t.Fatal(err)
+	}
+	for _, p := range b.zb.Plannings {
+		if p["name"] == f.Planning {
+			p["name"] = f.Namespace + "/" + f.Planning
+			return p["id"].(int)
+		}
+	}
+	b.t.Fatalf("planning %q non créé", f.Planning)
+	return 0
+}
+
+func TestMigrationNommageRenommeSurPlaceSansDoublon(t *testing.T) {
+	b := nouveauBancComplet(t)
+	f := premierFichier(b)
+	ancien := f.Namespace + "/" + f.Planning
+	id := b.vieillirPlanning(f)
+	n := len(b.zb.Plannings)
+	r, err := b.lancer(false, false)
+	if err != nil || r.Echecs != 0 {
+		for _, e := range r.Elements {
+			if e.Action == Echec {
+				t.Logf("ECHEC %s %s : %s", e.Type, e.Cle, e.Detail)
+			}
+		}
+		t.Fatalf("%v", err)
+	}
+	if planningParNom(b, ancien) != nil {
+		t.Error("l'ancien nom ne doit plus exister")
+	}
+	pn := planningParNom(b, f.Planning)
+	if pn == nil || pn["id"] != id {
+		t.Fatalf("le planning doit être renommé sur place (même id %d) : %v", id, pn)
+	}
+	nouveaux := 0
+	for _, p := range b.zb.Plannings {
+		if p["name"] == f.Planning {
+			nouveaux++
+		}
+	}
+	if nouveaux != 1 || len(b.zb.Plannings) < n {
+		t.Errorf("aucun doublon attendu : %d", nouveaux)
+	}
+	trouve := false
+	for _, e := range r.Elements {
+		trouve = trouve || (e.Type == "tache" && strings.Contains(e.Detail, "renommé de « "+ancien+" »"))
+	}
+	if !trouve {
+		t.Errorf("rapport « renommé de X en Y » absent : %+v", r.Elements)
+	}
+	// rejeu : idempotent
+	b.zb.Appels = nil
+	if _, err := b.lancer(false, false); err != nil || len(b.ecrituresZB()) != 0 {
+		t.Errorf("rejeu : %v %v", err, b.ecrituresZB())
+	}
+}
+
+func TestMigrationNommageCollisionRienEcrit(t *testing.T) {
+	b := nouveauBancComplet(t)
+	f := premierFichier(b)
+	b.vieillirPlanning(f)
+	b.zb.AjouterPlanningHistorique(f.Planning, "volume-perso", "dep", true)
+	b.zb.Appels = nil
+	r, err := b.lancer(false, false)
+	if err == nil && r.Echecs == 0 {
+		t.Fatal("la collision doit être une erreur")
+	}
+	if e := b.ecrituresZB(); len(e) != 0 {
+		t.Errorf("rien ne doit être écrit avant l'erreur : %v", e)
+	}
+}
+
+func TestMigrationNommageIgnoreNamespaceInconnuNomInconnuEtNonGere(t *testing.T) {
+	b := nouveauBancComplet(t)
+	f := premierFichier(b)
+	b.zb.AjouterPlanningHistorique("inconnu/"+f.Planning, "cloud-infra/local/app-data", "dep", true)
+	b.zb.AjouterPlanningHistorique(f.Namespace+"/nom qui ne correspond a aucun job", "cloud-infra/local/app-data", "dep", true)
+	b.zb.AjouterPlanningHistorique(f.Namespace+"/"+f.Planning, "volume-perso", "dep", true) // non géré
+	if _, err := b.lancer(false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, nom := range []string{"inconnu/" + f.Planning, f.Namespace + "/nom qui ne correspond a aucun job", f.Namespace + "/" + f.Planning} {
+		if planningParNom(b, nom) == nil {
+			t.Errorf("%q ne doit pas être renommé", nom)
+		}
+	}
+}
+
+func TestMigrationNommageSimulationNeRienEcrit(t *testing.T) {
+	b := nouveauBancComplet(t)
+	f := premierFichier(b)
+	b.vieillirPlanning(f)
+	b.zb.Appels = nil
+	r, err := b.lancer(true, false)
+	if err != nil || r.Echecs != 0 {
+		t.Fatalf("%v %+v", err, r.Elements)
+	}
+	if e := b.ecrituresZB(); len(e) != 0 || planningParNom(b, f.Namespace+"/"+f.Planning) == nil {
+		t.Errorf("simulation : aucune écriture attendue %v", e)
+	}
+	for _, e := range r.Elements {
+		if e.Type == "tache" && e.Cle == f.Planning && e.Action == SimuleCre {
+			t.Error("pas de création simulée : le planning serait renommé")
+		}
+	}
+}
