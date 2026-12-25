@@ -1,6 +1,7 @@
 //! Adaptateurs : implémentations concrètes des ports de la couche application.
 
 pub mod backup_http;
+pub mod confirm_fs;
 pub mod coolify_deployer;
 pub mod coolify_http;
 pub mod coolify_services;
@@ -9,6 +10,7 @@ pub mod databasus_http;
 pub mod depot_fs;
 pub mod fake_traefik;
 pub mod github_oidc;
+pub mod github_pr;
 pub mod healthchecks_http;
 pub mod journal_tracing;
 pub mod oidc;
@@ -18,17 +20,20 @@ pub mod store_mem;
 pub mod writer_fs;
 pub mod zerobyte_http;
 
+pub use confirm_fs::FsConfigSource;
 pub use coolify_deployer::HttpCoolifyDeployer;
 pub use coolify_http::HttpCoolify;
 pub use databasus_http::HttpDatabasus;
 pub use depot_fs::FsDepot;
 pub use fake_traefik::FakeTraefikCoolify;
 pub use github_oidc::{GithubOidcVerifier, HttpJwks};
+pub use github_pr::GithubPullRequests;
 pub use healthchecks_http::{HttpHealthchecks, HttpHealthchecksFactory};
 pub use journal_tracing::TracingJournal;
 pub use repo_fs::FsInfraRepo;
 pub use sqlite::{
-    import_json, SqliteDb, SqliteDeployStateStore, SqliteOperationStore, SqliteRunStore,
+    import_json, SqliteDb, SqliteDeployStateStore, SqliteDraftStore, SqliteOperationStore,
+    SqliteRunStore,
 };
 pub use store_mem::MemRunStore;
 pub use writer_fs::FsWriter;

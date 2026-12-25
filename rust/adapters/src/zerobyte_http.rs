@@ -1,7 +1,7 @@
 //! Client de l'API REST de Zerobyte (contrat relevé sur la v0.47.1). Authentification : en-tête `x-api-key` (clé créée à la main dans
 //! l'interface). Aucun corps de requête, aucune clé ni aucun secret n'apparaît dans une erreur.
 
-use crate::backup_http::{client, json_of, path_escape, send, truncate};
+use crate::backup_http::{client, json_of_ctx, path_escape, send, truncate};
 use async_trait::async_trait;
 use deployer_application::backups::zerobyte::{
     Assignment, CreateRepository, CreateVolume, Destination, DestinationConfig, Machine,
@@ -37,6 +37,15 @@ impl HttpZerobyte {
         path: &str,
         body: Option<Value>,
     ) -> Result<Vec<u8>, BackupError> {
+        Ok(self.call_reply(method, path, body).await?.body)
+    }
+
+    async fn call_reply(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<crate::backup_http::Reply, BackupError> {
         let mut req = self
             .http
             .request(method, format!("{}/api/v1{path}", self.base))
@@ -72,7 +81,7 @@ impl HttpZerobyte {
                 format!("HTTP {} : {m}", r.status)
             }));
         }
-        Ok(r.body)
+        Ok(r)
     }
 
     async fn one<T: DeserializeOwned>(
@@ -81,7 +90,19 @@ impl HttpZerobyte {
         path: &str,
         body: Option<Value>,
     ) -> Result<T, BackupError> {
-        json_of(TOOL, &self.call(method, path, body).await?)
+        let what = match (path, method.as_str()) {
+            ("/volumes", "GET") => "la liste des volumes".to_string(),
+            ("/backups", "GET") => "la liste des plannings".to_string(),
+            (p, m) => format!("{m} {p}"),
+        };
+        let r = self.call_reply(method, path, body).await?;
+        let ct = r
+            .headers
+            .iter()
+            .find(|(n, _)| n == "content-type")
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("");
+        json_of_ctx(TOOL, &what, Some(r.status), ct, &r.body)
     }
 
     async fn none(

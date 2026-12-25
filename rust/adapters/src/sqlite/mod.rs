@@ -12,11 +12,13 @@
 //! plus de `STALE_AFTER_SECS` est présentée « interrompue » par les lecteurs, sans être réécrite ; au démarrage, un processus ne
 //! fait échouer que SES lignes (`recover_own`).
 
+mod confirmation_store;
 mod import;
 mod operation_store;
 mod run_store;
 mod state_store;
 
+pub use confirmation_store::SqliteDraftStore;
 pub use import::{import_json, ImportReport};
 pub use operation_store::SqliteOperationStore;
 pub use run_store::SqliteRunStore;
@@ -45,6 +47,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         4,
         "multiprocess",
         include_str!("../../migrations/0004_multiprocess.sql"),
+    ),
+    (
+        5,
+        "confirmations",
+        include_str!("../../migrations/0005_confirmations.sql"),
     ),
 ];
 

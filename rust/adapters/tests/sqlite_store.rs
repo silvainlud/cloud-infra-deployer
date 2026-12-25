@@ -117,13 +117,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 4);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 4);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 5);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 5);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 4);
+    assert_eq!(n, 5);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -146,7 +146,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 4);
+    assert_eq!(db.schema_version().unwrap(), 5);
     let r = SqliteRunStore::new(db).get("old").await.unwrap().unwrap();
     assert_eq!(
         (r.status, r.trigger.actor.as_str()),
@@ -317,7 +317,68 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 4);
+    assert_eq!(db.schema_version().unwrap(), 5);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
+}
+
+#[test]
+fn confirmation_drafts_persist_replace_and_get_attached_to_a_pull_request() {
+    use deployer_application::confirmations::DraftStore;
+    use deployer_domain::confirmations::Decision;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("d.db");
+    let at = chrono::Utc::now();
+    {
+        let s = deployer_adapters::SqliteDraftStore::new(SqliteDb::open(&path).unwrap());
+        s.set(
+            "flux:a:0",
+            "diagrammes/reseau.yaml",
+            Some(Decision::Confirme),
+            "ludwig",
+            at,
+        )
+        .unwrap();
+        s.set(
+            "mention:b:0",
+            "BACKUPS.md",
+            Some(Decision::Infirme),
+            "ludwig",
+            at,
+        )
+        .unwrap();
+        s.mark_proposed(&["flux:a:0".into()], "https://github.com/o/r/pull/1")
+            .unwrap();
+    }
+    // Un autre processus rouvre la même base.
+    let s = deployer_adapters::SqliteDraftStore::new(SqliteDb::open(&path).unwrap());
+    let rows = s.list().unwrap();
+    assert_eq!(rows.len(), 2);
+    let flux = rows.iter().find(|r| r.item_id == "flux:a:0").unwrap();
+    assert_eq!(
+        flux.pr_url.as_deref(),
+        Some("https://github.com/o/r/pull/1")
+    );
+    assert_eq!(flux.decision, Decision::Confirme);
+    // Changer d'avis remplace la décision et la détache de la pull request ; `None` la supprime.
+    s.set(
+        "flux:a:0",
+        "diagrammes/reseau.yaml",
+        Some(Decision::Infirme),
+        "autre",
+        at,
+    )
+    .unwrap();
+    let flux = s
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.item_id == "flux:a:0")
+        .unwrap();
+    assert_eq!(
+        (flux.decision, flux.decided_by.as_str(), flux.pr_url),
+        (Decision::Infirme, "autre", None)
+    );
+    s.set("mention:b:0", "BACKUPS.md", None, "x", at).unwrap();
+    assert_eq!(s.list().unwrap().len(), 1);
 }

@@ -148,12 +148,89 @@ pub(crate) fn path_escape(s: &str) -> String {
         .collect()
 }
 
+/// Extrait court du corps pour un diagnostic : 150 caractères au plus, jetons, mots de passe, clés et cookies masqués.
+pub fn safe_excerpt(body: &[u8]) -> String {
+    use std::sync::OnceLock;
+    static KEYS: OnceLock<regex::Regex> = OnceLock::new();
+    static TOKENS: OnceLock<regex::Regex> = OnceLock::new();
+    let keys = KEYS.get_or_init(|| {
+        regex::Regex::new(r#"(?i)("[^"]*(?:password|passwd|secret|token|api[-_]?key|access[-_]?key|authorization|cookie|credential)[^"]*"\s*:\s*)"[^"]*""#).unwrap()
+    });
+    let tokens = TOKENS.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)(bearer\s+|(?:session|token|key|secret|password)=)[A-Za-z0-9._~+/=-]+",
+        )
+        .unwrap()
+    });
+    let text = String::from_utf8_lossy(body);
+    let text = keys.replace_all(&text, r#"$1"***""#);
+    let text = tokens.replace_all(&text, "${1}***");
+    let one_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = one_line.chars().take(150).collect();
+    if one_line.chars().count() > 150 {
+        out.push('…');
+    }
+    out
+}
+
+/// Enlève d'un message serde les valeurs rencontrées (`invalid type: string "x", expected …` → `invalid type: string, expected …`).
+fn strip_values(msg: &str) -> String {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(invalid (?:type|value)): ([a-z ]+?)(?: `[^`]*`| "[^"]*"| \S+)?, expected"#,
+        )
+        .unwrap()
+    });
+    re.replace_all(msg, "$1: $2, expected").into_owned()
+}
+
+/// Décodage d'une réponse JSON ; en cas d'échec, l'étape, le statut HTTP, le type de contenu, le champ fautif (chemin) et un court extrait
+/// du corps sans secret, jamais « réponse illisible » seul.
+pub(crate) fn json_of_ctx<T: serde::de::DeserializeOwned>(
+    tool: &str,
+    what: &str,
+    status: Option<u16>,
+    content_type: &str,
+    body: &[u8],
+) -> Result<T, BackupError> {
+    let mut de = serde_json::Deserializer::from_slice(body);
+    match serde_path_to_error::deserialize(&mut de) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let head = body.iter().find(|b| !b.is_ascii_whitespace()).copied();
+            let cause = if matches!(head, Some(b'<')) {
+                "le service a répondu une page HTML et non du JSON (redirection de connexion, proxy ou mauvaise adresse ?)".to_string()
+            } else if body.is_empty() {
+                "réponse vide".to_string()
+            } else {
+                let path = e.path().to_string();
+                let inner = strip_values(&e.inner().to_string());
+                if path.is_empty() || path == "." {
+                    format!("JSON invalide : {inner}")
+                } else {
+                    format!("champ {path} : {inner}")
+                }
+            };
+            let st = status.map(|s| format!("HTTP {s}, ")).unwrap_or_default();
+            let ct = if content_type.is_empty() {
+                "type de contenu absent"
+            } else {
+                content_type
+            };
+            Err(BackupError::Decode(format!(
+                "{tool} : décodage de {what} impossible ({st}{ct}) : {cause} ; extrait : {}",
+                safe_excerpt(body)
+            )))
+        }
+    }
+}
+
 pub(crate) fn json_of<T: serde::de::DeserializeOwned>(
     tool: &str,
     body: &[u8],
 ) -> Result<T, BackupError> {
-    serde_json::from_slice(body)
-        .map_err(|_| BackupError::Network(format!("{tool} : réponse illisible")))
+    json_of_ctx(tool, "la réponse", None, "", body)
 }
 
 #[allow(dead_code)]
