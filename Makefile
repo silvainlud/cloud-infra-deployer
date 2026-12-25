@@ -68,7 +68,11 @@ ifdef SYNC
 # En mode synchro, CLOUD_INFRA_DIR est le dossier de travail défini par .env.local : on l'impose, car une variable déjà exportée par le shell
 # (ex. CLOUD_INFRA_DIR=/cloud-infra du devcontainer) l'emporterait sur .env.local et ferait lire un autre dépôt.
 _ENVLOCAL_DIR := $(shell sed -n 's/^[[:space:]]*CLOUD_INFRA_DIR=//p' .env.local 2>/dev/null | tail -n 1)
-_LOCAL_ENV := $(if $(_ENVLOCAL_DIR),CLOUD_INFRA_DIR='$(_ENVLOCAL_DIR)')
+_SYNC_CFG := $(_ENVLOCAL_DIR)/current/src/project/deployer/config
+# Les fichiers de config sont lus dans le clone synchronisé ; absents (premier lancement, ou pas encore poussés sur la branche suivie),
+# le proxy de déploiement / la synchro Traefik sont coupés au lieu de refuser de démarrer.
+_LOCAL_ENV := $(if $(_ENVLOCAL_DIR),CLOUD_INFRA_DIR='$(_ENVLOCAL_DIR)' \
+	DEPLOY_RESSOURCES_FILE='$(wildcard $(_SYNC_CFG)/ressources.yaml)' DEPLOY_TRAEFIK_FILE='$(wildcard $(_SYNC_CFG)/traefik.yaml)')
 else
 _LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN= \
 	DEPLOY_RESSOURCES_FILE='$(_RESSOURCES)' DEPLOY_TRAEFIK_FILE='$(_TRAEFIK)'
