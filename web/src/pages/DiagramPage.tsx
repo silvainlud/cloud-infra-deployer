@@ -85,7 +85,9 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     if (opening && focus) setPending(id);
   }, [expanded]);
 
-  const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia, proxyAll }), [model, level, expanded, hiddenVia, proxyAll]);
+  const bundle = useMemo(() => new URLSearchParams(window.location.search).get("fusion") !== "0", []);
+  const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia, proxyAll, bundle }), [model, level, expanded, hiddenVia, proxyAll, bundle]);
+  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
   const hits = useMemo(() => searchHits(model, query), [model, query]);
   const active = useMemo(() => activeSet(layout.nodes, layout.edges, selection), [layout, selection]);
 
@@ -117,13 +119,17 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   }), [layout, active, selection, matched, statusIndex, toggleStack]);
 
   const edges = useMemo(() => layout.edges.map((e) => {
-    const on = !active || active.edges.has(e.id);
+    const hover = hoverEdge === e.id;
+    const on = active ? active.edges.has(e.id) : !hoverEdge || hover;
+    const strong = (!!active && on) || hover;
     return {
-      ...e, className: active && on ? "active" : undefined, zIndex: Math.max(e.zIndex ?? 0, active && on ? 10 : 0),
-      style: { ...e.style, opacity: on ? 1 : 0.08, strokeWidth: active && on ? Number(e.style?.strokeWidth ?? 2) + 0.8 : e.style?.strokeWidth },
+      ...e, className: strong ? "active" : undefined, zIndex: Math.max(e.zIndex ?? 0, strong ? 10 : 0),
+      style: { ...e.style, opacity: on ? 1 : active ? 0.08 : 0.22, strokeWidth: strong ? Number(e.style?.strokeWidth ?? 2) + 0.8 : e.style?.strokeWidth },
       labelStyle: { ...e.labelStyle, opacity: on ? 1 : 0 }, labelBgStyle: { ...e.labelBgStyle, opacity: on ? 1 : 0 },
+      // Route complète (tronc + branche) pour un lien mis en avant : il redessine le tronc que d'autres liens dessinent d'ordinaire.
+      data: { ...e.data, full: strong, dim: !on },
     };
-  }), [layout, active]);
+  }), [layout, active, hoverEdge]);
 
   const toggleVia = useCallback((v: Via) => setHiddenVia((h) => { const n = new Set(h); if (!n.delete(v)) n.add(v); return n; }), []);
   // Les changements de mise en page sont animés (glissement des nœuds, refonte des liens).
@@ -262,8 +268,9 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
               else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack((n.data as unknown as { stack: { id: string } }).stack.id);
               else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!.replace(/^overlay:/, ""), false);
             }}
-            onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as EdgeData).flows, title: `${e.source} ↔ ${e.target}` })}
+            onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as unknown as EdgeData).flows, title: `${e.source} ↔ ${e.target}` })}
             onPaneClick={clearSelection}
+            onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)} onEdgeMouseLeave={() => setHoverEdge(null)}
           >
             <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.type === "zone" ? "transparent" : n.type === "external" ? "#a78bfa" : n.type === "traefik" ? "#f59e0b" : "#64748b")} maskColor="rgba(100,116,139,0.15)" />
             <Legend hiddenVia={hiddenVia} onToggle={toggleVia} />

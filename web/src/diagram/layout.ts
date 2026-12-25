@@ -1,7 +1,7 @@
 import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { Via } from "../types";
-import { labelAnchor, type Pt, type RouteRequest, routeEdges } from "./route";
+import { dedupeRuns, labelAnchor, labelAnchorRuns, type Pt, type RouteRequest, routeEdges } from "./route";
 import { type Endpoint, type Level, type Model, type ResolvedFlow, type StackM, VIA_COLOR } from "./model";
 
 export const SIZE = {
@@ -18,9 +18,11 @@ export interface LayoutOpts {
   level: Level; expanded: Set<string>; hiddenVia: Set<Via>;
   /** Fait passer par Traefik tous les flux publics, pas seulement ceux qui entrent depuis l'extérieur. */
   proxyAll?: boolean;
+  /** Fusion des liens qui partagent source ou cible (tronc commun, branches). Défaut : oui. */
+  bundle?: boolean;
 }
 export type EdgeRole = "direct" | "proxy-in" | "proxy-out";
-export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; labelPos?: Pt }
+export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; runs?: Pt[][]; labelPos?: Pt; trunk?: { text: string; pos: Pt; n: number } }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect> }
 
@@ -278,7 +280,9 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
   }
 
   const touchesOverlay = (id: string) => !inflow && level !== "servers" && rects.has(`overlay:${model.containers.get(id)?.stack}`);
-  const edges: Edge[] = [...aggs.values()].map((e, i) => {
+  // Les liens certains d'abord : ils dessinent le tronc commun (plein), les liens « à confirmer » ne tracent que leurs branches.
+  const aggList = [...aggs.values()].sort((a, b) => Number(a.flows.every((f) => f.flow.a_confirmer)) - Number(b.flows.every((f) => f.flow.a_confirmer)));
+  const edges: Edge[] = aggList.map((e, i) => {
     const color = VIA_COLOR[e.via];
     const a = rects.get(e.source), b = rects.get(e.target);
     const h = a && b ? pickHandles(a, b) : { s: "s-r", t: "t-l" };
@@ -307,7 +311,10 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     if (!a || !b) return [];
     const ignore = new Set<string>();
     for (const id of [e.source, e.target]) { const c = model.containers.get(id); if (c) ignore.add(`overlay:${c.stack}`); }
-    return [{ id: e.id, a, b, sh: e.sourceHandle ?? "s-r", th: e.targetHandle ?? "t-l", ignore } as RouteRequest];
+    const via = (e.data as EdgeData).via, sh = e.sourceHandle ?? "s-r", th = e.targetHandle ?? "t-l";
+    // Liens du même type qui partent d'une même poignée (ou y arrivent) : candidats à la fusion.
+    const groups = opts.bundle === false ? [] : [`s:${e.source}|${sh}|${via}`, `t:${e.target}|${th}|${via}`];
+    return [{ id: e.id, a, b, sh, th, ignore, groups } as RouteRequest];
   });
   // Plusieurs liens sur un même côté d'une carte : points d'attache répartis, dans l'ordre de leur autre extrémité (moins de croisements).
   const sides = new Map<string, { req: (typeof requests)[number]; end: "s" | "t"; key: number }[]>();
@@ -324,16 +331,38 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
   }
   for (const list of sides.values()) {
     list.sort((a, b) => a.key - b.key);
+    // Fusion : tous les liens d'un même type partent du même point ; seuls les types différents s'écartent.
+    const viaOf = (it: (typeof list)[number]) => (edges.find((e) => e.id === it.req.id)!.data as EdgeData).via;
+    const slots = opts.bundle === false ? list.map((_, i) => i) : list.map((it) => [...new Set(list.map(viaOf))].indexOf(viaOf(it)));
+    const nSlots = opts.bundle === false ? list.length : new Set(slots).size;
     list.forEach((it, i) => {
       const h = it.end === "s" ? it.req.sh : it.req.th, r = it.end === "s" ? it.req.a : it.req.b;
       const span = (h.endsWith("r") || h.endsWith("l") ? r.h : r.w) - 16;
-      const step = Math.min(10, list.length > 1 ? span / (list.length - 1) : 0);
-      const off = (i - (list.length - 1) / 2) * step;
+      const step = Math.min(10, nSlots > 1 ? span / (nSlots - 1) : 0);
+      const off = (slots[i] - (nSlots - 1) / 2) * step;
       if (it.end === "s") it.req.so = off; else it.req.to = off;
     });
   }
   const routes = routeEdges(requests, obstacles);
   for (const e of edges) if (routes.has(e.id)) (e.data as EdgeData).route = routes.get(e.id);
+  const runs = dedupeRuns(edges.filter((e) => routes.has(e.id)).map((e) => ({ id: e.id, pts: routes.get(e.id)!, groups: requests.find((q) => q.id === e.id)?.groups ?? [] })));
+  for (const e of edges) if (runs.has(e.id)) (e.data as EdgeData).runs = runs.get(e.id);
+  // Tronc d'un faisceau : une pastille unique (« 443 » ou « n services ») sur la première partie commune.
+  const bySource = new Map<string, Edge[]>();
+  if (opts.bundle !== false) for (const e of edges) { const k = `${e.source}|${e.sourceHandle}|${(e.data as EdgeData).via}`; (bySource.get(k) ?? bySource.set(k, []).get(k)!).push(e); }
+  for (const list of bySource.values()) {
+    if (list.length < 2) continue;
+    const labels = new Set(list.map((e) => String(e.label ?? "")));
+    const text = labels.size === 1 && [...labels][0] ? [...labels][0] : `${list.length} services`;
+    const primary = list[0], r0 = (primary.data as EdgeData).runs?.[0];
+    if (!r0 || r0.length < 2) continue;
+    // Plus long segment du premier run du premier lien (le tronc part de la source).
+    let bi = 1, bl = 0;
+    for (let i = 1; i < r0.length; i++) { const l = Math.abs(r0[i].x - r0[i - 1].x) + Math.abs(r0[i].y - r0[i - 1].y); if (l > bl) { bl = l; bi = i; } }
+    (primary.data as EdgeData).trunk = { text, pos: { x: (r0[bi].x + r0[bi - 1].x) / 2, y: (r0[bi].y + r0[bi - 1].y) / 2 }, n: list.length };
+    // Les branches ne répètent pas la pastille du tronc.
+    for (const e of list) if (String(e.label ?? "") === text) e.label = undefined;
+  }
   spreadLabels(edges, rects);
   for (const n of nodes) {
     const r = rects.get(n.id);
@@ -348,6 +377,23 @@ const handlePoint = (r: Rect, h: string) => (h.endsWith("r") ? { x: r.x + r.w, y
 /** Écarte les pastilles de ports qui se recouvriraient, en les faisant glisser le long de leur lien. */
 function spreadLabels(edges: Edge[], rects: Map<string, Rect>) {
   const placed: Rect[] = [];
+  const place = (cx: number, cy: number, axis: "x" | "y", w: number, h: number) => {
+    const free = (x: number, y: number) => !placed.some((p) => x - w / 2 < p.x + p.w + 3 && x + w / 2 + 3 > p.x && y - h / 2 < p.y + p.h + 3 && y + h / 2 + 3 > p.y);
+    let pos = { x: cx, y: cy };
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
+      const cand = axis === "y" ? { x: cx, y: cy + k * 22 } : { x: cx + k * (w + 6), y: cy };
+      if (free(cand.x, cand.y)) { pos = cand; break; }
+    }
+    placed.push({ x: pos.x - w / 2, y: pos.y - h / 2, w, h });
+    return pos;
+  };
+  for (const e of edges) {
+    const t = (e.data as EdgeData).trunk;
+    if (!t) continue;
+    const r0 = (e.data as EdgeData).runs![0];
+    const horizontal = r0.some((p, i) => i && Math.abs(p.y - r0[i - 1].y) < 0.5);
+    t.pos = place(t.pos.x, t.pos.y, horizontal ? "x" : "y", t.text.length * 6.5 + 14, 18);
+  }
   for (const e of edges) {
     if (!e.label) continue;
     const data = e.data as EdgeData;
@@ -355,7 +401,7 @@ function spreadLabels(edges: Edge[], rects: Map<string, Rect>) {
     if (!a || !b) continue;
     let cx: number, cy: number, axis: "x" | "y";
     if (data.route) {
-      const an = labelAnchor(data.route);
+      const an = data.runs ? labelAnchorRuns(data.runs) : labelAnchor(data.route);
       cx = an.x; cy = an.y; axis = an.axis;
     } else {
       const s = handlePoint(a, e.sourceHandle ?? "s-r"), t = handlePoint(b, e.targetHandle ?? "t-l");
