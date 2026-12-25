@@ -1,5 +1,6 @@
 //! Fichier d'autorisation `deploy/ressources.yaml` (version 1) : décodage strict puis validation.
 
+use super::backups_config::{BackupsConfig, CronsConfig};
 use regex::Regex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -21,12 +22,20 @@ macro_rules! re {
         }
     };
 }
+macro_rules! pub_re {
+    ($name:ident, $pat:expr) => {
+        pub(crate) fn $name() -> &'static Regex {
+            static R: OnceLock<Regex> = OnceLock::new();
+            R.get_or_init(|| Regex::new($pat).unwrap())
+        }
+    };
+}
 re!(re_alias, r"^[a-z0-9-]{3,64}$");
-re!(re_uuid, r"^[A-Za-z0-9-]{8,64}$");
-re!(re_repo, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+pub_re!(re_uuid, r"^[A-Za-z0-9-]{8,64}$");
+pub_re!(re_repo, r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
 re!(re_var_name, r"^[A-Za-z_][A-Za-z0-9_]{0,127}$");
-re!(re_coolify, r"^[A-Z][A-Z0-9_]*$");
-re!(re_ref, r"^refs/[A-Za-z0-9_./*-]+$");
+pub_re!(re_coolify, r"^[A-Z][A-Z0-9_]*$");
+pub_re!(re_ref, r"^refs/[A-Za-z0-9_./*-]+$");
 
 /// Erreurs de validation, une par ligne.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,9 +88,8 @@ struct RawResource {
     health_delay: i64,
     #[serde(default, rename = "url_sante")]
     health_url: String,
-    /// Bloc `crons` : modélisé avec la synchronisation des crons.
     #[serde(default)]
-    crons: Option<serde_yaml::Value>,
+    crons: Option<CronsConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -93,9 +101,8 @@ struct RawConfig {
     servers: BTreeMap<String, ServerRef>,
     #[serde(default, rename = "ressources")]
     resources: BTreeMap<String, RawResource>,
-    /// Bloc `sauvegardes` : modélisé avec la synchronisation des sauvegardes.
     #[serde(default, rename = "sauvegardes")]
-    backups: Option<serde_yaml::Value>,
+    backups: Option<BackupsConfig>,
 }
 
 /// Variable écrite dans Coolify : son nom, la regex ancrée que la valeur doit respecter, et le droit de rollback.
@@ -125,7 +132,8 @@ pub struct Resource {
     pub deploy_delay_s: u64,
     pub health_delay_s: u64,
     pub health_url: String,
-    pub crons: Option<serde_yaml::Value>,
+    /// Bloc facultatif : absent = ce dépôt ne peut pas déclarer de crons Healthchecks.
+    pub crons: Option<CronsConfig>,
 }
 
 impl Resource {
@@ -167,8 +175,8 @@ fn glob(pattern: &str, s: &str) -> bool {
 pub struct ResourcesConfig {
     pub servers: BTreeMap<String, ServerRef>,
     pub resources: BTreeMap<String, Resource>,
-    /// Bloc `sauvegardes` brut (voir la synchronisation des sauvegardes).
-    pub backups: Option<serde_yaml::Value>,
+    /// Volet « synchronisation des sauvegardes » ; absent = routes `/v1/sauvegardes` désactivées.
+    pub backups: Option<BackupsConfig>,
     /// Empreinte du fichier, journalisée au démarrage.
     pub sha256: String,
 }
@@ -189,7 +197,7 @@ impl ResourcesConfig {
         Self::validate(raw, sha256)
     }
 
-    fn validate(raw: RawConfig, sha256: String) -> Result<Self, ConfigError> {
+    fn validate(mut raw: RawConfig, sha256: String) -> Result<Self, ConfigError> {
         let mut errs: Vec<String> = vec![];
         if raw.version != 1 {
             errs.push(format!(
@@ -210,7 +218,11 @@ impl ResourcesConfig {
         }
         let mut seen_uuids: BTreeMap<String, String> = BTreeMap::new();
         let mut resources = BTreeMap::new();
-        for (alias, r) in &raw.resources {
+        let mut backup_errs = vec![];
+        if let Some(b) = raw.backups.as_mut() {
+            backup_errs = b.validate();
+        }
+        for (alias, r) in raw.resources.iter_mut() {
             let p = format!("ressource {alias}: ");
             let mut add = |m: String| errs.push(format!("{p}{m}"));
             if !re_alias().is_match(alias) {
@@ -283,6 +295,11 @@ impl ResourcesConfig {
             if !r.health_url.is_empty() && !r.health_url.starts_with("https://") {
                 add("url_sante doit être en https".into());
             }
+            if let Some(c) = r.crons.as_mut() {
+                for m in c.validate(raw.backups.as_ref()) {
+                    add(format!("crons : {m}"));
+                }
+            }
             if let Some(re) = compiled {
                 resources.insert(
                     alias.clone(),
@@ -306,6 +323,7 @@ impl ResourcesConfig {
                 );
             }
         }
+        errs.extend(backup_errs);
         if !errs.is_empty() {
             return Err(ConfigError(errs));
         }

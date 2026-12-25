@@ -10,3 +10,4 @@ serde_yaml.workspace = true
 regex = "1"
 sha2 = "0.10"
 serde_json.workspace = true
+url = "2"

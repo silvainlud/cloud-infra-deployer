@@ -55,6 +55,29 @@ pub fn authorize<'a>(
     Ok(res)
 }
 
+/// Autorise la gestion des crons d'une ressource : la ressource doit avoir un bloc `crons`, et le workflow appelant y être admis.
+/// Les revendications ont déjà été contrôlées par [`authorize`].
+pub fn authorize_crons<'a>(
+    cfg: &'a ResourcesConfig,
+    claims: &Claims,
+    alias: &str,
+) -> Result<&'a super::backups_config::CronsConfig, Denied> {
+    let res = authorize(cfg, claims, alias)?;
+    let Some(c) = res.crons.as_ref() else {
+        return Err(Denied(format!(
+            "crons non activés pour la ressource {}",
+            short(alias)
+        )));
+    };
+    if !c.allows_workflow(&claims.repository, &claims.job_workflow_ref) {
+        return Err(Denied(format!(
+            "workflow non autorisé pour les crons : {}",
+            short(&claims.job_workflow_ref)
+        )));
+    }
+    Ok(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
