@@ -1,4 +1,4 @@
-import type { DiagramView, Me, Pipeline, Run, RunSummary } from "./types";
+import type { DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -20,5 +20,6 @@ export const api = {
   run: (id: string) => request<Run>(`/api/runs/${encodeURIComponent(id)}`),
   launch: (id: string) => request<{ id: string }>(`/api/pipelines/${encodeURIComponent(id)}/runs`, { method: "POST" }),
   diagram: () => request<DiagramView>("/api/diagram"),
+  diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
 };

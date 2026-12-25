@@ -1,3 +1,7 @@
 @import "tailwindcss";
 @plugin "daisyui" { themes: light --default, dark --prefersdark; }
 @import "@xyflow/react/dist/style.css";
+
+/* Diagramme : les pastilles de ports n'apparaissent qu'à un zoom lisible ou sur le lien mis en avant. */
+.diagram-lowzoom .react-flow__edge:not(.active) .react-flow__edge-textwrapper { display: none; }
+.react-flow__edge-path { transition: opacity 150ms; }

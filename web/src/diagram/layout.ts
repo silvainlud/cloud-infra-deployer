@@ -4,7 +4,7 @@ import type { Via } from "../types";
 import { type Endpoint, type Level, type Model, type ResolvedFlow, VIA_COLOR } from "./model";
 
 export const SIZE = {
-  stack: { w: 236, h: 88 },
+  stack: { w: 220, h: 82 },
   container: { w: 180, h: 44 },
   external: { w: 176, h: 52 },
   host: { w: 176, h: 52 },
@@ -167,7 +167,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       if (usedIds.has(`host:${zid}`)) items.push({ id: `host:${zid}`, ...SIZE.host });
       if (!items.length) continue;
       const pairs = edgePairs.map(([a, b]) => [ownerOf(a), ownerOf(b)] as [string, string]);
-      const blk = layoutBlock(items, pairs, { nodesep: 30, ranksep: 90, cols: 4 });
+      const blk = layoutBlock(items, pairs, { nodesep: 24, ranksep: 70, cols: 4 });
       const zw = blk.w + ZONE_PAD * 2, zh = blk.h + ZONE_PAD + ZONE_HEAD;
       const host = model.servers.find((s) => s.id === zid)?.host ?? "";
             nodes.push({
@@ -206,7 +206,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
           }
         }
       }
-      x0 += zw + 150;
+      x0 += zw + 100;
     }
     // 3. Externes : colonne à gauche, alignés sur la moyenne verticale de leurs voisins.
     const extIds = [...usedIds].filter((i) => i.startsWith("ext:"));
@@ -220,8 +220,8 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     for (const id of extIds) {
       const top = Math.max(targetY.get(id)! - SIZE.external.h / 2, cursor);
       cursor = top + SIZE.external.h + 24;
-      rects.set(id, { x: -(SIZE.external.w + 150), y: top, ...SIZE.external });
-      nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 150), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id } });
+      rects.set(id, { x: -(SIZE.external.w + 90), y: top, ...SIZE.external });
+      nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 90), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id } });
     }
     // Les parents doivent précéder leurs enfants.
     const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.parentId && n.type === "container" ? 3 : 2);
@@ -233,7 +233,8 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     const a = rects.get(e.source), b = rects.get(e.target);
     const h = a && b ? pickHandles(a, b) : { s: "s-r", t: "t-l" };
     const uncertain = e.flows.every((f) => f.flow.a_confirmer);
-    const label = [...e.ports].join(", ");
+    const all = [...e.ports];
+    const label = all.length > 3 ? `${all.slice(0, 3).join(", ")} +${all.length - 3}` : all.join(", ");
     const marker = { type: "arrowclosed" as const, color, width: 16, height: 16 };
     return {
       id: `e${i}:${e.source}>${e.target}:${e.via}`, source: e.source, target: e.target, sourceHandle: h.s, targetHandle: h.t,

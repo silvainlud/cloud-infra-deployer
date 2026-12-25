@@ -1,51 +1,230 @@
-import { Background, Controls, MiniMap, ReactFlow, ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useMemo, useState } from "react";
+import { Background, Controls, type Edge, MiniMap, type Node, ReactFlow, ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
+import { RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
-import { buildLayout } from "../diagram/layout";
-import { buildModel, type Level, VIA_COLOR, VIA_LABEL } from "../diagram/model";
+import DetailPanel, { type Selection } from "../diagram/DetailPanel";
+import { buildLayout, type EdgeData } from "../diagram/layout";
+import { buildModel, type Level, type Model, VIA_COLOR, VIA_LABEL } from "../diagram/model";
 import { nodeTypes } from "../diagram/nodes";
+import { indexStatus } from "../diagram/status";
+import { NodeIcon } from "../diagram/icons";
 import { useAsync } from "../hooks";
 import type { DiagramView, Via } from "../types";
 
-const LEVELS: { id: Level; label: string }[] = [
-  { id: "servers", label: "Serveurs" }, { id: "stacks", label: "Stacks" }, { id: "containers", label: "Conteneurs" },
+const LEVELS: { id: Level; label: string; hint: string }[] = [
+  { id: "servers", label: "Serveurs", hint: "Flux agrégés entre serveurs" },
+  { id: "stacks", label: "Stacks", hint: "Une carte par stack ; double-clic pour déplier" },
+  { id: "containers", label: "Conteneurs", hint: "Tous les conteneurs et leurs flux" },
 ];
+const REFRESH_MS = 30_000;
 
-function DiagramCanvas({ view }: { view: DiagramView }) {
+interface Hit { id: string; title: string; sub: string; kind: "stack" | "container" | "external" }
+
+function searchHits(model: Model, q: string): Hit[] {
+  const n = q.trim().toLowerCase();
+  if (!n) return [];
+  const hits: Hit[] = [];
+  for (const s of model.stacks.values()) if (s.id.toLowerCase().includes(n)) hits.push({ id: s.id, title: s.name, sub: `stack · ${s.server}`, kind: "stack" });
+  for (const c of model.containers.values()) if (c.id.toLowerCase().includes(n)) hits.push({ id: c.id, title: c.name, sub: `conteneur · ${c.stack}`, kind: "container" });
+  for (const e of model.externals.values()) if (e.label.toLowerCase().includes(n) || e.key.includes(n)) hits.push({ id: e.id, title: e.label, sub: "extérieur", kind: "external" });
+  // Les noms qui commencent par la saisie passent devant.
+  hits.sort((a, b) => Number(b.title.toLowerCase().startsWith(n)) - Number(a.title.toLowerCase().startsWith(n)));
+  return hits.slice(0, 8);
+}
+
+/** Nœuds et arêtes à garder en évidence quand on sélectionne un nœud ou un lien. */
+function activeSet(nodes: Node[], edges: Edge[], sel: Selection) {
+  if (!sel) return null;
+  const parent = new Map(nodes.map((n) => [n.id, n.parentId]));
+  const incident = (e: Edge, id: string) => [e.source, e.target].some((x) => x === id || parent.get(x) === id);
+  let base = sel.type === "node" ? edges.filter((e) => incident(e, sel.id)) : edges.filter((e) => e.id === sel.id);
+  // Un flux qui passe par Traefik reste lisible de bout en bout : on garde aussi l'autre tronçon.
+  const flows = new Set(base.flatMap((e) => (e.data as EdgeData).flows));
+  base = edges.filter((e) => base.includes(e) || (e.data as EdgeData).flows.some((f) => flows.has(f)));
+  const ids = new Set<string>(sel.type === "node" ? [sel.id] : []);
+  for (const e of base) for (const x of [e.source, e.target]) { ids.add(x); const p = parent.get(x); if (p) ids.add(p); }
+  const sp = sel.type === "node" ? parent.get(sel.id) : undefined;
+  if (sp) ids.add(sp);
+  return { nodes: ids, edges: new Set(base.map((e) => e.id)) };
+}
+
+function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () => void }) {
   const model = useMemo(() => buildModel(view), [view]);
   const [level, setLevel] = useState<Level>("stacks");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [hiddenVia, setHiddenVia] = useState<Set<Via>>(new Set());
-  const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia }), [model, level, expanded, hiddenVia]);
+  const [proxyAll, setProxyAll] = useState(false);
+  const [selection, setSelection] = useState<Selection>(null);
+  const [query, setQuery] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const rf = useReactFlow();
+  const { zoom } = useViewport();
+
+  const status = useAsync(api.diagramStatus, [], () => REFRESH_MS);
+  const statusIndex = useMemo(() => indexStatus(status.error ? undefined : status.data), [status.data, status.error]);
+  const coolifyAvailable = !status.error && !!status.data && Object.keys(status.data.unreachable).length === 0;
+
+  const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia, proxyAll }), [model, level, expanded, hiddenVia, proxyAll]);
+  const hits = useMemo(() => searchHits(model, query), [model, query]);
+  const active = useMemo(() => activeSet(layout.nodes, layout.edges, selection), [layout, selection]);
+
+  const matched = useMemo(() => {
+    const out = new Set<string>();
+    if (!query.trim()) return out;
+    const ids = new Set(layout.nodes.map((n) => n.id));
+    for (const h of searchHits(model, query)) {
+      const c = model.containers.get(h.id);
+      out.add(ids.has(h.id) ? h.id : c ? c.stack : h.id);
+    }
+    return out;
+  }, [layout, model, query]);
+
+  const nodes = useMemo(() => layout.nodes.map((n) => {
+    const stackId = n.type === "stack" || n.type === "stackGroup" ? n.id : n.type === "container" ? n.parentId : undefined;
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        dim: !!active && n.type !== "zone" && !active.nodes.has(n.id),
+        picked: selection?.type === "node" && selection.id === n.id,
+        match: matched.has(n.id),
+        state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
+      },
+    };
+  }), [layout, active, selection, matched, statusIndex]);
+
+  const edges = useMemo(() => layout.edges.map((e) => {
+    const on = !active || active.edges.has(e.id);
+    return {
+      ...e, className: active && on ? "active" : undefined, zIndex: active && on ? 10 : 0,
+      style: { ...e.style, opacity: on ? 1 : 0.08, strokeWidth: active && on ? Number(e.style?.strokeWidth ?? 2) + 0.8 : e.style?.strokeWidth },
+      labelStyle: { ...e.labelStyle, opacity: on ? 1 : 0 }, labelBgStyle: { ...e.labelBgStyle, opacity: on ? 1 : 0 },
+    };
+  }), [layout, active]);
+
   const toggleVia = useCallback((v: Via) => setHiddenVia((h) => { const n = new Set(h); if (!n.delete(v)) n.add(v); return n; }), []);
   const toggleStack = useCallback((id: string) => setExpanded((e) => { const n = new Set(e); if (!n.delete(id)) n.add(id); return n; }), []);
 
+  const focusNode = useCallback((id: string) => {
+    const c = model.containers.get(id);
+    if (level === "servers") setLevel("stacks");
+    if (c && level !== "containers") setExpanded((e) => new Set(e).add(c.stack));
+    setSelection({ type: "node", id });
+    setPending(id);
+    setQuery("");
+  }, [model, level]);
+
+  // Changement de niveau : on recadre sur l'ensemble une fois la nouvelle mise en page posée.
+  useEffect(() => {
+    const t = setTimeout(() => rf.fitView({ padding: 0.08, duration: 300 }), 150);
+    return () => clearTimeout(t);
+  }, [level, rf]);
+
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => {
+      if (rf.getNode(pending)) { rf.fitView({ nodes: [{ id: pending }], duration: 500, maxZoom: 1.1, padding: 0.6 }); setPending(null); }
+    }, 180);
+    return () => clearTimeout(t);
+  }, [pending, layout, rf]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement)?.tagName === "INPUT";
+      if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); }
+      if (e.key === "Escape") { setSelection(null); setQuery(""); (document.activeElement as HTMLElement | null)?.blur(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <h1 className="text-2xl font-semibold">Diagramme réseau</h1>
-        <div className="join">
+        <div className="join" role="group" aria-label="Niveau de détail">
           {LEVELS.map((l) => (
-            <button key={l.id} className={`btn btn-sm join-item ${level === l.id ? "btn-primary" : ""}`} onClick={() => setLevel(l.id)}>{l.label}</button>
+            <button key={l.id} title={l.hint} className={`btn btn-sm join-item ${level === l.id ? "btn-primary" : ""}`} onClick={() => { setLevel(l.id); setSelection(null); }}>{l.label}</button>
           ))}
         </div>
+        <div className="relative">
+          <label className="input input-sm input-bordered flex items-center gap-2 w-64">
+            <Search size={14} className="opacity-60" />
+            <input ref={searchRef} placeholder="Rechercher ( / )" value={query} onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) focusNode(hits[0].id); }} />
+          </label>
+          {hits.length > 0 && (
+            <ul className="absolute z-30 mt-1 w-80 menu menu-sm bg-base-100 border border-base-300 rounded-box shadow-lg p-1">
+              {hits.map((h) => (
+                <li key={h.id}><button onClick={() => focusNode(h.id)}><NodeIcon name={h.title} kind={h.kind === "stack" ? "stack" : h.kind} size={16} /><span className="font-medium">{h.title}</span><span className="text-xs text-base-content/50 ml-auto">{h.sub}</span></button></li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <label className="label cursor-pointer gap-2 text-sm" title="Montre le passage par Traefik de tous les flux publics, y compris ceux entre stacks">
+          <input type="checkbox" className="toggle toggle-sm" checked={proxyAll} onChange={() => setProxyAll((v) => !v)} />Tout via Traefik
+        </label>
+        <StatusLine status={status} unavailable={!coolifyAvailable} onRefresh={() => { status.reload(); onRefresh(); }} />
+      </div>
+      <div className="relative">
+        <div className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""}`} data-testid="diagram">
+          <ReactFlow
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}
+            nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false}
+            onNodeClick={(ev, n) => {
+              if (n.type === "zone") return;
+              setSelection({ type: "node", id: n.id });
+              // Double-clic (détail du clic = 2) : déplie / replie la stack, ou descend d'un niveau depuis un serveur.
+              if (ev.detail < 2) return;
+              if (level === "servers" && n.type === "server") setLevel("stacks");
+              else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack(n.id);
+              else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!);
+            }}
+            onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as EdgeData).flows, title: `${e.source} ↔ ${e.target}` })}
+            onPaneClick={() => setSelection(null)}
+          >
+            <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.type === "zone" ? "transparent" : n.type === "external" ? "#a78bfa" : n.type === "traefik" ? "#f59e0b" : "#64748b")} maskColor="rgba(100,116,139,0.15)" />
+            <Legend hiddenVia={hiddenVia} onToggle={toggleVia} />
+          </ReactFlow>
+        </div>
+        {selection ? (
+          <aside className="absolute top-3 right-3 bottom-3 w-[24rem] max-w-[90%] z-20 bg-base-100 border border-base-300 rounded-box shadow-xl overflow-y-auto" aria-label="Détail">
+            <DetailPanel model={model} selection={selection} status={statusIndex} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={() => setSelection(null)} />
+          </aside>
+        ) : (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-xs text-base-content/70 bg-base-100/90 border border-base-300 rounded-full px-4 py-1.5 shadow pointer-events-none">
+            Cliquez un élément pour voir ses flux · double-clic sur une stack pour la déplier · <kbd className="kbd kbd-xs">/</kbd> pour chercher
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StatusLine({ status, unavailable, onRefresh }: { status: ReturnType<typeof useAsync<import("../types").DiagramStatus>>; unavailable: boolean; onRefresh: () => void }) {
+  const at = status.data?.generated_at;
+  return (
+    <div className="flex items-center gap-2 text-xs text-base-content/60 ml-auto">
+      {unavailable ? <span className="badge badge-warning badge-soft">Coolify injoignable : état inconnu</span> : at && <span>Coolify · {new Date(at).toLocaleTimeString("fr-FR")}</span>}
+      <button className="btn btn-ghost btn-xs btn-square" onClick={onRefresh} aria-label="Actualiser"><RefreshCw size={14} /></button>
+    </div>
+  );
+}
+
+import { Panel } from "@xyflow/react";
+function Legend({ hiddenVia, onToggle }: { hiddenVia: Set<Via>; onToggle: (v: Via) => void }) {
+  return (
+    <Panel position="top-left" className="!m-3">
+      <div className="bg-base-100/95 border border-base-300 rounded-lg shadow p-2.5 text-xs space-y-1">
         {(Object.keys(VIA_COLOR) as Via[]).map((v) => (
-          <label key={v} className="label cursor-pointer gap-2">
-            <input type="checkbox" className="checkbox checkbox-sm" checked={!hiddenVia.has(v)} onChange={() => toggleVia(v)} />
-            <span className="inline-block w-5 h-0.5" style={{ background: VIA_COLOR[v] }} />{VIA_LABEL[v]}
+          <label key={v} className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" className="checkbox checkbox-xs" checked={!hiddenVia.has(v)} onChange={() => onToggle(v)} />
+            <span className="inline-block w-6 h-0.5" style={{ background: VIA_COLOR[v] }} />{VIA_LABEL[v]}
           </label>
         ))}
       </div>
-      <div className="h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden" data-testid="diagram">
-        <ReactFlow
-          key={level} nodes={layout.nodes} edges={layout.edges} nodeTypes={nodeTypes} fitView minZoom={0.05} maxZoom={2}
-          nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false}
-          onNodeDoubleClick={(_, n) => { if (n.type === "stack" || n.type === "stackGroup") toggleStack(n.id); }}
-        >
-          <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable />
-        </ReactFlow>
-      </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -53,5 +232,5 @@ export default function DiagramPage() {
   const view = useAsync(api.diagram, []);
   if (view.error && !view.data) return <div role="alert" className="alert alert-error">{view.error.message}</div>;
   if (!view.data) return <span className="loading loading-spinner" />;
-  return <ReactFlowProvider><DiagramCanvas view={view.data} /></ReactFlowProvider>;
+  return <ReactFlowProvider><DiagramCanvas view={view.data} onRefresh={view.reload} /></ReactFlowProvider>;
 }
