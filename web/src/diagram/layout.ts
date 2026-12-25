@@ -163,31 +163,38 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     for (const zid of zoneIds) {
       const stacks = [...model.stacks.values()].filter((s) => s.server === zid);
       const items: Item[] = stacks.map((s) => ({ id: s.id, ...stackSize.get(s.id)! }));
-      if (usedTraefik.has(zid)) items.push({ id: `traefik:${zid}`, ...SIZE.traefik });
-      if (usedIds.has(`host:${zid}`)) items.push({ id: `host:${zid}`, ...SIZE.host });
       if (!items.length) continue;
       const pairs = edgePairs.map(([a, b]) => [ownerOf(a), ownerOf(b)] as [string, string]);
       const blk = layoutBlock(items, pairs, { nodesep: 24, ranksep: 70, cols: 4 });
-      const zw = blk.w + ZONE_PAD * 2, zh = blk.h + ZONE_PAD + ZONE_HEAD;
+      // Marge supplémentaire côté Traefik (gauche) et hôte (droite) : ils débordent à moitié sur la bordure.
+      const padL = ZONE_PAD + (usedTraefik.has(zid) ? SIZE.traefik.w / 2 + 16 : 0);
+      const padR = ZONE_PAD + (usedIds.has(`host:${zid}`) ? SIZE.host.w / 2 + 16 : 0);
+      const zw = blk.w + padL + padR, zh = blk.h + ZONE_PAD + ZONE_HEAD;
       const host = model.servers.find((s) => s.id === zid)?.host ?? "";
-            nodes.push({
+      nodes.push({
         id: `zone:${zid}`, type: "zone", position: { x: x0, y: 0 }, selectable: false, draggable: false, focusable: false,
         style: { width: zw, height: zh }, data: { kind: "zone", label: zid, sub: host, stacks: stacks.length, index: zoneIds.indexOf(zid) },
       });
       rects.set(`zone:${zid}`, { x: x0, y: 0, w: zw, h: zh });
       const place = (id: string): Rect => {
         const p = blk.pos.get(id)!, it = items.find((i) => i.id === id)!;
-        const rel = { x: p.x + ZONE_PAD, y: p.y + ZONE_HEAD };
+        const rel = { x: p.x + padL, y: p.y + ZONE_HEAD };
         parentOf.set(id, `zone:${zid}`);
         rects.set(id, { x: x0 + rel.x, y: rel.y, w: it.w, h: it.h });
         return { ...rel, w: it.w, h: it.h };
       };
+      // Entrées du serveur : à cheval sur la bordure de la zone (Traefik côté entrée des flux, hôte côté sortie).
+      const onBorder = (id: string, type: "traefik" | "host", size: { w: number; h: number }, rel: { x: number; y: number }, data: Record<string, unknown>) => {
+        parentOf.set(id, `zone:${zid}`);
+        rects.set(id, { x: x0 + rel.x, y: rel.y, ...size });
+        nodes.push({ id, type, parentId: `zone:${zid}`, position: rel, data });
+      };
+      if (usedTraefik.has(zid)) onBorder(`traefik:${zid}`, "traefik", SIZE.traefik, { x: -SIZE.traefik.w / 2, y: zh / 2 - SIZE.traefik.h / 2 }, { kind: "traefik", label: "Traefik", sub: `Proxy de ${zid}`, server: zid });
+      if (usedIds.has(`host:${zid}`)) onBorder(`host:${zid}`, "host", SIZE.host, { x: zw - SIZE.host.w / 2, y: zh / 2 - SIZE.host.h / 2 }, { kind: "host", label: `Hôte ${zid}`, sub: host, server: zid });
       for (const it of items) {
         const r = place(it.id);
         const base = { parentId: `zone:${zid}`, position: { x: r.x, y: r.y } };
-        if (it.id.startsWith("traefik:")) nodes.push({ id: it.id, type: "traefik", ...base, data: { kind: "traefik", label: "Traefik", sub: `Proxy de ${zid}`, server: zid } });
-        else if (it.id.startsWith("host:")) nodes.push({ id: it.id, type: "host", ...base, data: { kind: "host", label: `Hôte ${zid}`, sub: host, server: zid } });
-        else {
+        {
           const s = model.stacks.get(it.id)!;
           if (!isExpanded(s.id)) {
             nodes.push({ id: s.id, type: "stack", ...base, style: { width: r.w, height: r.h }, data: { kind: "stack", label: s.name, stack: s } });
@@ -206,7 +213,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
           }
         }
       }
-      x0 += zw + 100;
+      x0 += zw + 170;
     }
     // 3. Externes : colonne à gauche, alignés sur la moyenne verticale de leurs voisins.
     const extIds = [...usedIds].filter((i) => i.startsWith("ext:"));
@@ -220,8 +227,8 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     for (const id of extIds) {
       const top = Math.max(targetY.get(id)! - SIZE.external.h / 2, cursor);
       cursor = top + SIZE.external.h + 24;
-      rects.set(id, { x: -(SIZE.external.w + 90), y: top, ...SIZE.external });
-      nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 90), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id, key: model.externals.get(id)?.key } });
+      rects.set(id, { x: -(SIZE.external.w + 170), y: top, ...SIZE.external });
+      nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 170), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id, key: model.externals.get(id)?.key } });
     }
     // Les parents doivent précéder leurs enfants.
     const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.parentId && n.type === "container" ? 3 : 2);

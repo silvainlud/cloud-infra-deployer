@@ -1,5 +1,5 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { Database, Globe, TriangleAlert } from "lucide-react";
+import { ChevronsDownUp, Database, Globe, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ResourceState } from "../types";
 import { NodeIcon } from "./icons";
@@ -8,7 +8,7 @@ import { STATE_STYLE } from "./status";
 
 /** Données ajoutées par la page (mise en avant, état Coolify) sans toucher à la mise en page. */
 export interface Decor { dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState }
-type D = Decor & { kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
+type D = Decor & { onToggle?: (id: string) => void; id?: string; kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
 
 const SIDES: [string, Position][] = [["r", Position.Right], ["l", Position.Left], ["t", Position.Top], ["b", Position.Bottom]];
 const hidden = { opacity: 0, width: 1, height: 1, minWidth: 1, minHeight: 1, border: 0 };
@@ -48,14 +48,24 @@ export function StackNode({ data }: NodeProps) {
         <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} kind="stack" size={22} /></span>
         <div className="min-w-0 flex-1">
           <div className="font-semibold text-sm truncate leading-tight" title={s.id}>{s.name}</div>
-          <div className="text-[11px] text-base-content/60">{s.containers.length} conteneur{s.containers.length > 1 ? "s" : ""}</div>
+          <div className="lod-meta text-[11px] text-base-content/60">{s.containers.length} conteneur{s.containers.length > 1 ? "s" : ""}</div>
         </div>
         <StateDot state={d.state} />
       </div>
-      <div className="flex items-center gap-1.5 text-[11px]">
-        {s.hasDb && <span className="badge badge-xs badge-soft badge-info gap-1" title="Contient une base de données"><Database size={10} />base</span>}
-        {s.exposed && <span className="badge badge-xs badge-soft badge-warning gap-1" title="Exposée publiquement"><Globe size={10} />public</span>}
-        {s.severity && <span className={`badge badge-xs badge-soft gap-1 ${s.severity === "error" ? "badge-error" : "badge-warning"}`} title="Constat de cohérence"><TriangleAlert size={10} />constat</span>}
+      <div className="relative h-[18px]">
+        <div className="lod-badges absolute inset-0 flex items-center gap-1.5 text-[11px]">
+          {s.hasDb && <span className="badge badge-xs badge-soft badge-info gap-1" title="Contient une base de données"><Database size={10} />base</span>}
+          {s.exposed && <span className="badge badge-xs badge-soft badge-warning gap-1" title="Exposée publiquement"><Globe size={10} />public</span>}
+          {s.severity && <span className={`badge badge-xs badge-soft gap-1 ${s.severity === "error" ? "badge-error" : "badge-warning"}`} title="Constat de cohérence"><TriangleAlert size={10} />constat</span>}
+        </div>
+        {/* Aperçu léger des conteneurs : se fond à la place des pastilles quand on s'approche. */}
+        <div className="lod-preview absolute inset-0 flex items-center gap-1" title={s.containers.map((c) => c.name).join(", ")}>
+          {s.containers.slice(0, 6).map((c) => (
+            <span key={c.id} className={`grid place-items-center w-[18px] h-[18px] rounded bg-white ring-1 ${c.db ? "ring-info" : "ring-base-300"}`}><NodeIcon name={c.name} size={12} /></span>
+          ))}
+          {s.containers.length > 6 && <span className="text-[10px] text-base-content/60">+{s.containers.length - 6}</span>}
+          <span className="ml-auto text-[10px] text-base-content/50">double-clic : déplier</span>
+        </div>
       </div>
     </div>
   );
@@ -72,6 +82,8 @@ export function StackGroupNode({ data }: NodeProps) {
         <span className="font-semibold text-sm truncate flex-1">{s.name}</span>
         {s.exposed && <Globe size={13} className="text-warning" />}
         <StateDot state={d.state} />
+        <button className="btn btn-ghost btn-xs btn-square nodrag" title="Replier la stack" aria-label="Replier la stack"
+          onClick={(e) => { e.stopPropagation(); d.onToggle?.(s.id); }} onDoubleClick={(e) => e.stopPropagation()}><ChevronsDownUp size={14} /></button>
       </div>
     </div>
   );

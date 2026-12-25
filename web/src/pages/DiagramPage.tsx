@@ -60,10 +60,27 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   const searchRef = useRef<HTMLInputElement>(null);
   const rf = useReactFlow();
   const { zoom } = useViewport();
+  // Niveau de détail selon le zoom, avec hystérésis pour ne pas clignoter autour des seuils.
+  const [lod, setLod] = useState<"far" | "mid" | "near">("mid");
+  useEffect(() => {
+    setLod((cur) => {
+      if (cur === "near") return zoom < 0.85 ? "mid" : cur;
+      if (cur === "far") return zoom > 0.46 ? "mid" : cur;
+      return zoom >= 1.0 ? "near" : zoom < 0.36 ? "far" : cur;
+    });
+  }, [zoom]);
+  const [animating, setAnimating] = useState(false);
 
   const status = useAsync(api.diagramStatus, [], () => REFRESH_MS);
   const statusIndex = useMemo(() => indexStatus(status.error ? undefined : status.data), [status.data, status.error]);
   const coolifyAvailable = !status.error && !!status.data && Object.keys(status.data.unreachable).length === 0;
+
+  const toggleStack = useCallback((id: string, focus = true) => {
+    const opening = !expanded.has(id);
+    setExpanded((e) => { const n = new Set(e); if (!n.delete(id)) n.add(id); return n; });
+    // Une stack dépliée le reste au dézoom ; on zoome dessus en douceur pour montrer son détail.
+    if (opening && focus) setPending(id);
+  }, [expanded]);
 
   const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia, proxyAll }), [model, level, expanded, hiddenVia, proxyAll]);
   const hits = useMemo(() => searchHits(model, query), [model, query]);
@@ -89,10 +106,11 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         dim: !!active && n.type !== "zone" && !active.nodes.has(n.id),
         picked: selection?.type === "node" && selection.id === n.id,
         match: matched.has(n.id),
+        onToggle: toggleStack,
         state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
       },
     };
-  }), [layout, active, selection, matched, statusIndex]);
+  }), [layout, active, selection, matched, statusIndex, toggleStack]);
 
   const edges = useMemo(() => layout.edges.map((e) => {
     const on = !active || active.edges.has(e.id);
@@ -104,7 +122,14 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   }), [layout, active]);
 
   const toggleVia = useCallback((v: Via) => setHiddenVia((h) => { const n = new Set(h); if (!n.delete(v)) n.add(v); return n; }), []);
-  const toggleStack = useCallback((id: string) => setExpanded((e) => { const n = new Set(e); if (!n.delete(id)) n.add(id); return n; }), []);
+  // Les changements de mise en page sont animés (glissement des nœuds, refonte des liens).
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) { firstRender.current = false; return; }
+    setAnimating(true);
+    const t = setTimeout(() => setAnimating(false), 620);
+    return () => clearTimeout(t);
+  }, [expanded, hiddenVia, proxyAll, level]);
 
   const focusNode = useCallback((id: string) => {
     const c = model.containers.get(id);
@@ -124,7 +149,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   useEffect(() => {
     if (!pending) return;
     const t = setTimeout(() => {
-      if (rf.getNode(pending)) { rf.fitView({ nodes: [{ id: pending }], duration: 500, maxZoom: 1.1, padding: 0.6 }); setPending(null); }
+      if (rf.getNode(pending)) { rf.fitView({ nodes: [{ id: pending }], duration: 750, maxZoom: 1.15, padding: model.stacks.has(pending) ? 0.35 : 0.6 }); setPending(null); }
     }, 180);
     return () => clearTimeout(t);
   }, [pending, layout, rf]);
@@ -165,10 +190,13 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         <label className="label cursor-pointer gap-2 text-sm" title="Montre le passage par Traefik de tous les flux publics, y compris ceux entre stacks">
           <input type="checkbox" className="toggle toggle-sm" checked={proxyAll} onChange={() => setProxyAll((v) => !v)} />Tout via Traefik
         </label>
+        {expanded.size > 0 && level === "stacks" && (
+          <button className="btn btn-sm btn-ghost" onClick={() => setExpanded(new Set())}>Tout replier ({expanded.size})</button>
+        )}
         <StatusLine status={status} unavailable={!coolifyAvailable} onRefresh={() => { status.reload(); onRefresh(); }} />
       </div>
       <div className="relative">
-        <div className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""}`} data-testid="diagram">
+        <div className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
           <ReactFlow
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}
             nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false}
@@ -179,7 +207,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
               if (ev.detail < 2) return;
               if (level === "servers" && n.type === "server") setLevel("stacks");
               else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack(n.id);
-              else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!);
+              else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!, false);
             }}
             onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as EdgeData).flows, title: `${e.source} ↔ ${e.target}` })}
             onPaneClick={() => setSelection(null)}

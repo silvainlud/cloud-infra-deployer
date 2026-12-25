@@ -5,3 +5,17 @@
 /* Diagramme : les pastilles de ports n'apparaissent qu'à un zoom lisible ou sur le lien mis en avant. */
 .diagram-lowzoom .react-flow__edge:not(.active) .react-flow__edge-textwrapper { display: none; }
 .react-flow__edge-path { transition: opacity 150ms; }
+
+/* Niveau de détail continu : la carte d'une stack change de contenu en fondu selon le zoom. */
+.lod-badges, .lod-preview, .lod-meta { transition: opacity 280ms ease; }
+.lod-preview { opacity: 0; pointer-events: none; }
+.lod-near .lod-badges { opacity: 0; }
+.lod-near .lod-preview { opacity: 1; }
+.lod-far .lod-badges, .lod-far .lod-meta { opacity: 0; }
+
+/* Changement de mise en page (dépliage, filtres) : les nœuds glissent au lieu de sauter, les liens se refondent après. */
+.diagram-animating .react-flow__node { transition: transform 480ms cubic-bezier(.22,.8,.2,1), width 480ms cubic-bezier(.22,.8,.2,1), height 480ms cubic-bezier(.22,.8,.2,1), opacity 150ms; }
+.react-flow__edges, .react-flow__edgelabel-renderer { transition: opacity 320ms ease; }
+.diagram-animating .react-flow__edges, .diagram-animating .react-flow__edgelabel-renderer { opacity: 0; transition-duration: 90ms; }
+@keyframes rf-pop { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: scale(1); } }
+.react-flow__node-container > div { animation: rf-pop 380ms cubic-bezier(.22,.8,.2,1) both; }
