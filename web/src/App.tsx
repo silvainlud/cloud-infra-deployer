@@ -1,10 +1,9 @@
-import { Activity, DatabaseBackup, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints, Timer, Waypoints } from "lucide-react";
+import { Activity, DatabaseBackup, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
 import Backups from "./pages/Backups";
 import DiagramPage from "./pages/DiagramPage";
-import { CronsPage, TraefikPage } from "./pages/Operations";
 import { CronsPage, TraefikPage } from "./pages/Operations";
 import Dashboard from "./pages/Dashboard";
 import RunDetail from "./pages/RunDetail";
@@ -45,8 +44,6 @@ function Shell({ me }: { me: Me }) {
             <li><NavLink to="/sauvegardes" className={link}><DatabaseBackup size={16} /> Sauvegardes</NavLink></li>
             <li><NavLink to="/traefik" className={link}><Waypoints size={16} /> Traefik</NavLink></li>
             <li><NavLink to="/crons" className={link}><Timer size={16} /> Crons</NavLink></li>
-            <li><NavLink to="/traefik" className={link}><Waypoints size={16} /> Traefik</NavLink></li>
-            <li><NavLink to="/crons" className={link}><Timer size={16} /> Crons</NavLink></li>
             <li><NavLink to="/diagramme" className={link}><Network size={16} /> Diagramme</NavLink></li>
           </ul>
         </div>
@@ -63,8 +60,6 @@ function Shell({ me }: { me: Me }) {
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:id" element={<RunDetail />} />
           <Route path="/sauvegardes" element={<Backups me={me} />} />
-          <Route path="/traefik" element={<TraefikPage />} />
-          <Route path="/crons" element={<CronsPage />} />
           <Route path="/traefik" element={<TraefikPage />} />
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
