@@ -192,6 +192,7 @@ async fn start_gateway(
         reader: None,
         repo_root: None,
         confirmations: None,
+        links: None,
     };
     Ok((
         listener,
@@ -391,6 +392,9 @@ async fn serve() {
     };
     state.operations.backups = backups_ui;
     state.operations.repo_root = Some(cfg.infra_dir.clone());
+    state.operations.links = Some(Arc::new(deployer_web::run_links::RunLinks::from_env(
+        &process_env,
+    )));
     state.operations.reader = Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
         db.clone(),
     )));
@@ -414,10 +418,12 @@ async fn serve() {
         .unwrap_or_else(|e| fail(&e));
         let backups_ui = state.operations.backups.take();
         let reader = state.operations.reader.take();
+        let links = state.operations.links.take();
         state.operations = views;
         state.operations.backups = backups_ui;
         state.operations.reader = reader;
         state.operations.repo_root = Some(cfg.infra_dir.clone());
+        state.operations.links = links;
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

@@ -73,7 +73,10 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         secure_cookies: false,
         version: "test".into(),
         web_dist: "/nonexistent".into(),
-        operations: Default::default(),
+        operations: deployer_web::routes::OperationViews {
+            links: Some(Arc::new(deployer_web::run_links::RunLinks::default())),
+            ..Default::default()
+        },
     };
     (router(state), op, viewer)
 }
@@ -212,6 +215,18 @@ async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findi
         ]
     );
     let diag = &steps[2];
+    // Liens vers les ressources : la clé d'un dossier du dépôt mène au diagramme.
+    assert!(diag["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["liens"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|x| x["type"] == "diagramme"
+                && x["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("/diagramme?stack=data2/immich")))));
     assert_eq!(diag["status"], "warning");
     assert!(diag["items"].as_u64().unwrap() >= 1);
     assert!(diag["elements"]

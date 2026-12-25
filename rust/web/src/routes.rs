@@ -49,6 +49,8 @@ pub struct OperationViews {
     pub repo_root: Option<PathBuf>,
     /// Onglet « Confirmations » : éléments « à confirmer » de cloud-infra, brouillon et proposition de pull request.
     pub confirmations: Option<Arc<deployer_application::confirmations::ConfirmationService>>,
+    /// Liens vers les ressources (outils, Coolify, dépôt) ajoutés aux éléments des rapports d'exécution.
+    pub links: Option<Arc<crate::run_links::RunLinks>>,
 }
 
 pub struct AppState {
@@ -66,7 +68,11 @@ pub struct AppState {
 
 pub(crate) type Shared = Arc<AppState>;
 
-pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) &'static str, pub(crate) String);
+pub(crate) struct ApiError(
+    pub(crate) StatusCode,
+    pub(crate) &'static str,
+    pub(crate) String,
+);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -359,7 +365,11 @@ async fn get_run(
     _a: Authed,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(json!(st.runs.get(&id).await?)))
+    let mut run = json!(st.runs.get(&id).await?);
+    if let Some(l) = &st.operations.links {
+        l.enrich(&mut run);
+    }
+    Ok(Json(run))
 }
 
 async fn diagram(

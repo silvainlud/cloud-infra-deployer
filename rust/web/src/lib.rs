@@ -16,6 +16,7 @@ pub mod gateway_config;
 pub mod gateway_crons;
 pub mod gateway_traefik;
 pub mod routes;
+pub mod run_links;
 pub mod status;
 pub mod traefik_repo;
 pub mod urls;
