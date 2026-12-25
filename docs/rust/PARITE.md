@@ -1,0 +1,51 @@
+# Parité Go → Rust
+
+Contrôle de l'état du portage (le Go reste en place comme spécification, il n'est pas supprimé). Les tests Rust cités sont dans les
+fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « porté ».
+
+## Fonctionnalités
+
+| Fonctionnalité Go | Équivalent Rust | Tests |
+|---|---|---|
+| `internal/config` (ressources.yaml strict) | `domain::deploy::resources`, `backups_config` | tests unitaires du domaine (porté) |
+| `internal/authz` (claims, liste blanche, crons) | `domain::deploy::authz` | `authz::tests`, `web/tests/gateway.rs` |
+| `internal/oidc` (JWKS, jetons) | `adapters::github_oidc`, `oidc` | `github_oidc::tests` (porté) |
+| `internal/server` : `/v1/deployments` (+ rollback, idempotence, débit) | `application::deploy::service`, `web::gateway` | `application/tests/deployments.rs`, `web/tests/gateway.rs` (porté) |
+| `internal/coolify` | `adapters::coolify_deployer` | `coolify_deployer::tests` |
+| `internal/sauvegardes` + `syncsauv` + `databasus` + `zerobyte` + `healthchecks` | `domain::backups`, `application::backups`, `adapters::{databasus_http,zerobyte_http,healthchecks_http}` | `backups_resolution`, `backups_sync`, `backups_zerobyte` (portés) |
+| `/v1/sauvegardes/*` | `web::gateway_backups` (+ limitation de débit `sauvegardes`) | `web/tests/gateway_backups.rs` |
+| `internal/traefik` + `writer` + `cmd/traefik-writer` | `domain::traefik`, `adapters::writer_fs`, crate `traefik-writer` | 13 domaine, 8 `writer_fs`, 2 binaire |
+| Synchronisation Traefik (services Coolify éphémères, verrou, proxy avec retour arrière) | `application::traefik`, `adapters::coolify_services`, `fake_traefik` | `adapters/tests/traefik_manager.rs` (19, portés) |
+| `/v1/traefik/*` | `web::gateway_traefik` | `web/tests/gateway_traefik.rs` (8) |
+| `internal/crons` (schéma, validation, plan, cibles) | `domain::crons` | `domain/src/crons/**` (19, portés de `crons_test.go`) |
+| `internal/editeur` (properties, dotenv, yaml) | `domain::crons::editor`, `adapters::crons_fs` | goldens du Go comparés octet par octet, idempotence, refus, confinement |
+| `internal/synccrons` | `application::crons` | `sync/tests.rs` (11, portés), `manager.rs` (reprise après redémarrage) |
+| `/v1/crons/*` | `web::gateway_crons` | `web/tests/gateway_crons.rs` (6, portés de `server/crons_test.go`) |
+| `valider`, `diagnostic` | `web::cli` | tests de `cli.rs` |
+| `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes` | `web::cli_backups` (références `{{team.X}}` résolues au diagnostic) | tests de `cli_backups.rs` |
+| `valider-crons`, `ecrire-crons` | `web::cli_crons` | `cli_crons/tests.rs` |
+| `serve`, `sante`, `version` | `web::main`, `cli::health` | `cli::tests` |
+| Journal d'audit, corps refusés (`journaliserCorps`), champs inconnus des crons | `TracingJournal`, `body_refusal`, `warn_unknown_fields` | tests de la gateway |
+| État persistant (`DEPLOY_STATE_DIR`, runs JSON) | SQLite : runs, état, **opérations Traefik/crons/sauvegardes** | `adapters/tests/sqlite_store.rs` |
+| `Dockerfile`, `Dockerfile.writer` | `deploy/Dockerfile`, `deploy/Dockerfile.writer` (construites en CI) | job `image` de `ci.yml` |
+| CI Go | `ci.yml` : jobs `rust` et `web` en plus du Go | — |
+
+## Écarts restants
+
+- **Éditeur YAML** : implémentation propre (pas d'équivalent de `yaml.v3 Node`) ; les goldens YAML du Go passent. Différence voulue :
+  les lignes vides et l'espacement des commentaires de fin de ligne sont conservés (le Go les normalise). Création dans un mapping ou
+  une séquence en ligne, alias sur le chemin, bloc littéral : refusés.
+- **Pas de test contre un vrai service** : Coolify (services/proxy Traefik), Healthchecks, Databasus, Zerobyte sont testés avec des
+  doubles ; l'image Docker n'a pas été construite dans cette session (elle l'est par la CI).
+- **Release** : `release.yml` publie toujours l'image Go ; l'image Rust (`deploy/Dockerfile`) et le writer Rust ne sont construits
+  que par `ci.yml`. À basculer au moment de supprimer le Go.
+- **`cmd/dev`** (faux Coolify et faux OIDC pour essayer le proxy) : non porté ; remplacé par `DEPLOYER_AUTH_DEV=1` et `.env.local`.
+- **`EtatService`** (Go, Traefik) : non repris, il n'est utilisé par aucune route.
+- **Limitation de débit** : clés propres à chaque volet (`sauvegardes`, `traefik`, `traefik-proxy`, `crons:<alias>`) ; le Go
+  partageait d'autres clés par ressource.
+- **Persistance** : le rapport d'une opération de crons stocké en base contient les URL de ping (comme la réponse du `GET`) ;
+  la base du volume `/data` doit donc rester privée et sauvegardée comme les autres secrets.
+- **Interface** : pages Traefik et Crons en lecture seule (dernières opérations). La page Sauvegardes appelle `/api/sauvegardes`,
+  `/api/sauvegardes/sync` et `/api/sauvegardes/sync/{id}`, qui n'existent pas encore côté Rust : **à fournir** (lecture de l'état
+  Databasus/Zerobyte/Healthchecks et déclenchement de la synchronisation depuis une session Keycloak opérateur, avec simulation par
+  défaut). Rien n'a été inventé côté API pour cela.
