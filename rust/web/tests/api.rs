@@ -73,6 +73,7 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         secure_cookies: false,
         version: "test".into(),
         web_dist: "/nonexistent".into(),
+        operations: Default::default(),
     };
     (router(state), op, viewer)
 }
@@ -219,4 +220,23 @@ async fn diagram_status_is_authenticated_and_never_fails_without_coolify() {
     assert!(body["generated_at"].is_string());
     assert!(body["resources"].is_array());
     assert!(body["unreachable"].is_object());
+}
+
+#[tokio::test]
+async fn traefik_and_crons_views_need_a_session_and_are_inactive_by_default() {
+    let d = repo_fixture();
+    let (app, _op, viewer) = app(d.path());
+    for uri in ["/api/traefik", "/api/crons"] {
+        assert_eq!(
+            call(&app, "GET", uri, None, false).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        let (s, v) = call(&app, "GET", uri, Some(&viewer), false).await;
+        assert_eq!(
+            (s, v["actif"].as_bool()),
+            (StatusCode::OK, Some(false)),
+            "{uri}"
+        );
+        assert_eq!(v["operations"].as_array().map(Vec::len), Some(0));
+    }
 }

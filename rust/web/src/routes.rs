@@ -26,7 +26,16 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/runs/{id}"),
     ("GET", "/api/diagram"),
     ("GET", "/api/diagram/status"),
+    ("GET", "/api/traefik"),
+    ("GET", "/api/crons"),
 ];
+
+/// Gestionnaires du proxy de déploiement vus par l'interface (lecture seule) ; vides si le volet n'est pas configuré.
+#[derive(Clone, Default)]
+pub struct OperationViews {
+    pub traefik: Option<Arc<deployer_application::traefik::TraefikManager>>,
+    pub crons: Option<Arc<deployer_application::crons::CronsManager>>,
+}
 
 pub struct AppState {
     pub runs: Arc<RunService>,
@@ -38,6 +47,7 @@ pub struct AppState {
     pub secure_cookies: bool,
     pub version: String,
     pub web_dist: PathBuf,
+    pub operations: OperationViews,
 }
 
 type Shared = Arc<AppState>;
@@ -119,7 +129,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}", get(get_run))
         .route("/api/diagram", get(diagram))
-        .route("/api/diagram/status", get(diagram_status));
+        .route("/api/diagram/status", get(diagram_status))
+        .route("/api/traefik", get(traefik_view))
+        .route("/api/crons", get(crons_view));
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {
         app = app.merge(crate::docs::routes());
@@ -345,4 +357,25 @@ async fn diagram_status(
     _a: Authed,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     Ok(Json(json!(st.diagram_status.status().await?)))
+}
+
+/// Synchronisations Traefik : verrou et dernières opérations (rapports par cible, sans secret).
+async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
+    Json(match &st.operations.traefik {
+        None => json!({"actif": false, "operations": []}),
+        Some(m) => json!({
+            "actif": true,
+            "cibles": m.config().targets.keys().collect::<Vec<_>>(),
+            "verrou": m.lock_state(),
+            "operations": m.list(),
+        }),
+    })
+}
+
+/// Synchronisations de crons : dernières opérations, sans URL de ping (réservées au dépôt appelant).
+async fn crons_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
+    Json(match &st.operations.crons {
+        None => json!({"actif": false, "operations": []}),
+        Some(m) => json!({"actif": true, "operations": m.list()}),
+    })
 }

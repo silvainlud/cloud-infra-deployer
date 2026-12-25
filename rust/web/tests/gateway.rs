@@ -105,6 +105,7 @@ fn env(rate_repo: usize) -> Env {
         secure_cookies: false,
         version: "test".into(),
         web_dist: "/nonexistent".into(),
+        operations: Default::default(),
     });
     Env {
         gw,

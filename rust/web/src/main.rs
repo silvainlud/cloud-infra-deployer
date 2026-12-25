@@ -115,7 +115,14 @@ async fn start_gateway(
     runs: Arc<dyn RunStore>,
     state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
     ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
-) -> Result<(tokio::net::TcpListener, axum::Router), String> {
+) -> Result<
+    (
+        tokio::net::TcpListener,
+        axum::Router,
+        deployer_web::routes::OperationViews,
+    ),
+    String,
+> {
     let resources = load_resources(&gcfg.resources_file).map_err(|e| {
         format!("fichier d'autorisation invalide ou absent (refus de démarrer): {e}")
     })?;
@@ -174,6 +181,10 @@ async fn start_gateway(
     let listener = tokio::net::TcpListener::bind(&gcfg.listen)
         .await
         .map_err(|e| format!("écoute {} : {e}", gcfg.listen))?;
+    let views = deployer_web::routes::OperationViews {
+        traefik: traefik.clone(),
+        crons: crons.clone(),
+    };
     Ok((
         listener,
         gateway_router(GatewayState {
@@ -183,6 +194,7 @@ async fn start_gateway(
             traefik,
             crons,
         }),
+        views,
     ))
 }
 
@@ -222,7 +234,7 @@ async fn gateway_only(args: &[String]) {
         }
         None => (Arc::new(MemRunStore::default()), Arc::new(MemoryOnly), None),
     };
-    let (listener, app) = start_gateway(&gcfg, runs, state, ops)
+    let (listener, app, _) = start_gateway(&gcfg, runs, state, ops)
         .await
         .unwrap_or_else(|e| fail(&e));
     axum::serve(listener, app)
@@ -299,7 +311,7 @@ async fn serve() {
             })
         }
     };
-    let state = AppState {
+    let mut state = AppState {
         runs,
         queries,
         diagram_status,
@@ -312,6 +324,7 @@ async fn serve() {
         secure_cookies: cfg.secure_cookies,
         version: cfg.version.clone(),
         web_dist: cfg.web_dist.clone(),
+        operations: Default::default(),
     };
     // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
@@ -319,7 +332,7 @@ async fn serve() {
         let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
             .unwrap_or_else(|e| fail(&e));
         gcfg.state_dir = None;
-        let (gl, gapp) = start_gateway(
+        let (gl, gapp, views) = start_gateway(
             &gcfg,
             gateway_runs,
             Arc::new(SqliteDeployStateStore::new(db.clone())),
@@ -329,6 +342,7 @@ async fn serve() {
         )
         .await
         .unwrap_or_else(|e| fail(&e));
+        state.operations = views;
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

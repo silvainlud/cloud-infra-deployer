@@ -2216,6 +2216,46 @@
           }
         }
       }
+    },
+    "/api/traefik": {
+      "get": {
+        "summary": "Synchronisations Traefik : cibles, verrou global et dernières opérations (lecture seule)",
+        "responses": {
+          "200": {
+            "description": "`actif: false` si DEPLOY_TRAEFIK_FILE n'est pas défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/crons": {
+      "get": {
+        "summary": "Synchronisations de crons : dernières opérations, sans URL de ping (lecture seule)",
+        "responses": {
+          "200": {
+            "description": "`actif: false` si aucune ressource n'a de bloc crons ; sinon les opérations avec leurs rapports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
     }
   }
 }
