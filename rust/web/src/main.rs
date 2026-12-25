@@ -133,7 +133,10 @@ async fn start_gateway(
     String,
 > {
     let resources = load_resources(&gcfg.resources_file).map_err(|e| {
-        format!("fichier d'autorisation invalide ou absent (refus de démarrer): {e}")
+        format!(
+            "fichier d'autorisation invalide ou absent (refus de démarrer) : {e}. DEPLOY_RESSOURCES_FILE doit pointer vers \
+             <cloud-infra>/src/project/deployer/config/ressources.yaml (en local, `make rust-run` le renseigne ; sinon l'enlever pour couper le proxy)"
+        )
     })?;
     tracing::info!(
         emetteur = %gcfg.issuer, audience = %gcfg.audience, jwks = %gcfg.jwks_url,
