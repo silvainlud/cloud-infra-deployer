@@ -2,7 +2,7 @@
 
 use super::sync::{missing_secrets, synchronize, EnvFn, Report, SyncDeps, SyncOptions};
 use super::BackupError;
-use crate::operations::{OperationStore, INTERRUPTED, KIND_BACKUPS};
+use crate::operations::{OperationStore, INTERRUPTED, KIND_BACKUPS, LOCK_BACKUPS};
 use chrono::{DateTime, Utc};
 use deployer_domain::backups::Plan;
 use deployer_domain::deploy::BackupsConfig;
@@ -96,7 +96,7 @@ impl BackupManager {
                 .collect();
             loaded.reverse();
             for op in &mut loaded {
-                if op.state == STATE_RUNNING {
+                if op.state == STATE_RUNNING && !store.is_foreign(KIND_BACKUPS, &op.id) {
                     op.state = STATE_FAILED.into();
                     op.finished = Some(Utc::now());
                     op.error = INTERRUPTED.into();
@@ -168,6 +168,15 @@ impl BackupManager {
         let mut b = [0u8; 8];
         rand::thread_rng().fill_bytes(&mut b);
         let id: String = b.iter().map(|x| format!("{x:02x}")).collect();
+        // Une seule synchronisation à la fois, aussi entre processus (l'interface lance les siennes sur la même base).
+        let lease = i64::from(self.cfg.delay_minutes.max(1)) * 60 + 120;
+        if let Some(Err(m)) = self
+            .store
+            .as_ref()
+            .map(|s| s.acquire(LOCK_BACKUPS, &id, lease))
+        {
+            return Err(LaunchError::Busy(m));
+        }
         let op = Operation {
             id: id.clone(),
             state: STATE_RUNNING.into(),
@@ -218,6 +227,10 @@ impl BackupManager {
                 persist(store.as_ref(), op);
             }
             g.active.clear();
+            drop(g);
+            if let Some(s) = &store {
+                s.release(LOCK_BACKUPS, &id_task);
+            }
             if let Err(e) = &res {
                 tracing::error!(op = %id_task, erreur = %e, echecs = report.failures, delai_global_depasse = e.is_timeout(), delai_minutes = minutes,
                     "❌ synchronisation des sauvegardes");

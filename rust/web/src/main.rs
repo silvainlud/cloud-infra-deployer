@@ -185,6 +185,7 @@ async fn start_gateway(
         traefik: traefik.clone(),
         crons: crons.clone(),
         backups: None,
+        reader: None,
     };
     Ok((
         listener,
@@ -230,7 +231,8 @@ async fn gateway_only(args: &[String], default_listen: &str) {
     let (runs, state, ops): Stores = match db_path {
         Some(p) => {
             let imports: Vec<_> = gcfg.state_dir.iter().cloned().collect();
-            let db = open_storage(&p, &imports, retention).unwrap_or_else(|e| fail(&e));
+            let instance = deployer_web::gateway_config::instance_name(&process_env, "gateway");
+            let db = open_storage(&p, &imports, retention, &instance).unwrap_or_else(|e| fail(&e));
             (
                 Arc::new(SqliteRunStore::new(db.clone())),
                 Arc::new(SqliteDeployStateStore::new(db.clone())),
@@ -299,7 +301,16 @@ async fn serve() {
     if let Some(d) = process_env("DEPLOY_STATE_DIR") {
         imports.push(d.into());
     }
-    let db = open_storage(&cfg.db_path, &imports, cfg.retention_days).unwrap_or_else(|e| fail(&e));
+    let instance = deployer_web::gateway_config::instance_name(
+        &process_env,
+        match mode {
+            deployer_web::config::Mode::Ui => "ui",
+            deployer_web::config::Mode::Gateway => "gateway",
+            deployer_web::config::Mode::All => "all",
+        },
+    );
+    let db = open_storage(&cfg.db_path, &imports, cfg.retention_days, &instance)
+        .unwrap_or_else(|e| fail(&e));
     let store = Arc::new(SqliteRunStore::new(db.clone()));
     let gateway_runs: Arc<dyn RunStore> = store.clone();
     // Volet sauvegardes de l'interface : actif si jobs.yaml existe dans le dépôt ; les identifiants des bases sont lus dans Coolify
@@ -373,6 +384,9 @@ async fn serve() {
         operations: Default::default(),
     };
     state.operations.backups = backups_ui;
+    state.operations.reader = Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
+        db.clone(),
+    )));
     // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
     let gateway_file =
@@ -392,8 +406,10 @@ async fn serve() {
         .await
         .unwrap_or_else(|e| fail(&e));
         let backups_ui = state.operations.backups.take();
+        let reader = state.operations.reader.take();
         state.operations = views;
         state.operations.backups = backups_ui;
+        state.operations.reader = reader;
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

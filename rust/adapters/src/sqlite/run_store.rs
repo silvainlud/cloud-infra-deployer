@@ -1,7 +1,8 @@
 use super::{parse_ts, se, ts, SqliteDb};
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use deployer_application::{AppError, RunStore};
-use deployer_domain::{Report, Run, TraceEvent, Trigger};
+use deployer_domain::{Report, Run, RunStatus, TraceEvent, Trigger};
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// `RunStore` sur SQLite : une ligne par run, une ligne par trace, le rapport en JSON.
@@ -28,8 +29,22 @@ fn enum_from<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, AppError> {
     serde_json::from_value(serde_json::Value::String(s.into())).map_err(se)
 }
 
-pub(crate) fn write_run(conn: &mut Connection, run: &Run) -> Result<(), AppError> {
-    let tx = conn.transaction().map_err(se)?;
+pub(crate) fn write_run(conn: &mut Connection, run: &Run, instance: &str) -> Result<(), AppError> {
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(se)?;
+    // Un instantané « en cours » (battement tardif) n'écrase jamais un run déjà terminé, y compris par l'autre processus.
+    if run.status == deployer_domain::RunStatus::Running {
+        let status: Option<String> = tx
+            .query_row("SELECT status FROM runs WHERE id = ?1", [&run.id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(se)?;
+        if status.is_some_and(|s| s != "running") {
+            return Ok(());
+        }
+    }
     let report = run
         .report
         .as_ref()
@@ -37,11 +52,11 @@ pub(crate) fn write_run(conn: &mut Connection, run: &Run) -> Result<(), AppError
         .transpose()
         .map_err(se)?;
     tx.execute(
-        "INSERT INTO runs (id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+        "INSERT INTO runs (id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, instance, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (id) DO UPDATE SET pipeline = ?2, trigger_kind = ?3, trigger_actor = ?4, status = ?5,
-             started_at = ?6, finished_at = ?7, report_json = ?8",
-        params![run.id, run.pipeline, run.trigger.kind, run.trigger.actor, enum_text(&run.status)?, ts(run.started_at), run.finished_at.map(ts), report],
+             started_at = ?6, finished_at = ?7, report_json = ?8, instance = ?9, updated_at = ?10",
+        params![run.id, run.pipeline, run.trigger.kind, run.trigger.actor, enum_text(&run.status)?, ts(run.started_at), run.finished_at.map(ts), report, instance, ts(Utc::now())],
     )
     .map_err(se)?;
     tx.execute("DELETE FROM run_events WHERE run_id = ?1", [&run.id])
@@ -99,11 +114,12 @@ type RunRow = (
     String,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
-fn build_run(conn: &Connection, row: RunRow) -> Result<Run, AppError> {
-    let (id, pipeline, kind, actor, status, started, finished, report) = row;
-    Ok(Run {
+fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, AppError> {
+    let (id, pipeline, kind, actor, status, started, finished, report, updated) = row;
+    let mut run = Run {
         events: read_events(conn, &id)?,
         id,
         pipeline,
@@ -115,11 +131,31 @@ fn build_run(conn: &Connection, row: RunRow) -> Result<Run, AppError> {
             .map(|j| serde_json::from_str::<Report>(&j))
             .transpose()
             .map_err(se)?,
-    })
+    };
+    // Run « en cours » dont le processus propriétaire ne donne plus signe de vie : présenté comme interrompu, sans réécriture
+    // (le propriétaire, s'il redémarre, l'enregistre lui-même via `recover_own`).
+    if run.status == RunStatus::Running {
+        let alive = updated
+            .as_deref()
+            .map(parse_ts)
+            .transpose()?
+            .unwrap_or(run.started_at);
+        if now - alive > chrono::Duration::seconds(super::STALE_AFTER_SECS) {
+            run.status = RunStatus::Failed;
+            run.finished_at = Some(alive);
+            run.events.push(TraceEvent {
+                at: alive,
+                level: deployer_domain::Level::Error,
+                step: "reprise".into(),
+                message: super::INTERRUPTED_VIEW.into(),
+            });
+        }
+    }
+    Ok(run)
 }
 
 const COLUMNS: &str =
-    "id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json";
+    "id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, updated_at";
 
 fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
     Ok((
@@ -131,6 +167,7 @@ fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
         r.get(5)?,
         r.get(6)?,
         r.get(7)?,
+        r.get(8)?,
     ))
 }
 
@@ -138,7 +175,8 @@ fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
 impl RunStore for SqliteRunStore {
     async fn save(&self, run: &Run) -> Result<(), AppError> {
         let run = run.clone();
-        self.db.run(move |c| write_run(c, &run)).await
+        let instance = self.db.instance().to_string();
+        self.db.run(move |c| write_run(c, &run, &instance)).await
     }
 
     async fn get(&self, id: &str) -> Result<Option<Run>, AppError> {
@@ -153,7 +191,7 @@ impl RunStore for SqliteRunStore {
                     )
                     .optional()
                     .map_err(se)?;
-                row.map(|r| build_run(c, r)).transpose()
+                row.map(|r| build_run(c, r, Utc::now())).transpose()
             })
             .await
     }
@@ -170,7 +208,8 @@ impl RunStore for SqliteRunStore {
                     let it = st.query_map([limit as i64], map_row).map_err(se)?;
                     it.collect::<Result<_, _>>().map_err(se)?
                 };
-                rows.into_iter().map(|r| build_run(c, r)).collect()
+                let now = Utc::now();
+                rows.into_iter().map(|r| build_run(c, r, now)).collect()
             })
             .await
     }

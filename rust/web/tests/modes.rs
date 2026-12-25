@@ -27,7 +27,9 @@ fn free_port() -> u16 {
 
 fn command(args: &[&str], env: &[(&str, String)]) -> Command {
     let mut c = Command::new(BIN);
+    // Hors du dépôt : le binaire ne doit pas charger le `.env.local` de développement.
     c.args(args)
+        .current_dir("/")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .stdout(Stdio::null())
@@ -65,7 +67,11 @@ fn wait_up(port: u16, child: &mut Guard) {
             }
         }
         if let Some(st) = child.0.try_wait().unwrap() {
-            panic!("processus arrêté trop tôt : {st}");
+            let mut err = String::new();
+            if let Some(mut e) = child.0.stderr.take() {
+                let _ = e.read_to_string(&mut err);
+            }
+            panic!("processus arrêté trop tôt : {st} : {err}");
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -134,4 +140,36 @@ fn gateway_mode_needs_no_keycloak_and_exposes_only_the_proxy() {
     assert!(status_line(&me).contains(" 404"), "{}", status_line(&me));
     assert!(command(&["sante"], &env).status().unwrap().success());
     assert!(dir.path().join("deployer.db").exists());
+}
+
+#[test]
+fn ui_and_gateway_processes_start_together_on_the_same_data_directory() {
+    let (ui_port, gw_port, dir) = (free_port(), free_port(), tempfile::tempdir().unwrap());
+    let file = dir.path().join("ressources.yaml");
+    std::fs::write(&file, RESOURCES).unwrap();
+    let data = dir.path().join("data");
+    let common = |mode: &'static str, port_var: &'static str, port: u16| {
+        vec![
+            ("DEPLOYER_MODE", mode.to_string()),
+            (port_var, format!("127.0.0.1:{port}")),
+            ("DEPLOYER_DATA_DIR", data.display().to_string()),
+            ("CLOUD_INFRA_DIR", dir.path().display().to_string()),
+        ]
+    };
+    let mut ui_env = common("ui", "DEPLOYER_LISTEN", ui_port);
+    ui_env.push(("DEPLOYER_AUTH_DEV", "1".into()));
+    let mut gw_env = common("gateway", "DEPLOY_LISTEN", gw_port);
+    gw_env.extend([
+        ("DEPLOY_RESSOURCES_FILE", file.display().to_string()),
+        ("DEPLOY_OWNER_IDS", "1".into()),
+        ("DEPLOY_OIDC_JWKS_URL", "http://127.0.0.1:1/jwks".into()),
+        ("COOLIFY_PROJECT_URL", "http://127.0.0.1:1".into()),
+        ("COOLIFY_PROJECT_TOKEN", "jeton-de-test".into()),
+    ]);
+    // Démarrage simultané : ouverture et migration concurrentes de la même base.
+    let mut ui = Guard(command(&["serve"], &ui_env).spawn().unwrap());
+    let mut gw = Guard(command(&["serve"], &gw_env).spawn().unwrap());
+    wait_up(ui_port, &mut ui);
+    wait_up(gw_port, &mut gw);
+    assert!(data.join("deployer.db").exists());
 }

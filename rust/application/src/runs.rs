@@ -86,6 +86,11 @@ impl RunService {
             params,
         };
         tokio::spawn(async move {
+            // Run visible d'emblée dans la base partagée (l'autre processus le voit « en cours » tant que le signe de vie est rafraîchi).
+            let first = run.lock().unwrap().clone();
+            if let Err(e) = svc.store.save(&first).await {
+                tracing::warn!(error = %e, run = %first.id, "enregistrement du début du run impossible");
+            }
             let outcome = pipeline.execute(&ctx).await;
             let now = svc.clock.now();
             let snapshot = {

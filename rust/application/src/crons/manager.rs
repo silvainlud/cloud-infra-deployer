@@ -114,7 +114,7 @@ impl CronsManager {
                 .collect();
             loaded.reverse();
             for op in &mut loaded {
-                if op.state == STATE_RUNNING {
+                if op.state == STATE_RUNNING && !store.is_foreign(KIND_CRONS, &op.id) {
                     op.state = STATE_FAILED.into();
                     op.finished = Some(Utc::now());
                     op.error = INTERRUPTED.into();

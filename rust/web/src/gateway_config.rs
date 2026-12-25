@@ -294,8 +294,23 @@ pub fn open_storage(
     db_path: &std::path::Path,
     import_dirs: &[PathBuf],
     retention_days: i64,
+    instance: &str,
 ) -> Result<deployer_adapters::SqliteDb, String> {
-    let db = deployer_adapters::SqliteDb::open(db_path).map_err(|e| e.to_string())?;
+    let db = deployer_adapters::SqliteDb::open(db_path)
+        .map_err(|e| e.to_string())?
+        .with_instance(instance);
+    // Runs laissés « en cours » par une exécution précédente de CE processus (jamais ceux de l'autre processus qui partage la base).
+    match db.recover_own(chrono::Utc::now()) {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(
+            runs = n,
+            instance,
+            "runs interrompus par le redémarrage marqués en échec"
+        ),
+        Err(e) => return Err(format!("reprise des runs : {e}")),
+    }
+    // Signe de vie des lignes « en cours » : l'autre processus les voit vivantes tant que celui-ci tourne.
+    db.spawn_heartbeat();
     for d in import_dirs {
         match deployer_adapters::import_json(&db, d) {
             Ok(r) if r.runs > 0 || r.state => tracing::info!(
@@ -389,6 +404,11 @@ impl deployer_application::deploy::DeployStateStore for MemoryOnly {
         Ok(None)
     }
     fn save(&self, _: &str) {}
+}
+
+/// Nom d'instance de ce processus dans la base partagée : `DEPLOYER_INSTANCE`, sinon le mode (`ui`, `gateway`, `all`).
+pub fn instance_name(env: EnvFn, mode: &str) -> String {
+    env("DEPLOYER_INSTANCE").unwrap_or_else(|| mode.to_string())
 }
 
 #[cfg(test)]

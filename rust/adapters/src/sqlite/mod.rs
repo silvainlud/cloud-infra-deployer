@@ -1,7 +1,16 @@
 //! Stockage SQLite : runs, traces, rapports et état d'idempotence du proxy de déploiement.
 //!
-//! Une seule connexion (WAL, clés étrangères, `busy_timeout`) protégée par un verrou ; les appels asynchrones passent par
-//! `spawn_blocking`. Les migrations (`migrations/*.sql`) sont versionnées et appliquées au démarrage, chacune dans une transaction.
+//! Une connexion par processus (WAL, clés étrangères, `busy_timeout` de 10 s) protégée par un verrou ; les appels asynchrones passent par
+//! `spawn_blocking`. **Plusieurs processus** (l'interface et le proxy, deux stacks) peuvent ouvrir le même fichier : le mode WAL laisse
+//! lire pendant qu'un autre écrit, les écritures sont des transactions courtes `IMMEDIATE` (jamais de montée de verrou lecture → écriture,
+//! qui échouerait sans attendre) et le dossier ne doit jamais être monté en lecture seule (le WAL écrit `-shm`). Les migrations
+//! (`migrations/*.sql`) sont versionnées et appliquées au démarrage dans une transaction `EXCLUSIVE` qui relit la version : si l'autre
+//! processus migre en même temps, le second attend puis constate que tout est fait. Une base plus récente que le binaire est refusée.
+//!
+//! Chaque processus porte un nom d'instance (`ui`, `gateway`, `all` ou `DEPLOYER_INSTANCE`) écrit sur les lignes qu'il crée ; tant qu'il
+//! vit, un battement (`spawn_heartbeat`) rafraîchit `updated_at` de ses lignes « en cours ». Une ligne en cours sans battement depuis
+//! plus de `STALE_AFTER_SECS` est présentée « interrompue » par les lecteurs, sans être réécrite ; au démarrage, un processus ne
+//! fait échouer que SES lignes (`recover_own`).
 
 mod import;
 mod operation_store;
@@ -15,7 +24,7 @@ pub use state_store::SqliteDeployStateStore;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use deployer_application::AppError;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -32,7 +41,22 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "operations",
         include_str!("../../migrations/0003_operations.sql"),
     ),
+    (
+        4,
+        "multiprocess",
+        include_str!("../../migrations/0004_multiprocess.sql"),
+    ),
 ];
+
+/// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.
+pub const STALE_AFTER_SECS: i64 = 120;
+/// Période du battement des lignes en cours du processus.
+pub const HEARTBEAT_SECS: u64 = 20;
+/// Texte ajouté à un run « en cours » dont le propriétaire ne donne plus signe de vie.
+pub(crate) const INTERRUPTED_VIEW: &str =
+    "interrompu : plus aucun signe de vie du service propriétaire depuis plus de 2 minutes";
+/// Attente maximale d'un verrou SQLite tenu par l'autre processus.
+const BUSY_TIMEOUT_SECS: u64 = 10;
 
 /// Nombre d'opérations gardées par type (les plus récentes).
 pub const KEPT_OPERATIONS: i64 = 200;
@@ -43,6 +67,7 @@ pub const DEPLOY_STATE_RETENTION_HOURS: i64 = 24;
 #[derive(Clone)]
 pub struct SqliteDb {
     conn: Arc<Mutex<Connection>>,
+    instance: Arc<str>,
 }
 
 pub(crate) fn se(e: impl std::fmt::Display) -> AppError {
@@ -78,7 +103,7 @@ impl SqliteDb {
     }
 
     fn init(mut conn: Connection) -> Result<Self, AppError> {
-        conn.busy_timeout(std::time::Duration::from_secs(5))
+        conn.busy_timeout(std::time::Duration::from_secs(BUSY_TIMEOUT_SECS))
             .map_err(se)?;
         // `journal_mode` renvoie une ligne : lecture, pas exécution.
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
@@ -88,7 +113,18 @@ impl SqliteDb {
         migrate(&mut conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            instance: "default".into(),
         })
+    }
+
+    /// Nom de ce processus (écrit sur les lignes qu'il crée). À fixer avant tout autre usage.
+    pub fn with_instance(mut self, name: impl AsRef<str>) -> Self {
+        self.instance = name.as_ref().into();
+        self
+    }
+
+    pub fn instance(&self) -> &str {
+        &self.instance
     }
 
     /// Accès direct à la connexion pour les tests.
@@ -110,6 +146,128 @@ impl SqliteDb {
         tokio::task::spawn_blocking(move || f(&mut db.lock()))
             .await
             .map_err(se)?
+    }
+
+    /// Rafraîchit le signe de vie des lignes « en cours » de CE processus (runs et opérations). Renvoie le nombre de lignes touchées.
+    pub fn touch_alive(&self, now: DateTime<Utc>) -> Result<usize, AppError> {
+        let conn = self.lock();
+        let at = ts(now);
+        let a = conn
+            .execute(
+                "UPDATE runs SET updated_at = ?1 WHERE status = 'running' AND instance = ?2",
+                rusqlite::params![at, &*self.instance],
+            )
+            .map_err(se)?;
+        let b = conn
+            .execute(
+                "UPDATE operations SET updated_at = ?1 WHERE instance = ?2 AND json_extract(json, '$.etat') = 'en_cours'",
+                rusqlite::params![at, &*self.instance],
+            )
+            .map_err(se)?;
+        Ok(a + b)
+    }
+
+    /// Battement périodique (`HEARTBEAT_SECS`) : tant que le processus vit, ses lignes « en cours » restent vivantes pour l'autre processus.
+    pub fn spawn_heartbeat(&self) -> tokio::task::JoinHandle<()> {
+        let db = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(HEARTBEAT_SECS));
+            loop {
+                tick.tick().await;
+                let d = db.clone();
+                match tokio::task::spawn_blocking(move || d.touch_alive(Utc::now())).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => tracing::warn!(erreur = %e, "battement SQLite impossible"),
+                    Err(e) => tracing::warn!(erreur = %e, "battement SQLite interrompu"),
+                }
+            }
+        })
+    }
+
+    /// Au démarrage : fait échouer les runs « en cours » laissés par une exécution précédente de CE processus (même nom d'instance).
+    /// Les lignes de l'autre processus ne sont jamais touchées. Les opérations (Traefik, crons, sauvegardes) sont reprises par leur gestionnaire.
+    pub fn recover_own(&self, now: DateTime<Utc>) -> Result<usize, AppError> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(se)?;
+        let ids: Vec<String> = {
+            let mut st = tx
+                .prepare("SELECT id FROM runs WHERE status = 'running' AND instance = ?1")
+                .map_err(se)?;
+            let rows = st
+                .query_map([&*self.instance], |r| r.get::<_, String>(0))
+                .map_err(se)?;
+            rows.collect::<Result<_, _>>().map_err(se)?
+        };
+        for id in &ids {
+            let seq: i64 = tx
+                .query_row(
+                    "SELECT COALESCE(MAX(seq) + 1, 0) FROM run_events WHERE run_id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .map_err(se)?;
+            tx.execute(
+                "INSERT INTO run_events (run_id, seq, at, level, step, message) VALUES (?1, ?2, ?3, 'error', 'reprise', ?4)",
+                rusqlite::params![id, seq, ts(now), deployer_application::operations::INTERRUPTED],
+            )
+            .map_err(se)?;
+            tx.execute(
+                "UPDATE runs SET status = 'failed', finished_at = ?2, updated_at = ?2 WHERE id = ?1",
+                rusqlite::params![id, ts(now)],
+            )
+            .map_err(se)?;
+        }
+        tx.commit().map_err(se)?;
+        Ok(ids.len())
+    }
+
+    /// Verrou inter-processus à bail (`name` unique). `Ok(None)` : acquis ; `Ok(Some(instance))` : tenu par cette instance (autre
+    /// processus, ou le même tant que le bail court). Un bail expiré (processus mort sans libération) se reprend.
+    pub fn try_lock_named(
+        &self,
+        name: &str,
+        holder: &str,
+        ttl: chrono::Duration,
+        now: DateTime<Utc>,
+    ) -> Result<Option<String>, AppError> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(se)?;
+        let cur: Option<(String, String)> = tx
+            .query_row(
+                "SELECT instance, expires_at FROM locks WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(se)?;
+        if let Some((instance, exp)) = cur {
+            if parse_ts(&exp)? > now {
+                return Ok(Some(instance));
+            }
+        }
+        tx.execute(
+            "INSERT INTO locks (name, instance, holder, expires_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (name) DO UPDATE SET instance = ?2, holder = ?3, expires_at = ?4",
+            rusqlite::params![name, &*self.instance, holder, ts(now + ttl)],
+        )
+        .map_err(se)?;
+        tx.commit().map_err(se)?;
+        Ok(None)
+    }
+
+    /// Libère le verrou s'il est encore tenu par `holder`.
+    pub fn unlock_named(&self, name: &str, holder: &str) -> Result<(), AppError> {
+        self.lock()
+            .execute(
+                "DELETE FROM locks WHERE name = ?1 AND holder = ?2",
+                rusqlite::params![name, holder],
+            )
+            .map_err(se)?;
+        Ok(())
     }
 
     /// Version du schéma appliquée.
@@ -164,15 +322,30 @@ fn current_version(conn: &Connection) -> Result<i64, AppError> {
     .map_err(se)
 }
 
+fn too_new(current: i64, known: i64) -> AppError {
+    AppError::Store(format!("base de données en version {current}, plus récente que cette application (version {known}) : mettre l'application à jour"))
+}
+
 fn migrate(conn: &mut Connection) -> Result<(), AppError> {
-    conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;").map_err(se)?;
-    let current = current_version(conn)?;
     let known = MIGRATIONS.last().map_or(0, |m| m.0);
+    // Chemin rapide sans verrou d'écriture : base déjà à jour (ou trop récente).
+    let current = current_version(conn)?;
     if current > known {
-        return Err(AppError::Store(format!("base de données en version {current}, plus récente que cette application (version {known}) : mettre l'application à jour")));
+        return Err(too_new(current, known));
+    }
+    if current == known {
+        return Ok(());
+    }
+    // Un seul processus migre à la fois ; la version est relue sous le verrou (l'autre a pu finir entre-temps).
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)
+        .map_err(se)?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;").map_err(se)?;
+    let current = current_version(&tx)?;
+    if current > known {
+        return Err(too_new(current, known));
     }
     for (version, name, sql) in MIGRATIONS.iter().filter(|m| m.0 > current) {
-        let tx = conn.transaction().map_err(se)?;
         tx.execute_batch(sql)
             .map_err(|e| AppError::Store(format!("migration {version} ({name}) : {e}")))?;
         tx.execute(
@@ -180,8 +353,7 @@ fn migrate(conn: &mut Connection) -> Result<(), AppError> {
             rusqlite::params![version, name, ts(Utc::now())],
         )
         .map_err(se)?;
-        tx.commit().map_err(se)?;
         tracing::info!(version, name, "migration SQLite appliquée");
     }
-    Ok(())
+    tx.commit().map_err(se)
 }

@@ -210,7 +210,7 @@ impl TraefikManager {
                 let Ok(mut op) = serde_json::from_str::<Operation>(&json) else {
                     continue;
                 };
-                if op.state == STATE_RUNNING {
+                if op.state == STATE_RUNNING && !store.is_foreign(KIND_TRAEFIK, &op.id) {
                     op.state = STATE_FAILED.into();
                     op.finished = Some(now);
                     for t in op.targets.values_mut() {

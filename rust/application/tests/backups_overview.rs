@@ -251,7 +251,9 @@ struct MemRuns(Mutex<Vec<Run>>);
 #[async_trait]
 impl RunStore for MemRuns {
     async fn save(&self, run: &Run) -> Result<(), AppError> {
-        self.0.lock().unwrap().push(run.clone());
+        let mut g = self.0.lock().unwrap();
+        g.retain(|r| r.id != run.id); // enregistrement idempotent par id, comme les vrais stockages
+        g.push(run.clone());
         Ok(())
     }
     async fn get(&self, id: &str) -> Result<Option<Run>, AppError> {
@@ -426,4 +428,44 @@ async fn launch_refuses_missing_secrets_by_name_and_a_concurrent_run() {
         }
         other => panic!("400 attendu : {other:?}"),
     }
+}
+
+/// Verrou inter-processus : le proxy GitHub tient déjà une synchronisation, celle de l'interface échoue sans toucher aux outils.
+#[tokio::test]
+async fn a_sync_held_by_the_other_process_fails_the_run_with_a_clear_reason() {
+    use deployer_application::backups::overview::SyncParams;
+    use deployer_application::operations::{MemOperationStore, OperationStore};
+    use deployer_domain::RunStatus;
+    struct Held(MemOperationStore);
+    impl OperationStore for Held {
+        fn save(&self, k: &str, i: &str, s: chrono::DateTime<chrono::Utc>, j: &str) {
+            self.0.save(k, i, s, j)
+        }
+        fn load(&self, k: &str, l: usize) -> Vec<String> {
+            self.0.load(k, l)
+        }
+        fn acquire(&self, _: &str, _: &str, _: i64) -> Result<(), String> {
+            Err("une synchronisation est déjà en cours (verrou « sauvegardes » tenu par « gateway »)".into())
+        }
+    }
+    let f = fixture();
+    let ui = Arc::new(
+        BackupsUi::new(Arc::new(Source(f))).with_store(Arc::new(Held(Default::default()))),
+    );
+    let (svc, _) = runs(&ui);
+    let op = ui
+        .launch(
+            &svc,
+            "alice",
+            SyncParams {
+                apply: true,
+                delete_orphans: false,
+            },
+        )
+        .await
+        .unwrap();
+    let run = wait(&svc, &op.id).await;
+    assert_eq!(run.status, RunStatus::Failed);
+    let text = format!("{:?}", run.report.map(|r| r.summary));
+    assert!(text.contains("tenu par"), "{text}");
 }

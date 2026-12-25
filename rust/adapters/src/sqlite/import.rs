@@ -64,7 +64,7 @@ pub fn import_json(db: &SqliteDb, dir: &Path) -> Result<ImportReport, AppError> 
                         )
                         .map_err(se)?;
                     if !exists {
-                        write_run(&mut db.lock(), &run)?;
+                        write_run(&mut db.lock(), &run, db.instance())?;
                         report.runs += 1;
                     }
                 }

@@ -7,7 +7,7 @@ use super::manager::{LaunchError, Operation, STATE_FAILED, STATE_RUNNING, STATE_
 use super::sync::{missing_secrets, EnvFn, SyncDeps};
 use super::zerobyte::{Schedule, ZerobytePort};
 use super::{synchronize, BackupError, Report, SyncOptions};
-use crate::operations::{OperationStore, INTERRUPTED, KIND_BACKUPS_UI};
+use crate::operations::{OperationStore, INTERRUPTED, KIND_BACKUPS_UI, LOCK_BACKUPS};
 use crate::pipelines::{Pipeline, RunContext};
 use crate::{AppError, RunService};
 use async_trait::async_trait;
@@ -445,6 +445,18 @@ impl BackupsUi {
 
     fn forget(&self) {
         *self.cache.lock().unwrap() = None;
+    }
+}
+
+/// Libère le verrou inter-processus à la sortie, quelle que soit l'issue.
+struct LockGuard {
+    store: Arc<dyn OperationStore>,
+    holder: String,
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        self.store.release(LOCK_BACKUPS, &self.holder);
     }
 }
 
@@ -930,6 +942,18 @@ impl Pipeline for BackupsSyncPipeline {
                 .map_err(|e| AppError::Other(format!("paramètres invalides : {e}")))?
         };
         let id = ctx.run_id();
+        // Verrou inter-processus : le proxy GitHub (`/v1/sauvegardes`) partage Databasus, Zerobyte et Healthchecks avec l'interface.
+        let _lock = match &self.ui.log.store {
+            Some(s) => {
+                s.acquire(LOCK_BACKUPS, &id, SYNC_TIMEOUT.as_secs() as i64 + 120)
+                    .map_err(AppError::Conflict)?;
+                Some(LockGuard {
+                    store: s.clone(),
+                    holder: id.clone(),
+                })
+            }
+            None => None,
+        };
         let mode = if params.apply {
             "application"
         } else {

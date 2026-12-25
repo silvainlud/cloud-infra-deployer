@@ -19,7 +19,31 @@ pub trait OperationStore: Send + Sync {
     fn save(&self, kind: &str, id: &str, started: DateTime<Utc>, json: &str);
     /// Les `limit` dernières opérations du type, de la plus récente à la plus ancienne.
     fn load(&self, kind: &str, limit: usize) -> Vec<String>;
+
+    /// Comme `load`, pour un lecteur qui n'est pas le propriétaire : une opération « en_cours » sans signe de vie depuis plus de 2 min est
+    /// présentée « echec » (interrompue), sans être réécrite. Défaut : identique à `load`.
+    fn load_view(&self, kind: &str, limit: usize) -> Vec<String> {
+        self.load(kind, limit)
+    }
+
+    /// Vrai si l'opération a été écrite par un AUTRE processus partageant la base : au démarrage, un gestionnaire ne fait échouer que
+    /// les opérations en cours qui sont les siennes. Défaut : faux (un seul processus).
+    fn is_foreign(&self, _kind: &str, _id: &str) -> bool {
+        false
+    }
+
+    /// Verrou inter-processus à bail : `Err(motif)` si un autre processus tient déjà `name` (« une opération à la fois » entre l'interface
+    /// et le proxy). Défaut : toujours acquis (un seul processus).
+    fn acquire(&self, _name: &str, _holder: &str, _ttl_secs: i64) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Libère le verrou pris par `holder`.
+    fn release(&self, _name: &str, _holder: &str) {}
 }
+
+/// Nom du verrou inter-processus des synchronisations de sauvegardes (Databasus, Zerobyte, Healthchecks).
+pub const LOCK_BACKUPS: &str = "sauvegardes";
 
 type Rows = BTreeMap<(String, String), (DateTime<Utc>, String)>;
 

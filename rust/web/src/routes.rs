@@ -40,6 +40,8 @@ pub struct OperationViews {
     pub crons: Option<Arc<deployer_application::crons::CronsManager>>,
     /// Volet sauvegardes de l'interface (état agrégé et synchronisation lancée comme un run) ; absent sans jobs.yaml configuré.
     pub backups: Option<Arc<deployer_application::backups::overview::BackupsUi>>,
+    /// Lecture de la base partagée avec le proxy (mode `ui`) : les opérations Traefik et crons créées par l'autre processus.
+    pub reader: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 }
 
 pub struct AppState {
@@ -369,22 +371,70 @@ async fn diagram_status(
 
 /// Synchronisations Traefik : verrou et dernières opérations (rapports par cible, sans secret).
 async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
-    Json(match &st.operations.traefik {
-        None => json!({"actif": false, "operations": []}),
-        Some(m) => json!({
+    Json(match (&st.operations.traefik, &st.operations.reader) {
+        (Some(m), _) => json!({
             "actif": true,
             "cibles": m.config().targets.keys().collect::<Vec<_>>(),
             "verrou": m.lock_state(),
             "operations": m.list(),
         }),
+        (None, Some(r)) => shared_traefik_view(r.as_ref()),
+        (None, None) => json!({"actif": false, "operations": []}),
+    })
+}
+
+/// Opérations lues dans la base partagée (écrites par le proxy) ; une opération « en_cours » sans signe de vie est présentée interrompue.
+fn shared_operations(
+    r: &dyn deployer_application::operations::OperationStore,
+    kind: &str,
+) -> Vec<serde_json::Value> {
+    r.load_view(kind, 200)
+        .iter()
+        .filter_map(|j| serde_json::from_str(j).ok())
+        .collect()
+}
+
+fn shared_traefik_view(
+    r: &dyn deployer_application::operations::OperationStore,
+) -> serde_json::Value {
+    let ops = shared_operations(r, deployer_application::operations::KIND_TRAEFIK);
+    let mut targets = std::collections::BTreeSet::new();
+    for o in &ops {
+        if let Some(c) = o.get("cibles").and_then(|c| c.as_object()) {
+            targets.extend(c.keys().cloned());
+        }
+    }
+    let running = ops
+        .iter()
+        .find(|o| o.get("etat").and_then(|e| e.as_str()) == Some("en_cours"));
+    let lock = match running {
+        Some(o) => json!({
+            "verrou": true,
+            "id": o.get("id"),
+            "type": o.get("type"),
+            "bail": null,
+        }),
+        None => json!({"verrou": false}),
+    };
+    json!({
+        "actif": true,
+        "source": "base",
+        "cibles": targets,
+        "verrou": lock,
+        "operations": ops,
     })
 }
 
 /// Synchronisations de crons : dernières opérations, sans URL de ping (réservées au dépôt appelant).
 async fn crons_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
-    Json(match &st.operations.crons {
-        None => json!({"actif": false, "operations": []}),
-        Some(m) => json!({"actif": true, "operations": m.list()}),
+    Json(match (&st.operations.crons, &st.operations.reader) {
+        (Some(m), _) => json!({"actif": true, "operations": m.list()}),
+        (None, Some(r)) => json!({
+            "actif": true,
+            "source": "base",
+            "operations": shared_operations(r.as_ref(), deployer_application::operations::KIND_CRONS),
+        }),
+        (None, None) => json!({"actif": false, "operations": []}),
     })
 }
 
