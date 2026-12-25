@@ -190,6 +190,7 @@ async fn start_gateway(
         crons: crons.clone(),
         backups: None,
         reader: None,
+        repo_root: None,
     };
     Ok((
         listener,
@@ -388,6 +389,7 @@ async fn serve() {
         operations: Default::default(),
     };
     state.operations.backups = backups_ui;
+    state.operations.repo_root = Some(cfg.infra_dir.clone());
     state.operations.reader = Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
         db.clone(),
     )));
@@ -414,6 +416,7 @@ async fn serve() {
         state.operations = views;
         state.operations.backups = backups_ui;
         state.operations.reader = reader;
+        state.operations.repo_root = Some(cfg.infra_dir.clone());
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

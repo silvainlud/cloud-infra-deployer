@@ -16,6 +16,7 @@ pub mod gateway_crons;
 pub mod gateway_traefik;
 pub mod routes;
 pub mod status;
+pub mod traefik_repo;
 pub mod urls;
 
 pub use auth::{AuthMode, Sessions};

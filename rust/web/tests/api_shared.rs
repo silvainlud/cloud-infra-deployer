@@ -78,6 +78,10 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         operations: Default::default(),
     };
     state.operations.reader = Some(Arc::new(SqliteOperationStore::new(ui_db)));
+    let hub = dir.path().join("src/project/hub");
+    std::fs::create_dir_all(&hub).unwrap();
+    std::fs::write(hub.join("endpoint.md"), "## Domaine\n\n| Service | Domaine | Port interne |\n|---|---|---|\n| hub | `https://hub.example.test:3000` | 3000 |\n").unwrap();
+    state.operations.repo_root = Some(dir.path().to_path_buf());
     let app = router(state);
 
     let get = |uri: &'static str| {
@@ -108,6 +112,21 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     assert_eq!(t["operations"][0]["etat"], "en_cours");
     assert_eq!(t["verrou"]["verrou"], true);
     assert_eq!(t["cibles"][0], "data2");
+    // Toujours explicite : l'état de la configuration (noms seulement) et ce que le dépôt déclare.
+    assert_eq!(t["configuration"]["complete"], false);
+    assert!(t["configuration"]["manquant"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m == "DEPLOY_TRAEFIK_FILE"));
+    assert!(t["configuration"]["exemple_env"]
+        .as_str()
+        .unwrap()
+        .contains("COOLIFY_INFRA_TOKEN"));
+    assert_eq!(
+        t["depot"]["serveurs"][0]["routes"][0]["domaine"],
+        "https://hub.example.test"
+    );
     let c = get("/api/crons").await;
     assert_eq!(c["operations"][0]["id"], "c1");
     let r = get("/api/runs").await;

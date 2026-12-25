@@ -42,6 +42,8 @@ pub struct OperationViews {
     pub backups: Option<Arc<deployer_application::backups::overview::BackupsUi>>,
     /// Lecture de la base partagée avec le proxy (mode `ui`) : les opérations Traefik et crons créées par l'autre processus.
     pub reader: Option<Arc<dyn deployer_application::operations::OperationStore>>,
+    /// Racine du dépôt cloud-infra : sert la vue en lecture seule de l'onglet Traefik (routes déclarées, `traefik.yaml`).
+    pub repo_root: Option<PathBuf>,
 }
 
 pub struct AppState {
@@ -371,7 +373,7 @@ async fn diagram_status(
 
 /// Synchronisations Traefik : verrou et dernières opérations (rapports par cible, sans secret).
 async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
-    Json(match (&st.operations.traefik, &st.operations.reader) {
+    let mut v = match (&st.operations.traefik, &st.operations.reader) {
         (Some(m), _) => json!({
             "actif": true,
             "cibles": m.config().targets.keys().collect::<Vec<_>>(),
@@ -380,7 +382,14 @@ async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::
         }),
         (None, Some(r)) => shared_traefik_view(r.as_ref()),
         (None, None) => json!({"actif": false, "operations": []}),
-    })
+    };
+    // Toujours présents : l'état de la configuration et ce que le dépôt déclare (lecture seule, sans secret).
+    let env = |k: &str| std::env::var(k).ok();
+    v["configuration"] = crate::traefik_repo::configuration(&env);
+    if let Some(root) = &st.operations.repo_root {
+        v["depot"] = crate::traefik_repo::depot(root);
+    }
+    Json(v)
 }
 
 /// Opérations lues dans la base partagée (écrites par le proxy) ; une opération « en_cours » sans signe de vie est présentée interrompue.
