@@ -13,7 +13,7 @@ COPY rust/ ./
 RUN cargo build --release --locked -p deployer-web
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 deployer && mkdir /data && chown deployer /data
 COPY --from=rust /src/target/release/deployer-web /usr/local/bin/deployer-web
 COPY --from=web /web/dist /app/web

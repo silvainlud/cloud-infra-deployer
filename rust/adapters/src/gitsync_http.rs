@@ -2,6 +2,7 @@
 //! L'adresse peut contenir un jeton : elle n'est jamais journalisée ni renvoyée, seule son origine l'est.
 
 use async_trait::async_trait;
+use deployer_application::depot::SyncOutcome;
 use deployer_application::RepoSync;
 use std::time::Duration;
 
@@ -47,14 +48,14 @@ impl RepoSync for HttpGitSync {
         self.url.as_ref().map(|u| u.origin().ascii_serialization())
     }
 
-    async fn trigger(&self) -> Result<(), String> {
+    async fn trigger(&self) -> Result<SyncOutcome, String> {
         let url = self
             .url
             .clone()
             .ok_or_else(|| self.problem.clone().unwrap_or_default())?;
         let origin = url.origin().ascii_serialization();
         match self.http.post(url).send().await {
-            Ok(r) if r.status().is_success() => Ok(()),
+            Ok(r) if r.status().is_success() => Ok(SyncOutcome::default()),
             Ok(r) => Err(format!("{origin} a répondu {}", r.status().as_u16())),
             Err(e) => Err(format!(
                 "{origin} injoignable ({})",

@@ -2666,6 +2666,22 @@
         }
       }
     },
+    "/api/depot/webhook": {
+      "post": {
+        "summary": "Webhook GitHub push : déclenche la synchronisation du clone en arrière-plan. Sans session : signature HMAC-SHA256 du corps dans X-Hub-Signature-256 (secret DEPLOYER_REPO_WEBHOOK_SECRET) ; ping accepté, autres événements ignorés",
+        "responses": {
+          "200": {
+            "description": "Ping ou événement ignoré"
+          },
+          "202": {
+            "description": "Synchronisation lancée"
+          },
+          "401": {
+            "description": "Signature absente ou invalide, ou webhook non configuré"
+          }
+        }
+      }
+    },
     "/api/conformite": {
       "get": {
         "summary": "En-tête de suivi commun du menu Conformité : changements en attente par source (confirmations, liaisons .coolify.yaml), aperçu du diff global, état de la publication, dernière pull request et raison éventuelle du blocage (lecture seule, tout compte autorisé)",

@@ -40,6 +40,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/conformite/coolify/brouillon"),
     ("GET", "/api/depot"),
     ("POST", "/api/depot/synchroniser"),
+    ("POST", "/api/depot/webhook"),
 ];
 
 /// Gestionnaires du proxy de déploiement vus par l'interface (lecture seule) ; vides si le volet n'est pas configuré.

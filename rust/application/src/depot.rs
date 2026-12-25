@@ -21,6 +21,15 @@ pub struct RepoRevision {
     pub cible: Option<String>,
 }
 
+/// Résultat d'une synchronisation du clone lu.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SyncOutcome {
+    /// Révision lue après la synchronisation (inconnue pour un déclenchement distant : le webhook ne renvoie rien).
+    pub sha: Option<String>,
+    /// `Some(false)` : le clone était déjà à jour ; `None` : inconnu.
+    pub changed: Option<bool>,
+}
+
 pub const DEFAULT_MAX_AGE_SECS: i64 = 15 * 60;
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,6 +54,7 @@ pub struct DepotService {
     repo: Arc<dyn InfraRepo>,
     sync: Arc<dyn RepoSync>,
     max_age: Duration,
+    webhook_secret: Option<String>,
 }
 
 /// Seuil lu dans `DEPLOYER_REPO_MAX_AGE` : un nombre de secondes, ou un nombre suivi de `s`, `m` ou `h` (`15m`).
@@ -72,7 +82,23 @@ impl DepotService {
             repo,
             sync,
             max_age,
+            webhook_secret: None,
         }
+    }
+
+    /// Secret partagé du webhook GitHub `push` (signature `X-Hub-Signature-256`) ; sans lui, le webhook est désactivé.
+    pub fn with_webhook_secret(mut self, secret: Option<String>) -> Self {
+        self.webhook_secret = secret.filter(|s| !s.is_empty());
+        self
+    }
+
+    /// Raison pour laquelle aucune synchronisation n'est possible (non configurée), sinon `None`.
+    pub fn sync_unavailable(&self) -> Option<String> {
+        self.sync.unavailable()
+    }
+
+    pub fn webhook_secret(&self) -> Option<&str> {
+        self.webhook_secret.as_deref()
     }
 
     pub async fn state(&self, now: DateTime<Utc>) -> Result<DepotState, AppError> {
@@ -94,7 +120,8 @@ impl DepotService {
         })
     }
 
-    pub async fn sync_now(&self) -> Result<(), String> {
+    /// Point d'entrée réutilisable (bouton, tâche, webhook, minuteur) : synchronise le clone lu, ou explique pourquoi c'est impossible.
+    pub async fn sync_now(&self) -> Result<SyncOutcome, String> {
         if let Some(r) = self.sync.unavailable() {
             return Err(r);
         }
@@ -130,8 +157,8 @@ mod tests {
         fn target(&self) -> Option<String> {
             None
         }
-        async fn trigger(&self) -> Result<(), String> {
-            Ok(())
+        async fn trigger(&self) -> Result<SyncOutcome, String> {
+            Ok(SyncOutcome::default())
         }
     }
 

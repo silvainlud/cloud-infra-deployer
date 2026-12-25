@@ -278,6 +278,25 @@ async fn serve() {
         }
     };
 
+    // Synchronisation intégrée du clone (DEPLOYER_REPO_GIT_URL) : première lecture avant tout, un échec n'empêche pas de démarrer.
+    let (repo_sync, synced_dir) =
+        deployer_web::depot_api::build_sync(&process_env).unwrap_or_else(|e| fail(&e));
+    if let Some(dir) = &synced_dir {
+        if *dir != cfg.infra_dir {
+            fail(&format!(
+                "CLOUD_INFRA_DIR doit valoir {} avec DEPLOYER_REPO_GIT_URL (valeur actuelle : {})",
+                dir.display(),
+                cfg.infra_dir.display()
+            ));
+        }
+        match repo_sync.trigger().await {
+            Ok(o) => tracing::info!(sha = ?o.sha, "dépôt : clone initial prêt"),
+            Err(e) => {
+                tracing::warn!(erreur = %e, "dépôt : première synchronisation en échec");
+                eprintln!("AVERTISSEMENT : première synchronisation du dépôt en échec : {e}");
+            }
+        }
+    }
     if let Some(aide) = infra_dir_problem(&cfg.infra_dir) {
         tracing::warn!("{aide}");
         eprintln!("AVERTISSEMENT : {aide}");
@@ -444,10 +463,14 @@ async fn serve() {
         state.operations.confirmations.clone(),
         &process_env,
     )));
-    state.operations.depot = Some(
-        deployer_web::depot_api::build_service(repo.clone(), &process_env)
-            .unwrap_or_else(|e| fail(&e)),
-    );
+    let depot = deployer_web::depot_api::build_service_with(repo.clone(), repo_sync, &process_env)
+        .unwrap_or_else(|e| fail(&e));
+    if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), &process_env)
+        .unwrap_or_else(|e| fail(&e))
+    {
+        tracing::info!("dépôt : minuteur de secours actif");
+    }
+    state.operations.depot = Some(depot);
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
         .expect("écoute");

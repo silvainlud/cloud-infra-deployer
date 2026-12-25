@@ -35,6 +35,13 @@ fn repo_fixture() -> tempfile::TempDir {
 }
 
 fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
+    app_with_webhook(repo_dir, None)
+}
+
+fn app_with_webhook(
+    repo_dir: &std::path::Path,
+    webhook_secret: Option<&'static str>,
+) -> (axum::Router, String, String) {
     let repo = Arc::new(FsInfraRepo::new(repo_dir));
     let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
         repo: repo.clone(),
@@ -76,7 +83,12 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         None,
         &|_| None,
     );
-    let depot = deployer_web::depot_api::build_service(repo.clone(), &|_| None).unwrap();
+    let depot = deployer_web::depot_api::build_service(repo.clone(), &|k| {
+        (k == "DEPLOYER_REPO_WEBHOOK_SECRET")
+            .then(|| webhook_secret.map(String::from))
+            .flatten()
+    })
+    .unwrap();
     let state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),
@@ -329,6 +341,60 @@ async fn depot_freshness_is_readable_and_the_immediate_sync_is_guarded() {
     let (st, v) = call(&app, "POST", sync, Some(&op), true).await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(v["code"], "synchronisation_impossible");
+}
+
+async fn webhook(app: &axum::Router, event: &str, body: &str, sig: Option<String>) -> StatusCode {
+    let mut b = Request::builder()
+        .method("POST")
+        .uri("/api/depot/webhook")
+        .header("x-github-event", event);
+    if let Some(s) = sig {
+        b = b.header("x-hub-signature-256", s);
+    }
+    app.clone()
+        .oneshot(b.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn the_push_webhook_needs_a_secret_and_a_valid_signature_but_no_session() {
+    let d = repo_fixture();
+    let sign = |b: &str| deployer_adapters::webhook_signature::sign("s3cret", b.as_bytes());
+    // sans secret configuré : aucune signature n'est acceptée
+    let (off, _, _) = app(d.path());
+    let b = r#"{"ref":"refs/heads/main"}"#;
+    assert_eq!(
+        webhook(&off, "push", b, Some(sign(b))).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let (app, _, _) = app_with_webhook(d.path(), Some("s3cret"));
+    assert_eq!(
+        webhook(&app, "push", b, None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        webhook(&app, "push", b, Some("sha256=00".into())).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        webhook(&app, "push", "{}", Some(sign(b))).await,
+        StatusCode::UNAUTHORIZED,
+        "signature d'un autre corps"
+    );
+    assert_eq!(
+        webhook(&app, "ping", b, Some(sign(b))).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        webhook(&app, "issues", b, Some(sign(b))).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        webhook(&app, "push", b, Some(sign(b))).await,
+        StatusCode::ACCEPTED
+    );
 }
 
 #[tokio::test]

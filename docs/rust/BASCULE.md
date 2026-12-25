@@ -25,12 +25,12 @@ Ce document ne modifie pas cloud-infra.
 3. **Images** : la première release qui contient `publier-rs` publie `cloud-infra-deployer-rs:vX.Y.Z` (privée ; le jeton `read:packages` déjà
    enregistré dans Coolify convient). Vérifier dans l'onglet *Packages* du dépôt avant de continuer.
 4. **Jetons** : par équipe Coolify, un jeton **en lecture** pour `ui` (`read`, `read:sensitive`), distinct de celui d'`api` ; jeton Git en lecture seule sur
-   cloud-infra (`CLOUD_INFRA_READ_TOKEN`, `Contents: read`, ce seul dépôt) pour le sidecar `git-sync` de `ui`.
+   cloud-infra (`CLOUD_INFRA_READ_TOKEN`, `Contents: read`, ce seul dépôt) pour la synchronisation intégrée de `ui`.
 5. **Sauvegarde du volume** : `docs/rust/SQLITE-CLOUD-INFRA.md` (job `files-deployer`, namespace `silvain-eu-cloud-provider`) **avant** le premier démarrage en production.
 
 Notes de conception (inchangées) : `ui` ne lit ni `DEPLOY_OWNER_IDS`, ni jetons de déploiement, ni `ressources.yaml` ; `gateway` ne lit aucune variable
 Keycloak. Les deux partagent **la même base SQLite** (`/app-data/deployer`, lecture-écriture, jamais `:ro`) : voir `SQLITE-CLOUD-INFRA.md` et `CONCEPTION.md`.
-`DEPLOYER_AUTH_DEV` ne doit **jamais** être défini en production. Cloud-infra arrive sur project par `git-sync` (toujours à jour, indépendant des
+`DEPLOYER_AUTH_DEV` ne doit **jamais** être défini en production. Cloud-infra arrive sur project par la synchronisation intégrée du service (`git fetch` à la demande, indépendant des
 déploiements Coolify) ; repli : « Preserve Repository » avec montage `../../..:/cloud-infra:ro` et `CLOUD_INFRA_DIR=/cloud-infra`.
 
 **Fraîcheur du clone lu** (en-tête de l'interface : SHA court, âge, infobulle avec sujet, date et worktree). Le service relit le dépôt à chaque requête (le lien
@@ -40,10 +40,20 @@ change). Variables :
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `DEPLOYER_REPO_MAX_AGE` | `15m` | au-delà, bandeau « Données périmées » (secondes, ou `90s`, `15m`, `2h`) |
-| `DEPLOY_GITSYNC_URL` | (absent : bouton désactivé, raison en infobulle) | adresse HTTP interne appelée en POST par « Synchroniser maintenant » (opérateur, CSRF, journalisé sans l'adresse : elle peut porter un jeton) |
+| `DEPLOYER_REPO_GIT_URL` | (absent : pas de synchronisation intégrée) | dépôt à lire, sans identifiants dans l'adresse. Active la synchronisation intégrée : le service fait lui-même un `git fetch` en lecture seule, sans sidecar |
+| `DEPLOYER_REPO_SYNC_DIR` | obligatoire avec la précédente | dossier de travail (volume `/data/repo` conseillé) : `repo.git`, `worktrees/<sha>` et `current`. **`CLOUD_INFRA_DIR` doit valoir `<dossier>/current`**, sinon refus de démarrer |
+| `DEPLOYER_REPO_GIT_BRANCH` | `main` | branche suivie |
+| `DEPLOYER_REPO_GIT_TOKEN` | (absent) | jeton `Contents: read` sur ce seul dépôt (`CLOUD_INFRA_READ_TOKEN`) ; envoyé dans un en-tête par l'environnement du processus git, jamais dans une adresse ni un journal |
+| `DEPLOYER_REPO_SYNC_INTERVAL` | `15m` | minuteur de secours si le webhook est manqué (`0` le coupe) |
+| `DEPLOYER_REPO_WEBHOOK_SECRET` | (absent : webhook refusé) | active `POST /api/depot/webhook` (webhook GitHub `push`, signature `X-Hub-Signature-256`) |
+| `DEPLOY_GITSYNC_URL` | (absent) | ancien mode : webhook d'un relais qui signale un sidecar git-sync ; ignoré dès que `DEPLOYER_REPO_GIT_URL` est défini |
 
-git-sync v4 n'a pas de webhook entrant (la synchro immédiate passe par `kill -HUP 1`, voir `ui/compose.yaml`) : `DEPLOY_GITSYNC_URL` doit pointer vers un relais interne qui envoie
-ce signal. Sans relais, laisser la variable vide : la synchro reste automatique toutes les 2 minutes. La date affichée est celle du commit (binaire `git` présent dans l'image) ;
+**Remplacement du sidecar `git-sync`.** La synchronisation se déclenche à la demande : bouton « Synchroniser maintenant » (opérateur), webhook GitHub `push`
+(Settings → Webhooks, charge utile `application/json`, secret = `DEPLOYER_REPO_WEBHOOK_SECRET`, adresse publique de `/api/depot/webhook`, la seule route sans session : elle
+exige la signature et répond 202 sans attendre), minuteur lent de secours, et au démarrage. Le sidecar interrogeait toutes les 2 minutes pour rien et git-sync v4 n'a pas de webhook
+entrant. Chaque révision est extraite dans `worktrees/<sha>` puis le lien `current` est basculé de façon atomique (les deux derniers worktrees sont conservés pour les lectures en cours) ;
+un échec (réseau, jeton) laisse le clone courant intact et la fraîcheur affiche le bandeau « Données périmées » au-delà de `DEPLOYER_REPO_MAX_AGE`. L'image contient `git`.
+Migration : retirer `deployer-ui-git-sync` du compose, monter un volume sur `/data/repo`, définir `CLOUD_INFRA_DIR=/data/repo/current` et les variables ci-dessus.
 sans `git`, c'est la date de dernière mise à jour du clone, signalée comme telle.
 
 ## Ordre des opérations
@@ -56,9 +66,9 @@ sans `git`, c'est la date de dernière mise à jour du clone, signalée comme te
 Ressource Coolify : Base Directory `/src/project/deployer`, Docker Compose Location `/ui/compose.yaml`, « Preserve Repository » activé. Chaque case est cochée
 avec une preuve (lien du run, extrait de journal sans secret). Arrêt à la première anomalie.
 
-- [ ] Conteneurs `deployer-ui`, `deployer-ui-git-sync` et `deployer-sqlite-snapshot` `healthy` ; `https://deployer.project.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
+- [ ] Conteneurs `deployer-ui`, `deployer-sqlite-snapshot` `healthy` ; `https://deployer.project.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
 - [ ] Connexion Keycloak : un membre de `deployer-admins` est opérateur, de `deployer-viewers` lecteur, un autre compte → 403.
-- [ ] Le diagramme montre l'état de `main` : un commit de test dans cloud-infra apparaît en moins de 3 minutes (git-sync) sans redéploiement.
+- [ ] Le diagramme montre l'état de `main` : un commit de test dans cloud-infra apparaît en moins de 3 minutes (git-sync) sans redéploiement (webhook : quelques secondes ; sinon minuteur de secours).
 - [ ] **Diagnostic** (`deployer-web diagnostic-sauvegardes` dans le conteneur) : variables Coolify lues, références `{{team.X}}` résolues, aucune valeur affichée.
 - [ ] Onglet **Sauvegardes** : états Databasus, Zerobyte et Healthchecks, puis *simulation* de synchronisation ; comparer avec le rapport de
   `actions/sauvegardes` côté Go (mêmes éléments `cree`/`inchange`/`orphelin`). N'appliquer que si la simulation est identique.
