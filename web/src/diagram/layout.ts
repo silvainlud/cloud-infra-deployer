@@ -27,7 +27,7 @@ export interface LayoutOpts {
   hideSvc?: boolean;
 }
 export type EdgeRole = "direct" | "proxy-in" | "proxy-out" | "inner";
-export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; runs?: Pt[][]; arrowEnd?: boolean; arrowStart?: boolean; labelPos?: Pt; trunk?: { text: string; pos: Pt; n: number } }
+export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; runs?: Pt[][]; bidir?: boolean; labelPos?: Pt; trunk?: { text: string; pos: Pt; n: number } }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect>; /** Cadre de chaque stack (carte, surcouche ou groupe déplié) : là où se posent ses ports. */ frames: Map<string, Rect> }
 
@@ -95,7 +95,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     }
   };
 
-  // --- Arêtes agrégées (les flux opposés de même nature se fondent en une seule arête à deux flèches) ---
+  // --- Arêtes agrégées (les flux opposés de même nature se fondent en une seule arête bidirectionnelle) ---
   interface Agg { source: string; target: string; via: Via; flows: ResolvedFlow[]; ports: Set<string>; role: EdgeRole; fwd: boolean; back: boolean }
   type EndMap = (node: string, other: string, rf: ResolvedFlow, dir: "in" | "out") => string;
   /** Agrège les flux en arêtes ; `endMap` remplace une extrémité par le port de bord de sa stack. */
@@ -349,16 +349,14 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     const uncertain = e.flows.every((f) => f.flow.a_confirmer);
     const all = [...e.ports];
     const label = all.length > 3 ? `${all.slice(0, 3).join(", ")} +${all.length - 3}` : all.join(", ");
-    const marker = { type: "arrowclosed" as const, color, width: 16, height: 16 };
     return {
       id: `e${i}:${e.source}>${e.target}:${e.via}`, source: e.source, target: e.target, sourceHandle: h.s, targetHandle: h.t,
-      type: "flow", animated: e.via === "tailnet",
-      markerEnd: marker, markerStart: e.fwd && e.back ? marker : undefined,
+      type: "flow",
       label: label || undefined,
       labelStyle: { fontSize: 10, fontWeight: 600, fill: "#fff" },
       labelBgStyle: { fill: color, fillOpacity: 1 }, labelBgPadding: [5, 2] as [number, number], labelBgBorderRadius: 9,
       style: { stroke: color, strokeWidth: e.via === "local" ? 1.4 : 2, strokeDasharray: uncertain ? "6 4" : undefined },
-      data: { flows: e.flows, via: e.via, uncertain, role: e.role } satisfies EdgeData,
+      data: { flows: e.flows, via: e.via, uncertain, role: e.role, bidir: !!(e.fwd && e.back) } satisfies EdgeData,
       ...(touchesOverlay(e.source) || touchesOverlay(e.target) ? { zIndex: 1100, interactionWidth: 0 } : {}),
     };
   });
@@ -409,25 +407,6 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
   for (const e of edges) if (routes.has(e.id)) (e.data as EdgeData).route = routes.get(e.id);
   const runs = dedupeRuns(edges.filter((e) => routes.has(e.id)).map((e) => ({ id: e.id, pts: routes.get(e.id)!, groups: requests.find((q) => q.id === e.id)?.groups ?? [] })));
   for (const e of edges) if (runs.has(e.id)) (e.data as EdgeData).runs = runs.get(e.id);
-  // Pointes de flèche : une seule par point d'arrivée, et seulement si le dernier tronçon dessiné atteint vraiment la cible
-  // (sinon la flèche serait au milieu d'un tracé fusionné). Idem au départ pour les liens bidirectionnels.
-  const claimed: Pt[] = [];
-  const fallbackTargets = new Set<string>();
-  const isClaimed = (q: Pt) => claimed.some((c) => Math.abs(c.x - q.x) < 3 && Math.abs(c.y - q.y) < 3);
-  const near = (a: Pt, b: Pt) => Math.abs(a.x - b.x) < 0.75 && Math.abs(a.y - b.y) < 0.75;
-  for (const e of edges) {
-    const d = e.data as EdgeData, route = d.route, rs = d.runs;
-    if (!route || !rs?.length) {
-      // Sans tracé calculé : une seule flèche par poignée d'arrivée.
-      const k = `${e.target}|${e.targetHandle}`;
-      d.arrowEnd = !fallbackTargets.has(k); fallbackTargets.add(k); d.arrowStart = true; continue;
-    }
-    const end = route[route.length - 1], start = route[0], lastRun = rs[rs.length - 1], firstRun = rs[0];
-    d.arrowEnd = near(lastRun[lastRun.length - 1], end) && !isClaimed(end);
-    if (d.arrowEnd) claimed.push(end);
-    d.arrowStart = near(firstRun[0], start) && !isClaimed(start);
-    if (d.arrowStart && e.markerStart) claimed.push(start);
-  }
   // Tronc d'un faisceau : une pastille unique (« 443 » ou « n services ») sur la première partie commune.
   const bySource = new Map<string, Edge[]>();
   if (opts.bundle !== false) for (const e of edges) { const k = `${e.source}|${e.sourceHandle}|${(e.data as EdgeData).via}`; (bySource.get(k) ?? bySource.set(k, []).get(k)!).push(e); }

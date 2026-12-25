@@ -178,7 +178,7 @@ export function dedupeRuns(order: { id: string; pts: Pt[]; groups: string[] }[])
       if (last && Math.abs(last.x - pc.a.x) < 0.5 && Math.abs(last.y - pc.a.y) < 0.5) run.push(pc.b);
       else runs.push([pc.a, pc.b]);
     }
-    // Tout est déjà tracé par d'autres liens du faisceau : on ne garde que l'entrée dans la cible (la flèche).
+    // Tout est déjà tracé par d'autres liens du faisceau : on ne garde que l'entrée dans la cible.
     out.set(e.id, runs.length ? runs : [e.pts.slice(-2)]);
   }
   return out;

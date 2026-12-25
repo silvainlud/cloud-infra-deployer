@@ -377,6 +377,7 @@ function Legend({ hiddenVia, onToggle, hideSvc, onHideSvc, hasBackups }: { hidde
         ))}
         <div className="border-t border-base-300 pt-1.5 mt-1.5 space-y-1 text-base-content/80">
           <div className="flex items-center gap-2"><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#64748b" strokeWidth="2" strokeDasharray="5 3" /></svg>à confirmer</div>
+          <div className="text-base-content/65">sens : les points glissent de la source vers la cible (plus lents si à confirmer)</div>
           <div className="flex items-center gap-2"><span className="badge badge-xs text-white border-0 bg-warning">443</span>port du flux (au survol / zoom)</div>
           <div className="font-semibold pt-0.5">Ports sur le bord des cartes</div>
           <div className="text-base-content/65">gauche : entrées · droite : sorties · bas : services</div>

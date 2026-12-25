@@ -1,3 +1,4 @@
+import type React from "react";
 import { BaseEdge, EdgeLabelRenderer, type EdgeProps, getSmoothStepPath } from "@xyflow/react";
 import type { EdgeData } from "./layout";
 import { roundedPath } from "./route";
@@ -18,15 +19,21 @@ export function FlowEdge(props: EdgeProps) {
     const [p, x, y] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 });
     path = p; lx = x + (data?.labelShift?.dx ?? 0); ly = y + (data?.labelShift?.dy ?? 0);
   }
-  const showAll = !data?.route || data.full || !data.runs;
-  const markerEnd = showAll || data?.arrowEnd ? props.markerEnd : undefined;
-  const markerStart = showAll || data?.arrowStart ? props.markerStart : undefined;
   const color = String(props.style?.stroke ?? "#888");
+  // Le sens se lit au mouvement : des points glissent de la source vers la cible (et en sens inverse pour un lien bidirectionnel).
+  let back = "";
+  if (data?.bidir) {
+    if (data.route) back = (data.full || !data.runs ? [data.route] : data.runs).map((r) => roundedPath([...r].reverse())).join(" ");
+    else back = getSmoothStepPath({ sourceX: targetX, sourceY: targetY, targetX: sourceX, targetY: sourceY, sourcePosition: targetPosition, targetPosition: sourcePosition, borderRadius: 8 })[0];
+  }
+  const dot = { stroke: color, opacity: props.style?.opacity, "--flow-w": `${Number(props.style?.strokeWidth ?? 2) + 1.6}px`, "--flow-t": data?.uncertain ? "3.2s" : data?.via === "local" ? "2.4s" : "1.5s" } as React.CSSProperties;
   return (
     <>
-      <BaseEdge id={props.id} path={path} markerEnd={markerEnd} markerStart={markerStart} style={props.style} interactionWidth={props.interactionWidth}
+      <BaseEdge id={props.id} path={path} style={props.style} interactionWidth={props.interactionWidth}
         label={props.label} labelX={lx} labelY={ly} labelStyle={props.labelStyle} labelShowBg={props.labelShowBg}
         labelBgStyle={props.labelBgStyle} labelBgPadding={props.labelBgPadding} labelBgBorderRadius={props.labelBgBorderRadius} />
+      <path className="flow-dots" d={path} style={dot} />
+      {back && <path className="flow-dots" d={back} style={{ ...dot, animationDelay: "-0.7s" }} />}
       {data?.trunk && (
         <EdgeLabelRenderer>
           <div className="edge-trunk nodrag nopan" data-trunk={data.trunk.n}

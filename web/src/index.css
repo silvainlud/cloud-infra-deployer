@@ -5,6 +5,12 @@
 /* Diagramme : les pastilles de ports n'apparaissent qu'à un zoom lisible ou sur le lien mis en avant. */
 .diagram-lowzoom .react-flow__edge:not(.active) .react-flow__edge-textwrapper { display: none; }
 .react-flow__edge-path { transition: opacity 150ms; }
+/* Le sens des liens se lit au mouvement : des points glissent de la source vers la cible (animation CSS, rien n'est repeint par React). */
+.flow-dots { fill: none; stroke-linecap: round; stroke-width: var(--flow-w, 3.6px); stroke-dasharray: 0.1 15; pointer-events: none; animation: flow-move var(--flow-t, 1.5s) linear infinite; transition: opacity 150ms; }
+@keyframes flow-move { to { stroke-dashoffset: -15.1; } }
+.react-flow__edge.active .flow-dots { stroke-width: calc(var(--flow-w, 3.6px) + 1.4px); animation-duration: 0.9s; }
+.diagram-animating .flow-dots { display: none; }
+@media (prefers-reduced-motion: reduce) { .flow-dots { animation: none; stroke-dasharray: 4 10; stroke-linecap: butt; stroke-width: 2px; opacity: 0.55; } }
 
 /* Niveau de détail continu : la carte d'une stack change de contenu en fondu selon le zoom. */
 .lod-badges, .lod-preview, .lod-meta { transition: opacity 280ms ease; }
