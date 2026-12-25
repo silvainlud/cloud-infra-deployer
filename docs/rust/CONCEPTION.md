@@ -172,8 +172,9 @@ variable, un seul processus qui sert interface, proxy et API des tâches, tâche
 ## Lecture du dépôt : synchronisation à la demande (sans sidecar)
 
 Arbitrage : le service lit un clone de cloud-infra, qu'il tient lui-même à jour. Un sidecar `git-sync` interrogeait le dépôt toutes les 2 minutes (bruit, jeton en plus, aucun
-webhook entrant en v4). La synchronisation est donc un port (`RepoSync`) appelé à la demande : `DepotService::sync_now()` est le point d'entrée unique, réutilisable par le bouton,
-le webhook, le minuteur et l'endpoint de tâches. L'adaptateur `GitCloneSync` (`adapters/src/git_clone_sync.rs`) fait un `git fetch --depth 1` en lecture seule dans un dépôt nu, extrait la
+webhook entrant en v4). La synchronisation est donc un port (`RepoSync`) appelé à la demande : `DepotService::sync_now()` est appelé par la seule pipeline `depot-synchronisation` : le bouton, le webhook (origine `github`), le minuteur (origine `timer`) et `POST /api/tasks`
+soumettent tous cette tâche au répartiteur, donc chaque synchronisation a son exécution, ses traces et son rapport dans l'historique (une synchronisation déjà en cours dispense d'en lancer une autre).
+Seul le premier clone, au démarrage (avant la base), appelle l'adaptateur directement. L'adaptateur `GitCloneSync` (`adapters/src/git_clone_sync.rs`) fait un `git fetch --depth 1` en lecture seule dans un dépôt nu, extrait la
 révision dans `worktrees/<sha>` et bascule le lien relatif `current` par `rename` (atomique) ; au plus une synchronisation à la fois, deux worktrees conservés. Déclencheurs : démarrage,
 bouton, `POST /api/depot/webhook` (signature HMAC-SHA256 de GitHub, 202 immédiat, seule route sans session), minuteur de secours lent (15 min). Le jeton part dans un en-tête via
 l'environnement du processus git et est masqué dans toute erreur. L'ancien relais HTTP (`DEPLOY_GITSYNC_URL`) reste accepté tant que la synchronisation intégrée n'est pas configurée.

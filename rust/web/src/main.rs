@@ -128,6 +128,7 @@ async fn start_gateway(
         tokio::net::TcpListener,
         axum::Router,
         deployer_web::routes::OperationViews,
+        Arc<deployer_application::deploy::DeploymentService>,
     ),
     String,
 > {
@@ -204,17 +205,19 @@ async fn start_gateway(
         links: None,
         depot: None,
         compliance: None,
+        deployments: None,
     };
     Ok((
         listener,
         gateway_router(GatewayState {
-            service,
+            service: service.clone(),
             version: version(),
             backups,
             traefik,
             crons,
         }),
         views,
+        service,
     ))
 }
 
@@ -316,6 +319,27 @@ async fn serve() {
             )))
         })
     };
+    // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE. Démarré avant le répartiteur, car le service de déploiement
+    // sert aussi la pipeline `deploiement-application` (page Applications) : un seul verrou par ressource pour les deux entrées.
+    let gateway = if let Some(file) = process_env("DEPLOY_RESSOURCES_FILE") {
+        let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
+            .unwrap_or_else(|e| fail(&e));
+        gcfg.state_dir = None;
+        Some(
+            start_gateway(
+                &gcfg,
+                gateway_runs,
+                Arc::new(SqliteDeployStateStore::new(db.clone())),
+                Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
+                    db.clone(),
+                ))),
+            )
+            .await
+            .unwrap_or_else(|e| fail(&e)),
+        )
+    } else {
+        None
+    };
     // Services des actions de l'interface : construits avant le répartiteur, qui en enregistre les pipelines.
     let confirmations =
         deployer_web::confirmations_api::build_service(&cfg.infra_dir, db.clone(), &process_env);
@@ -328,11 +352,6 @@ async fn serve() {
     ));
     let depot = deployer_web::depot_api::build_service_with(repo.clone(), repo_sync, &process_env)
         .unwrap_or_else(|e| fail(&e));
-    if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), &process_env)
-        .unwrap_or_else(|e| fail(&e))
-    {
-        tracing::info!("dépôt : minuteur de secours actif");
-    }
     // Répartiteur de tâches : toute action d'exécution est une pipeline enregistrée ici (voir `POST /api/tasks`).
     let mut pipelines = PipelineRegistry::default()
         .with(Arc::new(ConsistencyPipeline {
@@ -353,8 +372,19 @@ async fn serve() {
             deployer_application::backups::overview::BackupsSyncPipeline { ui: ui.clone() },
         ));
     }
+    if let Some((_, _, _, service)) = &gateway {
+        pipelines = pipelines.with(Arc::new(
+            deployer_application::deploy::DeployApplicationPipeline::new(service.clone()),
+        ));
+    }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
     let queries = QueryService::new(repo.clone(), runs.clone());
+    // Minuteur de secours : soumet la tâche de synchronisation au répartiteur (disponible seulement ici).
+    if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), runs.clone(), &process_env)
+        .unwrap_or_else(|e| fail(&e))
+    {
+        tracing::info!("dépôt : minuteur de secours actif");
+    }
 
     let auth = match &cfg.oidc {
         Some(o) => AuthMode::Oidc(Arc::new(OidcClient::new(o.clone()))),
@@ -393,23 +423,9 @@ async fn serve() {
     state.operations.reader = Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
         db.clone(),
     )));
-    // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
+    // Proxy de déploiement GitHub : voir plus haut ; son routeur est servi sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
-    let gateway_file = process_env("DEPLOY_RESSOURCES_FILE");
-    if let Some(file) = gateway_file {
-        let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
-            .unwrap_or_else(|e| fail(&e));
-        gcfg.state_dir = None;
-        let (gl, gapp, views) = start_gateway(
-            &gcfg,
-            gateway_runs,
-            Arc::new(SqliteDeployStateStore::new(db.clone())),
-            Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
-                db.clone(),
-            ))),
-        )
-        .await
-        .unwrap_or_else(|e| fail(&e));
+    if let Some((gl, gapp, views, service)) = gateway {
         let backups_ui = state.operations.backups.take();
         let reader = state.operations.reader.take();
         let links = state.operations.links.take();
@@ -418,6 +434,7 @@ async fn serve() {
         state.operations.reader = reader;
         state.operations.repo_root = Some(cfg.infra_dir.clone());
         state.operations.links = links;
+        state.operations.deployments = Some(service);
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

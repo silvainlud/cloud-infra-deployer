@@ -11,8 +11,8 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_application::depot::{parse_max_age, DepotService};
-use deployer_application::{InfraRepo, RepoSync};
-use deployer_domain::Action;
+use deployer_application::{task_pipelines, InfraRepo, RepoSync, RunService, TaskError};
+use deployer_domain::{Action, Trigger};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -65,9 +65,11 @@ pub fn build_service_with(
 }
 
 /// Minuteur de secours : `DEPLOYER_REPO_SYNC_INTERVAL` (défaut 15m, `0` pour le couper). Le webhook et le bouton restent les moyens normaux.
-/// Sans synchronisation configurée, rien n'est lancé.
+/// Sans synchronisation configurée, rien n'est lancé. Chaque passage soumet la tâche `depot-synchronisation` au répartiteur : il a donc
+/// son exécution, ses traces et son rapport dans l'historique, comme toute autre action.
 pub fn spawn_fallback_timer(
     svc: Arc<DepotService>,
+    runs: Arc<RunService>,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<bool, String> {
     let raw = env("DEPLOYER_REPO_SYNC_INTERVAL");
@@ -87,16 +89,30 @@ pub fn spawn_fallback_timer(
         tick.tick().await; // la synchronisation initiale est faite au démarrage
         loop {
             tick.tick().await;
-            match svc.sync_now().await {
-                Ok(o) if o.changed == Some(true) => {
-                    tracing::info!(sha = ?o.sha, "dépôt : minuteur de secours, nouvelle révision")
-                }
-                Ok(_) => {}
-                Err(e) => tracing::warn!(erreur = %e, "dépôt : minuteur de secours en échec"),
-            }
+            submit_sync(&runs, "timer", "minuteur de secours").await;
         }
     });
     Ok(true)
+}
+
+/// Soumet la synchronisation du clone au répartiteur. Une synchronisation déjà en cours suffit (idempotente) : ce n'est pas une erreur.
+async fn submit_sync(runs: &Arc<RunService>, kind: &str, actor: &str) {
+    let trigger = Trigger {
+        kind: kind.into(),
+        actor: actor.into(),
+    };
+    match runs
+        .submit(task_pipelines::DEPOT_SYNC, trigger, serde_json::Value::Null)
+        .await
+    {
+        Ok(id) => tracing::info!(tache = %id, origine = %actor, "dépôt : synchronisation soumise"),
+        Err(TaskError::Busy(_)) => {
+            tracing::debug!(origine = %actor, "dépôt : synchronisation déjà en cours")
+        }
+        Err(e) => {
+            tracing::warn!(erreur = %e, origine = %actor, "dépôt : synchronisation non soumise")
+        }
+    }
 }
 
 fn service(st: &Shared) -> Result<&Arc<DepotService>, ApiError> {
@@ -165,7 +181,7 @@ async fn webhook(
     body: Bytes,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let svc = st.operations.depot.clone();
-    let Some((svc, secret)) = svc
+    let Some((_, secret)) = svc
         .as_ref()
         .and_then(|s| s.webhook_secret().map(|k| (s.clone(), k.to_string())))
     else {
@@ -189,16 +205,9 @@ async fn webhook(
     match headers.get("x-github-event").and_then(|v| v.to_str().ok()) {
         Some("ping") => Ok((StatusCode::OK, Json(json!({"ok": true, "pong": true})))),
         Some("push") => {
-            tokio::spawn(async move {
-                match svc.sync_now().await {
-                    Ok(o) => {
-                        tracing::info!(sha = ?o.sha, change = ?o.changed, "dépôt : synchronisation par webhook")
-                    }
-                    Err(e) => {
-                        tracing::warn!(erreur = %e, "dépôt : synchronisation par webhook en échec")
-                    }
-                }
-            });
+            // Tâche tracée (historique, journaux, rapport) ; la réponse 202 n'attend pas sa fin.
+            let runs = st.runs.clone();
+            tokio::spawn(async move { submit_sync(&runs, "github", "webhook GitHub").await });
             Ok((StatusCode::ACCEPTED, Json(json!({"ok": true}))))
         }
         _ => Ok((StatusCode::OK, Json(json!({"ok": true, "ignore": true})))),

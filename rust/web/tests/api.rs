@@ -380,7 +380,7 @@ async fn the_push_webhook_needs_a_secret_and_a_valid_signature_but_no_session() 
         webhook(&off, "push", b, Some(sign(b))).await,
         StatusCode::UNAUTHORIZED
     );
-    let (app, _, _) = app_with_webhook(d.path(), Some("s3cret"));
+    let (app, _, viewer) = app_with_webhook(d.path(), Some("s3cret"));
     assert_eq!(
         webhook(&app, "push", b, None).await,
         StatusCode::UNAUTHORIZED
@@ -406,6 +406,19 @@ async fn the_push_webhook_needs_a_secret_and_a_valid_signature_but_no_session() 
         webhook(&app, "push", b, Some(sign(b))).await,
         StatusCode::ACCEPTED
     );
+    // La synchronisation passe par le répartiteur : une exécution `depot-synchronisation` apparaît dans l'historique.
+    let mut seen = false;
+    for _ in 0..50 {
+        let (st, t) = call(&app, "GET", "/api/runs", Some(&viewer), false).await;
+        assert_eq!(st, StatusCode::OK);
+        let t = t.to_string();
+        if t.contains("depot-synchronisation") && t.contains("github") {
+            seen = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+    assert!(seen, "le webhook doit laisser une exécution tracée");
 }
 
 #[tokio::test]
