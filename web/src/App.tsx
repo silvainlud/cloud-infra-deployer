@@ -24,7 +24,7 @@ function Shell({ me }: { me: Me }) {
   const wide = path.startsWith("/diagramme") || path.startsWith("/sauvegardes");
   const depot = useDepot();
   return (
-    <div className="min-h-screen bg-base-200">
+    <div className="min-h-screen bg-base-200 overflow-x-clip">
       <Navbar me={me} depot={depot} />
       <DepotBandeau depot={depot} />
       <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>

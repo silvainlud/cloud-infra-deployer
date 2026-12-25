@@ -34,12 +34,12 @@ export function DepotChip({ me, depot }: { me: Me; depot: ReturnType<typeof useD
   const tip = r ? [r.sujet, r.date ? new Date(r.date).toLocaleString("fr-FR") + (r.date_source === "fichier" ? " (dernière mise à jour du clone)" : "") : null, r.cible ? `worktree ${r.cible}` : null].filter(Boolean).join(" · ") : "Révision du clone inconnue";
   return (
     <span className="inline-flex items-center gap-1 text-xs" data-testid="depot">
-      <span className="tooltip tooltip-bottom inline-flex items-center gap-1" data-tip={tip} title={tip}>
+      <span className="tooltip tooltip-bottom tooltip-left inline-flex items-center gap-1" data-tip={tip} title={tip}>
         <GitCommitHorizontal size={14} className={d.perime ? "text-warning" : "text-base-content/60"} />
         <span className="font-mono" data-testid="depot-sha">{r?.court ?? "?"}</span>
         <span className="text-base-content/60" data-testid="depot-age">{ageText(d.age_secondes)}</span>
       </span>
-      <span className="tooltip tooltip-bottom inline-flex" data-tip={canSync ? "Synchroniser le clone maintenant" : why} title={canSync ? "Synchroniser le clone maintenant" : why}>
+      <span className="tooltip tooltip-bottom tooltip-left inline-flex" data-tip={canSync ? "Synchroniser le clone maintenant" : why} title={canSync ? "Synchroniser le clone maintenant" : why}>
         <button className="btn btn-ghost btn-xs btn-square" disabled={!canSync || busy} onClick={run} aria-label="Synchroniser maintenant" data-testid="depot-sync">
           <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
         </button>
