@@ -161,6 +161,20 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     const box = wrapRef.current;
     if (!r || !box) return;
     const t = setTimeout(() => {
+      if (model.containers.has(pending)) {
+        // Conteneur : pas de zoom brutal, léger recentrage seulement s'il est hors du champ visible.
+        const vp = rf.getViewport(), pw = Math.min(408, box.clientWidth * 0.9), aw = box.clientWidth - pw, ah = box.clientHeight;
+        const m = 40 / vp.zoom;
+        const x0 = -vp.x / vp.zoom, y0 = -vp.y / vp.zoom, x1 = x0 + aw / vp.zoom, y1 = y0 + ah / vp.zoom;
+        const inside = r.x > x0 + m && r.x + r.w < x1 - m && r.y > y0 + m && r.y + r.h < y1 - m;
+        if (!inside) {
+          if (!prevViewport.current) prevViewport.current = vp;
+          const z = Math.max(vp.zoom, 0.6);
+          rf.setViewport({ x: aw / 2 - (r.x + r.w / 2) * z, y: ah / 2 - (r.y + r.h / 2) * z, zoom: z }, { duration: 600 });
+        }
+        setPending(null);
+        return;
+      }
       const panel = hasPanel.current ? Math.min(408, box.clientWidth * 0.9) : 0;
       const availW = box.clientWidth - panel, availH = box.clientHeight;
       const pad = model.stacks.has(pending) ? 1.5 : 3;
@@ -174,6 +188,8 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
 
   /** Désélection : la vue revient en douceur au cadrage d'avant le zoom sur la sélection. */
   const [overview, setOverview] = useState(false);
+  const selectionRef = useRef<Selection>(null);
+  selectionRef.current = selection;
   const clearSelection = useCallback(() => {
     setSelection(null);
     setPending(null);
@@ -187,11 +203,19 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.tagName === "INPUT";
       if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); }
-      if (e.key === "Escape") { clearSelection(); setQuery(""); (document.activeElement as HTMLElement | null)?.blur(); }
+      if (e.key === "Escape") {
+        // Conteneur → sa stack → vue d'ensemble → rien.
+        const sel = selectionRef.current;
+        const c = sel?.type === "node" ? model.containers.get(sel.id) : undefined;
+        if (c) setSelection({ type: "node", id: c.stack });
+        else if (sel) { clearSelection(); setOverview(true); }
+        else setOverview(false);
+        setQuery(""); (document.activeElement as HTMLElement | null)?.blur();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [clearSelection]);
+  }, [clearSelection, model]);
 
   return (
     <div className="space-y-3">

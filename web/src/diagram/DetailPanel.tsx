@@ -26,7 +26,10 @@ export function flowsOf(model: Model, id: string) {
       if (rf.viaProxy && rf.to.server === id.slice(8)) incoming.push(rf);
       continue;
     }
-    const a = belongs(rf.from, id, model), b = belongs(rf.to, id, model);
+    const c = model.containers.get(id);
+    // Flux public routé par Traefik vers « service port » : il vise la stack, mais ce conteneur-là.
+    const routed = !!c && rf.to.kind === "stack" && rf.to.stack === c.stack && rf.toService === c.name && rf.from.stack !== c.stack;
+    const a = belongs(rf.from, id, model), b = belongs(rf.to, id, model) || routed;
     if (a && b) internal++;
     else if (b) incoming.push(rf);
     else if (a) outgoing.push(rf);
@@ -36,6 +39,15 @@ export function flowsOf(model: Model, id: string) {
 
 export type Selection = { type: "node"; id: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string } | null;
 
+
+/** Rôle d'un conteneur d'après son stockage déclaré et son nom (indicatif). */
+function containerRole(name: string, db: "stockage" | "sans_stockage" | null): string {
+  if (db === "stockage") return "Base de données · avec stockage";
+  if (db === "sans_stockage" || /redis|valkey|memcached|dragonfly/i.test(name)) return db ? "Cache / base · sans stockage" : "Cache";
+  if (/traefik|caddy|nginx|haproxy|envoy|pgdog|tailscale|proxy/i.test(name)) return "Proxy / réseau";
+  if (/agent/i.test(name)) return "Agent";
+  return "Application";
+}
 
 const leaf = (n: string) => n.split("/").pop() ?? n;
 const HEALTH = { healthy: "saine", unhealthy: "défaillante", unknown: "inconnue" } as const;
@@ -104,6 +116,22 @@ function FlowGroups({ flows, dir, onPick }: { flows: ResolvedFlow[]; dir: "in" |
   );
 }
 
+/** Ports d'un conteneur : ceux qu'il reçoit (avec le port interne visé) et ceux qu'il utilise chez ses voisins. */
+function ContainerPorts({ incoming, outgoing }: { incoming: ResolvedFlow[]; outgoing: ResolvedFlow[] }) {
+  const listen = new Map<string, Set<string>>(), call = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, p: string, via: string) => (m.get(p) ?? m.set(p, new Set()).get(p)!).add(via);
+  for (const rf of incoming) for (const p of rf.internalPorts.length ? rf.internalPorts.map((x) => x.replace(/^\S+\s+/, "")) : rf.flow.ports.map(String)) add(listen, p, rf.flow.via);
+  for (const rf of outgoing) for (const p of rf.flow.ports.map(String)) add(call, p, rf.flow.via);
+  if (!listen.size && !call.size) return null;
+  const chips = (m: Map<string, Set<string>>) => [...m.entries()].map(([p, v]) => <span key={p} className="badge badge-sm badge-outline font-mono" title={[...v].join(", ")}>{p}</span>);
+  return (
+    <Section title="Ports" count={listen.size + call.size}>
+      {listen.size > 0 && <div className="flex flex-wrap items-center gap-1 text-xs"><span className="text-base-content/55 w-16">Écoute</span>{chips(listen)}</div>}
+      {call.size > 0 && <div className="flex flex-wrap items-center gap-1 text-xs"><span className="text-base-content/55 w-16">Appelle</span>{chips(call)}</div>}
+    </Section>
+  );
+}
+
 function CoolifyCard({ status, available }: { status: StackStatus | undefined; available: boolean }) {
   if (!status) {
     return (
@@ -138,8 +166,9 @@ function CoolifyCard({ status, available }: { status: StackStatus | undefined; a
 }
 
 /** Domaines d'exposition : lien cliquable, badge public/privé, port interne Traefik des flux entrants. */
-function Exposure({ stackStatus, exposed, internal, available }: { stackStatus: StackStatus | undefined; exposed: boolean; internal: string[]; available: boolean }) {
-  const domains = domainsOf(stackStatus);
+function Exposure({ stackStatus, exposed, internal, available, service }: { stackStatus: StackStatus | undefined; exposed: boolean; internal: string[]; available: boolean; service?: string }) {
+  // Vue d'un conteneur : seuls les domaines routés vers ce service (ou sans service connu, s'il est le service visé).
+  const domains = domainsOf(stackStatus).filter((d) => !service || d.service === service);
   return (
     <Section title="Exposition" count={domains.length}>
       {domains.map((d) => (
@@ -182,9 +211,19 @@ function Frame({ children }: { children: ReactNode }) {
   return <div className="panel-in flex flex-col min-h-full">{children}</div>;
 }
 
-function Header({ title, sub, icon, onClose, onCenter, children }: { title: string; sub: string; icon: ReactNode; onClose: () => void; onCenter?: () => void; children?: ReactNode }) {
+function Header({ title, sub, icon, onClose, onCenter, crumbs, children }: { title: string; sub: string; icon: ReactNode; onClose: () => void; onCenter?: () => void; crumbs?: { label: string; onClick?: () => void }[]; children?: ReactNode }) {
   return (
     <header className="sticky top-0 z-10 bg-base-100/95 backdrop-blur px-4 pt-4 pb-3 border-b border-base-300/70 space-y-2.5">
+      {crumbs && (
+        <nav className="flex items-center gap-1 text-xs text-base-content/60 min-w-0" aria-label="Fil d'Ariane">
+          {crumbs.map((c, i) => (
+            <span key={i} className="flex items-center gap-1 min-w-0">
+              {i > 0 && <span className="text-base-content/30">›</span>}
+              {c.onClick ? <button className="link link-hover truncate max-w-[9rem]" title={c.label} onClick={c.onClick}>{c.label}</button> : <span className="truncate font-medium text-base-content/80 max-w-[9rem]" title={c.label}>{c.label}</span>}
+            </span>
+          ))}
+        </nav>
+      )}
       <div className="flex items-start gap-3">
         <span className="grid place-items-center w-12 h-12 rounded-2xl bg-white ring-1 ring-base-300 shadow-sm shrink-0">{icon}</span>
         <div className="min-w-0 flex-1">
@@ -307,16 +346,27 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
   const st = stackStatus ? STATE_STYLE[stackStatus.state] : STATE_STYLE.unknown;
   return (
     <Frame>
-      <Header title={title} sub={sub} icon={<NodeIcon name={iconName} kind={kind} size={26} />} onClose={onClose} onCenter={() => onPick(stack?.id ?? container?.id ?? id)}>
+      <Header title={title} sub={container ? containerRole(container.name, container.db) : sub} icon={<NodeIcon name={iconName} kind={kind} size={26} />} onClose={onClose} onCenter={() => onPick(stack?.id ?? container?.id ?? id)}
+        crumbs={container ? [
+          { label: model.stacks.get(container.stack)?.server ?? "", onClick: () => onPick(`srv:${model.stacks.get(container.stack)?.server}`) },
+          { label: leaf(container.stack), onClick: () => onPick(container.stack) },
+          { label: container.name },
+        ] : stack ? [{ label: stack.server, onClick: () => onPick(`srv:${stack.server}`) }, { label: stack.name }] : undefined}>
         {(stack || container) && <span className={`badge badge-md gap-1.5 bg-base-200 border-0 font-semibold ${st.text}`}><StateDot state={stackStatus?.state ?? "unknown"} />{st.label}</span>}
         {stack?.exposed && <span className="badge badge-md badge-warning badge-soft gap-1"><Globe size={12} />publique</span>}
         {stack?.hasDb && <span className="badge badge-md badge-info badge-soft gap-1"><Database size={12} />base</span>}
         {container?.db && <span className="badge badge-md badge-info badge-soft gap-1"><Database size={12} />{container.db === "stockage" ? "avec stockage" : "sans stockage"}</span>}
       </Header>
       <div className="p-4 space-y-3">
-        {(stack || container) && <Section title="Coolify"><CoolifyCard status={stackStatus} available={coolifyAvailable} /></Section>}
-        {(stack || container) && (stack?.exposed || domainsOf(stackStatus).length > 0) && (
-          <Exposure stackStatus={stackStatus} exposed={!!stack?.exposed || !!container} available={coolifyAvailable}
+        {(stack || container) && (
+          <Section title="Coolify">
+            {container && <p className="text-xs text-base-content/55 px-0.5">État par stack : Coolify ne distingue pas les conteneurs d'une stack, l'état affiché est celui de <b>{leaf(container.stack)}</b>.</p>}
+            <CoolifyCard status={stackStatus} available={coolifyAvailable} />
+          </Section>
+        )}
+        {container && <ContainerPorts incoming={incoming} outgoing={outgoing} />}
+        {(stack || container) && (stack?.exposed || domainsOf(stackStatus).some((d) => !container || d.service === container.name) || incoming.some((r) => r.flow.via === "public")) && (
+          <Exposure stackStatus={stackStatus} exposed={!!stack?.exposed || incoming.some((r) => r.flow.via === "public")} available={coolifyAvailable} service={container?.name}
             internal={[...new Set(incoming.filter((r) => r.flow.via === "public").flatMap((r) => r.flow.ports_internes))]} />
         )}
         {stack && (

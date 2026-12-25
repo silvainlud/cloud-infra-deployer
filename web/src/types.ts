@@ -34,7 +34,7 @@ export interface ResourceStatus {
   /** Domaines d'exposition (`fqdn` Coolify) ; vides si Coolify n'en renvoie pas. */
   domains: string[];
   /** Domaines fusionnés : Coolify en priorité, sinon `endpoint.md`. */
-  exposures: { url: string; port: string | null; source: "coolify" | "endpoint.md" }[];
+  exposures: { url: string; port: string | null; service: string | null; source: "coolify" | "endpoint.md" }[];
   /** Middlewares Traefik documentés dans `endpoint.md`. */
   middlewares: string[];
 }

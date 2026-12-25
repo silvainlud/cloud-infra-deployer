@@ -79,6 +79,8 @@ pub struct ResourceStatus {
 pub struct Exposure {
     pub url: String,
     pub port: Option<String>,
+    /// Service Docker routé (colonne « Service » de l'endpoint.md) ; inconnu pour les domaines venant de Coolify.
+    pub service: Option<String>,
     /// `coolify` ou `endpoint.md`.
     pub source: &'static str,
 }
@@ -141,6 +143,7 @@ pub fn map_status_with(
                     Exposure {
                         url,
                         port,
+                        service: None,
                         source: "coolify",
                     }
                 })
@@ -152,6 +155,7 @@ pub fn map_status_with(
                     .map(|x| Exposure {
                         url: x.url,
                         port: x.port,
+                        service: Some(x.service),
                         source: "endpoint.md",
                     })
                     .collect()

@@ -31,7 +31,7 @@ export function indexStatus(status: DiagramStatus | undefined): Map<string, Stac
   return out;
 }
 
-export interface Domain { url: string; host: string; path: string; port: string | null; source: "coolify" | "endpoint.md" }
+export interface Domain { url: string; host: string; path: string; port: string | null; service: string | null; source: "coolify" | "endpoint.md" }
 
 /** Domaines d'exposition d'une stack, dédoublonnés (Coolify, sinon `endpoint.md`). */
 export function domainsOf(st: StackStatus | undefined): Domain[] {
@@ -41,7 +41,7 @@ export function domainsOf(st: StackStatus | undefined): Domain[] {
     const key = url + (e.port ?? "");
     if (seen.has(key)) continue;
     seen.add(key);
-    try { const u = new URL(url); out.push({ url, host: u.hostname, path: u.pathname === "/" ? "" : u.pathname, port: e.port, source: e.source }); } catch { out.push({ url, host: e.url, path: "", port: e.port, source: e.source }); }
+    try { const u = new URL(url); out.push({ url, host: u.hostname, path: u.pathname === "/" ? "" : u.pathname, port: e.port, service: e.service ?? null, source: e.source }); } catch { out.push({ url, host: e.url, path: "", port: e.port, service: e.service ?? null, source: e.source }); }
   }
   return out;
 }
