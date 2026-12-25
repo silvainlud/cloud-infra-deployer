@@ -1,7 +1,7 @@
 import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { Via } from "../types";
-import { type Endpoint, type Level, type Model, type ResolvedFlow, VIA_COLOR } from "./model";
+import { type Endpoint, type Level, type Model, type ResolvedFlow, type StackM, VIA_COLOR } from "./model";
 
 export const SIZE = {
   stack: { w: 220, h: 82 },
@@ -19,9 +19,9 @@ export interface LayoutOpts {
   proxyAll?: boolean;
 }
 export type EdgeRole = "direct" | "proxy-in" | "proxy-out";
-export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole }
+export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number } }
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect> }
+export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect> }
 
 interface Item { id: string; w: number; h: number }
 interface Block { pos: Map<string, { x: number; y: number }>; w: number; h: number }
@@ -70,6 +70,8 @@ export function pickHandles(a: Rect, b: Rect): { s: string; t: string } {
 
 export function buildLayout(model: Model, opts: LayoutOpts): Layout {
   const { level } = opts;
+  /** Niveau « Conteneurs » : tout est déplié dans la mise en page. Sinon, une stack dépliée est une surcouche flottante qui ne déplace rien. */
+  const inflow = level === "containers";
   const isExpanded = (stackId: string) => level === "containers" || opts.expanded.has(stackId);
 
   const vis = (ep: Endpoint, service?: string | null): string => {
@@ -112,6 +114,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     } else add(from, to, rf, ports, "direct");
   }
 
+  let overlayRects = new Map<string, Rect>();
   const nodes: Node[] = [];
   const rects = new Map<string, Rect>();
   const parentOf = new Map<string, string>();
@@ -144,13 +147,17 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     // 1. Intérieur de chaque stack dépliée.
     const inner = new Map<string, Block>();
     const stackSize = new Map<string, { w: number; h: number }>();
+    const overlaySize = new Map<string, { w: number; h: number }>();
+    const toOverlay: { s: StackM; zid: string; zx: number }[] = [];
     for (const s of model.stacks.values()) {
       if (!isExpanded(s.id)) { stackSize.set(s.id, SIZE.stack); continue; }
       const own = s.containers.map((c) => ({ id: c.id, ...SIZE.container }));
       const pairs = edgePairs.filter(([a, b]) => a.startsWith(`${s.id}/`) && b.startsWith(`${s.id}/`));
       const blk = layoutBlock(own, pairs, { nodesep: 14, ranksep: 56, cols: 2 });
       inner.set(s.id, blk);
-      stackSize.set(s.id, { w: Math.max(blk.w + GROUP_PAD * 2, 260), h: Math.max(blk.h, 30) + GROUP_HEAD + GROUP_PAD });
+      const full = { w: Math.max(blk.w + GROUP_PAD * 2, 260), h: Math.max(blk.h, 30) + GROUP_HEAD + GROUP_PAD };
+      overlaySize.set(s.id, full);
+      stackSize.set(s.id, inflow ? full : SIZE.stack);
     }
     const ownerOf = (id: string) => {
       const c = model.containers.get(id);
@@ -196,8 +203,10 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
         const base = { parentId: `zone:${zid}`, position: { x: r.x, y: r.y } };
         {
           const s = model.stacks.get(it.id)!;
-          if (!isExpanded(s.id)) {
-            nodes.push({ id: s.id, type: "stack", ...base, style: { width: r.w, height: r.h }, data: { kind: "stack", label: s.name, stack: s } });
+          if (!isExpanded(s.id) || !inflow) {
+            const open = isExpanded(s.id);
+            nodes.push({ id: s.id, type: "stack", ...base, style: { width: r.w, height: r.h }, data: { kind: "stack", label: s.name, stack: s, open } });
+            if (open) toOverlay.push({ s, zid, zx: x0 });
           } else {
             nodes.push({ id: s.id, type: "stackGroup", ...base, style: { width: r.w, height: r.h }, data: { kind: "stack", label: s.name, stack: s, expanded: true } });
             const blk2 = inner.get(s.id)!;
@@ -219,7 +228,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     const extIds = [...usedIds].filter((i) => i.startsWith("ext:"));
     const targetY = new Map<string, number>();
     for (const id of extIds) {
-      const ys = edgePairs.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])).map((n) => rects.get(n)).filter(Boolean).map((r) => r!.y + r!.h / 2);
+      const ys = edgePairs.flatMap(([a, b]) => (a === id ? [b] : b === id ? [a] : [])).map((n) => rects.get(ownerOf(n))).filter(Boolean).map((r) => r!.y + r!.h / 2);
       targetY.set(id, ys.length ? ys.reduce((p, c) => p + c, 0) / ys.length : 0);
     }
     extIds.sort((a, b) => targetY.get(a)! - targetY.get(b)!);
@@ -230,11 +239,44 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       rects.set(id, { x: -(SIZE.external.w + 170), y: top, ...SIZE.external });
       nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 170), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id, key: model.externals.get(id)?.key } });
     }
+    // 4. Surcouches : dans l'espace libre le plus proche de la carte, sans rien déplacer ni recouvrir.
+    const overlays = new Map<string, Rect>();
+    const obstacles = [...rects.entries()].filter(([id]) => !id.startsWith("zone:") && !model.containers.has(id)).map(([, r]) => r);
+    const hit = (a: Rect, b: Rect, m: number) => a.x < b.x + b.w + m && a.x + a.w + m > b.x && a.y < b.y + b.h + m && a.y + a.h + m > b.y;
+    toOverlay.forEach(({ s, zid, zx }, k) => {
+      const size = overlaySize.get(s.id)!, card = rects.get(s.id)!, blk2 = inner.get(s.id)!;
+      let best: Rect | null = null, bestD = Infinity;
+      for (let dx = -1600; dx <= 1600; dx += 30) for (let dy = -1200; dy <= 1200; dy += 30) {
+        const cand = { x: card.x + dx, y: card.y + dy, ...size };
+        const d = Math.hypot(cand.x + size.w / 2 - (card.x + card.w / 2), cand.y + size.h / 2 - (card.y + card.h / 2));
+        if (d >= bestD || obstacles.some((o) => hit(cand, o, 14))) continue;
+        best = cand; bestD = d;
+      }
+      // Aucune place libre : on ancre sur la carte, en recouvrant (les voisins recouverts sont estompés par la page).
+      const abs = best ?? { x: card.x, y: card.y, ...size };
+      obstacles.push(abs);
+      overlays.set(s.id, abs);
+      rects.set(`overlay:${s.id}`, abs);
+      nodes.push({
+        id: `overlay:${s.id}`, type: "stackGroup", parentId: `zone:${zid}`, position: { x: abs.x - zx, y: abs.y }, zIndex: 1000 + k * 10,
+        data: { kind: "stack", label: s.name, stack: s, expanded: true, overlay: true, covering: !best },
+      });
+      for (const c of s.containers) {
+        const cp = blk2.pos.get(c.id)!;
+        nodes.push({
+          id: c.id, type: "container", parentId: `overlay:${s.id}`, position: { x: cp.x + GROUP_PAD, y: cp.y + GROUP_HEAD }, zIndex: 1001 + k * 10,
+          data: { kind: "container", label: c.name, container: c, stack: s },
+        });
+        rects.set(c.id, { x: abs.x + cp.x + GROUP_PAD, y: abs.y + cp.y + GROUP_HEAD, ...SIZE.container });
+      }
+    });
+    overlayRects = overlays;
     // Les parents doivent précéder leurs enfants.
-    const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.parentId && n.type === "container" ? 3 : 2);
+    const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.type === "container" ? 3 : 2);
     nodes.sort((a, b) => order(a) - order(b));
   }
 
+  const touchesOverlay = (id: string) => !inflow && level !== "servers" && rects.has(`overlay:${model.containers.get(id)?.stack}`);
   const edges: Edge[] = [...aggs.values()].map((e, i) => {
     const color = VIA_COLOR[e.via];
     const a = rects.get(e.source), b = rects.get(e.target);
@@ -245,19 +287,45 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     const marker = { type: "arrowclosed" as const, color, width: 16, height: 16 };
     return {
       id: `e${i}:${e.source}>${e.target}:${e.via}`, source: e.source, target: e.target, sourceHandle: h.s, targetHandle: h.t,
-      type: "smoothstep", animated: e.via === "tailnet",
+      type: "flow", animated: e.via === "tailnet",
       markerEnd: marker, markerStart: e.fwd && e.back ? marker : undefined,
       label: label || undefined,
       labelStyle: { fontSize: 10, fontWeight: 600, fill: "#fff" },
       labelBgStyle: { fill: color, fillOpacity: 1 }, labelBgPadding: [5, 2] as [number, number], labelBgBorderRadius: 9,
       style: { stroke: color, strokeWidth: e.via === "local" ? 1.4 : 2, strokeDasharray: uncertain ? "6 4" : undefined },
       data: { flows: e.flows, via: e.via, uncertain, role: e.role } satisfies EdgeData,
+      ...(touchesOverlay(e.source) || touchesOverlay(e.target) ? { zIndex: 1100, interactionWidth: 0 } : {}),
     };
   });
+  spreadLabels(edges, rects);
   for (const n of nodes) {
     const r = rects.get(n.id);
     // Dimensions connues d'avance : les nœuds s'affichent sans attendre la mesure du DOM.
     if (r) { n.width = r.w; n.height = r.h; n.style = { width: r.w, height: r.h, ...n.style }; }
   }
-  return { nodes, edges, rects };
+  return { nodes, edges, rects, overlays: overlayRects };
+}
+
+const handlePoint = (r: Rect, h: string) => (h.endsWith("r") ? { x: r.x + r.w, y: r.y + r.h / 2 } : h.endsWith("l") ? { x: r.x, y: r.y + r.h / 2 } : h.endsWith("t") ? { x: r.x + r.w / 2, y: r.y } : { x: r.x + r.w / 2, y: r.y + r.h });
+
+/** Écarte les pastilles de ports qui se recouvriraient, en les faisant glisser le long de leur lien. */
+function spreadLabels(edges: Edge[], rects: Map<string, Rect>) {
+  const placed: Rect[] = [];
+  for (const e of edges) {
+    if (!e.label) continue;
+    const a = rects.get(e.source), b = rects.get(e.target);
+    if (!a || !b) continue;
+    const s = handlePoint(a, e.sourceHandle ?? "s-r"), t = handlePoint(b, e.targetHandle ?? "t-l");
+    const w = String(e.label).length * 6.5 + 14, h = 18;
+    const horizontalFirst = (e.sourceHandle ?? "s-r").endsWith("r") || (e.sourceHandle ?? "").endsWith("l");
+    const cx = (s.x + t.x) / 2, cy = (s.y + t.y) / 2;
+    const free = (dx: number, dy: number) => !placed.some((p) => cx + dx - w / 2 < p.x + p.w + 3 && cx + dx + w / 2 + 3 > p.x && cy + dy - h / 2 < p.y + p.h + 3 && cy + dy + h / 2 + 3 > p.y);
+    let shift = { dx: 0, dy: 0 };
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
+      const cand = horizontalFirst ? { dx: 0, dy: k * 22 } : { dx: k * (w + 6), dy: 0 };
+      if (free(cand.dx, cand.dy)) { shift = cand; break; }
+    }
+    placed.push({ x: cx + shift.dx - w / 2, y: cy + shift.dy - h / 2, w, h });
+    (e.data as EdgeData).labelShift = shift;
+  }
 }

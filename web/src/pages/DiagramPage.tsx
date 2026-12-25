@@ -5,6 +5,7 @@ import { api } from "../api";
 import DetailPanel, { type Selection } from "../diagram/DetailPanel";
 import { buildLayout, type EdgeData } from "../diagram/layout";
 import { buildModel, type Level, type Model, VIA_COLOR, VIA_LABEL } from "../diagram/model";
+import { edgeTypes } from "../diagram/FlowEdge";
 import { nodeTypes, StateDot } from "../diagram/nodes";
 import { indexStatus, STATE_STYLE } from "../diagram/status";
 import { NodeIcon } from "../diagram/icons";
@@ -36,13 +37,14 @@ function searchHits(model: Model, q: string): Hit[] {
 function activeSet(nodes: Node[], edges: Edge[], sel: Selection) {
   if (!sel) return null;
   const parent = new Map(nodes.map((n) => [n.id, n.parentId]));
-  const incident = (e: Edge, id: string) => [e.source, e.target].some((x) => x === id || parent.get(x) === id);
+  const incident = (e: Edge, id: string) => [e.source, e.target].some((x) => x === id || parent.get(x) === id || parent.get(x) === `overlay:${id}`);
   let base = sel.type === "node" ? edges.filter((e) => incident(e, sel.id)) : edges.filter((e) => e.id === sel.id);
   // Un flux qui passe par Traefik reste lisible de bout en bout : on garde aussi l'autre tronçon.
   const flows = new Set(base.flatMap((e) => (e.data as EdgeData).flows));
   base = edges.filter((e) => base.includes(e) || (e.data as EdgeData).flows.some((f) => flows.has(f)));
   const ids = new Set<string>(sel.type === "node" ? [sel.id] : []);
   for (const e of base) for (const x of [e.source, e.target]) { ids.add(x); const p = parent.get(x); if (p) ids.add(p); }
+  if (sel.type === "node") ids.add(`overlay:${sel.id}`);
   const sp = sel.type === "node" ? parent.get(sel.id) : undefined;
   if (sp) ids.add(sp);
   return { nodes: ids, edges: new Set(base.map((e) => e.id)) };
@@ -98,13 +100,13 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   }, [layout, model, query]);
 
   const nodes = useMemo(() => layout.nodes.map((n) => {
-    const stackId = n.type === "stack" || n.type === "stackGroup" ? n.id : n.type === "container" ? n.parentId : undefined;
+    const stackId = n.type === "stack" || n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : undefined;
     return {
       ...n,
       data: {
         ...n.data,
         dim: !!active && n.type !== "zone" && !active.nodes.has(n.id),
-        picked: selection?.type === "node" && selection.id === n.id,
+        picked: selection?.type === "node" && (selection.id === n.id || (n.type === "stackGroup" && selection.id === (n.data as unknown as { stack: { id: string } }).stack.id)),
         match: matched.has(n.id),
         onToggle: toggleStack,
         state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
@@ -115,7 +117,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   const edges = useMemo(() => layout.edges.map((e) => {
     const on = !active || active.edges.has(e.id);
     return {
-      ...e, className: active && on ? "active" : undefined, zIndex: active && on ? 10 : 0,
+      ...e, className: active && on ? "active" : undefined, zIndex: Math.max(e.zIndex ?? 0, active && on ? 10 : 0),
       style: { ...e.style, opacity: on ? 1 : 0.08, strokeWidth: active && on ? Number(e.style?.strokeWidth ?? 2) + 0.8 : e.style?.strokeWidth },
       labelStyle: { ...e.labelStyle, opacity: on ? 1 : 0 }, labelBgStyle: { ...e.labelBgStyle, opacity: on ? 1 : 0 },
     };
@@ -146,23 +148,47 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     return () => clearTimeout(t);
   }, [level, rf]);
 
+  // Cadre la cible dans la partie visible (le panneau de détail recouvre la droite) une fois la nouvelle mise en page posée.
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const prevViewport = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const hasPanel = useRef(false);
+  hasPanel.current = !!selection;
   useEffect(() => {
     if (!pending) return;
+    const r = layout.overlays.get(pending) ?? layout.rects.get(pending);
+    const box = wrapRef.current;
+    if (!r || !box) return;
     const t = setTimeout(() => {
-      if (rf.getNode(pending)) { rf.fitView({ nodes: [{ id: pending }], duration: 750, maxZoom: 1.15, padding: model.stacks.has(pending) ? 0.35 : 0.6 }); setPending(null); }
-    }, 180);
+      const panel = hasPanel.current ? Math.min(408, box.clientWidth * 0.9) : 0;
+      const availW = box.clientWidth - panel, availH = box.clientHeight;
+      const pad = model.stacks.has(pending) ? 1.5 : 3;
+      const zoom = Math.min(1.15, availW / (r.w * pad), availH / (r.h * pad));
+      if (!prevViewport.current) prevViewport.current = rf.getViewport();
+      rf.setViewport({ x: availW / 2 - (r.x + r.w / 2) * zoom, y: availH / 2 - (r.y + r.h / 2) * zoom, zoom }, { duration: 750 });
+      setPending(null);
+    }, 60);
     return () => clearTimeout(t);
-  }, [pending, layout, rf]);
+  }, [pending, layout, rf, model]);
+
+  /** Désélection : la vue revient en douceur au cadrage d'avant le zoom sur la sélection. */
+  const clearSelection = useCallback(() => {
+    setSelection(null);
+    setPending(null);
+    setExpanded((e) => (e.size ? new Set() : e));
+    const prev = prevViewport.current;
+    prevViewport.current = null;
+    if (prev) rf.setViewport(prev, { duration: 700 });
+  }, [rf]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement)?.tagName === "INPUT";
       if (e.key === "/" && !typing) { e.preventDefault(); searchRef.current?.focus(); }
-      if (e.key === "Escape") { setSelection(null); setQuery(""); (document.activeElement as HTMLElement | null)?.blur(); }
+      if (e.key === "Escape") { clearSelection(); setQuery(""); (document.activeElement as HTMLElement | null)?.blur(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [clearSelection]);
 
   return (
     <div className="space-y-3">
@@ -170,7 +196,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         <h1 className="text-2xl font-semibold">Diagramme réseau</h1>
         <div className="join" role="group" aria-label="Niveau de détail">
           {LEVELS.map((l) => (
-            <button key={l.id} title={l.hint} className={`btn btn-sm join-item ${level === l.id ? "btn-primary" : ""}`} onClick={() => { setLevel(l.id); setSelection(null); }}>{l.label}</button>
+            <button key={l.id} title={l.hint} className={`btn btn-sm join-item ${level === l.id ? "btn-primary" : ""}`} onClick={() => { prevViewport.current = null; setLevel(l.id); setSelection(null); }}>{l.label}</button>
           ))}
         </div>
         <div className="relative">
@@ -196,21 +222,21 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         <StatusLine status={status} unavailable={!coolifyAvailable} onRefresh={() => { status.reload(); onRefresh(); }} />
       </div>
       <div className="relative">
-        <div className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
+        <div ref={wrapRef} className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
           <ReactFlow
-            nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}
+            nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}
             nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false}
             onNodeClick={(ev, n) => {
               if (n.type === "zone") return;
-              setSelection({ type: "node", id: n.id });
+              setSelection({ type: "node", id: n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : n.id });
               // Double-clic (détail du clic = 2) : déplie / replie la stack, ou descend d'un niveau depuis un serveur.
-              if (ev.detail < 2) return;
+              if (ev.detail !== 2) return;
               if (level === "servers" && n.type === "server") setLevel("stacks");
-              else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack(n.id);
-              else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!, false);
+              else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack((n.data as unknown as { stack: { id: string } }).stack.id);
+              else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!.replace(/^overlay:/, ""), false);
             }}
             onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as EdgeData).flows, title: `${e.source} ↔ ${e.target}` })}
-            onPaneClick={() => setSelection(null)}
+            onPaneClick={clearSelection}
           >
             <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.type === "zone" ? "transparent" : n.type === "external" ? "#a78bfa" : n.type === "traefik" ? "#f59e0b" : "#64748b")} maskColor="rgba(100,116,139,0.15)" />
             <Legend hiddenVia={hiddenVia} onToggle={toggleVia} />
@@ -218,7 +244,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         </div>
         {selection ? (
           <aside className="absolute top-3 right-3 bottom-3 w-[24rem] max-w-[90%] z-20 bg-base-100 border border-base-300 rounded-box shadow-xl overflow-y-auto" aria-label="Détail">
-            <DetailPanel model={model} selection={selection} status={statusIndex} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={() => setSelection(null)} />
+            <DetailPanel model={model} selection={selection} status={statusIndex} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={clearSelection} />
           </aside>
         ) : (
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-xs text-base-content/70 bg-base-100/90 border border-base-300 rounded-full px-4 py-1.5 shadow pointer-events-none">
@@ -242,9 +268,19 @@ function StatusLine({ status, unavailable, onRefresh }: { status: ReturnType<typ
 
 import { Panel } from "@xyflow/react";
 function Legend({ hiddenVia, onToggle }: { hiddenVia: Set<Via>; onToggle: (v: Via) => void }) {
+  // Repliée par défaut : elle ne recouvre pas le diagramme tant qu'on ne la demande pas.
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return (
+      <Panel position="bottom-left" className="!ml-16 !mb-3">
+        <button className="btn btn-sm bg-base-100 shadow" onClick={() => setOpen(true)}>Légende &amp; filtres</button>
+      </Panel>
+    );
+  }
   return (
-    <Panel position="top-left" className="!m-3">
+    <Panel position="bottom-left" className="!ml-16 !mb-3">
       <div className="bg-base-100/95 border border-base-300 rounded-lg shadow p-2.5 text-xs space-y-1">
+        <button className="btn btn-ghost btn-xs float-right" onClick={() => setOpen(false)} aria-label="Fermer la légende">✕</button>
         {(Object.keys(VIA_COLOR) as Via[]).map((v) => (
           <label key={v} className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" className="checkbox checkbox-xs" checked={!hiddenVia.has(v)} onChange={() => onToggle(v)} />

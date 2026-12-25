@@ -8,7 +8,7 @@ import { STATE_STYLE } from "./status";
 
 /** Données ajoutées par la page (mise en avant, état Coolify) sans toucher à la mise en page. */
 export interface Decor { dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState }
-type D = Decor & { onToggle?: (id: string) => void; id?: string; kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
+type D = Decor & { open?: boolean; overlay?: boolean; onToggle?: (id: string) => void; id?: string; kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
 
 const SIDES: [string, Position][] = [["r", Position.Right], ["l", Position.Left], ["t", Position.Top], ["b", Position.Bottom]];
 const hidden = { opacity: 0, width: 1, height: 1, minWidth: 1, minHeight: 1, border: 0 };
@@ -42,7 +42,7 @@ export function StackNode({ data }: NodeProps) {
   const d = data as unknown as D;
   const s = d.stack!;
   return (
-    <div className={`w-full h-full rounded-xl border-2 bg-base-100 shadow-sm px-3 py-2 flex flex-col justify-between cursor-pointer hover:shadow-md ${severityBorder(s)} ${ring(d)}`}>
+    <div className={`w-full h-full rounded-xl border-2 bg-base-100 shadow-sm px-3 py-2 flex flex-col justify-between cursor-pointer hover:shadow-md ${d.open ? "border-primary" : severityBorder(s)} ${ring(d)}`}>
       <Handles />
       <div className="flex items-center gap-2.5 min-w-0">
         <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} kind="stack" size={22} /></span>
@@ -75,7 +75,7 @@ export function StackGroupNode({ data }: NodeProps) {
   const d = data as unknown as D;
   const s = d.stack!;
   return (
-    <div className={`w-full h-full rounded-xl border-2 bg-base-100/80 ${severityBorder(s)} ${ring(d)}`}>
+    <div className={`w-full h-full rounded-xl border-2 ${d.overlay ? "bg-base-100 shadow-2xl border-primary stack-overlay" : `bg-base-100/80 ${severityBorder(s)}`} ${ring(d)}`}>
       <Handles />
       <div className="flex items-center gap-2 px-3 h-[46px] border-b border-base-300 cursor-pointer" title="Double-clic pour replier">
         <NodeIcon name={s.name} kind="stack" size={18} />

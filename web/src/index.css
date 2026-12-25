@@ -19,3 +19,7 @@
 .diagram-animating .react-flow__edges, .diagram-animating .react-flow__edgelabel-renderer { opacity: 0; transition-duration: 90ms; }
 @keyframes rf-pop { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: scale(1); } }
 .react-flow__node-container > div { animation: rf-pop 380ms cubic-bezier(.22,.8,.2,1) both; }
+
+/* Surcouche de détail d'une stack : s'ouvre depuis le coin de sa carte, au-dessus du reste. */
+@keyframes rf-overlay { from { opacity: 0; transform: scale(.55); } to { opacity: 1; transform: scale(1); } }
+.stack-overlay { transform-origin: top left; animation: rf-overlay 320ms cubic-bezier(.22,.8,.2,1) both; }
