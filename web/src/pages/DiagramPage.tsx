@@ -1,12 +1,12 @@
 import { Background, Controls, type Edge, MiniMap, type Node, ReactFlow, ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
-import { RefreshCw, Search } from "lucide-react";
+import { Database, Globe, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import DetailPanel, { type Selection } from "../diagram/DetailPanel";
 import { buildLayout, type EdgeData } from "../diagram/layout";
 import { buildModel, type Level, type Model, VIA_COLOR, VIA_LABEL } from "../diagram/model";
-import { nodeTypes } from "../diagram/nodes";
-import { indexStatus } from "../diagram/status";
+import { nodeTypes, StateDot } from "../diagram/nodes";
+import { indexStatus, STATE_STYLE } from "../diagram/status";
 import { NodeIcon } from "../diagram/icons";
 import { useAsync } from "../hooks";
 import type { DiagramView, Via } from "../types";
@@ -223,6 +223,16 @@ function Legend({ hiddenVia, onToggle }: { hiddenVia: Set<Via>; onToggle: (v: Vi
             <span className="inline-block w-6 h-0.5" style={{ background: VIA_COLOR[v] }} />{VIA_LABEL[v]}
           </label>
         ))}
+        <div className="border-t border-base-300 pt-1.5 mt-1.5 space-y-1 text-base-content/80">
+          <div className="flex items-center gap-2"><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#64748b" strokeWidth="2" strokeDasharray="5 3" /></svg>à confirmer</div>
+          <div className="flex items-center gap-2"><span className="badge badge-xs text-white border-0 bg-warning">443</span>port du flux (au survol / zoom)</div>
+          <div className="flex items-center gap-2"><Database size={13} className="text-info" />base avec stockage · <Database size={13} className="text-info opacity-50" />sans stockage</div>
+          <div className="flex items-center gap-2"><Globe size={13} className="text-warning" />exposée publiquement</div>
+          <div className="flex items-center gap-2"><TriangleAlert size={13} className="text-warning" />constat de cohérence</div>
+          <div className="flex items-center gap-3">
+            {(["running", "degraded", "stopped", "unknown"] as const).map((st) => <span key={st} className="flex items-center gap-1"><StateDot state={st} />{STATE_STYLE[st].label}</span>)}
+          </div>
+        </div>
       </div>
     </Panel>
   );
