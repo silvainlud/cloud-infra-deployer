@@ -3,6 +3,7 @@
 
 pub mod databasus;
 pub mod error;
+pub mod fake_zerobyte;
 pub mod fakes;
 pub mod healthchecks;
 pub mod manager;

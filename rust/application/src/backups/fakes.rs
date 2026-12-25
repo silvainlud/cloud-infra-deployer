@@ -796,3 +796,4 @@ mod databasus_tests {
         );
     }
 }
+pub use super::fake_zerobyte::FakeZerobyte;

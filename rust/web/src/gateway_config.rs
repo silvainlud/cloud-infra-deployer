@@ -171,11 +171,16 @@ pub fn build_backups(
     let reader_cfg = cfg.clone();
     let env_for_deps = env.clone();
     let factory: DepsFactory = Arc::new(move |plan, op| {
-        let _ = &env_for_deps;
+        let zerobyte_key = env_for_deps("ZEROBYTE_API_KEY").unwrap_or_default();
         SyncDeps {
             databasus: (!plan.jobs.is_empty())
                 .then(|| Arc::new(deployer_adapters::HttpDatabasus::new(&plan.databasus_url)) as _),
-            zerobyte: None,
+            zerobyte: (!plan.zerobyte_url.is_empty() && !zerobyte_key.is_empty()).then(|| {
+                Arc::new(deployer_adapters::HttpZerobyte::new(
+                    &plan.zerobyte_url,
+                    &zerobyte_key,
+                )) as _
+            }),
             variables: (!clients.is_empty()).then(|| {
                 Arc::new(AliasVariableReader {
                     cfg: reader_cfg.clone(),

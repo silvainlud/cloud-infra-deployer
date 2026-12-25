@@ -585,7 +585,6 @@ pub(super) struct Pair {
     origin: String,
 }
 
-#[allow(dead_code)] // les interrupteurs Zerobyte sont lus par `zerobyte::sync_files`
 pub(super) struct Synchro<'a> {
     pub(super) p: &'a Plan,
     pub(super) d: &'a SyncDeps,
