@@ -41,5 +41,6 @@ Le client gère les deux formats (jeton du corps, d'un en-tête `Authorization` 
 la présence (oui/non) d'un jeton ou d'un cookie, les **noms** des champs et des cookies reçus, jamais les valeurs. Une page HTML ou une redirection 3xx
 désigne un `DATABASUS_URL` qui pointe vers un proxy ou une page de connexion.
 
-Seule la connexion a été revérifiée contre la v3.86.0 ; le reste du contrat (espaces de travail, stockages, bases…) reste celui de la v3.67.1 : la
-synchronisation signale « contrat figé sur 3.67.1 » tant que les tests de contrat n'ont pas été refaits sur la version en place.
+Le contrat complet (espaces de travail, stockages, notifiers, bases, comptes en lecture seule, configuration de sauvegarde) a été comparé à l'OpenAPI
+du tag v3.86.0 : le client Rust et la référence du deployer (`TARGET_VERSION`) sont sur **3.86.0**. Écarts et corrections : `docs/rust/PARITE.md`.
+Une autre version déclenche l'avertissement « contrat figé sur 3.86.0 ».

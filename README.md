@@ -159,7 +159,7 @@ jeton. Les jetons Coolify ne sont jamais journalisés ni renvoyés.
 
 ## Sauvegardes (Databasus, Zerobyte + Healthchecks.io)
 
-`jobs.yaml` (cloud-infra, `src/data2/backups/jobs.yaml`, **format v2** : `jobs.database` + `jobs.files`) décrit les sauvegardes ; la gateway configure **Databasus v3.67.1** (API `/api/v1`),
+`jobs.yaml` (cloud-infra, `src/data2/backups/jobs.yaml`, **format v2** : `jobs.database` + `jobs.files`) décrit les sauvegardes ; la gateway configure **Databasus v3.67.1** côté Go, **v3.86.0** côté Rust (API `/api/v1`),
 **Zerobyte v0.47.1** (API `/api/v1`, clé `x-api-key`) et **Healthchecks.io v5.0.3** (API v3) pour qu'ils y correspondent. Un fichier v1 est refusé avec un message de migration. Personne ne l'appelle à la main : l'action `sauvegardes/` l'enchaîne.
 Spécification : `cloud-infra/docs/specs/sauvegardes.md` (format v2, Zerobyte, risques) et `databasus-sync.md` (Databasus, historique).
 
@@ -261,7 +261,7 @@ Droits : le jeton Coolify de l'équipe de la ressource doit pouvoir **lire** les
 
 ### À tester sur de vraies instances (non faits ici)
 
-Le contrat Databasus est figé par des fixtures et un faux serveur validé contre l'OpenAPI de la v3.67.1 (côté Rust, la connexion est aussi vérifiée sur la v3.86.0 : cookie de session, voir `docs/rust/SAUVEGARDES-LOCAL.md`) ; aucune instance réelle n'a été contactée.
+Le contrat Databasus est figé par des fixtures et un faux serveur validé contre l'OpenAPI de la v3.67.1 (côté Rust : v3.86.0, voir `docs/rust/PARITE.md` et `docs/rust/SAUVEGARDES-LOCAL.md`) ; aucune instance réelle n'a été contactée.
 À vérifier : le corps exact du webhook (mots-clés lus dans le code source de Databasus), la création réelle d'un compte limité,
 l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak, le compte technique sans 2FA, l'API Healthchecks en production.
 

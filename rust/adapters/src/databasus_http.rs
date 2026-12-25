@@ -398,12 +398,14 @@ impl DatabasusPort for HttpDatabasus {
         .await
     }
     async fn read_backup_config(&self, db: &str) -> Result<BackupConfig, BackupError> {
-        self.one(
-            Method::GET,
-            &format!("/backup-configs/{}", path_escape(db)),
-            None,
-        )
-        .await
+        let v: Value = self
+            .one(
+                Method::GET,
+                &format!("/backup-configs/{}", path_escape(db)),
+                None,
+            )
+            .await?;
+        config_from_wire(v)
     }
     async fn save_backup_config(
         &self,
@@ -412,15 +414,53 @@ impl DatabasusPort for HttpDatabasus {
     ) -> Result<BackupConfig, BackupError> {
         let mut c = cfg.clone();
         c.database_id.clear();
-        let body =
-            serde_json::to_value(&c).map_err(|_| BackupError::config("configuration illisible"))?;
-        self.one(
-            Method::PUT,
-            &format!("/backup-configs/{}", path_escape(db)),
-            Some(body),
-        )
-        .await
+        let body = config_to_wire(&c)?;
+        let v: Value = self
+            .one(
+                Method::PUT,
+                &format!("/backup-configs/{}", path_escape(db)),
+                Some(body),
+            )
+            .await?;
+        config_from_wire(v)
     }
+}
+
+/// Databasus 3.86.0 : la configuration porte `storages: [{storageId, sync}]` (le premier est le stockage principal, les suivants reçoivent des
+/// copies) ; avant, un seul `storageId`. Le modèle du deployer ne garde que le stockage principal : les deux formes se lisent.
+fn config_from_wire(mut v: Value) -> Result<BackupConfig, BackupError> {
+    if let Some(o) = v.as_object_mut() {
+        let primary = o
+            .get("storages")
+            .and_then(|s| s.as_array())
+            .map(|a| {
+                a.first()
+                    .and_then(|x| x.get("storageId"))
+                    .cloned()
+                    .unwrap_or(Value::Null)
+            })
+            .or_else(|| o.get("storageId").cloned())
+            .unwrap_or(Value::Null);
+        o.remove("storages");
+        o.insert("storageId".into(), primary);
+    }
+    serde_json::from_value(v).map_err(|_| {
+        BackupError::config("databasus : configuration de sauvegarde illisible (champs inattendus)")
+    })
+}
+
+/// Corps du `PUT /backup-configs/{id}` : `storages` (liste vide = aucun stockage), plus `storageId`.
+fn config_to_wire(c: &BackupConfig) -> Result<Value, BackupError> {
+    let mut v =
+        serde_json::to_value(c).map_err(|_| BackupError::config("configuration illisible"))?;
+    if let Some(o) = v.as_object_mut() {
+        let storages = match o.remove("storageId") {
+            Some(Value::String(id)) if !id.is_empty() => json!([{ "storageId": id }]),
+            _ => json!([]),
+        };
+        o.insert("storages".into(), storages);
+    }
+    Ok(v)
 }
 
 /// Noms (jamais les valeurs) des champs d'un objet JSON.
@@ -496,6 +536,33 @@ mod tests {
     use axum::routing::{get, post};
     use axum::{Json, Router};
     use std::collections::HashMap;
+
+    #[test]
+    fn backup_config_uses_the_storages_list_of_3_86_0_and_still_reads_the_old_form() {
+        let c = BackupConfig {
+            is_backups_enabled: true,
+            storage_id: Some("s1".into()),
+            encryption: "ENCRYPTED".into(),
+            ..Default::default()
+        };
+        let w = config_to_wire(&c).unwrap();
+        assert_eq!(w["storages"], json!([{"storageId": "s1"}]));
+        assert!(w.get("storageId").is_none() && w.get("databaseId").is_none());
+        assert_eq!(
+            config_to_wire(&BackupConfig::default()).unwrap()["storages"],
+            json!([])
+        );
+        // Lecture : nouveau format (copies ignorées, état de synchronisation ignoré), puis ancien format.
+        let r = config_from_wire(json!({"databaseId": "d", "isBackupsEnabled": true, "encryption": "ENCRYPTED",
+            "completedBackupCount": 3, "cleanup": {},
+            "storages": [{"storageId": "s1", "sync": {"storedBackupCount": 1}}, {"storageId": "s2", "sync": {}}]})).unwrap();
+        assert_eq!(r.storage_id.as_deref(), Some("s1"));
+        assert_eq!(r.database_id, "d");
+        let none = config_from_wire(json!({"isBackupsEnabled": false, "storages": []})).unwrap();
+        assert_eq!(none.storage_id, None);
+        let old = config_from_wire(json!({"isBackupsEnabled": true, "storageId": "s9"})).unwrap();
+        assert_eq!(old.storage_id.as_deref(), Some("s9"));
+    }
 
     #[tokio::test]
     async fn a_base_without_scheme_gets_https_and_reports_the_connection_step() {
