@@ -77,12 +77,12 @@ function UserMenu({ me }: { me: Me }) {
             <div className="text-xs text-base-content/60 mt-1">{role.label}</div>
           </div>
           <div className="border-t border-base-300 my-1" />
-          <div className="px-3 py-2">
-            <div className="text-xs text-base-content/60 mb-1">Thème</div>
-            <div className="join w-full" role="radiogroup" aria-label="Thème">
+          <div className="px-3 py-2 flex items-center justify-between gap-3">
+            <span className="text-sm">Thème</span>
+            <div className="flex gap-0.5 p-0.5 rounded-lg bg-base-300" role="radiogroup" aria-label="Thème">
               {THEMES.map(({ id, label, icon: Icon }) => (
-                <button key={id} role="radio" aria-checked={choice === id} title={label} data-theme-choice={id}
-                  className={`btn btn-sm join-item flex-1 ${choice === id ? "btn-primary" : "btn-ghost border-base-300"}`} onClick={() => set(id)}><Icon size={14} />{label}</button>
+                <button key={id} role="radio" aria-checked={choice === id} aria-label={label} title={label} data-theme-choice={id}
+                  className={`grid place-items-center size-8 rounded-md transition-colors ${choice === id ? "bg-primary text-primary-content shadow-sm" : "text-base-content/60 hover:text-base-content"}`} onClick={() => set(id)}><Icon size={15} /></button>
               ))}
             </div>
           </div>
