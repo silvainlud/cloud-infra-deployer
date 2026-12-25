@@ -1,0 +1,32 @@
+# Menu « Conformité »
+
+Regroupe ce qui peut modifier cloud-infra : les **liaisons `.coolify.yaml`** et les **confirmations** (voir `CONFIRMATIONS.md`). Un **en-tête de suivi commun**
+affiche, par source, le nombre de changements en attente, l'aperçu du diff global, la dernière pull request proposée et le bouton unique
+« Proposer une pull request ».
+
+## Choix : une seule pull request
+
+Toutes les sources prêtes partent dans **une** pull request (branche `conformite/AAAAMMJJ-HHMMSS`, un commit), avec une section par source dans le corps.
+Les deux sources partagent le même adaptateur GitHub (`DEPLOY_GITHUB_*`) ; chacune garde son brouillon (SQLite) et est marquée « proposée » avec le lien.
+La page Confirmations garde son propre bouton (route `/confirmations`) : il propose une pull request limitée à cette source (branche `confirmations/…`).
+Deux sources ne peuvent pas modifier le même fichier dans la même proposition (refus expliqué). Le menu Traefik reste une page de consultation (aucune
+modification à proposer).
+
+## Liaisons `.coolify.yaml`
+
+Pour chaque stack déployable (dossier avec un compose), l'état est : **lié**, **manquant**, **incohérent**, **illisible** ou **non vérifiable** (API Coolify de
+l'équipe illisible : seuls les contrôles locaux sont faits). Contrôles contre Coolify (lecture seule) : uuid inconnu, type, nom, Base Directory + Docker Compose
+Location (doit désigner `/src/<stack>`), projet, environnement, serveur (avertissement seulement : les noms Coolify peuvent différer des clés du dépôt), et serveur
+du fichier ≠ serveur du dossier. La correction proposée est un texte complet (style des fichiers existants, relu par le schéma) :
+- ressource candidate = celle dont Base Directory/Docker Compose Location pointent la stack (100) ou dont le nom est celui de la stack (60) ; proposée seulement si elle est sans ambiguïté et n'est pas déjà liée ailleurs ;
+- stack d'une famille (`src/project/keycloak/{database,keycloak}`) : la clé est ajoutée au fichier du dossier parent, sans toucher aux autres.
+
+« Ajouter au brouillon » (opérateur, CSRF) enregistre la correction (table `coolify_link_drafts`, migration 0006) ; plusieurs stacks d'un même fichier s'y cumulent,
+le retrait retire tout le fichier. Un brouillon est **obsolète** si le fichier a changé dans le dépôt depuis la décision, et disparaît une fois la pull request fusionnée
+(le clone contient alors le texte proposé). Jamais d'écriture sur le disque de cloud-infra.
+
+## API
+
+`GET /api/conformite` (suivi), `POST /api/conformite/pull-request` (opérateur), `GET /api/conformite/coolify`, `PUT /api/conformite/coolify/brouillon` (opérateur).
+Tests : `cargo test -p deployer-domain coolify_link`, `-p deployer-application compliance`, `-p deployer-web --test api` ; Playwright
+`web/tests/conformite.e2e.cjs` avec `web/tests/mock/fmock.py` (scénarios `operator`, `viewer`, `sans-jeton`).
