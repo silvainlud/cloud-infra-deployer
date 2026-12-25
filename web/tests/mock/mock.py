@@ -1,7 +1,7 @@
 # API simulée pour les tests de bout en bout : sert web/dist et construit /api/diagram depuis cloud-infra (chemins du poste de dev). Usage : python3 web/tests/mock/mock.py 8765
 import http.server, json, os, sys, yaml, glob, random
 sys.path.insert(0, os.path.dirname(__file__))
-import bmock
+import bmock, rmock
 import re
 ENDP='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra/src/'
 def expo(p):
@@ -60,6 +60,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             return s.j(bmock.view())
         if s.path.startswith('/api/sauvegardes/sync/'):
             o=bmock.get(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
+        if s.path=='/api/pipelines': return s.j(rmock.PIPES)
+        if s.path.startswith('/api/runs?'): return s.j(rmock.RUNS)
+        if s.path.startswith('/api/runs/'):
+            o=rmock.detail(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
         if s.path=='/api/diagram': return s.j(view)
         if s.path=='/api/diagram/status':
             if os.environ.get('NOSTATUS'): return s.j({'code':'x','message':'down'},502)

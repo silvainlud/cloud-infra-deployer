@@ -117,7 +117,7 @@ export function buildModel(view: DiagramView): Model {
   return { view, servers, externals, stacks, containers, flows };
 }
 
-export const VIA_COLOR: Record<Via, string> = { public: "#f59e0b", tailnet: "#16a34a", local: "#94a3b8" };
+export const VIA_COLOR: Record<Via, string> = { public: "#d97706", tailnet: "#16a34a", local: "#74829a" };
 export const VIA_LABEL: Record<Via, string> = { public: "Public (Traefik)", tailnet: "Tailnet (Headscale)", local: "Réseau Docker local" };
 
 export function nodeTitle(model: Model, id: string): string {
