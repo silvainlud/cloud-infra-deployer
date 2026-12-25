@@ -3,6 +3,7 @@
 
 use super::ports::{CreateService, TraefikCoolify};
 use crate::backups::BackupError;
+use crate::operations::{OperationStore, INTERRUPTED, KIND_TRAEFIK};
 use chrono::{DateTime, Utc};
 use deployer_domain::traefik::{
     b64_map, extract_result, validate, Batch, TraefikConfig, WriterResult, COMPOSE_SERVICE,
@@ -150,6 +151,7 @@ pub struct TraefikManager {
     pub proxy_timeout: Option<Duration>,
     pub proxy_stability: Option<Duration>,
     pub(super) inner: Arc<Mutex<Inner>>,
+    store: Option<Arc<dyn OperationStore>>,
 }
 
 fn new_id() -> String {
@@ -195,7 +197,57 @@ impl TraefikManager {
             proxy_timeout: None,
             proxy_stability: None,
             inner: Arc::default(),
+            store: None,
         }
+    }
+
+    /// Persiste les opérations et recharge l'historique : une opération restée `en_cours` (arrêt brutal) est marquée en échec.
+    pub fn with_store(mut self, store: Arc<dyn OperationStore>) -> Self {
+        let now = (self.now)();
+        {
+            let mut g = self.inner.lock().unwrap();
+            for json in store.load(KIND_TRAEFIK, 200) {
+                let Ok(mut op) = serde_json::from_str::<Operation>(&json) else {
+                    continue;
+                };
+                if op.state == STATE_RUNNING {
+                    op.state = STATE_FAILED.into();
+                    op.finished = Some(now);
+                    for t in op.targets.values_mut() {
+                        if t.state == STATE_RUNNING {
+                            t.state = STATE_FAILED.into();
+                            t.error = INTERRUPTED.into();
+                        }
+                    }
+                    if let Ok(j) = serde_json::to_string(&op) {
+                        store.save(KIND_TRAEFIK, &op.id, op.started, &j);
+                    }
+                }
+                g.ops.insert(op.id.clone(), (op, String::new()));
+            }
+        }
+        self.store = Some(store);
+        self
+    }
+
+    fn persist(&self, op: &Operation) {
+        if let (Some(s), Ok(j)) = (&self.store, serde_json::to_string(op)) {
+            s.save(KIND_TRAEFIK, &op.id, op.started, &j);
+        }
+    }
+
+    /// Opérations connues, de la plus récente à la plus ancienne.
+    pub fn list(&self) -> Vec<Operation> {
+        let mut v: Vec<Operation> = self
+            .inner
+            .lock()
+            .unwrap()
+            .ops
+            .values()
+            .map(|(o, _)| o.clone())
+            .collect();
+        v.sort_by_key(|o| std::cmp::Reverse(o.started));
+        v
     }
 
     pub fn with_clock(mut self, now: Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>) -> Self {
@@ -286,6 +338,7 @@ impl TraefikManager {
     }
 
     pub(super) fn register(&self, op: Operation, key: String) {
+        self.persist(&op);
         self.inner
             .lock()
             .unwrap()
@@ -294,12 +347,14 @@ impl TraefikManager {
     }
 
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut Operation) -> R) -> Option<R> {
-        self.inner
-            .lock()
-            .unwrap()
-            .ops
-            .get_mut(id)
-            .map(|(o, _)| f(o))
+        let (r, snapshot) = {
+            let mut g = self.inner.lock().unwrap();
+            let (o, _) = g.ops.get_mut(id)?;
+            let r = f(o);
+            (r, o.clone())
+        };
+        self.persist(&snapshot);
+        Some(r)
     }
 
     pub(super) fn finish(&self, id: &str) {

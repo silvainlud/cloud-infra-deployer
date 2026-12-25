@@ -152,6 +152,7 @@ pub fn build_backups(
     resources: &ResourcesConfig,
     env: deployer_application::backups::EnvFn,
     envs_path: &str,
+    ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 ) -> Option<Arc<deployer_application::backups::BackupManager>> {
     use deployer_application::backups::variables::{AliasVariableReader, CoolifyVariableSource};
     use deployer_application::backups::{BackupManager, DepsFactory, SyncDeps};
@@ -196,16 +197,18 @@ pub fn build_backups(
             }),
         }
     });
-    Some(Arc::new(BackupManager::new(cfg, env, factory)))
+    let m = BackupManager::new(cfg, env, factory);
+    Some(Arc::new(match ops {
+        Some(s) => m.with_store(s),
+        None => m,
+    }))
 }
 
-/// Synchronisation Traefik, active si `DEPLOY_TRAEFIK_FILE` est défini. `DEPLOY_TRAEFIK_COOLIFY` désigne la paire
-/// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui porte les deux serveurs). Un `traefik.yaml` invalide
-/// interdit le démarrage.
 /// Volet crons : actif dès qu'une ressource a un bloc `crons` (et que la section `sauvegardes` fournit les URL Healthchecks).
 pub fn build_crons(
     resources: &ResourcesConfig,
     env: deployer_application::backups::EnvFn,
+    ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 ) -> Option<Arc<deployer_application::crons::CronsManager>> {
     if !resources.resources.values().any(|r| r.crons.is_some()) {
         return None;
@@ -216,12 +219,21 @@ pub fn build_crons(
         env,
         Arc::new(deployer_adapters::HttpHealthchecksFactory { base }),
     )
-    .map(Arc::new)
+    .map(|m| {
+        Arc::new(match ops {
+            Some(s) => m.with_store(s),
+            None => m,
+        })
+    })
 }
 
+/// Synchronisation Traefik, active si `DEPLOY_TRAEFIK_FILE` est défini. `DEPLOY_TRAEFIK_COOLIFY` désigne la paire
+/// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui porte les deux serveurs). Un `traefik.yaml` invalide
+/// interdit le démarrage.
 pub fn build_traefik(
     cfg: &GatewayConfig,
     env: EnvFn,
+    ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 ) -> Result<Option<Arc<deployer_application::traefik::TraefikManager>>, String> {
     let Some(file) = env("DEPLOY_TRAEFIK_FILE") else {
         return Ok(None);
@@ -247,9 +259,11 @@ pub fn build_traefik(
         &token,
         &cfg.envs_path,
     ));
-    Ok(Some(Arc::new(
-        deployer_application::traefik::TraefikManager::new(tcfg, client, cfg.state_dir.clone()),
-    )))
+    let m = deployer_application::traefik::TraefikManager::new(tcfg, client, cfg.state_dir.clone());
+    Ok(Some(Arc::new(match ops {
+        Some(s) => m.with_store(s),
+        None => m,
+    })))
 }
 
 /// Ouvre la base SQLite, importe une fois les anciens JSON (`runs/*.json`, `etat.json`) des dossiers donnés, applique la

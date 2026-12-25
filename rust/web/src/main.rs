@@ -114,6 +114,7 @@ async fn start_gateway(
     gcfg: &GatewayConfig,
     runs: Arc<dyn RunStore>,
     state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
+    ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 ) -> Result<(tokio::net::TcpListener, axum::Router), String> {
     let resources = load_resources(&gcfg.resources_file).map_err(|e| {
         format!("fichier d'autorisation invalide ou absent (refus de démarrer): {e}")
@@ -130,16 +131,20 @@ async fn start_gateway(
         &resources,
         Arc::new(|k: &str| process_env(k)),
         &gcfg.envs_path,
+        ops.clone(),
     );
     if backups.is_some() {
         tracing::info!("volet sauvegardes actif (/v1/sauvegardes)");
     }
-    let crons =
-        deployer_web::gateway_config::build_crons(&resources, Arc::new(|k: &str| process_env(k)));
+    let crons = deployer_web::gateway_config::build_crons(
+        &resources,
+        Arc::new(|k: &str| process_env(k)),
+        ops.clone(),
+    );
     if crons.is_some() {
         tracing::info!("synchronisation des crons active (/v1/crons)");
     }
-    let traefik = deployer_web::gateway_config::build_traefik(gcfg, &process_env)?;
+    let traefik = deployer_web::gateway_config::build_traefik(gcfg, &process_env, ops)?;
     if let Some(t) = &traefik {
         // balayage des services éphémères orphelins d'un arrêt brutal ; un échec ne bloque pas le démarrage
         match tokio::time::timeout(std::time::Duration::from_secs(30), t.recover()).await {
@@ -200,21 +205,24 @@ async fn gateway_only(args: &[String]) {
         .db_path
         .clone()
         .or_else(|| gcfg.state_dir.as_ref().map(|d| d.join("deployer.db")));
-    let (runs, state): (
+    type Stores = (
         Arc<dyn RunStore>,
         Arc<dyn deployer_application::deploy::DeployStateStore>,
-    ) = match db_path {
+        Option<Arc<dyn deployer_application::operations::OperationStore>>,
+    );
+    let (runs, state, ops): Stores = match db_path {
         Some(p) => {
             let imports: Vec<_> = gcfg.state_dir.iter().cloned().collect();
             let db = open_storage(&p, &imports, retention).unwrap_or_else(|e| fail(&e));
             (
                 Arc::new(SqliteRunStore::new(db.clone())),
-                Arc::new(SqliteDeployStateStore::new(db)),
+                Arc::new(SqliteDeployStateStore::new(db.clone())),
+                Some(Arc::new(deployer_adapters::SqliteOperationStore::new(db))),
             )
         }
-        None => (Arc::new(MemRunStore::default()), Arc::new(MemoryOnly)),
+        None => (Arc::new(MemRunStore::default()), Arc::new(MemoryOnly), None),
     };
-    let (listener, app) = start_gateway(&gcfg, runs, state)
+    let (listener, app) = start_gateway(&gcfg, runs, state, ops)
         .await
         .unwrap_or_else(|e| fail(&e));
     axum::serve(listener, app)
@@ -315,6 +323,9 @@ async fn serve() {
             &gcfg,
             gateway_runs,
             Arc::new(SqliteDeployStateStore::new(db.clone())),
+            Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
+                db.clone(),
+            ))),
         )
         .await
         .unwrap_or_else(|e| fail(&e));

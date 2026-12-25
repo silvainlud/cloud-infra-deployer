@@ -4,10 +4,12 @@
 //! `spawn_blocking`. Les migrations (`migrations/*.sql`) sont versionnées et appliquées au démarrage, chacune dans une transaction.
 
 mod import;
+mod operation_store;
 mod run_store;
 mod state_store;
 
 pub use import::{import_json, ImportReport};
+pub use operation_store::SqliteOperationStore;
 pub use run_store::SqliteRunStore;
 pub use state_store::SqliteDeployStateStore;
 
@@ -25,7 +27,15 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "imports",
         include_str!("../../migrations/0002_imports.sql"),
     ),
+    (
+        3,
+        "operations",
+        include_str!("../../migrations/0003_operations.sql"),
+    ),
 ];
+
+/// Nombre d'opérations gardées par type (les plus récentes).
+pub const KEPT_OPERATIONS: i64 = 200;
 
 /// Durée de conservation de l'état des déploiements.
 pub const DEPLOY_STATE_RETENTION_HOURS: i64 = 24;
@@ -116,6 +126,8 @@ impl SqliteDb {
             .execute("DELETE FROM runs WHERE started_at < ?1", [&cutoff])
             .map_err(se)?;
         let state_cutoff = ts(now - chrono::Duration::hours(DEPLOY_STATE_RETENTION_HOURS));
+        conn.execute("DELETE FROM operations WHERE started_at < ?1", [&cutoff])
+            .map_err(se)?;
         conn.execute(
             "DELETE FROM deploy_state WHERE updated_at < ?1",
             [&state_cutoff],

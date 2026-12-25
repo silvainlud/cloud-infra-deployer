@@ -4,6 +4,7 @@ pub mod backups;
 pub mod crons;
 pub mod deploy;
 pub mod error;
+pub mod operations;
 pub mod pipelines;
 pub mod ports;
 pub mod runs;

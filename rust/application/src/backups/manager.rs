@@ -2,6 +2,7 @@
 
 use super::sync::{missing_secrets, synchronize, EnvFn, Report, SyncDeps, SyncOptions};
 use super::BackupError;
+use crate::operations::{OperationStore, INTERRUPTED, KIND_BACKUPS};
 use chrono::{DateTime, Utc};
 use deployer_domain::backups::Plan;
 use deployer_domain::deploy::BackupsConfig;
@@ -70,6 +71,7 @@ pub struct BackupManager {
     env: EnvFn,
     deps: DepsFactory,
     ops: Arc<Mutex<Ops>>,
+    store: Option<Arc<dyn OperationStore>>,
 }
 
 impl BackupManager {
@@ -79,7 +81,44 @@ impl BackupManager {
             env,
             deps,
             ops: Arc::default(),
+            store: None,
         }
+    }
+
+    /// Persiste les opérations et recharge l'historique : une opération restée `en_cours` est marquée en échec.
+    pub fn with_store(mut self, store: Arc<dyn OperationStore>) -> Self {
+        {
+            let mut g = self.ops.lock().unwrap();
+            let mut loaded: Vec<Operation> = store
+                .load(KIND_BACKUPS, KEPT_OPERATIONS)
+                .iter()
+                .filter_map(|j| serde_json::from_str(j).ok())
+                .collect();
+            loaded.reverse();
+            for op in &mut loaded {
+                if op.state == STATE_RUNNING {
+                    op.state = STATE_FAILED.into();
+                    op.finished = Some(Utc::now());
+                    op.error = INTERRUPTED.into();
+                    persist(Some(&store), op);
+                }
+            }
+            g.list.extend(loaded);
+        }
+        self.store = Some(store);
+        self
+    }
+
+    /// Opérations connues, de la plus récente à la plus ancienne.
+    pub fn list(&self) -> Vec<Operation> {
+        self.ops
+            .lock()
+            .unwrap()
+            .list
+            .iter()
+            .rev()
+            .cloned()
+            .collect()
     }
 
     pub fn config(&self) -> &BackupsConfig {
@@ -139,6 +178,7 @@ impl BackupManager {
             error: String::new(),
             report: None,
         };
+        persist(self.store.as_ref(), &op);
         ops.list.push_back(op.clone());
         while ops.list.len() > KEPT_OPERATIONS {
             ops.list.pop_front();
@@ -148,7 +188,7 @@ impl BackupManager {
         tracing::info!(id = %id, dry_run = dry, commit = %req.commit, jobs = plan.jobs.len(), fichiers = plan.files.len(),
             "📥 synchronisation des sauvegardes acceptée");
         let deps = (self.deps)(&plan, &id);
-        let (ops, env) = (self.ops.clone(), self.env.clone());
+        let (ops, env, store) = (self.ops.clone(), self.env.clone(), self.store.clone());
         let id_task = id.clone();
         let minutes = u64::from(self.cfg.delay_minutes.max(1));
         let delete = req.delete_orphans;
@@ -175,6 +215,7 @@ impl BackupManager {
                     op.state = STATE_FAILED.into();
                     op.error = e.reduced(&id_task);
                 }
+                persist(store.as_ref(), op);
             }
             g.active.clear();
             if let Err(e) = &res {
@@ -199,5 +240,11 @@ impl BackupManager {
     /// Identifiant de l'opération en cours, vide sinon.
     pub fn active(&self) -> String {
         self.ops.lock().unwrap().active.clone()
+    }
+}
+
+fn persist(store: Option<&Arc<dyn OperationStore>>, op: &Operation) {
+    if let (Some(s), Ok(j)) = (store, serde_json::to_string(op)) {
+        s.save(KIND_BACKUPS, &op.id, op.started, &j);
     }
 }

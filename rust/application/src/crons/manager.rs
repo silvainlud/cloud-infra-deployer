@@ -3,6 +3,7 @@
 
 use super::sync::{synchronize, CronsReport, SyncOptions};
 use crate::backups::{BackupError, HealthchecksFactory};
+use crate::operations::{OperationStore, INTERRUPTED, KIND_CRONS};
 use chrono::{DateTime, Utc};
 use deployer_domain::backups::env::healthchecks_api_key_var;
 use deployer_domain::crons::Plan;
@@ -50,7 +51,7 @@ pub struct CronsOperation {
     pub error: String,
     #[serde(rename = "rapport", default, skip_serializing_if = "Option::is_none")]
     pub report: Option<CronsReport>,
-    /// Dépôt propriétaire de la demande : jamais sérialisé.
+    /// Dépôt propriétaire de la demande : jamais rendu par l'API (voir `Stored` pour la persistance).
     #[serde(skip)]
     repository: String,
 }
@@ -77,9 +78,67 @@ pub struct CronsManager {
     env: EnvFn,
     hc: Arc<dyn HealthchecksFactory>,
     ops: Arc<Mutex<Ops>>,
+    store: Option<Arc<dyn OperationStore>>,
+}
+
+/// Forme persistée : le dépôt propriétaire est gardé à part de l'opération rendue par l'API.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    repository: String,
+    op: CronsOperation,
+}
+
+fn persist(store: Option<&Arc<dyn OperationStore>>, op: &CronsOperation) {
+    let st = Stored {
+        repository: op.repository.clone(),
+        op: op.clone(),
+    };
+    if let (Some(s), Ok(j)) = (store, serde_json::to_string(&st)) {
+        s.save(KIND_CRONS, &op.id, op.started, &j);
+    }
 }
 
 impl CronsManager {
+    /// Persiste les opérations et recharge l'historique : une opération restée `en_cours` est marquée en échec.
+    pub fn with_store(mut self, store: Arc<dyn OperationStore>) -> Self {
+        {
+            let mut g = self.ops.lock().unwrap();
+            let mut loaded: Vec<CronsOperation> = store
+                .load(KIND_CRONS, KEPT_OPERATIONS)
+                .iter()
+                .filter_map(|j| serde_json::from_str::<Stored>(j).ok())
+                .map(|s| CronsOperation {
+                    repository: s.repository,
+                    ..s.op
+                })
+                .collect();
+            loaded.reverse();
+            for op in &mut loaded {
+                if op.state == STATE_RUNNING {
+                    op.state = STATE_FAILED.into();
+                    op.finished = Some(Utc::now());
+                    op.error = INTERRUPTED.into();
+                    persist(Some(&store), op);
+                }
+            }
+            g.list.extend(loaded);
+        }
+        self.store = Some(store);
+        self
+    }
+
+    /// Opérations connues sans URL de ping, de la plus récente à la plus ancienne.
+    pub fn list(&self) -> Vec<CronsOperation> {
+        self.ops
+            .lock()
+            .unwrap()
+            .list
+            .iter()
+            .rev()
+            .map(|o| o.clone().without_urls())
+            .collect()
+    }
+
     pub fn new(
         resources: ResourcesConfig,
         env: EnvFn,
@@ -92,6 +151,7 @@ impl CronsManager {
             env,
             hc,
             ops: Arc::default(),
+            store: None,
         })
     }
 
@@ -144,6 +204,7 @@ impl CronsManager {
             report: None,
             repository: repository.to_string(),
         };
+        persist(self.store.as_ref(), &op);
         ops.list.push_back(op.clone());
         while ops.list.len() > KEPT_OPERATIONS {
             ops.list.pop_front();
@@ -153,7 +214,7 @@ impl CronsManager {
         tracing::info!(id = %id, ressource = %alias, dry_run = dry, supprimer_orphelins = delete, commit = %req.commit,
             crons = plan.crons.len(), plan_sha256 = %plan.sha256, "📥 synchronisation des crons acceptée");
         let client = self.hc.client(&key);
-        let (ops, maximum) = (self.ops.clone(), cfg.maximum as usize);
+        let (ops, maximum, store) = (self.ops.clone(), cfg.maximum as usize, self.store.clone());
         let minutes = u64::from(self.backups.delay_minutes.max(1));
         let ping_base = self
             .backups
@@ -184,6 +245,7 @@ impl CronsManager {
                     op.state = STATE_FAILED.into();
                     op.error = e.reduced(&id);
                 }
+                persist(store.as_ref(), op);
             }
             g.active.remove(&plan.resource);
             if let Err(e) = &res {
@@ -224,5 +286,94 @@ impl CronsOperation {
     fn without_urls(mut self) -> Self {
         self.report = self.report.map(|r| r.without_urls());
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backups::fakes::FakeHealthchecks;
+    use crate::operations::MemOperationStore;
+    use deployer_domain::crons::{validate, CronsFile, Options};
+
+    const YAML: &str = "
+version: 1
+serveurs: { project: { coolify: PROJECT } }
+ressources:
+  batch:
+    serveur: project
+    uuid: \"dddddddddddddddddddddddd\"
+    depots: [o/batch]
+    environnements: [production]
+    variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$' }
+    crons: { namespace: media }
+sauvegardes:
+  depots: [o/infra]
+  refs: [refs/heads/main]
+  environnements: [x]
+  workflows: [\".github/workflows/s.yml@refs/heads/main\"]
+  namespaces: [media]
+  databasus_url: https://d.test
+  healthchecks_url: https://h.test
+  healthchecks_ping_url: https://p.test/ping
+";
+
+    fn manager(store: Arc<MemOperationStore>) -> CronsManager {
+        let hc = FakeHealthchecks::new(&["K"]);
+        let env: EnvFn = Arc::new(|k| (k == "HC_API_KEY_MEDIA").then(|| "K".to_string()));
+        CronsManager::new(ResourcesConfig::parse(YAML).unwrap(), env, Arc::new(hc))
+            .unwrap()
+            .with_store(store)
+    }
+
+    #[tokio::test]
+    async fn operations_survive_a_restart_and_an_interrupted_one_fails() {
+        let store = Arc::new(MemOperationStore::default());
+        let m = manager(store.clone());
+        let plan = validate(
+            &CronsFile::parse(
+                "version: 1\nressource: batch\ncrons:\n  ab:\n    nom: X\n    periode: 1h\n",
+            )
+            .unwrap(),
+            &Options::default(),
+        )
+        .plan
+        .unwrap();
+        let op = m
+            .launch(
+                "o/batch",
+                CronsRequest {
+                    plan: Some(plan),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        for _ in 0..200 {
+            if m.get(&op.id, "o/batch")
+                .is_some_and(|o| o.state != STATE_RUNNING)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let m2 = manager(store.clone());
+        let got = m2.get(&op.id, "o/batch").expect("rechargée");
+        assert_eq!(got.state, STATE_SUCCEEDED);
+        assert!(
+            m2.get(&op.id, "autre/depot").is_none(),
+            "le dépôt propriétaire est conservé"
+        );
+        // une opération restée en cours est marquée en échec au redémarrage
+        let mut running = got.clone();
+        running.id = "zz".into();
+        running.state = STATE_RUNNING.into();
+        persist(Some(&(store.clone() as Arc<dyn OperationStore>)), &running);
+        let m3 = manager(store);
+        let o = m3.get("zz", "o/batch").unwrap();
+        assert_eq!(
+            (o.state.as_str(), o.error.as_str()),
+            (STATE_FAILED, INTERRUPTED)
+        );
+        assert_eq!(m3.list().len(), 2);
     }
 }

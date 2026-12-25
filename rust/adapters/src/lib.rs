@@ -27,7 +27,9 @@ pub use github_oidc::{GithubOidcVerifier, HttpJwks};
 pub use healthchecks_http::{HttpHealthchecks, HttpHealthchecksFactory};
 pub use journal_tracing::TracingJournal;
 pub use repo_fs::FsInfraRepo;
-pub use sqlite::{import_json, SqliteDb, SqliteDeployStateStore, SqliteRunStore};
+pub use sqlite::{
+    import_json, SqliteDb, SqliteDeployStateStore, SqliteOperationStore, SqliteRunStore,
+};
 pub use store_mem::MemRunStore;
 pub use writer_fs::FsWriter;
 pub use zerobyte_http::HttpZerobyte;

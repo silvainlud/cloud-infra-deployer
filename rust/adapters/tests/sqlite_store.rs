@@ -116,13 +116,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 2);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 2);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 3);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 3);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 2);
+    assert_eq!(n, 3);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -145,7 +145,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 2);
+    assert_eq!(db.schema_version().unwrap(), 3);
     let r = SqliteRunStore::new(db).get("old").await.unwrap().unwrap();
     assert_eq!(
         (r.status, r.trigger.actor.as_str()),
@@ -299,4 +299,24 @@ fn backup_gives_a_consistent_copy_that_opens() {
         Some("{\"x\":1}")
     );
     assert!(db.backup_to(&copy).is_err(), "pas d'écrasement");
+}
+
+#[test]
+fn operations_are_stored_listed_newest_first_and_purged() {
+    use chrono::{Duration, Utc};
+    use deployer_adapters::SqliteOperationStore;
+    use deployer_application::operations::OperationStore;
+    let db = SqliteDb::open_in_memory().unwrap();
+    let s = SqliteOperationStore::new(db.clone());
+    let now = Utc::now();
+    s.save("crons", "a", now - Duration::days(100), "{\"v\":1}");
+    s.save("crons", "b", now, "{\"v\":2}");
+    s.save("traefik", "c", now, "{\"v\":3}");
+    s.save("crons", "b", now, "{\"v\":4}");
+    assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
+    assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
+    assert_eq!(s.load("traefik", 10).len(), 1);
+    assert_eq!(db.schema_version().unwrap(), 3);
+    db.purge(now, 90).unwrap();
+    assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }
