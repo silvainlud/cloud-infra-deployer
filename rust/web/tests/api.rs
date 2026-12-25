@@ -198,6 +198,27 @@ async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findi
         "{codes:?}"
     );
     assert!(run["events"].as_array().unwrap().len() >= 6);
+    // Une étape par action réelle et par groupe de règles, avec ses éléments.
+    let steps = run["report"]["steps"].as_array().unwrap();
+    let names: Vec<&str> = steps.iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "Lecture du dépôt",
+            "Lecture de Coolify",
+            "Vérification : diagramme réseau",
+            "Vérification : liaisons Coolify des stacks",
+            "Vérification : ressources Coolify",
+        ]
+    );
+    let diag = &steps[2];
+    assert_eq!(diag["status"], "warning");
+    assert!(diag["items"].as_u64().unwrap() >= 1);
+    assert!(diag["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["kind"] == "diagramme-service-inconnu" && e["status"] == "failed"));
     let (_, list) = call(&app, "GET", "/api/runs", Some(&op), false).await;
     assert_eq!(list[0]["id"], id.as_str());
     let (_, view) = call(&app, "GET", "/api/diagram", Some(&op), false).await;

@@ -239,47 +239,105 @@ impl Pipeline for ConsistencyPipeline {
             .into_iter()
             .collect();
         let inventory = ctx
-            .step("Lecture de Coolify", async {
+            .step_with("Lecture de Coolify", async {
                 let inv = self.coolify.inventory(&teams).await;
                 let n: usize = inv.teams.values().map(Vec::len).sum();
-                for (t, why) in &inv.unreachable {
-                    ctx.warn(
-                        "Lecture de Coolify",
-                        format!("équipe {t} illisible : {why}"),
-                    );
-                }
-                Ok((
-                    inv.clone(),
-                    format!(
-                        "{n} ressources, {} équipe(s) illisible(s)",
-                        inv.unreachable.len()
-                    ),
-                ))
-            })
-            .await?;
-        let findings = ctx
-            .step("Vérifications", async {
-                let f = check_consistency(&ConsistencyInput {
-                    catalog: &catalog,
-                    diagram: &diagram,
-                    coolify: &inventory,
-                });
-                for x in &f {
-                    let lvl = match x.severity {
-                        Severity::Error => Level::Error,
-                        Severity::Warning => Level::Warn,
-                        Severity::Info => Level::Info,
+                let mut els: Vec<StepElement> = vec![];
+                for t in &teams {
+                    let (status, action, detail) = match inv.unreachable.get(t) {
+                        Some(why) => (StepStatus::Warning, "illisible", why.to_string()),
+                        None => (
+                            StepStatus::Ok,
+                            "lue",
+                            format!("{} ressource(s)", inv.teams.get(t).map_or(0, Vec::len)),
+                        ),
                     };
-                    ctx.log(
-                        lvl,
-                        "Vérifications",
-                        format!("[{}] {} : {}", x.code, x.subject, x.message),
-                    );
+                    els.push(StepElement {
+                        kind: "équipe Coolify".into(),
+                        key: t.clone(),
+                        action: action.into(),
+                        status,
+                        detail,
+                        ..Default::default()
+                    });
                 }
-                let detail = format!("{} constat(s)", f.len());
-                Ok((f, detail))
+                let o = StepOutcome::ok(format!(
+                    "{n} ressources, {} équipe(s) illisible(s)",
+                    inv.unreachable.len()
+                ))
+                .with_elements(els);
+                Ok((inv.clone(), o))
             })
             .await?;
+        // Les règles sont évaluées ensemble (elles se recoupent), puis publiées une étape par groupe de règles.
+        let findings = check_consistency(&ConsistencyInput {
+            catalog: &catalog,
+            diagram: &diagram,
+            coolify: &inventory,
+        });
+        let groups: [(&str, &str, fn(&str) -> bool); 4] = [
+            (
+                "Vérification : diagramme réseau",
+                "extrémités et flux du diagramme",
+                |c| c.starts_with("diagramme") || c.starts_with("flux"),
+            ),
+            (
+                "Vérification : liaisons Coolify des stacks",
+                "une liaison par dossier déployable",
+                |c| c.starts_with("stack-") || c.starts_with("liaison"),
+            ),
+            (
+                "Vérification : ressources Coolify",
+                "présence, nom et santé des ressources",
+                |c| c.starts_with("coolify"),
+            ),
+            ("Vérification : autres règles", "règles restantes", |_| true),
+        ];
+        let mut taken = vec![false; findings.len()];
+        for (name, what, is_group) in groups {
+            let mine: Vec<(usize, &deployer_domain::Finding)> = findings
+                .iter()
+                .enumerate()
+                .filter(|(i, f)| !taken[*i] && is_group(&f.code))
+                .collect();
+            for (i, _) in &mine {
+                taken[*i] = true;
+            }
+            if name.ends_with("autres règles") && mine.is_empty() {
+                continue;
+            }
+            let els: Vec<StepElement> = mine
+                .iter()
+                .map(|(_, f)| StepElement {
+                    kind: f.code.clone(),
+                    key: f.subject.clone(),
+                    action: match f.severity {
+                        Severity::Error => "erreur",
+                        Severity::Warning => "avertissement",
+                        Severity::Info => "information",
+                    }
+                    .into(),
+                    status: match f.severity {
+                        Severity::Error => StepStatus::Failed,
+                        Severity::Warning => StepStatus::Warning,
+                        Severity::Info => StepStatus::Ok,
+                    },
+                    detail: f.message.clone(),
+                    ..Default::default()
+                })
+                .collect();
+            let detail = if els.is_empty() {
+                format!("{what} : aucun constat")
+            } else {
+                format!("{what} : {} constat(s)", els.len())
+            };
+            let mut o = StepOutcome::ok(detail).with_elements(els);
+            // Un constat d'erreur n'échoue pas l'étape (l'exécution a réussi) : avertissement visible.
+            if o.elements.iter().any(|e| e.status != StepStatus::Ok) {
+                o.status = StepStatus::Warning;
+            }
+            ctx.step_with(name, async { Ok(((), o)) }).await?;
+        }
         let count = |s: Severity| findings.iter().filter(|f| f.severity == s).count();
         let summary = format!(
             "{} erreur(s), {} avertissement(s), {} information(s)",
