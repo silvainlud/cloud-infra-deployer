@@ -1,12 +1,13 @@
 import { useTheme } from "../theme";
 import { Background, Controls, type Edge, MiniMap, type Node, ReactFlow, ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
-import { Database, Globe, RefreshCw, Search, TriangleAlert } from "lucide-react";
+import { Database, Globe, HardDrive, KeyRound, Network, Plug, RefreshCw, ScrollText, Search, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import DetailPanel, { type Selection } from "../diagram/DetailPanel";
 import { buildLayout, type EdgeData } from "../diagram/layout";
 import { buildModel, type Level, type Model, VIA_COLOR, VIA_LABEL } from "../diagram/model";
 import { domainsOf } from "../diagram/status";
+import { portsOf, type Port } from "../diagram/ports";
 import { edgeTypes } from "../diagram/FlowEdge";
 import { nodeTypes, StateDot } from "../diagram/nodes";
 import { indexStatus, STATE_STYLE } from "../diagram/status";
@@ -77,6 +78,11 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   const [animating, setAnimating] = useState(false);
 
   const status = useAsync(api.diagramStatus, [], () => REFRESH_MS);
+  // Sauvegardes : source facultative ; si l'API est absente ou en erreur, les ports de sauvegarde n'apparaissent simplement pas.
+  const backupsRes = useAsync(api.backups, [], () => 60_000);
+  const backups = backupsRes.error ? undefined : backupsRes.data;
+  const [hideSvc, setHideSvc] = useState(false);
+  const [hoverPort, setHoverPort] = useState<Port | null>(null);
   const statusIndex = useMemo(() => indexStatus(status.error ? undefined : status.data), [status.data, status.error]);
   const coolifyAvailable = !status.error && !!status.data && Object.keys(status.data.unreachable).length === 0;
 
@@ -104,6 +110,15 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     return out;
   }, [layout, model, query]);
 
+  const portsFor = useCallback((n: Node): Port[] | undefined => {
+    const id = n.type === "stack" || n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : n.type === "container" ? (n.data as unknown as { container: { id: string } }).container.id : undefined;
+    return id ? portsOf(model, id, { backups, status: statusIndex.get(model.containers.get(id)?.stack ?? id) }) : undefined;
+  }, [model, backups, statusIndex]);
+  const onPort = useCallback((id: string, p: Port | null, click?: boolean) => {
+    if (click && p) { setSelection({ type: "node", id, section: p.section }); setOverview(false); return; }
+    setHoverPort(p);
+  }, []);
+
   const nodes = useMemo(() => layout.nodes.map((n) => {
     const stackId = n.type === "stack" || n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : undefined;
     return {
@@ -114,16 +129,19 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         picked: selection?.type === "node" && (selection.id === n.id || (n.type === "stackGroup" && selection.id === (n.data as unknown as { stack: { id: string } }).stack.id)),
         match: matched.has(n.id),
         onToggle: toggleStack,
+        ports: portsFor(n), hideSvc, onPort,
         state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
         domains: n.type === "stack" ? domainsOf(statusIndex.get(stackId!)).map((x) => x.host + (x.port ? `:${x.port}` : "")) : undefined,
       },
     };
-  }), [layout, active, selection, matched, statusIndex, toggleStack]);
+  }), [layout, active, selection, matched, statusIndex, toggleStack, portsFor, hideSvc, onPort]);
 
   const edges = useMemo(() => layout.edges.map((e) => {
     const hover = hoverEdge === e.id;
-    const on = active ? active.edges.has(e.id) : !hoverEdge || hover;
-    const strong = (!!active && on) || hover;
+    const portFlows = hoverPort?.flows.length ? new Set(hoverPort.flows.map((f) => f.index)) : null;
+    const byPort = portFlows ? (e.data as EdgeData).flows.some((f) => portFlows.has(f.index)) : false;
+    const on = portFlows ? byPort : active ? active.edges.has(e.id) : !hoverEdge || hover;
+    const strong = portFlows ? byPort : (!!active && on) || hover;
     return {
       ...e, className: strong ? "active" : undefined, zIndex: Math.max(e.zIndex ?? 0, strong ? 10 : 0),
       style: { ...e.style, opacity: on ? 1 : active ? 0.08 : 0.22, strokeWidth: strong ? Number(e.style?.strokeWidth ?? 2) + 0.8 : e.style?.strokeWidth },
@@ -131,7 +149,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
       // Route complète (tronc + branche) pour un lien mis en avant : il redessine le tronc que d'autres liens dessinent d'ordinaire.
       data: { ...e.data, full: strong, dim: !on },
     };
-  }), [layout, active, hoverEdge]);
+  }), [layout, active, hoverEdge, hoverPort]);
 
   const toggleVia = useCallback((v: Via) => setHiddenVia((h) => { const n = new Set(h); if (!n.delete(v)) n.add(v); return n; }), []);
   // Les changements de mise en page sont animés (glissement des nœuds, refonte des liens).
@@ -282,12 +300,12 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
             onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)} onEdgeMouseLeave={() => setHoverEdge(null)}
           >
             <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.type === "zone" ? "transparent" : n.type === "external" ? "#a78bfa" : n.type === "traefik" ? "#f59e0b" : "#64748b")} maskColor={theme.effective === "dark" ? "rgba(2,6,23,0.55)" : "rgba(100,116,139,0.15)"} style={{ background: "var(--color-base-100)" }} />
-            <Legend hiddenVia={hiddenVia} onToggle={toggleVia} />
+            <Legend hiddenVia={hiddenVia} onToggle={toggleVia} hideSvc={hideSvc} onHideSvc={() => setHideSvc((v) => !v)} hasBackups={!!backups} />
           </ReactFlow>
         </div>
         {selection || overview ? (
           <aside className="absolute top-3 right-3 bottom-3 w-[24rem] max-w-[90%] z-20 bg-base-100 border border-base-300 rounded-box shadow-xl overflow-y-auto" aria-label="Détail">
-            <DetailPanel model={model} selection={selection} status={statusIndex} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={() => { setOverview(false); clearSelection(); }} />
+            <DetailPanel model={model} selection={selection} status={statusIndex} backups={backups} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={() => { setOverview(false); clearSelection(); }} />
           </aside>
         ) : (
           <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 text-xs text-base-content/70 bg-base-100/90 border border-base-300 rounded-full pl-4 pr-1.5 py-1 shadow">
@@ -311,7 +329,7 @@ function StatusLine({ status, unavailable, onRefresh }: { status: ReturnType<typ
 }
 
 import { Panel } from "@xyflow/react";
-function Legend({ hiddenVia, onToggle }: { hiddenVia: Set<Via>; onToggle: (v: Via) => void }) {
+function Legend({ hiddenVia, onToggle, hideSvc, onHideSvc, hasBackups }: { hiddenVia: Set<Via>; onToggle: (v: Via) => void; hideSvc: boolean; onHideSvc: () => void; hasBackups: boolean }) {
   // Repliée par défaut : elle ne recouvre pas le diagramme tant qu'on ne la demande pas.
   const [open, setOpen] = useState(false);
   if (!open) {
@@ -334,6 +352,23 @@ function Legend({ hiddenVia, onToggle }: { hiddenVia: Set<Via>; onToggle: (v: Vi
         <div className="border-t border-base-300 pt-1.5 mt-1.5 space-y-1 text-base-content/80">
           <div className="flex items-center gap-2"><svg width="24" height="4"><line x1="0" y1="2" x2="24" y2="2" stroke="#64748b" strokeWidth="2" strokeDasharray="5 3" /></svg>à confirmer</div>
           <div className="flex items-center gap-2"><span className="badge badge-xs text-white border-0 bg-warning">443</span>port du flux (au survol / zoom)</div>
+          <div className="font-semibold pt-0.5">Ports sur le bord des cartes</div>
+          <div className="text-base-content/65">gauche : entrées · droite : sorties · bas : services</div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="flex items-center gap-1"><Globe size={12} className="text-warning" />HTTP</span>
+            <span className="flex items-center gap-1"><Network size={12} className="text-success" />tailnet</span>
+            <span className="flex items-center gap-1"><Plug size={12} />local</span>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer" title="Afficher ou masquer VPN, SSO, logs et sauvegarde sur le bord bas des cartes">
+            <input type="checkbox" className="checkbox checkbox-xs" checked={!hideSvc} onChange={onHideSvc} />Services transverses
+          </label>
+          <div className="pl-5 space-y-0.5 text-base-content/75">
+            <div className="flex items-center gap-1.5"><ShieldCheck size={12} className="text-success" />VPN (Headscale / Tailscale)</div>
+            <div className="flex items-center gap-1.5"><KeyRound size={12} className="text-info" />SSO Keycloak</div>
+            <div className="flex items-center gap-1.5"><ScrollText size={12} />Logs (Dozzle)</div>
+            <div className="flex items-center gap-1.5"><Database size={12} /><HardDrive size={12} />Sauvegarde Databasus / Zerobyte{!hasBackups && " (source indisponible)"}</div>
+            <div className="flex items-center gap-2 pl-1"><span className="w-2.5 h-2.5 rounded-full border-2 border-success" />à l'heure<span className="w-2.5 h-2.5 rounded-full border-2 border-warning" />en retard<span className="w-2.5 h-2.5 rounded-full border-2 border-error" />en échec<span className="w-2.5 h-2.5 rounded-full border-2 border-base-content/40" />inconnu</div>
+          </div>
           <div className="flex items-center gap-2"><Database size={13} className="text-info" />base avec stockage · <Database size={13} className="text-info opacity-50" />sans stockage</div>
           <div className="flex items-center gap-2"><Globe size={13} className="text-warning" />exposée publiquement</div>
           <div className="flex items-center gap-2"><TriangleAlert size={13} className="text-warning" />constat de cohérence</div>

@@ -1,10 +1,11 @@
 import { ArrowLeft, ArrowRight, ArrowLeftRight, ChevronRight, Crosshair, Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { fmtDate } from "../format";
-import type { ResourceStatus, Severity } from "../types";
+import type { BackupsView, ResourceStatus, Severity } from "../types";
 import { NodeIcon } from "./icons";
 import { type Endpoint, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
 import { StateDot } from "./nodes";
+import { HC_LABEL, jobsOf, portsOf, type Port } from "./ports";
 import { domainsOf, middlewaresOf, STATE_STYLE, type StackStatus } from "./status";
 
 /** Identifiant de nœud visible le plus précis pour une extrémité de flux (pour la navigation). */
@@ -37,7 +38,7 @@ export function flowsOf(model: Model, id: string) {
   return { incoming, outgoing, internal };
 }
 
-export type Selection = { type: "node"; id: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string; source?: string; target?: string } | null;
+export type Selection = { type: "node"; id: string; section?: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string; source?: string; target?: string } | null;
 
 
 /** Rôle d'un conteneur d'après son stockage déclaré et son nom (indicatif). */
@@ -55,7 +56,7 @@ const HEALTH = { healthy: "saine", unhealthy: "défaillante", unknown: "inconnue
 /** Section repliable : titre, compteur, contenu. */
 function Section({ title, count, children, open = true }: { title: string; count?: number; children: ReactNode; open?: boolean }) {
   return (
-    <details open={open} className="group rounded-xl border border-base-300/70 bg-base-100">
+    <details open={open} data-section={title.split(" · ")[0]} className="group rounded-xl border border-base-300/70 bg-base-100">
       <summary className="flex items-center gap-2 px-3 py-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">{title}</span>
         {count !== undefined && <span className="badge badge-sm badge-ghost">{count}</span>}
@@ -163,6 +164,40 @@ function CoolifyCard({ status, available, only, onSelect }: { status: StackStatu
         );
       })}
     </div>
+  );
+}
+
+/** Jobs de sauvegarde (Databasus / Zerobyte) de la stack ou du conteneur, avec l'état Healthchecks (dernier ping, pas dernière sauvegarde). */
+function BackupSection({ id, backups, isStack }: { model: Model; id: string; backups: BackupsView | undefined; isStack: boolean }) {
+  const jobs = jobsOf(backups, id, isStack);
+  if (!jobs.length) return null;
+  const tone = { up: "badge-success", late: "badge-warning", down: "badge-error", new: "badge-ghost", paused: "badge-ghost", unknown: "badge-ghost" } as const;
+  return (
+    <Section title="Sauvegarde" count={jobs.length}>
+      {jobs.map((j) => (
+        <div key={j.id} className="rounded-lg bg-base-200/60 px-2.5 py-1.5 text-sm space-y-0.5">
+          <div className="flex items-center gap-2"><span className="font-medium truncate flex-1" title={j.id}>{j.nom}</span><span className={`badge badge-sm badge-soft ${tone[j.healthcheck.state]}`}>{HC_LABEL[j.healthcheck.state]}</span></div>
+          <div className="text-xs text-base-content/60">{j.tool === "databasus" ? "Databasus" : "Zerobyte"} · <span className="font-mono">{j.cron}</span> · rétention {j.retention}</div>
+          <div className="text-xs text-base-content/60">dernier ping : {j.healthcheck.last_ping ? fmtDate(j.healthcheck.last_ping) : "aucun"}{j.healthcheck.url && <> · <a className="link" href={j.healthcheck.url} target="_blank" rel="noreferrer noopener">Healthchecks</a></>}</div>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+/** Services transverses reliés à la carte : VPN, SSO, logs. */
+function TransverseSection({ ports, onPick }: { ports: Port[]; onPick: (id: string) => void }) {
+  void onPick;
+  if (!ports.length) return null;
+  return (
+    <Section title="Services transverses" count={ports.length}>
+      {ports.map((p) => (
+        <div key={p.key} className="rounded-lg bg-base-200/60 px-2.5 py-1.5 text-sm">
+          <div className="font-medium">{p.title}</div>
+          <ul className="text-xs text-base-content/65 space-y-0.5">{p.lines.map((l, i) => <li key={i} className="break-all">{l}</li>)}</ul>
+        </div>
+      ))}
+    </Section>
   );
 }
 
@@ -292,6 +327,7 @@ interface Props {
   selection: Selection;
   status: Map<string, StackStatus>;
   coolifyAvailable: boolean;
+  backups?: BackupsView;
   onPick: (id: string) => void;
   onClose: () => void;
 }
@@ -407,9 +443,23 @@ function Overview({ model, status, coolifyAvailable, onClose, onPick }: Pick<Pro
   );
 }
 
-export default function DetailPanel({ model, selection, status, coolifyAvailable, onPick, onClose }: Props) {
+export default function DetailPanel({ model, selection, status, coolifyAvailable, backups, onPick, onClose }: Props) {
   const [subUuid, setSubUuid] = useState<string | null>(null);
   const selId = selection?.type === "node" ? selection.id : null;
+  // Clic sur un port de carte : ouvre et met en avant la section correspondante.
+  const wantedSection = selection?.type === "node" ? selection.section : undefined;
+  useEffect(() => {
+    if (!wantedSection) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector<HTMLDetailsElement>(`aside[aria-label="Détail"] details[data-section="${wantedSection}"]`);
+      if (!el) return;
+      el.open = true;
+      el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      el.classList.add("section-flash");
+      setTimeout(() => el.classList.remove("section-flash"), 1400);
+    }, 80);
+    return () => clearTimeout(t);
+  }, [wantedSection, selId]);
   useEffect(() => setSubUuid(null), [selId]);
   // Échap remonte d'un niveau (ressource → stack) avant de désélectionner.
   useEffect(() => {
@@ -495,6 +545,8 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
           <Exposure stackStatus={stackStatus} exposed={!!stack?.exposed || incoming.some((r) => r.flow.via === "public")} available={coolifyAvailable} service={container?.name}
             internal={[...new Set(incoming.filter((r) => r.flow.via === "public").flatMap((r) => r.flow.ports_internes))]} />
         )}
+        {(stack || container) && <BackupSection model={model} id={id} backups={backups} isStack={!!stack} />}
+        {(stack || container) && <TransverseSection ports={portsOf(model, id, { backups, status: stackStatus }).filter((p) => p.group === "svc" && p.kind !== "backup")} onPick={onPick} />}
         {stack && (
           <Section title="Conteneurs" count={stack.containers.length}>
             <ul className="space-y-0.5">

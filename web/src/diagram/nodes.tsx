@@ -1,13 +1,18 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { ChevronsDownUp, Database, Globe, TriangleAlert } from "lucide-react";
+import { ChevronsDownUp, Database, Globe, HardDrive, KeyRound, Network, ShieldCheck, Plug, ScrollText, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ResourceState } from "../types";
 import { NodeIcon } from "./icons";
 import type { ContainerM, StackM } from "./model";
+import type { Port, PortTone } from "./ports";
 import { STATE_STYLE } from "./status";
 
 /** Données ajoutées par la page (mise en avant, état Coolify) sans toucher à la mise en page. */
-export interface Decor { dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState; domains?: string[] }
+export interface Decor {
+  dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState; domains?: string[];
+  /** Poignées typées du bord de la carte, et leurs actions (survol : liens en avant ; clic : section du panneau). */
+  ports?: Port[]; hideSvc?: boolean; onPort?: (id: string, p: Port | null, click?: boolean) => void;
+}
 type D = Decor & { open?: boolean; overlay?: boolean; onToggle?: (id: string) => void; id?: string; kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
 
 const SIDES: [string, Position][] = [["r", Position.Right], ["l", Position.Left], ["t", Position.Top], ["b", Position.Bottom]];
@@ -32,6 +37,64 @@ export function StateDot({ state, className = "" }: { state: ResourceState | und
   return <span title={s.label} aria-label={s.label} className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${s.dot} ${className}`} />;
 }
 
+const TONE: Record<PortTone, string> = {
+  ok: "border-success text-success", warn: "border-warning text-warning", bad: "border-error text-error", info: "border-info text-info", muted: "border-base-content/40 text-base-content/60",
+};
+function PortIcon({ p, size }: { p: Port; size: number }) {
+  const I = p.kind === "http" || p.kind === "internet" ? Globe : p.kind === "tailnet" ? Network : p.kind === "local" ? Plug : p.kind === "vpn" ? ShieldCheck : p.kind === "sso" ? KeyRound : p.kind === "logs" ? ScrollText : p.tool === "zerobyte" ? HardDrive : Database;
+  return <I size={size} />;
+}
+
+/** Poignée en bordure de carte : entrées à gauche, sorties à droite, services transverses sur le bord bas. */
+function Chip({ id, p, small, onPort }: { id: string; p: Port; small: boolean; onPort: D["onPort"] }) {
+  const sz = small ? "w-[15px] h-[15px]" : "w-[18px] h-[18px]";
+  return (
+    <button type="button" data-port={p.key} data-port-owner={id} aria-label={`${p.title} (${p.count})`}
+      className={`port-chip nodrag nopan relative grid place-items-center rounded-full border-2 bg-base-100 shadow-sm hover:scale-125 transition-transform ${sz} ${TONE[p.tone]}`}
+      title={[p.title, ...p.lines.slice(0, 8), p.lines.length > 8 ? `… +${p.lines.length - 8}` : ""].filter(Boolean).join("\n")}
+      onMouseEnter={() => onPort?.(id, p)} onMouseLeave={() => onPort?.(id, null)}
+      onClick={(e) => { e.stopPropagation(); onPort?.(id, p, true); }} onDoubleClick={(e) => e.stopPropagation()}>
+      <PortIcon p={p} size={small ? 8 : 10} />
+      {p.count > 1 && <span className="absolute -top-1.5 -right-1.5 min-w-[11px] h-[11px] px-px rounded-full bg-base-content text-base-100 text-[8px] leading-[11px] text-center font-semibold">{p.count}</span>}
+    </button>
+  );
+}
+
+/** Rail de ports d'une carte ; `compact` : cartes basses (conteneurs, en-tête de surcouche), un port visible puis « +n ». */
+function PortRail({ id, d, compact = false, top }: { id: string; d: D; compact?: boolean; top?: number }) {
+  const ports = d.ports ?? [];
+  if (!ports.length) return null;
+  const cap = compact ? 1 : 3;
+  const side = (group: "in" | "out") => {
+    const list = ports.filter((p) => p.group === group);
+    const shown = list.slice(0, cap), rest = list.slice(cap);
+    return { shown, rest };
+  };
+  const svc = d.hideSvc ? [] : ports.filter((p) => p.group === "svc");
+  const rail = (group: "in" | "out", cls: string) => {
+    const { shown, rest } = side(group);
+    if (!shown.length) return null;
+    return (
+      <div className={`port-rail absolute z-[5] flex flex-col gap-[3px] ${cls}`} style={top !== undefined ? { top, transform: "translateY(-50%)" } : { top: "50%", transform: "translateY(-50%)" }}>
+        {shown.map((p) => <Chip key={p.key} id={id} p={p} small={compact} onPort={d.onPort} />)}
+        {rest.length > 0 && <span className="grid place-items-center text-[8px] font-semibold rounded-full border border-base-content/30 bg-base-100 h-[13px]" title={rest.map((p) => p.title).join("\n")}>+{rest.length}</span>}
+      </div>
+    );
+  };
+  return (
+    <>
+      {rail("in", "left-0 -translate-x-1/2")}
+      {rail("out", "right-0 translate-x-1/2")}
+      {svc.length > 0 && (
+        <div className="port-rail port-svc absolute z-[5] left-3 bottom-0 translate-y-1/2 flex gap-[3px]">
+          {svc.slice(0, 4).map((p) => <Chip key={p.key} id={id} p={p} small={compact} onPort={d.onPort} />)}
+          {svc.length > 4 && <span className="text-[8px] font-semibold self-center">+{svc.length - 4}</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
 const ring = (d: D) => `${d.dim ? "opacity-20" : ""} ${d.picked ? "ring-4 ring-primary/40" : ""} ${d.match ? "ring-4 ring-secondary/50" : ""} transition-opacity duration-150`;
 
 function severityBorder(s: StackM | undefined) {
@@ -44,6 +107,7 @@ export function StackNode({ data }: NodeProps) {
   return (
     <div className={`w-full h-full rounded-xl border-2 bg-base-100 shadow-sm px-3 py-2 flex flex-col justify-between cursor-pointer hover:shadow-md ${d.open ? "border-primary" : severityBorder(s)} ${ring(d)}`}>
       <Handles />
+      <PortRail id={s.id} d={d} />
       <div className="flex items-center gap-2.5 min-w-0">
         <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} kind="stack" size={22} /></span>
         <div className="min-w-0 flex-1">
@@ -77,6 +141,7 @@ export function StackGroupNode({ data }: NodeProps) {
   return (
     <div className={`w-full h-full rounded-xl border-2 ${d.overlay ? "bg-base-100 shadow-2xl border-primary stack-overlay" : `bg-base-100/80 ${severityBorder(s)}`} ${ring(d)}`}>
       <Handles />
+      <PortRail id={s.id} d={d} compact top={23} />
       <div className="flex items-center gap-2 px-3 h-[46px] border-b border-base-300 cursor-pointer" title="Double-clic pour replier">
         <NodeIcon name={s.name} kind="stack" size={18} />
         <span className="font-semibold text-sm truncate flex-1">{s.name}</span>
@@ -96,6 +161,7 @@ export function ContainerNode({ data }: NodeProps) {
   return (
     <div className={`w-full h-full rounded-lg border-2 bg-base-100 px-2.5 flex items-center gap-2 text-xs cursor-pointer hover:shadow ${border} ${ring(d)}`}>
       <Handles />
+      <PortRail id={c.id} d={d} compact />
       <NodeIcon name={c.name} size={16} className="shrink-0" />
       <span className="truncate flex-1 font-medium" title={c.id}>{c.name}</span>
       {c.db && <span className="shrink-0 text-info" title={c.db === "stockage" ? "Base avec stockage (à sauvegarder)" : "Cache / proxy sans stockage"}><Database size={13} className={c.db === "stockage" ? "" : "opacity-50"} /></span>}

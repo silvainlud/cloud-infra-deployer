@@ -36,3 +36,9 @@
   --xy-attribution-background-color: transparent; --xy-edge-label-background-color: var(--color-base-100); --xy-edge-label-color: var(--color-base-content); }
 .react-flow__controls-button svg { fill: currentColor; }
 .react-flow__attribution { background: transparent; color: color-mix(in oklab, var(--color-base-content) 45%, transparent); }
+
+/* Poignées de bord : lisibles en clair et en sombre, masquées au dézoom pour ne pas encombrer. */
+.lod-far .port-chip { opacity: 0.0; pointer-events: none; }
+.port-chip { z-index: 5; }
+.section-flash { animation: section-flash 1.4s ease-out; }
+@keyframes section-flash { 0% { box-shadow: 0 0 0 3px var(--color-primary); } 100% { box-shadow: 0 0 0 3px transparent; } }
