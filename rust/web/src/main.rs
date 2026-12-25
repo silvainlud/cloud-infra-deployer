@@ -81,6 +81,14 @@ async fn start_gateway(
         ressources = resources.resources.len(), ressources_sha256 = %resources.sha256,
         ecoute = %gcfg.listen, version = %version(), "démarrage du proxy de déploiement"
     );
+    let backups = deployer_web::gateway_config::build_backups(
+        &resources,
+        Arc::new(|k: &str| process_env(k)),
+        &gcfg.envs_path,
+    );
+    if backups.is_some() {
+        tracing::info!("volet sauvegardes actif (/v1/sauvegardes)");
+    }
     let (service, jwks) = build_service(gcfg, resources, &process_env, runs, &version())?;
     tokio::spawn(async move {
         // Informatif : un échec est journalisé sans bloquer le démarrage.
@@ -99,6 +107,7 @@ async fn start_gateway(
         gateway_router(GatewayState {
             service,
             version: version(),
+            backups,
         }),
     ))
 }

@@ -5,6 +5,10 @@ pub mod databasus;
 pub mod error;
 pub mod fakes;
 pub mod healthchecks;
+pub mod manager;
+pub mod sync;
+pub mod variables;
+pub mod zerobyte;
 
 pub use databasus::DatabasusPort;
 pub use error::BackupError;
@@ -12,3 +16,9 @@ pub use healthchecks::{
     resolve_channels, Channel, Check, HealthchecksFactory, HealthchecksPort, Spec, TAG_CRONS,
     TAG_MANAGED, WORD_FAILURE, WORD_SUCCESS,
 };
+pub use manager::{BackupManager, DepsFactory, LaunchError, Operation, SyncRequest};
+pub use sync::{
+    action, missing_secrets, synchronize, Element, EnvFn, Origin, ProjectInfo, Report, SyncDeps,
+    SyncOptions,
+};
+pub use variables::{VarError, VarValue, VariableReader};

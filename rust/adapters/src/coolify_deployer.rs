@@ -3,6 +3,7 @@
 
 use crate::coolify_http::normalize_base;
 use async_trait::async_trait;
+use deployer_application::backups::variables::{CoolifyVariableSource, RawVariable};
 use deployer_application::deploy::{CoolifyDeployer, CoolifyDeployment, CoolifyError};
 use serde::Deserialize;
 use std::time::Duration;
@@ -36,6 +37,13 @@ struct EnvVar {
     value: Option<String>,
     #[serde(default)]
     is_preview: bool,
+    /// Valeur résolue par Coolify (variables partagées remplacées) ; vide selon les versions.
+    #[serde(default)]
+    real_value: Option<String>,
+    #[serde(default)]
+    is_literal: bool,
+    #[serde(default)]
+    is_multiline: bool,
 }
 
 /// Seul le champ `message` d'un corps d'erreur JSON est repris (200 caractères au plus) : jamais d'en-tête ni de jeton.
@@ -261,6 +269,94 @@ impl CoolifyDeployer for HttpCoolifyDeployer {
             )
             .await?;
         Ok(a.status)
+    }
+}
+
+/// Lecture des variables d'une ressource et des variables partagées, pour les identifiants des sauvegardes.
+#[async_trait]
+impl CoolifyVariableSource for HttpCoolifyDeployer {
+    async fn read_variable(
+        &self,
+        kind: &str,
+        uuid: &str,
+        name: &str,
+    ) -> Result<Option<RawVariable>, CoolifyError> {
+        let path = match kind {
+            "database" => {
+                return Err(CoolifyError::Other(
+                    "lecture des variables d'une base de données Coolify non prise en charge (type database)".into(),
+                ))
+            }
+            "service" => format!("/api/v1/services/{}/envs", path_escape(uuid)),
+            _ => self.envs_path_for(uuid),
+        };
+        let list: Vec<EnvVar> = self
+            .call_json("lecture variable", reqwest::Method::GET, &path)
+            .await?;
+        let Some(e) = list.into_iter().find(|e| e.key == name && !e.is_preview) else {
+            return Ok(None);
+        };
+        let value = e.value.unwrap_or_default();
+        let reference = value.contains("{{") || value.contains("${");
+        let mut v = RawVariable {
+            value,
+            source: "value".into(),
+            unquoted: false,
+            reference,
+        };
+        if let Some(r) = e.real_value.filter(|r| !r.is_empty()) {
+            v.value = r;
+            v.source = "real_value".into();
+        }
+        if (e.is_multiline || e.is_literal) && v.value.len() >= 2 {
+            let b = v.value.as_bytes();
+            let (f, l) = (b[0], b[b.len() - 1]);
+            if f == l && (f == b'"' || f == b'\'') {
+                v.value = v.value[1..v.value.len() - 1].to_string();
+                v.unquoted = true;
+            }
+        }
+        Ok(Some(v))
+    }
+
+    /// Portées de l'API publique : team, project, environment. Le schéma n'étant pas documenté, on lit une liste d'objets
+    /// `{key, value, real_value}` ; `real_value` est préférée si elle est renseignée.
+    async fn read_shared(
+        &self,
+        scope: &str,
+        project: &str,
+        environment: &str,
+        name: &str,
+    ) -> Result<Option<String>, CoolifyError> {
+        let path = match scope {
+            "team" => "/api/v1/team/envs".to_string(),
+            "project" if project.is_empty() => {
+                return Err(CoolifyError::Other("portée project : uuid du projet inconnu (champ projet de la ressource dans sauvegardes.ressources)".into()))
+            }
+            "project" => format!("/api/v1/projects/{}/envs", path_escape(project)),
+            "environment" if project.is_empty() || environment.is_empty() => {
+                return Err(CoolifyError::Other("portée environment : uuid du projet et environnement inconnus (champs projet et environnement de la ressource dans sauvegardes.ressources)".into()))
+            }
+            "environment" => format!(
+                "/api/v1/projects/{}/environments/{}/envs",
+                path_escape(project),
+                path_escape(environment)
+            ),
+            other => return Err(CoolifyError::Other(format!("portée {other:?} inconnue"))),
+        };
+        let list: Vec<EnvVar> = self
+            .call_json("lecture variable partagée", reqwest::Method::GET, &path)
+            .await?;
+        Ok(list.into_iter().find(|e| e.key == name).map(|e| {
+            e.real_value
+                .filter(|r| !r.is_empty())
+                .or(e.value)
+                .unwrap_or_default()
+        }))
+    }
+
+    fn host(&self) -> String {
+        HttpCoolifyDeployer::host(self)
     }
 }
 

@@ -148,6 +148,156 @@
             "type": "string"
           }
         }
+      },
+      "SauvegardesDemande": {
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Absent = simulation (aucune écriture)."
+          },
+          "supprimer_orphelins": {
+            "type": "boolean",
+            "description": "Supprime seulement les checks Healthchecks portant la marque du deployer."
+          },
+          "plan": {
+            "type": "object",
+            "description": "Plan résolu (version 2) : namespaces, stockages, passerelles, jobs (database), fichiers et volumes (files). Les URL du plan sont ignorées : la gateway utilise sa propre configuration."
+          }
+        }
+      },
+      "SauvegardesAcceptee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_cours"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SauvegardesOperation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "reussi",
+              "echec"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "debut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fin": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "erreur": {
+            "type": "string",
+            "description": "Résumé court ; la cause complète est dans les journaux de la gateway (opération <id>)."
+          },
+          "rapport": {
+            "$ref": "#/components/schemas/SauvegardesRapport"
+          }
+        }
+      },
+      "SauvegardesRapport": {
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "jobs_sha256": {
+            "type": "string"
+          },
+          "version_databasus": {
+            "type": "string"
+          },
+          "echecs": {
+            "type": "integer"
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "espace | stockage | notifier | check | base | planning | depot | volume | destination | tache"
+                },
+                "cle": {
+                  "type": "string"
+                },
+                "namespace": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "cree",
+                    "mis_a_jour",
+                    "inchange",
+                    "orphelin",
+                    "supprime",
+                    "echec",
+                    "cree (simulation)",
+                    "mis_a_jour (simulation)"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "projet_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "avertissements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "projets_healthchecks": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "identifiants_bases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Origine des identifiants (noms de variables, jamais de valeur)."
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -734,6 +884,166 @@
           },
           "503": {
             "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sauvegardes/syncs": {
+      "post": {
+        "summary": "Lance la synchronisation d'un plan de sauvegardes avec Databasus, Zerobyte et Healthchecks (simulation par défaut)",
+        "tags": [
+          "sauvegardes"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SauvegardesDemande"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Opération acceptée, exécutée en arrière-plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SauvegardesAcceptee"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "requete_invalide : plan absent ou invalide, namespace non autorisé, variables d'environnement absentes de la gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : dépôt, ref, environnement ou workflow hors de la liste blanche sauvegardes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : une synchronisation est déjà en cours (en-tête Retry-After, champ actif)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "corps_trop_volumineux (limite 512 Kio)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sauvegardes/syncs/{id}": {
+      "get": {
+        "summary": "État et rapport d'une synchronisation (les 20 dernières opérations sont gardées en mémoire)",
+        "tags": [
+          "sauvegardes"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Opération",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SauvegardesOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "introuvable : opération inconnue",
             "content": {
               "application/json": {
                 "schema": {

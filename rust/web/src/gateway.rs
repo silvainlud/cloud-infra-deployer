@@ -8,6 +8,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use deployer_application::backups::BackupManager;
 use deployer_application::deploy::{Created, DeployError, DeploymentService, RequestMeta};
 use serde_json::json;
 use std::sync::Arc;
@@ -21,6 +22,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/deployments"),
     ("GET", "/v1/deployments/{id}"),
     ("POST", "/v1/deployments/{id}/rollback"),
+    ("POST", "/v1/sauvegardes/syncs"),
+    ("GET", "/v1/sauvegardes/syncs/{id}"),
 ];
 
 #[derive(Clone)]
@@ -28,16 +31,25 @@ pub struct GatewayState {
     pub service: Arc<DeploymentService>,
     /// Version publiée, exposée par `/healthz` (confirme un redéploiement automatique). Vide = omise.
     pub version: String,
+    /// Volet sauvegardes (`sauvegardes:` de `ressources.yaml`) ; absent = routes `/v1/sauvegardes` non montées.
+    pub backups: Option<Arc<BackupManager>>,
 }
 
 pub fn gateway_router(state: GatewayState) -> Router {
-    Router::new()
+    let mut r = Router::new()
         .route("/healthz", get(healthz))
         .route("/v1/deployments", post(create))
         .route("/v1/deployments/{id}", get(read))
-        .route("/v1/deployments/{id}/rollback", post(rollback))
-        .layer(middleware::from_fn(no_store))
-        .with_state(state)
+        .route("/v1/deployments/{id}/rollback", post(rollback));
+    if state.backups.is_some() {
+        r = r
+            .route("/v1/sauvegardes/syncs", post(crate::gateway_backups::start))
+            .route(
+                "/v1/sauvegardes/syncs/{id}",
+                get(crate::gateway_backups::read),
+            );
+    }
+    r.layer(middleware::from_fn(no_store)).with_state(state)
 }
 
 async fn no_store(req: axum::extract::Request, next: Next) -> Response {
@@ -47,23 +59,23 @@ async fn no_store(req: axum::extract::Request, next: Next) -> Response {
     resp
 }
 
-fn auth(h: &HeaderMap) -> Option<&str> {
+pub(crate) fn auth(h: &HeaderMap) -> Option<&str> {
     h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
 }
 
-fn meta(method: &Method, uri: &Uri) -> RequestMeta {
+pub(crate) fn meta(method: &Method, uri: &Uri) -> RequestMeta {
     RequestMeta {
         method: if method == Method::GET { "GET" } else { "POST" },
         path: uri.path().to_string(),
     }
 }
 
-fn error(status: StatusCode, code: &str, message: &str) -> Response {
+pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"code": code, "message": message}))).into_response()
 }
 
 /// Statut, code et message de chaque échec : même contrat que le proxy Go.
-fn failure(e: DeployError) -> Response {
+pub(crate) fn failure(e: DeployError) -> Response {
     match e {
         DeployError::InvalidToken => error(
             StatusCode::UNAUTHORIZED,

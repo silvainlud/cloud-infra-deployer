@@ -143,6 +143,54 @@ pub fn coolify_clients(
     Ok(out)
 }
 
+/// Volet sauvegardes : `None` sans bloc `sauvegardes` dans `ressources.yaml`. Les clients Coolify (lecture des identifiants des bases)
+/// existent pour chaque équipe dont `COOLIFY_<ÉQUIPE>_URL` et `_TOKEN` sont définis.
+pub fn build_backups(
+    resources: &ResourcesConfig,
+    env: deployer_application::backups::EnvFn,
+    envs_path: &str,
+) -> Option<Arc<deployer_application::backups::BackupManager>> {
+    use deployer_application::backups::variables::{AliasVariableReader, CoolifyVariableSource};
+    use deployer_application::backups::{BackupManager, DepsFactory, SyncDeps};
+    let cfg = resources.backups.clone()?;
+    let mut clients: std::collections::BTreeMap<String, Arc<dyn CoolifyVariableSource>> =
+        Default::default();
+    for team in cfg.teams() {
+        if let (Some(url), Some(token)) = (
+            env(&format!("COOLIFY_{team}_URL")),
+            env(&format!("COOLIFY_{team}_TOKEN")),
+        ) {
+            clients.insert(
+                team,
+                Arc::new(deployer_adapters::HttpCoolifyDeployer::new(
+                    &url, &token, envs_path,
+                )),
+            );
+        }
+    }
+    let reader_cfg = cfg.clone();
+    let env_for_deps = env.clone();
+    let factory: DepsFactory = Arc::new(move |plan, op| {
+        let _ = &env_for_deps;
+        SyncDeps {
+            databasus: (!plan.jobs.is_empty())
+                .then(|| Arc::new(deployer_adapters::HttpDatabasus::new(&plan.databasus_url)) as _),
+            zerobyte: None,
+            variables: (!clients.is_empty()).then(|| {
+                Arc::new(AliasVariableReader {
+                    cfg: reader_cfg.clone(),
+                    clients: clients.clone(),
+                    op: op.into(),
+                }) as _
+            }),
+            hc: Arc::new(deployer_adapters::HttpHealthchecksFactory {
+                base: plan.healthchecks_url.clone(),
+            }),
+        }
+    });
+    Some(Arc::new(BackupManager::new(cfg, env, factory)))
+}
+
 /// Assemble le service : adaptateurs réels derrière les ports. Renvoie aussi le JWKS (sonde au démarrage).
 pub fn build_service(
     cfg: &GatewayConfig,

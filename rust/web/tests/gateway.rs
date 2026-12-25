@@ -73,6 +73,7 @@ fn env(rate_repo: usize) -> Env {
     let gw = gateway_router(GatewayState {
         service: Arc::new(service),
         version: "9.9.9".into(),
+        backups: None,
     });
 
     // Interface sur le même historique de runs.
@@ -492,6 +493,9 @@ async fn deployments_show_up_in_the_ui_history_as_github_runs() {
 async fn every_declared_route_is_actually_served() {
     let e = env(20);
     for (method, path) in deployer_web::gateway::ROUTES {
+        if path.starts_with("/v1/sauvegardes") {
+            continue; // montées seulement avec un bloc `sauvegardes` : voir tests/gateway_backups.rs
+        }
         let uri = path.replace("{id}", "x");
         let r = send(&e.gw, method, &uri, None, None).await;
         assert!(

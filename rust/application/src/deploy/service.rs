@@ -169,6 +169,11 @@ impl DeploymentService {
         &self.p.config
     }
 
+    /// Journal d'audit, partagé avec les autres volets de la gateway (sauvegardes, Traefik, crons).
+    pub fn journal(&self) -> &Arc<dyn Journal> {
+        &self.p.journal
+    }
+
     // ---- journal et persistance ----
 
     /// `subject` = (alias, variable) ; `outcome` = (décision, code HTTP).

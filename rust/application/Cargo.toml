@@ -12,5 +12,6 @@ async-trait.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
+regex = "1"
 sha2 = "0.10"
 rand = "0.8"
