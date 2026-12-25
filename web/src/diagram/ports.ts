@@ -1,6 +1,6 @@
 import type { BackupJob, BackupsView, HcState } from "../types";
 import type { Model, ResolvedFlow } from "./model";
-import type { Via } from "../types";
+import { kindOf, type Kind } from "./model";
 import type { Rect } from "./layout";
 import { domainsOf, type StackStatus } from "./status";
 
@@ -36,10 +36,11 @@ export function jobsOf(backups: BackupsView | undefined, id: string, isStack: bo
   return backups.jobs.filter((j) => (isStack ? j.sources.some((s) => stackOfSource(s) === id) || j.stack === id : j.sources.some((s) => sourceContainer(s) === id)));
 }
 
-const VIA_KIND: Record<Via, PortKind> = { public: "http", tailnet: "tailnet", local: "local" };
+const VIA_KIND: Record<Kind, PortKind> = { public: "http", tailnet: "tailnet", local: "local", sso: "sso" };
 const PORT_TITLE: Record<string, string> = {
   "in:http": "Entrée HTTP (via Traefik)", "in:tailnet": "Entrée tailnet (Headscale)", "in:local": "Entrée réseau Docker local",
   "out:http": "Sortie vers Internet / public", "out:tailnet": "Sortie tailnet (Headscale)", "out:local": "Sortie réseau Docker local",
+  "in:sso": "Entrée SSO (Keycloak)", "out:sso": "Sortie SSO (Keycloak)",
 };
 const flowLabel = (rf: ResolvedFlow, dir: "in" | "out") => {
   const other = dir === "in" ? rf.flow.de : rf.flow.vers;
@@ -47,7 +48,6 @@ const flowLabel = (rf: ResolvedFlow, dir: "in" | "out") => {
   return `${dir === "in" ? "←" : "→"} ${other}${ports}`;
 };
 const nameOf = (ep: string) => ep.split("/")[1] ?? ep;
-const isSso = (rf: ResolvedFlow, dir: "in" | "out") => dir === "out" && /keycloak/.test(nameOf(rf.flow.vers)) && !/keycloak/.test(nameOf(rf.flow.de));
 const isLogs = (rf: ResolvedFlow, dir: "in" | "out") => /dozzle/.test(nameOf(dir === "in" ? rf.flow.de : rf.flow.vers));
 
 /** Ports d'un nœud (stack ou conteneur) d'après les flux du modèle, les domaines Coolify et les jobs de sauvegarde. Rien n'est inventé : pas de donnée, pas de port. */
@@ -57,16 +57,15 @@ export function portsOf(model: Model, id: string, opts: { backups?: BackupsView;
   const mine = (ep: ResolvedFlow["from"]) => (stack ? ep.stack === id : ep.container === id);
   const flows = model.flows.filter((rf) => mine(rf.from) !== mine(rf.to));
   const ports: Port[] = [];
-  const svcFlows = { sso: [] as ResolvedFlow[], logs: [] as ResolvedFlow[] };
+  const svcFlows = { logs: [] as ResolvedFlow[] };
   for (const dir of ["in", "out"] as const) {
     const byKind = new Map<PortKind, ResolvedFlow[]>();
     for (const rf of flows.filter((f) => (dir === "in" ? mine(f.to) : mine(f.from)))) {
-      if (!opts.hideSvc && isSso(rf, dir)) { svcFlows.sso.push(rf); continue; }
       if (!opts.hideSvc && isLogs(rf, dir)) { svcFlows.logs.push(rf); continue; }
-      const k = VIA_KIND[rf.flow.via];
+      const k = VIA_KIND[kindOf(rf)];
       (byKind.get(k) ?? byKind.set(k, []).get(k)!).push(rf);
     }
-    for (const kind of ["http", "tailnet", "local"] as const) {
+    for (const kind of ["http", "tailnet", "local", "sso"] as const) {
       const list = byKind.get(kind);
       if (!list?.length) continue;
       const lines = list.map((rf) => flowLabel(rf, dir));
@@ -76,13 +75,12 @@ export function portsOf(model: Model, id: string, opts: { backups?: BackupsView;
         if (doms.length) lines.unshift(...doms.map((d) => `🌐 ${d}`));
       }
       ports.push({
-        key: `${dir}:${kind}`, group: dir, kind, count: list.length, tone: kind === "http" ? "warn" : kind === "tailnet" ? "ok" : "muted",
+        key: `${dir}:${kind}`, group: dir, kind, count: list.length, tone: kind === "http" ? "warn" : kind === "tailnet" ? "ok" : kind === "sso" ? "info" : "muted",
         title: PORT_TITLE[`${dir}:${kind}`], lines, flows: list, section: kind === "http" && dir === "in" ? "Exposition" : dir === "in" ? "Flux entrants" : "Flux sortants",
       });
     }
   }
   if (opts.hideSvc) return ports;
-  if (svcFlows.sso.length) ports.push({ key: "svc:sso", group: "svc", kind: "sso", count: svcFlows.sso.length, tone: "info", title: "Authentification SSO (Keycloak)", lines: svcFlows.sso.map((rf) => flowLabel(rf, "out")), flows: svcFlows.sso, section: "Flux sortants" });
   if (svcFlows.logs.length) ports.push({ key: "svc:logs", group: "svc", kind: "logs", count: svcFlows.logs.length, tone: "muted", title: "Logs (Dozzle)", lines: svcFlows.logs.map((rf) => flowLabel(rf, "in")), flows: svcFlows.logs, section: "Services transverses" });
   // VPN : stack reliée au tailnet (flux tailnet, conteneur tailscale-*, ou serveur Headscale lui-même).
   const tsNames = (stack ? stack.containers.map((x) => x.name) : c ? [c.name] : []).filter((n) => /^tailscale/.test(n));
@@ -116,9 +114,8 @@ export function portsOf(model: Model, id: string, opts: { backups?: BackupsView;
 
 /** Clé du port par lequel un flux sort (`out`) ou entre (`in`) dans une stack. */
 export function portKeyOf(rf: ResolvedFlow, dir: "in" | "out", hideSvc: boolean): string {
-  if (!hideSvc && isSso(rf, dir)) return "svc:sso";
   if (!hideSvc && isLogs(rf, dir)) return "svc:logs";
-  return `${dir}:${VIA_KIND[rf.flow.via]}`;
+  return `${dir}:${VIA_KIND[kindOf(rf)]}`;
 }
 
 /** Géométrie des poignées : pastilles de 18 px à cheval sur le bord (entrées à gauche, sorties à droite, services en bas). */

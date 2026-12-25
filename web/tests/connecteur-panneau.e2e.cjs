@@ -27,17 +27,13 @@ let fails = 0; const chk = (n, ok, extra = '') => { console.log((ok ? 'OK  ' : '
   await panel().locator('nav[aria-label="Fil d\'Ariane"] button', { hasText: 'paperless' }).click(); await p.waitForTimeout(600);
   t = await panel().innerText();
   chk('fil d\'Ariane : retour à la stack', /Stack · data2/.test(t), t.slice(0, 120));
-  // sauvegarde
-  const bk = p.locator('[data-port^="svc:backup"][data-port-owner="data2/paperless"]').first();
-  if (await bk.count()) { await bk.click(); await p.waitForTimeout(700); t = await panel().innerText(); chk('connecteur sauvegarde : jobs, cron, dernier ping', /Sauvegarde (Databasus|Zerobyte)/.test(t) && /dernier ping/.test(t) && /Healthchecks/.test(t), t.slice(0, 200)); await p.screenshot({ path: C ? `${C}21-connecteur-sauvegarde-${theme}.png` : undefined }); }
-  else chk('connecteur sauvegarde présent', false);
-  // VPN et SSO sur une stack qui en a
-  const vpn = p.locator('[data-port="svc:vpn"]').first();
-  await vpn.click(); await p.waitForTimeout(700); t = await panel().innerText();
-  chk('connecteur VPN : rôle', /VPN/.test(t) && /(Nœud tailnet|Client tailnet|Serveur Headscale)/.test(t), t.slice(0, 200));
-  const sso = p.locator('[data-port="svc:sso"]').first();
+  // Les connecteurs sans lien dessiné (VPN, sauvegarde) n'apparaissent pas : leur info reste dans le panneau de la stack.
+  chk('pas de connecteur sauvegarde sans lien', (await p.locator('[data-port^="svc:backup"]').count()) === 0);
+  chk('pas de connecteur VPN sans lien', (await p.locator('[data-port="svc:vpn"]').count()) === 0);
+  // SSO : connecteur entrant ou sortant, type de lien dédié
+  const sso = p.locator('[data-port="out:sso"]').first();
   await sso.click(); await p.waitForTimeout(700); t = await panel().innerText();
-  chk('connecteur SSO', /SSO Keycloak/.test(t), t.slice(0, 120));
+  chk('connecteur SSO', /SSO Keycloak/.test(t) && /Keycloak/.test(t), t.slice(0, 160));
   await p.screenshot({ path: C ? `${C}21-connecteur-sso-${theme}.png` : undefined });
   await b.close();
   console.log(fails ? 'ECHEC' : 'TOUT OK'); process.exit(fails ? 1 : 0);

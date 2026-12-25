@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { fmtDate } from "../format";
 import type { BackupsView, ResourceStatus, Severity } from "../types";
 import { NodeIcon } from "./icons";
-import { type Endpoint, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
+import { type Endpoint, kindOf, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
 import { PortIcon, StateDot, TONE } from "./nodes";
 import { HC_LABEL, jobsOf, portsOf, type Port } from "./ports";
 import { domainsOf, middlewaresOf, STATE_STYLE, type StackStatus } from "./status";
@@ -75,10 +75,11 @@ function ViaBadge({ via }: { via: keyof typeof VIA_COLOR }) {
 function FlowLine({ rf }: { rf: ResolvedFlow }) {
   const f = rf.flow;
   return (
-    <div className="border-l-[3px] pl-2.5 py-1 space-y-1" style={{ borderColor: VIA_COLOR[f.via], borderLeftStyle: f.a_confirmer ? "dashed" : "solid" }}>
+    <div className="border-l-[3px] pl-2.5 py-1 space-y-1" style={{ borderColor: VIA_COLOR[kindOf(rf)], borderLeftStyle: f.a_confirmer ? "dashed" : "solid" }}>
       {f.usage && <div className="text-[13px] leading-snug text-base-content/85">{f.usage}</div>}
       <div className="flex flex-wrap items-center gap-1">
-        <ViaBadge via={f.via} />
+        <ViaBadge via={kindOf(rf)} />
+        {kindOf(rf) === "sso" && <span className="badge badge-sm badge-ghost" title="Transport du flux">transport : {VIA_LABEL[f.via]}</span>}
         {f.ports.map((p) => <span key={p} className="badge badge-sm badge-outline font-mono">{p}</span>)}
         {f.ports_internes.length > 0 && <span className="badge badge-sm badge-ghost font-mono" title="Port du conteneur joint par Traefik">→ {f.ports_internes.join(", ")}</span>}
         {f.a_confirmer && <span className="badge badge-sm badge-warning badge-soft">à confirmer</span>}

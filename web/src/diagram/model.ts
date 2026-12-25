@@ -117,8 +117,20 @@ export function buildModel(view: DiagramView): Model {
   return { view, servers, externals, stacks, containers, flows };
 }
 
-export const VIA_COLOR: Record<Via, string> = { public: "#d97706", tailnet: "#16a34a", local: "#74829a" };
-export const VIA_LABEL: Record<Via, string> = { public: "Public (Traefik)", tailnet: "Tailnet (Headscale)", local: "Réseau Docker local" };
+/** Type de lien affiché : le transport de reseau.yaml (`via`) ou « sso » (authentification Keycloak, qui l'emporte sur le transport). */
+export type Kind = Via | "sso";
+export const VIA_COLOR: Record<Kind, string> = { public: "#d97706", tailnet: "#16a34a", local: "#74829a", sso: "#8b5cf6" };
+export const VIA_LABEL: Record<Kind, string> = { public: "Public (Traefik)", tailnet: "Tailnet (Headscale)", local: "Réseau Docker local", sso: "SSO (Keycloak)" };
+const KEYCLOAK = /(^|\/)keycloak$/;
+/**
+ * Règle SSO, déduite de reseau.yaml sans en changer le format : un flux dont la cible est la stack ou un conteneur de Keycloak
+ * (la stack ou son conteneur `keycloak`, pas sa base ni son pgdog) et dont la source n'est pas dans la stack Keycloak elle-même. Les flux internes au cluster Keycloak
+ * (base, cache, réplication entre nœuds, tailscale) restent du transport ordinaire.
+ */
+export function kindOf(rf: { flow: Flow; to: { stack?: string | null; container?: string | null }; from: { stack?: string | null } }): Kind {
+  const toKc = KEYCLOAK.test(rf.to.stack ?? "") && (!rf.to.container || KEYCLOAK.test(rf.to.container)), fromKc = KEYCLOAK.test(rf.from.stack ?? "");
+  return toKc && !fromKc ? "sso" : rf.flow.via;
+}
 
 export function nodeTitle(model: Model, id: string): string {
   if (id.startsWith("ext:")) return model.externals.get(id)?.label ?? id.slice(4);
