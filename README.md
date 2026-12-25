@@ -12,6 +12,8 @@ La spécification de référence est `docs/specs/deploiement-github.md` du dép�
 
 ## Utiliser l'action
 
+> **Chemins changés** : toutes les actions sont dans `actions/` (`actions/deployer`, `actions/crons`, `actions/sauvegardes`, `actions/traefik`, `actions/traefik-proxy`). À tagger en version majeure **v2** ; `@v1` désigne encore les anciens chemins.
+
 ```yaml
 jobs:
   deployer:
