@@ -18,7 +18,8 @@ pub use diagram::{Flow, NetworkDiagram, Port, Storage, Via};
 pub use finding::{Finding, Severity};
 pub use identity::{Action, Identity, Policy, Role};
 pub use run::{
-    Level, PipelineSpec, Report, Run, RunStatus, StepReport, StepStatus, TraceEvent, Trigger,
+    Level, PipelineSpec, Report, Run, RunStatus, StepElement, StepReport, StepStatus, TraceEvent,
+    Trigger,
 };
 pub use stack::{
     Catalog, CoolifyInventory, CoolifyKind, CoolifyLink, CoolifyLinkEntry, CoolifyResource,

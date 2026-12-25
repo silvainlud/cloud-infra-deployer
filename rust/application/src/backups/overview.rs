@@ -4,17 +4,17 @@
 
 use super::healthchecks::{Check, HealthchecksPort, TAG_CRONS};
 use super::manager::{LaunchError, Operation, STATE_FAILED, STATE_RUNNING, STATE_SUCCEEDED};
-use super::sync::{missing_secrets, EnvFn, SyncDeps};
+use super::sync::{missing_secrets, EnvFn, SinkHandle, StepSink, SyncDeps};
 use super::zerobyte::{Schedule, ZerobytePort};
 use super::{synchronize, BackupError, Report, SyncOptions};
 use crate::operations::{OperationStore, INTERRUPTED, KIND_BACKUPS_UI, LOCK_BACKUPS};
-use crate::pipelines::{Pipeline, RunContext};
+use crate::pipelines::{Pipeline, RunContext, StepOutcome, StepTimer};
 use crate::{AppError, RunService};
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use deployer_domain::backups::env as envv;
 use deployer_domain::backups::{Plan, Retention, MANAGED_PREFIX};
-use deployer_domain::{PipelineSpec, Report as RunReport, Trigger};
+use deployer_domain::{PipelineSpec, Report as RunReport, StepElement, StepStatus, Trigger};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -918,6 +918,24 @@ async fn build_view(l: &Loaded) -> BackupsView {
 // --- Pipeline ---
 
 /// Synchronisation des sauvegardes lancée depuis l'interface : `RunContext::params` = `SyncParams` (absent = simulation).
+/// Relie les étapes de la synchronisation au `RunContext` (une étape du run par phase, avec ses éléments).
+struct CtxSink {
+    ctx: RunContext,
+    open: Mutex<Vec<StepTimer>>,
+}
+
+impl StepSink for CtxSink {
+    fn begin(&self, name: &str) {
+        let t = self.ctx.begin_step(name);
+        self.open.lock().unwrap().push(t);
+    }
+    fn end(&self, _name: &str, outcome: StepOutcome) {
+        if let Some(t) = self.open.lock().unwrap().pop() {
+            self.ctx.end_step(t, outcome);
+        }
+    }
+}
+
 pub struct BackupsSyncPipeline {
     pub ui: Arc<BackupsUi>,
 }
@@ -966,7 +984,7 @@ impl Pipeline for BackupsSyncPipeline {
         tracing::info!(run = %id, acteur = %actor, mode, "synchronisation des sauvegardes lancée depuis l'interface");
         let outcome = async {
             let loaded = ctx
-                .step("Lecture de jobs.yaml", async {
+                .step_with("Lecture de jobs.yaml et des stacks", async {
                     let l = self.ui.source.load(&id).await.map_err(AppError::Other)?;
                     let d = format!(
                         "{} job(s) database, {} job(s) files, {} namespace(s)",
@@ -974,45 +992,89 @@ impl Pipeline for BackupsSyncPipeline {
                         l.plan.files.len(),
                         l.plan.namespaces.len()
                     );
-                    Ok((l, d))
+                    let el = |kind: &str, key: &str, ns: &str, action: &str| StepElement {
+                        kind: kind.into(),
+                        key: key.into(),
+                        namespace: ns.into(),
+                        action: action.into(),
+                        status: StepStatus::Ok,
+                        detail: String::new(),
+                    };
+                    let mut els: Vec<StepElement> = vec![];
+                    els.extend(l.plan.jobs.iter().map(|j| el("job database", &j.key, &j.namespace, "lu")));
+                    els.extend(l.plan.files.iter().map(|f| el("job files", &f.key, &f.namespace, "lu")));
+                    Ok((l, StepOutcome::ok(d).with_elements(els)))
                 })
                 .await?;
+            // Calcul du plan : outils concernés et secrets attendus (noms seulement).
+            ctx.step_with("Contrôle de la configuration des outils", async {
+                let mut els = vec![];
+                let tool = |name: &str, on: bool, detail: &str| StepElement {
+                    kind: "outil".into(),
+                    key: name.into(),
+                    namespace: String::new(),
+                    action: if on { "configuré" } else { "non utilisé" }.into(),
+                    status: StepStatus::Ok,
+                    detail: detail.into(),
+                };
+                els.push(tool("Databasus", loaded.deps.databasus.is_some(), "jobs database"));
+                els.push(tool("Zerobyte", loaded.deps.zerobyte.is_some(), "jobs files"));
+                els.push(tool("Healthchecks", true, "un projet par namespace"));
+                els.push(tool("Coolify", loaded.deps.variables.is_some(), "identifiants des bases"));
+                let missing = missing_secrets(&loaded.plan, &*loaded.env);
+                if !missing.is_empty() {
+                    els.push(StepElement {
+                        kind: "secrets".into(),
+                        key: "variables manquantes".into(),
+                        action: "absent".into(),
+                        status: StepStatus::Warning,
+                        detail: missing.join(", "),
+                        ..Default::default()
+                    });
+                }
+                let n = els.len();
+                let mut o = StepOutcome::ok(format!("{n} contrôle(s)")).with_elements(els);
+                if !missing.is_empty() {
+                    o.status = StepStatus::Warning;
+                }
+                Ok(((), o))
+            })
+            .await?;
             let opts = SyncOptions {
                 dry_run: !params.apply,
                 delete_orphans: params.delete_orphans,
                 env: loaded.env.clone(),
                 op: id.clone(),
             };
-            let mut report = Report::default();
-            let res = ctx
-                .step(&format!("Synchronisation ({mode})"), async {
-                    let r = tokio::time::timeout(
-                        SYNC_TIMEOUT,
-                        synchronize(&loaded.plan, &loaded.deps, &opts, &mut report),
-                    )
-                    .await
-                    .unwrap_or(Err(BackupError::Timeout));
-                    // Les éléments sont tracés même en cas d'échec : le rapport sert au diagnostic.
-                    for e in &report.elements {
-                        ctx.info(
-                            "Synchronisation",
-                            format!("{} {} {} {}", e.action, e.kind, e.key, e.detail),
-                        );
-                    }
-                    for w in &report.warnings {
-                        ctx.warn("Synchronisation", w.clone());
-                    }
-                    let n = format!(
-                        "{} élément(s), {} échec(s)",
-                        report.elements.len(),
-                        report.failures
-                    );
-                    match r {
-                        Ok(()) => Ok(((), n)),
-                        Err(e) => Err(AppError::Other(e.reduced(&id))),
-                    }
-                })
-                .await;
+            let mut report = Report {
+                sink: Some(SinkHandle(Arc::new(CtxSink {
+                    ctx: ctx.clone(),
+                    open: Mutex::new(vec![]),
+                }))),
+                ..Default::default()
+            };
+            ctx.info(
+                "Synchronisation",
+                format!("mode {mode} : les étapes suivantes détaillent chaque outil et chaque namespace"),
+            );
+            let r = tokio::time::timeout(
+                SYNC_TIMEOUT,
+                synchronize(&loaded.plan, &loaded.deps, &opts, &mut report),
+            )
+            .await
+            .unwrap_or(Err(BackupError::Timeout));
+            for w in &report.warnings {
+                ctx.warn("Synchronisation", w.clone());
+            }
+            let res = match r {
+                Ok(()) => Ok(()),
+                Err(e) => {
+                    let msg = e.reduced(&id);
+                    let t = ctx.begin_step("Fin de la synchronisation");
+                    ctx.end_step(t, StepOutcome::failed(msg.clone()));
+                    Err(AppError::Other(msg))
+                }
+            };
             Ok::<_, AppError>((res, report))
         }
         .await;
@@ -1028,6 +1090,8 @@ impl Pipeline for BackupsSyncPipeline {
         };
         let error = res.as_ref().err().map(|e| e.to_string());
         let counts = report.counts();
+        let mut report = report;
+        report.sink = None;
         self.ui.log.finish(&id, error, report);
         self.ui.forget();
         res?;

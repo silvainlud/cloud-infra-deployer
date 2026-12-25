@@ -46,6 +46,7 @@ fn full_run(id: &str, pipeline: &str, at: DateTime<Utc>) -> Run {
             status: StepStatus::Warning,
             duration_ms: 1500,
             detail: "d".into(),
+            ..Default::default()
         }],
         findings: vec![Finding::new(
             "code-x",

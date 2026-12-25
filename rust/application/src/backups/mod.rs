@@ -20,7 +20,7 @@ pub use healthchecks::{
 };
 pub use manager::{BackupManager, DepsFactory, LaunchError, Operation, SyncRequest};
 pub use sync::{
-    action, missing_secrets, synchronize, Element, EnvFn, Origin, ProjectInfo, Report, SyncDeps,
-    SyncOptions,
+    action, missing_secrets, synchronize, Element, EnvFn, Origin, ProjectInfo, Report, SinkHandle,
+    StepSink, SyncDeps, SyncOptions,
 };
 pub use variables::{VarError, VarValue, VariableReader};

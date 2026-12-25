@@ -21,9 +21,10 @@ pub enum Level {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum StepStatus {
+    #[default]
     Ok,
     Warning,
     Failed,
@@ -37,12 +38,38 @@ pub struct TraceEvent {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Un élément traité par une étape (check, base, stockage, ressource, cible…) : type, clé, action, résultat et cause en cas d'échec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct StepElement {
+    pub kind: String,
+    pub key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub namespace: String,
+    pub action: String,
+    pub status: StepStatus,
+    /// Détail lisible ; la cause de l'échec quand `status` vaut `failed` (jamais de secret).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct StepReport {
     pub name: String,
     pub status: StepStatus,
     pub duration_ms: i64,
     pub detail: String,
+    /// Début de l'étape (absent des anciens runs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
+    /// Nombre d'éléments traités (0 si l'étape n'en a pas).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub items: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<StepElement>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

@@ -121,6 +121,46 @@ pub struct Report {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub credentials: Vec<Origin>,
+    /// Destinataire des étapes en cours de synchronisation (jamais sérialisé) : la pipeline y branche le `RunContext`.
+    #[serde(skip)]
+    pub sink: Option<SinkHandle>,
+}
+
+/// Reçoit les étapes fines de la synchronisation (ouverture, puis fermeture avec les éléments traités).
+pub trait StepSink: Send + Sync {
+    fn begin(&self, name: &str);
+    fn end(&self, name: &str, outcome: crate::StepOutcome);
+}
+
+#[derive(Clone)]
+pub struct SinkHandle(pub Arc<dyn StepSink>);
+
+impl std::fmt::Debug for SinkHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SinkHandle")
+    }
+}
+impl PartialEq for SinkHandle {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for SinkHandle {}
+
+fn step_element(e: &Element) -> deployer_domain::StepElement {
+    use deployer_domain::StepStatus;
+    deployer_domain::StepElement {
+        kind: e.kind.clone(),
+        key: e.key.clone(),
+        namespace: e.namespace.clone(),
+        action: e.action.clone(),
+        status: match e.action.as_str() {
+            act::FAILED => StepStatus::Failed,
+            act::ORPHAN => StepStatus::Warning,
+            _ => StepStatus::Ok,
+        },
+        detail: e.detail.clone(),
+    }
 }
 
 fn emoji(a: &str) -> &'static str {
@@ -197,6 +237,17 @@ impl Report {
         }
         for a in &self.warnings {
             b += &format!("  ⚠️ {a}\n");
+        }
+        if self.failures > 0 {
+            b += &format!("  ❌ {} échec(s) :\n", self.failures);
+            for e in self.elements.iter().filter(|e| e.action == act::FAILED) {
+                let ns = if e.namespace.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [namespace {}]", e.namespace)
+                };
+                b += &format!("     - {} {}{ns} : {}\n", e.kind, e.key, e.detail);
+            }
         }
         let parts: Vec<String> = self
             .counts()
@@ -692,21 +743,42 @@ impl Synchro<'_> {
                 o.var(envv::DATABASUS_EMAIL),
                 o.var(envv::DATABASUS_PASSWORD),
             );
+            self.step_begin("Connexion à Databasus");
             if let Err(e) = dbs.connect(&email, &pw).await {
                 self.log_stop("connexion à Databasus", &e);
+                self.step_fail("Connexion à Databasus", &e);
                 return Err(e);
             }
-            if let Ok(v) = dbs.version().await {
-                self.r.databasus_version = v.clone();
-                tracing::info!(op = %o.op, version = %v, "🗄️ Databasus joint");
-                if v != TARGET_VERSION {
-                    self.r.warnings.push(format!("Databasus {v} : le contrat de l'API est figé sur {TARGET_VERSION} (vérifier les tests de contrat avant de monter de version)"));
+            let mark = self.r.elements.len();
+            self.step_end("Connexion à Databasus", mark, "session ouverte");
+            self.step_begin("Version de Databasus");
+            match dbs.version().await {
+                Ok(v) => {
+                    self.r.databasus_version = v.clone();
+                    tracing::info!(op = %o.op, version = %v, "🗄️ Databasus joint");
+                    if v != TARGET_VERSION {
+                        self.r.warnings.push(format!("Databasus {v} : le contrat de l'API est figé sur {TARGET_VERSION} (vérifier les tests de contrat avant de monter de version)"));
+                    }
+                    self.step_end("Version de Databasus", mark, format!("version {v}"));
+                }
+                Err(e) => {
+                    self.step_fail("Version de Databasus", &e);
                 }
             }
+            self.step_begin("Lecture des espaces de travail Databasus");
             match dbs.list_workspaces().await {
-                Ok(w) => workspaces = w,
+                Ok(w) => {
+                    let n = w.len();
+                    workspaces = w;
+                    self.step_end(
+                        "Lecture des espaces de travail Databasus",
+                        mark,
+                        format!("{n} espace(s) de travail"),
+                    );
+                }
                 Err(e) => {
                     self.log_stop("liste des workspaces Databasus", &e);
+                    self.step_fail("Lecture des espaces de travail Databasus", &e);
                     return Err(e);
                 }
             }
@@ -720,27 +792,112 @@ impl Synchro<'_> {
             tracing::info!(op = %o.op, namespace = %ns.key, jobs = jobs.len(), fichiers = files.len(), "📦 namespace");
             let mut checks: Vec<CheckJob> = jobs.iter().map(|j| check_of_job(j)).collect();
             checks.extend(files.iter().map(|f| check_of_files(f)));
+            let name = format!("Healthchecks · {}", ns.key);
+            self.step_begin(&name);
+            let mark = self.r.elements.len();
             self.checks(ns, &checks).await;
+            self.step_end(&name, mark, format!("{} check(s) attendu(s)", checks.len()));
             if !jobs.is_empty() {
                 tracing::info!(op = %o.op, namespace = %ns.key, "🗄️ Databasus");
+                let name = format!("Databasus · {}", ns.key);
+                self.step_begin(&name);
+                let mark = self.r.elements.len();
                 self.databasus(ns, &jobs, &workspaces).await;
+                self.step_end(&name, mark, format!("{} job(s) database", jobs.len()));
             }
         }
         if !p.files.is_empty() {
             tracing::info!(op = %o.op, url = %p.zerobyte_url, "📁 Zerobyte");
+            self.step_begin("Zerobyte (fichiers)");
+            let mark = self.r.elements.len();
             zerobyte::sync_files(self).await;
+            self.step_end(
+                "Zerobyte (fichiers)",
+                mark,
+                format!("{} job(s) files", p.files.len()),
+            );
         }
         for a in &self.r.warnings {
             tracing::warn!(op = %o.op, "⚠️ {a}");
         }
         tracing::info!(op = %o.op, bilan = ?self.r.counts(), echecs = self.r.failures, "🏁 synchronisation terminée");
+        let failed: Vec<String> = self
+            .r
+            .elements
+            .iter()
+            .filter(|e| e.action == act::FAILED)
+            .map(|e| {
+                let ns = if e.namespace.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (namespace {})", e.namespace)
+                };
+                format!("{} {}{ns} : {}", e.kind, e.key, e.detail)
+            })
+            .collect();
+        if let Some(h) = &self.r.sink {
+            h.0.begin("Bilan de la synchronisation");
+            let mut o = crate::StepOutcome::ok(format!(
+                "{} élément(s), {} échec(s), {} orphelin(s)",
+                self.r.elements.len(),
+                self.r.failures,
+                self.r
+                    .elements
+                    .iter()
+                    .filter(|e| e.action == act::ORPHAN)
+                    .count()
+            ));
+            o.elements = self
+                .r
+                .elements
+                .iter()
+                .filter(|e| e.action == act::FAILED || e.action == act::ORPHAN)
+                .map(step_element)
+                .collect();
+            if self.r.failures > 0 {
+                o.status = deployer_domain::StepStatus::Failed;
+            }
+            h.0.end("Bilan de la synchronisation", o);
+        }
         if self.r.failures > 0 {
             return Err(BackupError::config(format!(
-                "{} élément(s) en échec",
-                self.r.failures
+                "{} élément(s) en échec : {}",
+                self.r.failures,
+                failed.join(" ; ")
             )));
         }
         Ok(())
+    }
+
+    fn step_begin(&self, name: &str) {
+        if let Some(h) = &self.r.sink {
+            h.0.begin(name);
+        }
+    }
+
+    /// Ferme l'étape : les éléments ajoutés depuis `mark` y sont rattachés ; un échec les fait passer l'étape en échec.
+    fn step_end(&self, name: &str, mark: usize, detail: impl Into<String>) {
+        let Some(h) = &self.r.sink else { return };
+        let els: Vec<_> = self.r.elements[mark..].iter().map(step_element).collect();
+        let failed = els
+            .iter()
+            .filter(|e| e.status == deployer_domain::StepStatus::Failed)
+            .count();
+        let mut detail: String = detail.into();
+        if failed > 0 {
+            detail = format!("{detail} · {failed} échec(s)");
+        }
+        let mut o = crate::StepOutcome::ok(detail).with_elements(els);
+        if failed > 0 {
+            o.status = deployer_domain::StepStatus::Failed;
+        }
+        h.0.end(name, o);
+    }
+
+    fn step_fail(&self, name: &str, e: &BackupError) {
+        if let Some(h) = &self.r.sink {
+            h.0.end(name, crate::StepOutcome::failed(e.reduced(&self.o.op)));
+        }
     }
 
     fn log_stop(&self, step: &str, e: &BackupError) {

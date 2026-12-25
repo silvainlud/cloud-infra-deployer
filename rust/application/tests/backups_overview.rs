@@ -469,3 +469,112 @@ async fn a_sync_held_by_the_other_process_fails_the_run_with_a_clear_reason() {
     let text = format!("{:?}", run.report.map(|r| r.summary));
     assert!(text.contains("tenu par"), "{text}");
 }
+
+/// Étapes fines d'une synchronisation : une par action réelle, avec durée, nombre d'éléments et éléments (type, clé, action).
+#[tokio::test]
+async fn a_sync_run_publishes_one_step_per_real_action_with_its_elements() {
+    let f = fixture();
+    let ui = Arc::new(BackupsUi::new(Arc::new(Source(f))));
+    let (svc, _) = runs(&ui);
+    let id = svc.launch(PIPELINE_ID, trigger()).unwrap();
+    let run = wait(&svc, &id).await;
+    assert_eq!(run.status, RunStatus::Succeeded, "{run:?}");
+    let steps = run.report.clone().unwrap().steps;
+    let names: Vec<&str> = steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Lecture de jobs.yaml et des stacks",
+            "Contrôle de la configuration des outils",
+            "Connexion à Databasus",
+            "Version de Databasus",
+            "Lecture des espaces de travail Databasus",
+            "Healthchecks · infra",
+            "Databasus · infra",
+            "Bilan de la synchronisation",
+        ]
+    );
+    assert!(steps.iter().all(|s| s.started_at.is_some()));
+    let plan = &steps[0];
+    assert!(plan.items >= 2 && plan.elements.iter().all(|e| e.action == "lu"));
+    let dbs = steps
+        .iter()
+        .find(|s| s.name == "Databasus · infra")
+        .unwrap();
+    assert!(
+        dbs.items > 0
+            && dbs
+                .elements
+                .iter()
+                .any(|e| e.kind == "base" && e.action == "cree (simulation)")
+    );
+    let hc = steps
+        .iter()
+        .find(|s| s.name == "Healthchecks · infra")
+        .unwrap();
+    assert!(hc.elements.iter().any(|e| e.kind == "check"));
+    // Les éléments sont aussi dans la trace (type, clé, action), sans secret.
+    assert!(run
+        .events
+        .iter()
+        .any(|e| e.step == "Databasus · infra" && e.message.starts_with("base ")));
+    assert!(!format!("{run:?}").contains("MDP-TECHNIQUE-SECRET"));
+}
+
+/// L'élément en échec est nommé (type, clé, namespace, cause) dans l'erreur du run, dans l'étape de bilan et dans les traces.
+#[tokio::test]
+async fn a_failed_element_is_named_with_its_cause_in_the_run() {
+    let f = fixture();
+    struct NoEnv(Fixture);
+    #[async_trait]
+    impl BackupsSource for NoEnv {
+        async fn load(&self, op: &str) -> Result<Loaded, String> {
+            let mut l = Source(self.0.clone()).load(op).await?;
+            let inner = l.env.clone();
+            l.env = Arc::new(move |k| {
+                if k.starts_with("DBADMIN_") {
+                    None
+                } else {
+                    inner(k)
+                }
+            });
+            Ok(l)
+        }
+    }
+    let ui = Arc::new(BackupsUi::new(Arc::new(NoEnv(f))));
+    let (svc, _) = runs(&ui);
+    let op = ui
+        .launch(
+            &svc,
+            "alice",
+            deployer_application::backups::overview::SyncParams {
+                apply: true,
+                delete_orphans: false,
+            },
+        )
+        .await
+        .unwrap();
+    let run = wait(&svc, &op.id).await;
+    assert_eq!(run.status, RunStatus::Failed, "{run:?}");
+    let steps = run.report.clone().unwrap().steps;
+    let bilan = steps
+        .iter()
+        .find(|s| s.name == "Bilan de la synchronisation")
+        .unwrap();
+    assert_eq!(bilan.status, deployer_domain::StepStatus::Failed);
+    let failed: Vec<_> = bilan
+        .elements
+        .iter()
+        .filter(|e| e.action == "echec")
+        .collect();
+    assert!(
+        !failed.is_empty()
+            && !failed[0].kind.is_empty()
+            && !failed[0].key.is_empty()
+            && !failed[0].detail.is_empty()
+    );
+    assert!(run
+        .events
+        .iter()
+        .any(|e| e.level == deployer_domain::Level::Error && e.message.contains(&failed[0].key)));
+}

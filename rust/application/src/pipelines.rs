@@ -2,8 +2,8 @@ use crate::ports::{Clock, CoolifyReader, InfraRepo};
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::{
-    check_consistency, ConsistencyInput, Level, PipelineSpec, Report, Run, Severity, StepReport,
-    StepStatus,
+    check_consistency, ConsistencyInput, Level, PipelineSpec, Report, Run, Severity, StepElement,
+    StepReport, StepStatus,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -48,25 +48,128 @@ impl RunContext {
     where
         Fut: Future<Output = Result<(T, String), AppError>>,
     {
-        let t0 = self.clock.now();
-        self.info(name, "début");
+        let timer = self.begin_step(name);
         let res = fut.await;
-        let ms = (self.clock.now() - t0).num_milliseconds();
-        let (status, detail) = match &res {
-            Ok((_, d)) => (StepStatus::Ok, d.clone()),
-            Err(e) => (StepStatus::Failed, e.to_string()),
+        let outcome = match &res {
+            Ok((_, d)) => StepOutcome::ok(d.clone()),
+            Err(e) => StepOutcome::failed(e.to_string()),
         };
-        match &res {
-            Ok((_, d)) => self.info(name, format!("terminé en {ms} ms : {d}")),
-            Err(e) => self.log(Level::Error, name, format!("échec : {e}")),
+        self.end_step(timer, outcome);
+        res.map(|(v, _)| v)
+    }
+
+    /// Comme [`Self::step`], avec les éléments traités (type, clé, action, résultat, cause) : ils sont tracés un par un et rapportés.
+    /// Le statut de l'étape vient du résultat ; un élément en échec la fait passer en avertissement.
+    pub async fn step_with<T, Fut>(&self, name: &str, fut: Fut) -> Result<T, AppError>
+    where
+        Fut: Future<Output = Result<(T, StepOutcome), AppError>>,
+    {
+        let timer = self.begin_step(name);
+        let res = fut.await;
+        let (outcome, value) = match res {
+            Ok((v, o)) => (o, Ok(v)),
+            Err(e) => (StepOutcome::failed(e.to_string()), Err(e)),
+        };
+        self.end_step(timer, outcome);
+        value
+    }
+
+    /// Ouvre une étape (trace « début ») ; à refermer par [`Self::end_step`]. Pour les phases qui ne s'écrivent pas en une seule fonction.
+    pub fn begin_step(&self, name: &str) -> StepTimer {
+        let t = StepTimer {
+            name: name.into(),
+            started: self.clock.now(),
+        };
+        self.info(name, "début");
+        t
+    }
+
+    pub fn end_step(&self, timer: StepTimer, mut o: StepOutcome) {
+        let ms = (self.clock.now() - timer.started).num_milliseconds();
+        let name = timer.name.as_str();
+        for e in &o.elements {
+            let level = match e.status {
+                StepStatus::Failed => Level::Error,
+                StepStatus::Warning => Level::Warn,
+                StepStatus::Ok => Level::Info,
+            };
+            let ns = if e.namespace.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", e.namespace)
+            };
+            let d = if e.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" : {}", e.detail)
+            };
+            self.log(
+                level,
+                name,
+                format!("{} {}{ns} → {}{d}", e.kind, e.key, e.action),
+            );
+        }
+        if o.status == StepStatus::Ok && o.elements.iter().any(|e| e.status == StepStatus::Failed) {
+            o.status = StepStatus::Warning;
+        }
+        let items = o.elements.len() as u32;
+        match o.status {
+            StepStatus::Failed => self.log(
+                Level::Error,
+                name,
+                format!("échec en {ms} ms : {}", o.detail),
+            ),
+            StepStatus::Warning => self.warn(
+                name,
+                format!("terminé avec avertissement en {ms} ms : {}", o.detail),
+            ),
+            StepStatus::Ok => self.info(name, format!("terminé en {ms} ms : {}", o.detail)),
         }
         self.steps.lock().unwrap().push(StepReport {
-            name: name.into(),
-            status,
+            name: timer.name.clone(),
+            status: o.status,
             duration_ms: ms,
-            detail,
+            detail: o.detail,
+            started_at: Some(timer.started),
+            items,
+            elements: o.elements,
         });
-        res.map(|(v, _)| v)
+    }
+}
+
+/// Étape ouverte (voir [`RunContext::begin_step`]).
+#[derive(Debug, Clone)]
+pub struct StepTimer {
+    name: String,
+    started: chrono::DateTime<chrono::Utc>,
+}
+
+/// Résultat d'une étape : statut, détail lisible et éléments traités.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StepOutcome {
+    pub status: StepStatus,
+    pub detail: String,
+    pub elements: Vec<StepElement>,
+}
+
+impl StepOutcome {
+    pub fn ok(detail: impl Into<String>) -> Self {
+        Self {
+            status: StepStatus::Ok,
+            detail: detail.into(),
+            elements: vec![],
+        }
+    }
+    pub fn failed(detail: impl Into<String>) -> Self {
+        Self {
+            status: StepStatus::Failed,
+            detail: detail.into(),
+            elements: vec![],
+        }
+    }
+    pub fn with_elements(mut self, e: Vec<StepElement>) -> Self {
+        self.elements = e;
+        self
     }
 }
 

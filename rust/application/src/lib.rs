@@ -12,7 +12,9 @@ pub mod traefik;
 pub mod views;
 
 pub use error::AppError;
-pub use pipelines::{ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext};
+pub use pipelines::{
+    ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext, StepOutcome, StepTimer,
+};
 pub use ports::{Clock, CoolifyReader, InfraRepo, RunStore, SystemClock};
 pub use runs::RunService;
 pub use views::{DiagramView, QueryService};

@@ -362,7 +362,11 @@ async fn one_failing_job_does_not_stop_the_others() {
     let b = bench();
     b.env.lock().unwrap().remove("DBADMIN_IMMICH_USER");
     let (r, res) = b.run(false, false).await;
-    assert_eq!(res.unwrap_err(), "1 élément(s) en échec");
+    let err = res.unwrap_err();
+    assert!(
+        err.starts_with("1 élément(s) en échec : base immich"),
+        "{err}"
+    );
     let e = r
         .elements
         .iter()

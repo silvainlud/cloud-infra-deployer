@@ -259,6 +259,7 @@ impl Record {
             } else {
                 "lancement non abouti".into()
             },
+            ..Default::default()
         };
         let step_deploy = StepReport {
             name: "Déploiement Coolify".into(),
@@ -277,6 +278,7 @@ impl Record {
                 "état Coolify « {} », santé « {} »",
                 self.coolify_state, self.health
             ),
+            ..Default::default()
         };
         let (summary, finding) = match self.status {
             DeployStatus::Pending | DeployStatus::Running => {
