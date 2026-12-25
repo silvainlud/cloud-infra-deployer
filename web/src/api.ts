@@ -22,7 +22,7 @@ export const api = {
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
   backups: () => request<BackupsView>("/api/sauvegardes"),
-  syncBackups: (dry_run: boolean) => request<SyncOp>("/api/sauvegardes/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run }) }),
+  syncBackups: (dry_run: boolean, supprimer_orphelins = false) => request<SyncOp>("/api/sauvegardes/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run, supprimer_orphelins }) }),
   syncOp: (id: string) => request<SyncOp>(`/api/sauvegardes/sync/${encodeURIComponent(id)}`),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
 };

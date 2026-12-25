@@ -60,15 +60,22 @@ export interface BackupJob {
   healthcheck: { slug: string; state: HcState; last_ping: string | null; period_s: number | null; grace_s: number; url?: string };
   tool_url?: string;
 }
-export interface SyncElement { type: string; cle: string; namespace?: string; action: string; detail?: string }
+export interface SyncElement { type: string; cle: string; namespace?: string; action: string; detail?: string; project_id?: string }
 export interface SyncOp {
   id: string; etat: "en_cours" | "reussi" | "echec"; dry_run: boolean; debut: string; fin?: string; erreur?: string;
-  rapport?: { elements: SyncElement[] }; run_id?: string; commit?: string;
+  rapport?: { elements: SyncElement[]; echecs?: number; avertissements?: string[] }; run_id?: string; commit?: string;
 }
 export interface BackupsView {
   generated_at: string;
   namespaces: { id: string; nom: string }[];
   tools: { databasus: ToolReach; zerobyte: ToolReach; healthchecks: ToolReach };
+  /** Outil → motif (sans secret) pour chaque outil injoignable. */
+  indisponible?: Record<string, string>;
   jobs: BackupJob[];
+  /** Éléments présents dans les outils mais absents de jobs.yaml. */
+  orphelins?: { type: string; cle: string; namespace: string }[];
+  avertissements?: string[];
+  /** jobs.yaml illisible ou invalide : la liste est vide et ce motif l'explique. */
+  jobs_error?: string;
   sync: { running: boolean; current_id?: string | null; last?: SyncOp | null; history?: SyncOp[] };
 }

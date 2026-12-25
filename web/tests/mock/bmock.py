@@ -32,16 +32,22 @@ def build():
               'last_run':{'at':iso(last) if last else None,'state':state[1],'detail':'pg_dump interrompu : connexion refusée' if state[1]=='echec' else None},
               'healthcheck':{'slug':slug,'state':state[0],'last_ping':iso(last) if last and state[0] in('up','late','paused') else None,'period_s':86400,'grace_s':j['check'].get('grace') and 7200 or grace,'url':'https://hc.example/checks/'+slug},
               'tool_url':'https://databasus.example' if tool=='databasus' else 'https://zerobyte.example'})
-    if os.environ.get('EMPTY'): out=[]
+    if os.environ.get('EMPTY'): out=[]; nss=[]
     tools={'databasus':'ok','zerobyte':'ok','healthchecks':'ok'}
     if os.environ.get('HCDOWN'): tools['healthchecks']='injoignable'
     if os.environ.get('ZBDOWN'): tools['zerobyte']='injoignable'
-    return {'generated_at':iso(now),'namespaces':nss,'tools':tools,'jobs':out}
+    v={'generated_at':iso(now),'namespaces':nss,'tools':tools,'jobs':out,
+       'orphelins':[{'type':'base','cle':'ancien-test','namespace':'multimedia'}] if out else []}
+    if os.environ.get('ZBDOWN'): v['indisponible']={'zerobyte':'connexion refusée'}
+    return v
 OPS={}; RUNNING={'id':None}
 def view():
     v=build(); last=None
     if OPS: last=sorted(OPS.values(),key=lambda o:o['debut'])[-1]
-    v['sync']={'running':bool(RUNNING['id']),'current_id':RUNNING['id'],'last':last}; return v
+    hist=sorted(OPS.values(),key=lambda o:o['debut'],reverse=True)
+    hist=[{k:x for k,x in o.items() if not k.startswith('_')} for o in hist]
+    if not hist: hist=[{'id':'h0','etat':'reussi','dry_run':True,'debut':iso(datetime.now(timezone.utc)-timedelta(days=1)),'fin':iso(datetime.now(timezone.utc)-timedelta(days=1)+timedelta(seconds=9)),'run_id':'run-h0'}]
+    v['sync']={'running':bool(RUNNING['id']),'current_id':RUNNING['id'],'last':last,'history':hist}; return v
 def start(dry):
     if RUNNING['id'] and not os.environ.get('NOLOCK'): return None
     oid='op%d'%(len(OPS)+1); now=datetime.now(timezone.utc)

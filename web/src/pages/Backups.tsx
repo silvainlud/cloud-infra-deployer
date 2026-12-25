@@ -1,24 +1,30 @@
-import { CheckCircle2, CircleHelp, Clock, Database, ExternalLink, FolderArchive, Info, Loader2, Network, PauseCircle, RefreshCw, Search, TriangleAlert, X, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronLeft, CircleHelp, Clock, Database, ExternalLink, FolderArchive, History, Info, Loader2, Network, PauseCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, X, XCircle } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { logoFor } from "../diagram/logos";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import type { BackupJob, BackupsView, HcState, Me, SyncOp, ToolReach } from "../types";
 
-/** Rafraîchissement de la liste (ms). À valider avec l'équipe : Healthchecks n'a pas besoin de plus fréquent. */
+/** Rafraîchissement de la liste (ms). Healthchecks n'a pas besoin de plus fréquent. */
 const REFRESH_MS = 60_000;
+/** Rafraîchissement pendant qu'une synchronisation tourne (suivre sa fin). */
+const REFRESH_SYNC_MS = 4_000;
 
 type Sev = "bad" | "warn" | "unknown" | "ok";
 const SEV_ORDER: Sev[] = ["bad", "warn", "unknown", "ok"];
-const SEV_STYLE: Record<Sev, { label: string; badge: string; dot: string }> = {
-  bad: { label: "En échec", badge: "badge-error", dot: "bg-error" },
-  warn: { label: "À surveiller", badge: "badge-warning", dot: "bg-warning" },
-  unknown: { label: "Inconnu", badge: "badge-ghost", dot: "bg-base-content/30" },
-  ok: { label: "OK", badge: "badge-success", dot: "bg-success" },
+const SEV_STYLE: Record<Sev, { label: string; badge: string; dot: string; bar: string; text: string }> = {
+  bad: { label: "En échec", badge: "badge-error", dot: "bg-error", bar: "bg-error", text: "text-error" },
+  warn: { label: "À surveiller", badge: "badge-warning", dot: "bg-warning", bar: "bg-warning", text: "text-warning" },
+  unknown: { label: "Inconnu", badge: "badge-ghost", dot: "bg-base-content/30", bar: "bg-base-content/25", text: "text-base-content/60" },
+  ok: { label: "OK", badge: "badge-success", dot: "bg-success", bar: "bg-success", text: "text-success" },
 };
 const HC_LABEL: Record<HcState, string> = { up: "Dans les temps", late: "En retard", down: "Silencieux (down)", new: "Jamais pingué", paused: "En pause", unknown: "État inconnu" };
 const RUN_LABEL = { ok: "Réussie", echec: "Échec", en_cours: "En cours", unknown: "Inconnue" } as const;
+const TOOL_LABEL = { databasus: "Databasus", zerobyte: "Zerobyte" } as const;
+const TOOL_HINT = { databasus: "Bases de données", zerobyte: "Fichiers et volumes" } as const;
+const TOOLS = ["databasus", "zerobyte"] as const;
 
 /** Gravité synthétique d'un job : le pire de l'état côté outil et de l'état du check Healthchecks. */
 export function severity(j: BackupJob): Sev {
@@ -30,8 +36,10 @@ export function severity(j: BackupJob): Sev {
   if (hc === "unknown" || run === "unknown") return "warn";
   return "ok";
 }
+const worstOf = (jobs: BackupJob[]): Sev => SEV_ORDER.find((s) => jobs.some((j) => severity(j) === s)) ?? "ok";
+const countBy = (jobs: BackupJob[]) => Object.fromEntries(SEV_ORDER.map((s) => [s, jobs.filter((j) => severity(j) === s).length])) as Record<Sev, number>;
 
-const ago = (iso: string | null) => {
+const ago = (iso: string | null | undefined) => {
   if (!iso) return "jamais";
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 90) return "à l'instant";
@@ -40,14 +48,66 @@ const ago = (iso: string | null) => {
   return `il y a ${Math.round(s / 86400)} j`;
 };
 const dur = (s: number | null) => (s == null ? "—" : s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`);
+const dureeOp = (o: SyncOp) => (o.fin ? `${Math.max(1, Math.round((new Date(o.fin).getTime() - new Date(o.debut).getTime()) / 1000))} s` : null);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+
+// --- Logos : l'application sauvegardée (stack, service, chemin) ; pour une base, le moteur en pastille ---
+const ENGINE: Record<string, string> = { postgres: "postgresql", postgresql: "postgresql", mongo: "mongodb", mongodb: "mongodb", redis: "redis" };
+
+/** Logo de la ressource sauvegardée : stack, puis service, puis segments des sources. */
+function logoOfJob(j: BackupJob): string | undefined {
+  const cands: string[] = [];
+  if (j.stack) cands.push(j.stack);
+  for (const s of j.sources) {
+    const [path, svc] = s.split("#");
+    if (svc) cands.push(svc);
+    cands.push(...path.split("/").filter(Boolean).reverse());
+  }
+  for (const c of cands) { const l = logoFor(c); if (l) return l; }
+  return undefined;
+}
+const engineLogo = (j: BackupJob) => (j.db_type ? logoFor(ENGINE[j.db_type.toLowerCase()] ?? j.db_type) : undefined);
+
+function ResLogo({ job, size = 40 }: { job: BackupJob; size?: number }) {
+  const logo = logoOfJob(job), eng = job.kind === "base" ? engineLogo(job) : undefined;
+  const Fallback = job.tool === "databasus" ? Database : FolderArchive;
+  return (
+    <span className="relative shrink-0 grid place-items-center rounded-box bg-base-200" style={{ width: size, height: size }}>
+      {logo ? <img src={logo} alt="" className="object-contain" style={{ width: size * 0.62, height: size * 0.62 }} /> : <Fallback size={size * 0.5} className="text-base-content/50" />}
+      {eng && eng !== logo && <img src={eng} alt={job.db_type} title={job.db_type} className="absolute -right-1 -bottom-1 rounded-full bg-base-100 p-0.5 border border-base-300" style={{ width: size * 0.42, height: size * 0.42 }} />}
+    </span>
+  );
+}
+
+/** Logos distincts des ressources d'un namespace (aperçu sur sa carte). */
+function LogoStrip({ jobs, max = 6 }: { jobs: BackupJob[]; max?: number }) {
+  const logos = useMemo(() => [...new Set(jobs.map(logoOfJob).filter((l): l is string => !!l))], [jobs]);
+  if (logos.length === 0) return null;
+  return (
+    <div className="flex items-center -space-x-1.5" aria-hidden>
+      {logos.slice(0, max).map((l) => <span key={l} className="grid place-items-center w-7 h-7 rounded-full bg-base-100 border border-base-300"><img src={l} alt="" className="w-4 h-4 object-contain" /></span>)}
+      {logos.length > max && <span className="grid place-items-center w-7 h-7 rounded-full bg-base-200 border border-base-300 text-[10px] font-medium">+{logos.length - max}</span>}
+    </div>
+  );
+}
 
 function SevDot({ sev }: { sev: Sev }) {
   return <span className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${SEV_STYLE[sev].dot}`} aria-hidden />;
 }
 
-function ToolChip({ name, reach }: { name: string; reach: ToolReach }) {
+/** Barre segmentée de la répartition des états d'un ensemble de jobs. */
+function SevBar({ jobs }: { jobs: BackupJob[] }) {
+  const c = countBy(jobs), total = jobs.length || 1;
+  return (
+    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-base-300" role="img" aria-label={SEV_ORDER.filter((s) => c[s]).map((s) => `${c[s]} ${SEV_STYLE[s].label.toLowerCase()}`).join(", ")}>
+      {SEV_ORDER.map((s) => c[s] > 0 && <span key={s} className={SEV_STYLE[s].bar} style={{ width: `${(c[s] / total) * 100}%` }} />)}
+    </div>
+  );
+}
+
+function ToolChip({ name, reach, why }: { name: string; reach: ToolReach; why?: string }) {
   const m = { ok: ["badge-success", "joignable"], injoignable: ["badge-error", "injoignable"], non_configure: ["badge-ghost", "non configuré"] }[reach];
-  return <span className={`badge badge-soft ${m[0]} gap-1.5`} title={`${name} : ${m[1]}`}><span className="font-medium">{name}</span>{m[1]}</span>;
+  return <span className={`badge badge-soft ${m[0]} gap-1.5`} title={why ? `${name} : ${why}` : `${name} : ${m[1]}`}><span className="font-medium">{name}</span>{m[1]}</span>;
 }
 
 function ToolBadge({ tool }: { tool: BackupJob["tool"] }) {
@@ -69,7 +129,8 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
   const sev = severity(job);
   return (
     <aside className="panel-in bg-base-100 border border-base-300 rounded-box shadow-lg overflow-y-auto max-h-[calc(100vh-9rem)] sticky top-4" aria-label={`Détail de ${job.nom}`}>
-      <div className="p-4 border-b border-base-300 flex items-start gap-2">
+      <div className="p-4 border-b border-base-300 flex items-start gap-3">
+        <ResLogo job={job} size={44} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 mb-1"><ToolBadge tool={job.tool} /><span className={`badge badge-sm badge-soft ${SEV_STYLE[sev].badge}`}>{SEV_STYLE[sev].label}</span></div>
           <h2 className="font-semibold text-lg leading-tight truncate" title={job.nom}>{job.nom}</h2>
@@ -80,9 +141,9 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
       <div className="p-4 space-y-4 text-sm">
         {!job.active && <div className="alert alert-soft alert-info py-2 text-xs"><Info size={14} />Job décrit mais inactif (<code>actif: false</code>) : ni validé ni synchronisé.</div>}
         <section>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-base-content/55 mb-1.5">Sauvegarde · {job.tool === "databasus" ? "Databasus" : "Zerobyte"}</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-base-content/55 mb-1.5">Sauvegarde · {TOOL_LABEL[job.tool]}</h3>
           <dl className="grid grid-cols-[6.5rem_1fr] gap-y-1 text-xs">
-            <Row k="Dernier ping">{job.last_run.at ? <>{fmtDate(job.last_run.at)} <span className="text-base-content/50">({ago(job.last_run.at)})</span></> : "jamais"}</Row>
+            <Row k="Dernière sauvegarde">{job.last_run.at ? <>{fmtDate(job.last_run.at)} <span className="text-base-content/50">({ago(job.last_run.at)})</span></> : "jamais"}</Row>
             <Row k="Résultat">{RUN_LABEL[job.last_run.state]}{job.last_run.detail ? <span className="text-base-content/55"> · {job.last_run.detail}</span> : null}</Row>
             <Row k="Planification"><code className="px-1 rounded bg-base-200">{job.cron}</code> <span className="text-base-content/50">{job.tz}</span></Row>
             <Row k="Rétention">{job.retention}</Row>
@@ -101,7 +162,7 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
           </dl>
         </section>
         <div className="flex flex-wrap gap-2 pt-1">
-          {job.tool_url && <a className="btn btn-sm btn-soft gap-1" href={job.tool_url} target="_blank" rel="noreferrer noopener"><ExternalLink size={13} />{job.tool === "databasus" ? "Databasus" : "Zerobyte"}</a>}
+          {job.tool_url && <a className="btn btn-sm btn-soft gap-1" href={job.tool_url} target="_blank" rel="noreferrer noopener"><ExternalLink size={13} />{TOOL_LABEL[job.tool]}</a>}
           {job.healthcheck.url && <a className="btn btn-sm btn-soft gap-1" href={job.healthcheck.url} target="_blank" rel="noreferrer noopener"><ExternalLink size={13} />Healthchecks</a>}
           {job.stack && <Link className="btn btn-sm btn-soft gap-1" to={`/diagramme?focus=${encodeURIComponent(job.stack)}`}><Network size={13} />Voir dans le diagramme</Link>}
         </div>
@@ -155,13 +216,14 @@ function SyncDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   const [real, setReal] = useState<SyncOp | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [delOrph, setDelOrph] = useState(false);
   const op = real ?? sim;
 
   const start = async (dry: boolean) => {
     if (busy) return;
     setBusy(true); setError(null);
     try {
-      const o = await api.syncBackups(dry);
+      const o = await api.syncBackups(dry, !dry && delOrph);
       dry ? setSim(o) : setReal(o);
     } catch (e) {
       setError(e instanceof ApiError && e.status === 409 ? "Une synchronisation est déjà en cours : attendez sa fin avant d'en lancer une autre." : (e as Error).message);
@@ -180,6 +242,9 @@ function SyncDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
 
   const running = op?.etat === "en_cours";
   const planReady = sim?.etat === "reussi" && !real;
+  const els = sim?.rapport?.elements ?? [];
+  const nbChanges = els.filter((e) => ["creer", "modifier", "supprimer"].includes(cat(e.action))).length;
+  const nbOrph = els.filter((e) => cat(e.action) === "orphelin").length;
   return (
     <dialog className="modal modal-open" aria-labelledby="sync-title">
       <div className="modal-box max-w-2xl space-y-3">
@@ -192,11 +257,20 @@ function SyncDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
         {running && <div className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin" />{op?.dry_run ? "Simulation" : "Synchronisation"} en cours…</div>}
         {op?.etat === "echec" && <div role="alert" className="alert alert-soft alert-error py-2 text-sm"><XCircle size={16} />{op.erreur || "La synchronisation a échoué."}</div>}
         {op?.etat === "reussi" && <Plan op={op} />}
+        {op?.etat === "reussi" && (op.rapport?.avertissements?.length ?? 0) > 0 && (
+          <div className="alert alert-soft alert-warning py-2 text-xs"><TriangleAlert size={14} /><ul className="space-y-0.5">{op.rapport!.avertissements!.map((w, i) => <li key={i}>{w}</li>)}</ul></div>
+        )}
+        {planReady && nbOrph > 0 && (
+          <label className="flex items-start gap-2 text-sm cursor-pointer">
+            <input type="checkbox" className="checkbox checkbox-sm checkbox-error mt-0.5" checked={delOrph} onChange={(e) => setDelOrph(e.target.checked)} />
+            <span>Supprimer aussi {plural(nbOrph, "orphelin")} <span className="text-base-content/55">(présent{nbOrph > 1 ? "s" : ""} dans les outils, absent{nbOrph > 1 ? "s" : ""} de <code>jobs.yaml</code>). Irréversible.</span></span>
+          </label>
+        )}
         {real?.etat === "reussi" && <div className="alert alert-soft alert-success py-2 text-sm"><CheckCircle2 size={16} />Synchronisation appliquée.{real.run_id && <> <Link className="link" to={`/runs/${real.run_id}`}>Voir l'exécution</Link></>}</div>}
         {sim?.run_id && !real && <Link className="link text-xs" to={`/runs/${sim.run_id}`}>Trace de la simulation dans Exécutions</Link>}
         <div className="modal-action">
           <button className="btn btn-ghost" onClick={onClose}>{real?.etat === "reussi" ? "Fermer" : "Annuler"}</button>
-          {planReady && <button className="btn btn-primary" disabled={busy} onClick={() => start(false)}>{busy ? <Loader2 size={14} className="animate-spin" /> : null}Appliquer la synchronisation</button>}
+          {planReady && <button className="btn btn-primary" disabled={busy} onClick={() => start(false)}>{busy ? <Loader2 size={14} className="animate-spin" /> : null}{nbChanges > 0 ? `Appliquer ${plural(nbChanges, "changement")}` : "Appliquer la synchronisation"}</button>}
         </div>
       </div>
       <form method="dialog" className="modal-backdrop"><button onClick={onClose} aria-label="Fermer">fermer</button></form>
@@ -204,139 +278,290 @@ function SyncDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   );
 }
 
-function Summary({ jobs, active, onPick }: { jobs: BackupJob[]; active: Sev | "all"; onPick: (s: Sev | "all") => void }) {
-  const n = (s: Sev) => jobs.filter((j) => severity(j) === s).length;
-  const worst = SEV_ORDER.find((s) => n(s) > 0) ?? "ok";
+// --- Accueil : états globaux uniquement, puis les namespaces ---
+
+/** Bandeau d'état global : verdict, répartition et fraîcheur par outil. Aucun détail par ressource. */
+function GlobalStatus({ view }: { view: BackupsView }) {
+  const jobs = view.jobs.filter((j) => j.active);
+  const worst = worstOf(jobs), c = countBy(jobs);
+  const verdict = jobs.length === 0 ? "Aucun job actif" : worst === "ok" ? "Tout est sauvegardé" : worst === "bad" ? `${plural(c.bad, "sauvegarde")} en échec` : worst === "warn" ? `${plural(c.warn, "sauvegarde")} à surveiller` : "État inconnu";
+  const icon = worst === "ok" && jobs.length > 0 ? <ShieldCheck size={28} /> : <TriangleAlert size={28} />;
+  const tone = jobs.length === 0 ? "text-base-content/50 bg-base-200" : worst === "ok" ? "text-success bg-success/10" : worst === "bad" ? "text-error bg-error/10" : worst === "warn" ? "text-warning bg-warning/10" : "text-base-content/60 bg-base-200";
+  const last = jobs.map((j) => j.last_run.at).filter((x): x is string => !!x).sort().pop() ?? null;
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Synthèse">
-      <span className={`badge badge-lg gap-2 ${worst === "ok" ? "badge-success" : worst === "bad" ? "badge-error" : worst === "warn" ? "badge-warning" : "badge-ghost"}`}>
-        {worst === "ok" ? <CheckCircle2 size={16} /> : <TriangleAlert size={16} />}{worst === "ok" ? "Tout est sauvegardé" : worst === "bad" ? `${n("bad")} en échec` : worst === "warn" ? `${n("warn")} à surveiller` : "État inconnu"}
-      </span>
-      {SEV_ORDER.map((s) => (
-        <button key={s} className={`btn btn-sm gap-1.5 ${active === s ? "btn-primary" : "btn-ghost"}`} onClick={() => onPick(active === s ? "all" : s)} aria-pressed={active === s}><SevDot sev={s} />{SEV_STYLE[s].label} <b>{n(s)}</b></button>
-      ))}
-    </div>
+    <section className="bg-base-100 border border-base-300 rounded-box p-5 space-y-4" aria-label="État global">
+      <div className="flex flex-wrap items-center gap-4">
+        <span className={`grid place-items-center w-14 h-14 rounded-box ${tone}`}>{icon}</span>
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold leading-tight">{verdict}</h2>
+          <p className="text-sm text-base-content/60">{plural(jobs.length, "job actif", "jobs actifs")} · dernière sauvegarde {ago(last)}</p>
+        </div>
+        <div className="ml-auto flex flex-wrap gap-2" role="group" aria-label="Répartition des états">
+          {SEV_ORDER.map((s) => (
+            <div key={s} className="min-w-20 rounded-box border border-base-300 px-3 py-2 text-center">
+              <div className={`text-2xl font-semibold tabular-nums ${c[s] > 0 ? SEV_STYLE[s].text : "text-base-content/30"}`}>{c[s]}</div>
+              <div className="text-[11px] text-base-content/55 flex items-center justify-center gap-1"><SevDot sev={s} />{SEV_STYLE[s].label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <SevBar jobs={jobs} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {TOOLS.map((t) => {
+          const tj = jobs.filter((j) => j.tool === t), tc = countBy(tj), lastT = tj.map((j) => j.last_run.at).filter((x): x is string => !!x).sort().pop() ?? null;
+          return (
+            <div key={t} className="rounded-box bg-base-200/60 p-3 space-y-1.5">
+              <div className="flex items-center gap-2"><ToolBadge tool={t} /><span className="text-xs text-base-content/55">{TOOL_HINT[t]}</span></div>
+              <div className="flex items-baseline gap-2"><span className="text-lg font-semibold tabular-nums">{tj.length}</span><span className="text-xs text-base-content/60">jobs · dernière {ago(lastT)}</span></div>
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {SEV_ORDER.filter((s) => tc[s] > 0).map((s) => <span key={s} className={`badge badge-xs badge-soft ${SEV_STYLE[s].badge}`}>{tc[s]} {SEV_STYLE[s].label.toLowerCase()}</span>)}
+                {tj.length === 0 && <span className="text-base-content/45">aucun job</span>}
+              </div>
+            </div>
+          );
+        })}
+        <div className="rounded-box bg-base-200/60 p-3 space-y-1.5">
+          <div className="flex items-center gap-2"><span className="badge badge-sm badge-accent badge-soft gap-1"><img src={logoFor("healthchecks")} alt="" className="w-3 h-3" />Healthchecks</span><span className="text-xs text-base-content/55">Surveillance des récurrences</span></div>
+          {(() => {
+            const hc = (["up", "late", "down", "new", "paused", "unknown"] as const).map((st) => [st, jobs.filter((j) => j.healthcheck.state === st).length] as const).filter(([, n]) => n > 0);
+            return <div className="flex flex-wrap gap-1.5 text-xs">{hc.length === 0 ? <span className="text-base-content/45">aucun check</span> : hc.map(([st, n]) => <span key={st} className={`badge badge-xs badge-soft ${st === "up" ? "badge-success" : st === "late" ? "badge-warning" : st === "down" ? "badge-error" : "badge-ghost"}`}>{n} {HC_LABEL[st].toLowerCase()}</span>)}</div>;
+          })()}
+        </div>
+      </div>
+    </section>
   );
 }
 
-function SyncBar({ view, me, onOpen }: { view: BackupsView; me: Me; onOpen: () => void }) {
+/** Synchronisation : bouton (rôle operator), dernière exécution et historique. */
+function SyncPanel({ view, me, onOpen }: { view: BackupsView; me: Me; onOpen: () => void }) {
   const operator = me.role === "operator";
   const running = view.sync.running;
   const last = view.sync.last;
+  const history = view.sync.history ?? [];
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <div className={operator && !running ? "" : "tooltip tooltip-left"} data-tip={!operator ? "Réservé au rôle operator" : running ? "Une synchronisation est déjà en cours" : undefined}>
+    <section className="bg-base-100 border border-base-300 rounded-box p-5 space-y-3" aria-label="Synchronisation">
+      <div>
+        <h2 className="font-semibold">Synchronisation</h2>
+        <p className="text-xs text-base-content/55">Aligne Databasus, Zerobyte et Healthchecks sur <code>jobs.yaml</code>.</p>
+      </div>
+      <div className={operator && !running ? "" : "tooltip tooltip-right"} data-tip={!operator ? "Réservé au rôle operator" : running ? "Une synchronisation est déjà en cours" : undefined}>
         <button className="btn btn-primary btn-sm gap-1.5" onClick={onOpen} disabled={!operator || running}>
           {running ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}Synchroniser
         </button>
       </div>
-      {!operator && <span className="text-xs text-base-content/55">Lecture seule : le rôle operator est nécessaire pour synchroniser.</span>}
-      {running && last && <span className="text-xs text-base-content/65">Synchronisation en cours{last.run_id && <> · <Link className="link" to={`/runs/${last.run_id}`}>voir l'exécution</Link></>}</span>}
-      {!running && last && <span className="text-xs text-base-content/55">Dernière synchro {last.dry_run ? "(simulation) " : ""}: {last.etat === "reussi" ? "réussie" : last.etat === "echec" ? "en échec" : "en cours"} {ago(last.fin ?? last.debut)}</span>}
-      {(view.sync.history?.length ?? 0) > 1 && (
-        <details className="basis-full text-xs">
-          <summary className="cursor-pointer text-base-content/60">Historique des synchronisations ({view.sync.history!.length})</summary>
-          <ul className="mt-1 divide-y divide-base-300 border border-base-300 rounded-lg">
-            {view.sync.history!.map((o) => (
-              <li key={o.id} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+      {!operator && <p className="text-xs text-base-content/55">Lecture seule : le rôle operator est nécessaire.</p>}
+      {running && <p className="text-xs text-base-content/65">Synchronisation en cours{last?.run_id && <> · <Link className="link" to={`/runs/${last.run_id}`}>voir l'exécution</Link></>}</p>}
+      {!running && last && <p className="text-xs text-base-content/60">Dernière : {last.dry_run ? "simulation " : "application "}{last.etat === "reussi" ? "réussie" : last.etat === "echec" ? "en échec" : "en cours"} {ago(last.fin ?? last.debut)}</p>}
+      {history.length > 0 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-base-content/60 flex items-center gap-1.5"><History size={13} />Historique ({history.length})</summary>
+          <ul className="mt-2 space-y-1.5">
+            {history.map((o) => (
+              <li key={o.id} className="rounded-lg bg-base-200/60 px-2.5 py-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span className={`badge badge-xs badge-soft ${o.etat === "reussi" ? "badge-success" : o.etat === "echec" ? "badge-error" : "badge-info"}`}>{o.etat === "reussi" ? "réussie" : o.etat === "echec" ? "échec" : "en cours"}</span>
                 <span>{o.dry_run ? "simulation" : "application"}</span>
-                <span className="text-base-content/55">{fmtDate(o.debut)}</span>
+                <span className="text-base-content/55">{fmtDate(o.debut)}{dureeOp(o) ? ` · ${dureeOp(o)}` : ""}</span>
+                {o.run_id && <Link className="link" to={`/runs/${o.run_id}`}>exécution</Link>}
                 {o.commit?.startsWith("web:") && <span className="text-base-content/55">par {o.commit.slice(4)}</span>}
-                {o.erreur && <span className="text-error break-all">{o.erreur}</span>}
+                {o.erreur && <span className="basis-full text-error break-all">{o.erreur}</span>}
               </li>
             ))}
           </ul>
         </details>
       )}
+    </section>
+  );
+}
+
+function NamespaceCard({ id, nom, jobs, orphans }: { id: string; nom: string; jobs: BackupJob[]; orphans: number }) {
+  const worst = worstOf(jobs.filter((j) => j.active)), c = countBy(jobs);
+  const last = jobs.map((j) => j.last_run.at).filter((x): x is string => !!x).sort().pop() ?? null;
+  const tools = TOOLS.filter((t) => jobs.some((j) => j.tool === t));
+  return (
+    <Link to={`?ns=${encodeURIComponent(id)}`} className="group block bg-base-100 border border-base-300 rounded-box p-4 space-y-3 transition hover:border-primary/60 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Namespace ${nom} : ${SEV_STYLE[worst].label}, ${plural(jobs.length, "ressource")}`}>
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold leading-tight truncate" title={nom}>{nom}</h3>
+          <p className="text-xs text-base-content/50 font-mono truncate">{id}</p>
+        </div>
+        <span className={`badge badge-sm badge-soft gap-1.5 ${SEV_STYLE[worst].badge}`}><SevDot sev={worst} />{SEV_STYLE[worst].label}</span>
+      </div>
+      <LogoStrip jobs={jobs} />
+      <SevBar jobs={jobs} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/60">
+        <span className="font-medium text-base-content/80">{plural(jobs.length, "ressource")}</span>
+        {SEV_ORDER.filter((s) => s !== "ok" && c[s] > 0).map((s) => <span key={s} className={SEV_STYLE[s].text}>{c[s]} {SEV_STYLE[s].label.toLowerCase()}</span>)}
+        {orphans > 0 && <span className="text-warning">{plural(orphans, "orphelin")}</span>}
+        <span className="ml-auto">{ago(last)}</span>
+      </div>
+      <div className="flex gap-1.5">{tools.map((t) => <ToolBadge key={t} tool={t} />)}</div>
+    </Link>
+  );
+}
+
+// --- Vue d'un namespace : ses ressources en cartes ---
+
+function ResourceCard({ job, selected, onPick }: { job: BackupJob; selected: boolean; onPick: () => void }) {
+  const sev = severity(job);
+  return (
+    <button type="button" onClick={onPick} aria-pressed={selected}
+      className={`min-w-0 text-left bg-base-100 border rounded-box p-3.5 space-y-2.5 transition hover:shadow-md ${selected ? "border-primary ring-2 ring-primary/30" : "border-base-300 hover:border-primary/50"} ${job.active ? "" : "opacity-60"}`}>
+      <div className="flex items-start gap-3">
+        <ResLogo job={job} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2"><SevDot sev={sev} /><span className="font-medium truncate" title={job.nom}>{job.nom}</span></div>
+          <p className="text-xs text-base-content/50 font-mono truncate" title={job.sources.join("\n")}>{job.sources[0] ?? "—"}{job.sources.length > 1 && ` +${job.sources.length - 1}`}</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <ToolBadge tool={job.tool} />
+        <HcBadge state={job.healthcheck.state} />
+        {!job.active && <span className="badge badge-sm badge-ghost">inactif</span>}
+      </div>
+      <div className="flex items-center gap-2 text-xs text-base-content/60">
+        <span title={job.last_run.at ? fmtDate(job.last_run.at) : undefined}>{ago(job.last_run.at)} <span className={job.last_run.state === "echec" ? "text-error" : ""}>· {RUN_LABEL[job.last_run.state].toLowerCase()}</span></span>
+        <code className="ml-auto">{job.cron}</code>
+      </div>
+    </button>
+  );
+}
+
+function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string; sel: string | null; onSel: (id: string | null) => void }) {
+  const ns = view.namespaces.find((n) => n.id === id);
+  const all = useMemo(() => view.jobs.filter((j) => j.namespace === id), [view, id]);
+  const orphans = (view.orphelins ?? []).filter((o) => o.namespace === id);
+  const [tool, setTool] = useState<"all" | BackupJob["tool"]>("all");
+  const [sev, setSev] = useState<Sev | "all">("all");
+  const [q, setQ] = useState("");
+  const jobs = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return all
+      .filter((j) => (tool === "all" || j.tool === tool) && (sev === "all" || severity(j) === sev) && (!t || [j.nom, j.id, j.healthcheck.slug, j.stack ?? "", ...j.sources].some((x) => x.toLowerCase().includes(t))))
+      .sort((a, b) => SEV_ORDER.indexOf(severity(a)) - SEV_ORDER.indexOf(severity(b)) || a.nom.localeCompare(b.nom, "fr"));
+  }, [all, tool, sev, q]);
+  const selected = all.find((j) => j.id === sel) ?? null;
+  const c = countBy(all), worst = worstOf(all.filter((j) => j.active));
+
+  return (
+    <div className="space-y-4">
+      <nav className="flex items-center gap-2 text-sm" aria-label="Fil d'Ariane">
+        <Link to="?" className="btn btn-ghost btn-sm gap-1"><ChevronLeft size={15} />Tous les namespaces</Link>
+      </nav>
+      <section className="bg-base-100 border border-base-300 rounded-box p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0">
+            <h2 className="text-xl font-semibold leading-tight">{ns?.nom ?? id}</h2>
+            <p className="text-xs text-base-content/50 font-mono">{id}</p>
+          </div>
+          <LogoStrip jobs={all} max={8} />
+          <span className={`badge badge-soft gap-1.5 ml-auto ${SEV_STYLE[worst].badge}`}><SevDot sev={worst} />{SEV_STYLE[worst].label}</span>
+        </div>
+        <SevBar jobs={all} />
+        <div className="flex flex-wrap gap-2 items-center">
+          <label className="input input-sm w-60"><Search size={14} className="opacity-50" /><input type="search" placeholder="Rechercher une ressource…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" /></label>
+          <div className="join" role="group" aria-label="Outil">
+            {([["all", "Tous"], ["databasus", "Bases"], ["zerobyte", "Fichiers"]] as const).map(([v, l]) => <button key={v} className={`btn btn-sm join-item ${tool === v ? "btn-primary" : ""}`} onClick={() => setTool(v)} aria-pressed={tool === v}>{l}</button>)}
+          </div>
+          <div className="flex flex-wrap gap-1" role="group" aria-label="État">
+            {SEV_ORDER.filter((s) => c[s] > 0).map((s) => (
+              <button key={s} className={`btn btn-sm gap-1.5 ${sev === s ? "btn-primary" : "btn-ghost"}`} onClick={() => setSev(sev === s ? "all" : s)} aria-pressed={sev === s}><SevDot sev={s} />{SEV_STYLE[s].label} <b>{c[s]}</b></button>
+            ))}
+          </div>
+          <span className="text-xs text-base-content/50 ml-auto">{jobs.length} sur {all.length}</span>
+        </div>
+      </section>
+
+      <div className={`grid grid-cols-1 gap-4 ${selected ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : ""} items-start`}>
+        <div className="space-y-5 min-w-0">
+          {TOOLS.map((t) => {
+            const group = jobs.filter((j) => j.tool === t);
+            if (group.length === 0) return null;
+            return (
+              <section key={t} className="space-y-2" aria-label={TOOL_HINT[t]}>
+                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-base-content/55"><ToolBadge tool={t} />{TOOL_HINT[t]} · {group.length}</h3>
+                <div className={`grid grid-cols-1 gap-3 ${selected ? "sm:grid-cols-2" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
+                  {group.map((j) => <ResourceCard key={j.id} job={j} selected={sel === j.id} onPick={() => onSel(sel === j.id ? null : j.id)} />)}
+                </div>
+              </section>
+            );
+          })}
+          {jobs.length === 0 && (
+            <div className="bg-base-100 border border-dashed border-base-300 rounded-box py-10 text-center text-base-content/60 text-sm">
+              {all.length === 0 ? "Aucune ressource dans ce namespace." : "Aucune ressource ne correspond aux filtres."}
+              {all.length > 0 && <button className="btn btn-link btn-sm" onClick={() => { setTool("all"); setSev("all"); setQ(""); }}>Réinitialiser les filtres</button>}
+            </div>
+          )}
+          {orphans.length > 0 && (
+            <details className="bg-base-100 border border-warning/40 rounded-box p-3 text-sm">
+              <summary className="cursor-pointer flex items-center gap-2"><TriangleAlert size={15} className="text-warning" />{plural(orphans.length, "orphelin")} dans les outils, absent{orphans.length > 1 ? "s" : ""} de <code>jobs.yaml</code></summary>
+              <ul className="mt-2 flex flex-wrap gap-1.5">{orphans.map((o, i) => <li key={i} className="badge badge-soft badge-warning gap-1"><b>{o.type}</b><span className="font-mono">{o.cle}</span></li>)}</ul>
+            </details>
+          )}
+        </div>
+        {selected && <Detail job={selected} onClose={() => onSel(null)} />}
+      </div>
     </div>
   );
 }
 
 export default function Backups({ me }: { me: Me }) {
-  const data = useAsync(api.backups, [], () => REFRESH_MS);
-  const [tool, setTool] = useState<"all" | BackupJob["tool"]>("all");
-  const [ns, setNs] = useState("all");
-  const [sev, setSev] = useState<Sev | "all">("all");
-  const [q, setQ] = useState("");
-  const [sel, setSel] = useState<string | null>(null);
+  const data = useAsync(api.backups, [], (v) => (v?.sync.running ? REFRESH_SYNC_MS : REFRESH_MS));
+  const [sp, setSp] = useSearchParams();
   const [syncing, setSyncing] = useState(false);
   const view = data.data;
 
-  const jobs = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return (view?.jobs ?? [])
-      .filter((j) => (tool === "all" || j.tool === tool) && (ns === "all" || j.namespace === ns) && (sev === "all" || severity(j) === sev)
-        && (!t || [j.nom, j.id, j.namespace, j.healthcheck.slug, ...j.sources].some((x) => x.toLowerCase().includes(t))))
-      .sort((a, b) => SEV_ORDER.indexOf(severity(a)) - SEV_ORDER.indexOf(severity(b)) || a.nom.localeCompare(b.nom, "fr"));
-  }, [view, tool, ns, sev, q]);
-  const selected = view?.jobs.find((j) => j.id === sel) ?? null;
+  const jobParam = sp.get("job");
+  const jobFromUrl = view?.jobs.find((j) => j.id === jobParam) ?? null;
+  const nsParam = sp.get("ns") ?? jobFromUrl?.namespace ?? null;
+  const nsId = nsParam && view?.namespaces.some((n) => n.id === nsParam) ? nsParam : null;
+  const setSel = (id: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (id) n.set("job", id); else n.delete("job"); return n; }, { replace: true });
 
   if (data.error && !view) return <div role="alert" className="alert alert-error"><TriangleAlert size={16} />Impossible de charger les sauvegardes : {data.error.message}</div>;
   if (!view) return <div className="grid place-items-center py-24"><span className="loading loading-spinner loading-lg" /></div>;
 
   const down = (Object.entries(view.tools) as [string, ToolReach][]).filter(([, r]) => r !== "ok");
+  const why = view.indisponible ?? {};
+  const orphans = view.orphelins ?? [];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <h1 className="text-2xl font-semibold">Sauvegardes</h1>
-        <div className="flex flex-wrap gap-1.5"><ToolChip name="Databasus" reach={view.tools.databasus} /><ToolChip name="Zerobyte" reach={view.tools.zerobyte} /><ToolChip name="Healthchecks" reach={view.tools.healthchecks} /></div>
+        <div className="flex flex-wrap gap-1.5"><ToolChip name="Databasus" reach={view.tools.databasus} why={why.databasus} /><ToolChip name="Zerobyte" reach={view.tools.zerobyte} why={why.zerobyte} /><ToolChip name="Healthchecks" reach={view.tools.healthchecks} why={why.healthchecks} /></div>
         <div className="ml-auto flex items-center gap-3">
           <span className="text-xs text-base-content/50">Mis à jour {ago(view.generated_at)}</span>
           <button className="btn btn-ghost btn-sm btn-square" onClick={() => data.reload()} aria-label="Actualiser"><RefreshCw size={15} /></button>
         </div>
       </div>
 
+      {view.jobs_error && <div role="alert" className="alert alert-soft alert-error py-2 text-sm"><XCircle size={16} />jobs.yaml inutilisable : {view.jobs_error}</div>}
       {down.length > 0 && (
         <div role="alert" className="alert alert-soft alert-warning py-2 text-sm"><TriangleAlert size={16} />
-          {down.map(([n, r]) => `${n} ${r === "injoignable" ? "injoignable" : "non configuré"}`).join(" · ")} : les états correspondants sont affichés comme inconnus.
+          <span>{down.map(([n, r]) => `${n} ${r === "injoignable" ? "injoignable" : "non configuré"}${why[n] ? ` (${why[n]})` : ""}`).join(" · ")} : les états correspondants sont affichés comme inconnus.</span>
         </div>
+      )}
+      {(view.avertissements?.length ?? 0) > 0 && (
+        <div role="alert" className="alert alert-soft alert-warning py-2 text-xs"><TriangleAlert size={14} /><ul className="space-y-0.5">{view.avertissements!.map((w, i) => <li key={i}>{w}</li>)}</ul></div>
       )}
       {data.error && <div role="alert" className="alert alert-soft alert-warning py-2 text-sm"><TriangleAlert size={16} />Actualisation impossible ({data.error.message}) : données du dernier chargement réussi.</div>}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Summary jobs={view.jobs} active={sev} onPick={setSev} />
-        <SyncBar view={view} me={me} onOpen={() => setSyncing(true)} />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="input input-sm w-64"><Search size={14} className="opacity-50" /><input type="search" placeholder="Rechercher un job, une stack, un check…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Rechercher" /></label>
-        <div className="join" role="group" aria-label="Outil">
-          {([["all", "Tous"], ["databasus", "Databasus"], ["zerobyte", "Zerobyte"]] as const).map(([v, l]) => <button key={v} className={`btn btn-sm join-item ${tool === v ? "btn-primary" : ""}`} onClick={() => setTool(v)} aria-pressed={tool === v}>{l}</button>)}
-        </div>
-        <select className="select select-sm w-auto" value={ns} onChange={(e) => setNs(e.target.value)} aria-label="Namespace">
-          <option value="all">Tous les namespaces</option>
-          {view.namespaces.map((n) => <option key={n.id} value={n.id}>{n.nom}</option>)}
-        </select>
-        <span className="text-xs text-base-content/50 ml-auto">{jobs.length} sur {view.jobs.length} jobs</span>
-      </div>
-
-      <div className={`grid gap-4 ${selected ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : ""} items-start`}>
-        <div className="overflow-x-auto bg-base-100 border border-base-300 rounded-box">
-          <table className="table table-sm">
-            <thead><tr><th>Job</th><th>Outil</th><th>Planification</th><th>Dernier ping</th><th>Healthchecks</th></tr></thead>
-            <tbody>
-              {jobs.map((j) => (
-                <tr key={j.id} className={`cursor-pointer hover:bg-base-200 ${sel === j.id ? "bg-base-200" : ""}`} onClick={() => setSel(sel === j.id ? null : j.id)} tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(sel === j.id ? null : j.id); } }} aria-selected={sel === j.id}>
-                  <td className="max-w-[22rem]"><div className="flex items-center gap-2"><SevDot sev={severity(j)} /><div className="min-w-0"><div className="font-medium truncate" title={j.nom}>{j.nom}</div><div className="text-xs text-base-content/50 truncate">{view.namespaces.find((n) => n.id === j.namespace)?.nom ?? j.namespace}{!j.active && " · inactif"}</div></div></div></td>
-                  <td><ToolBadge tool={j.tool} /></td>
-                  <td className="whitespace-nowrap"><code className="text-xs">{j.cron}</code></td>
-                  <td className="text-sm whitespace-nowrap" title={j.last_run.at ? fmtDate(j.last_run.at) : undefined}>{ago(j.last_run.at)} <span className={`text-xs ${j.last_run.state === "echec" ? "text-error" : "text-base-content/50"}`}>· {RUN_LABEL[j.last_run.state].toLowerCase()}</span></td>
-                  <td><HcBadge state={j.healthcheck.state} /></td>
-                </tr>
-              ))}
-              {jobs.length === 0 && (
-                <tr><td colSpan={5} className="text-center text-base-content/60 py-10">
-                  {view.jobs.length === 0 ? "Aucun job de sauvegarde défini dans jobs.yaml." : "Aucun job ne correspond aux filtres."}
-                  {view.jobs.length > 0 && <button className="btn btn-link btn-sm" onClick={() => { setTool("all"); setNs("all"); setSev("all"); setQ(""); }}>Réinitialiser les filtres</button>}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        {selected && <Detail job={selected} onClose={() => setSel(null)} />}
-      </div>
+      {nsId ? (
+        <NamespaceView key={nsId} view={view} id={nsId} sel={jobFromUrl?.namespace === nsId ? jobParam : null} onSel={setSel} />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] items-start">
+            <GlobalStatus view={view} />
+            <SyncPanel view={view} me={me} onOpen={() => setSyncing(true)} />
+          </div>
+          <section className="space-y-2" aria-label="Namespaces">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-base-content/55">Namespaces · {view.namespaces.length}</h2>
+            {view.namespaces.length === 0
+              ? <div className="bg-base-100 border border-dashed border-base-300 rounded-box py-10 text-center text-sm text-base-content/60">Aucun job de sauvegarde défini dans jobs.yaml.</div>
+              : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {view.namespaces.map((n) => <NamespaceCard key={n.id} id={n.id} nom={n.nom} jobs={view.jobs.filter((j) => j.namespace === n.id)} orphans={orphans.filter((o) => o.namespace === n.id).length} />)}
+                </div>}
+          </section>
+        </>
+      )}
 
       {syncing && <SyncDialog onClose={() => setSyncing(false)} onDone={() => data.reload()} />}
     </div>
