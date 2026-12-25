@@ -1,8 +1,7 @@
-import { Activity, DatabaseBackup, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
+import { Activity, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
-import Backups from "./pages/Backups";
 import DiagramPage from "./pages/DiagramPage";
 import { CronsPage, TraefikPage } from "./pages/Operations";
 import Dashboard from "./pages/Dashboard";
@@ -30,8 +29,7 @@ function ThemeToggle() {
 }
 
 function Shell({ me }: { me: Me }) {
-  const path = useLocation().pathname;
-  const wide = path.startsWith("/diagramme") || path.startsWith("/sauvegardes");
+  const wide = useLocation().pathname.startsWith("/diagramme");
   const link = ({ isActive }: { isActive: boolean }) => (isActive ? "menu-active" : "");
   return (
     <div className="min-h-screen bg-base-200">
@@ -41,7 +39,6 @@ function Shell({ me }: { me: Me }) {
           <ul className="menu menu-horizontal gap-1">
             <li><NavLink to="/" end className={link}><Rocket size={16} /> Pipelines</NavLink></li>
             <li><NavLink to="/runs" className={link}><Activity size={16} /> Exécutions</NavLink></li>
-            <li><NavLink to="/sauvegardes" className={link}><DatabaseBackup size={16} /> Sauvegardes</NavLink></li>
             <li><NavLink to="/traefik" className={link}><Waypoints size={16} /> Traefik</NavLink></li>
             <li><NavLink to="/crons" className={link}><Timer size={16} /> Crons</NavLink></li>
             <li><NavLink to="/diagramme" className={link}><Network size={16} /> Diagramme</NavLink></li>
@@ -59,7 +56,6 @@ function Shell({ me }: { me: Me }) {
           <Route path="/" element={<Dashboard me={me} />} />
           <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:id" element={<RunDetail />} />
-          <Route path="/sauvegardes" element={<Backups me={me} />} />
           <Route path="/traefik" element={<TraefikPage />} />
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
