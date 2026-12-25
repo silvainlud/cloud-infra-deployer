@@ -1,4 +1,4 @@
-//! Port Databasus (contrat figé sur le tag v3.67.1) : espaces de travail, stockages S3, notifiers webhook, bases, comptes en lecture
+//! Port Databasus (contrat figé sur le tag v3.67.1 ; la connexion `POST /sessions` est revérifiée sur v3.86.0, voir `docs/rust/SAUVEGARDES-LOCAL.md`) : espaces de travail, stockages S3, notifiers webhook, bases, comptes en lecture
 //! seule et configuration de sauvegarde logique. Les types portent le format JSON de l'API.
 
 use super::BackupError;

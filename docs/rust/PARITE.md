@@ -52,3 +52,5 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   `sauvegardes-sync` : traces dans Exécutions, rapport persisté en SQLite. Limite : la dernière exécution Databasus/Zerobyte dépend des
   champs `lastBackupTime` / `lastBackupAt` de leur API (non vérifiés contre un vrai serveur) ; sans eux l'état reste « unknown » et seul
   Healthchecks renseigne.
+
+- **Écart Go → Rust, connexion Databasus** : depuis la v3.8x (vérifié sur v3.86.0) `POST /api/v1/sessions` ne renvoie plus de `token` dans le corps : la session est le cookie `databasus_session` (`Set-Cookie`). Le client Rust gère les deux formats ; le client Go (`legacy-go/internal/databasus`) attend toujours `token` et échoue sur v3.86.0. Il n'est pas modifié (retiré à la bascule).

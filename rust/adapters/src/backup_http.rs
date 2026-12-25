@@ -28,6 +28,10 @@ pub(crate) fn transport(tool: &str, e: reqwest::Error) -> BackupError {
 pub(crate) struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
+    /// Paires `nom=valeur` des en-têtes `Set-Cookie` (sans attributs).
+    pub cookies: Vec<(String, String)>,
+    /// En-têtes de la réponse (noms en minuscules).
+    pub headers: Vec<(String, String)>,
 }
 
 /// Envoie la requête et lit au plus `limit` octets du corps.
@@ -38,6 +42,20 @@ pub(crate) async fn send(
 ) -> Result<Reply, BackupError> {
     let mut resp = req.send().await.map_err(|e| transport(tool, e))?;
     let status = resp.status().as_u16();
+    let headers = resp
+        .headers()
+        .iter()
+        .filter_map(|(n, v)| Some((n.as_str().to_lowercase(), v.to_str().ok()?.to_string())))
+        .collect();
+    let cookies = resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|c| c.split(';').next())
+        .filter_map(|nv| nv.split_once('='))
+        .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
+        .collect();
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| transport(tool, e))? {
         body.extend_from_slice(&chunk);
@@ -46,7 +64,12 @@ pub(crate) async fn send(
             break;
         }
     }
-    Ok(Reply { status, body })
+    Ok(Reply {
+        status,
+        body,
+        cookies,
+        headers,
+    })
 }
 
 pub(crate) fn truncate(s: &str, n: usize) -> String {

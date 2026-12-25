@@ -1,5 +1,7 @@
-//! Client de l'API de Databasus (contrat figé sur le tag v3.67.1). Authentification : `POST /sessions` (compte technique) puis
-//! `Authorization: Bearer <jeton>`. Aucun corps de requête ni secret n'apparaît dans une erreur.
+//! Client de l'API de Databasus (contrats vérifiés sur les tags v3.67.1 et v3.86.0). Authentification : `POST /sessions` (compte
+//! technique). Jusqu'à v3.67.1 la réponse porte un `token` à renvoyer en `Authorization: Bearer` ; depuis la v3.8x le corps ne
+//! contient plus de jeton : la session est le cookie `databasus_session` du `Set-Cookie`, à renvoyer en `Cookie` (et à renouveler
+//! quand une réponse en envoie un nouveau). Les deux formes sont gérées. Aucun corps de requête ni secret n'apparaît dans une erreur.
 
 use crate::backup_http::{client, json_of, path_escape, send, truncate};
 use async_trait::async_trait;
@@ -21,7 +23,11 @@ pub struct HttpDatabasus {
     base: String,
     http: reqwest::Client,
     token: Mutex<String>,
+    /// Valeur du cookie de session `databasus_session`.
+    session: Mutex<String>,
 }
+
+const SESSION_COOKIE: &str = "databasus_session";
 
 impl HttpDatabasus {
     pub fn new(base: &str) -> Self {
@@ -29,6 +35,7 @@ impl HttpDatabasus {
             base: base.trim_end_matches('/').to_string(),
             http: client(Duration::from_secs(60)),
             token: Mutex::new(String::new()),
+            session: Mutex::new(String::new()),
         }
     }
 
@@ -39,6 +46,16 @@ impl HttpDatabasus {
         query: &[(&str, &str)],
         body: Option<Value>,
     ) -> Result<Vec<u8>, BackupError> {
+        Ok(self.call_reply(method, path, query, body).await?.body)
+    }
+
+    async fn call_reply(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, &str)],
+        body: Option<Value>,
+    ) -> Result<crate::backup_http::Reply, BackupError> {
         let mut req = self
             .http
             .request(method, format!("{}/api/v1{path}", self.base))
@@ -48,10 +65,22 @@ impl HttpDatabasus {
         if !token.is_empty() {
             req = req.bearer_auth(token);
         }
+        let session = self.session.lock().unwrap().clone();
+        if !session.is_empty() {
+            req = req.header("Cookie", format!("{SESSION_COOKIE}={session}"));
+        }
         if let Some(b) = body {
             req = req.json(&b);
         }
         let r = send(TOOL, req, 8 << 20).await?;
+        // Renouvellement du cookie de session (au plus toutes les cinq minutes côté Databasus).
+        if let Some((_, v)) = r
+            .cookies
+            .iter()
+            .find(|(n, v)| n == SESSION_COOKIE && !v.is_empty())
+        {
+            *self.session.lock().unwrap() = v.clone();
+        }
         if r.status >= 300 {
             #[derive(Deserialize, Default)]
             struct F {
@@ -81,7 +110,7 @@ impl HttpDatabasus {
                     .collect(),
             });
         }
-        Ok(r.body)
+        Ok(r)
     }
 
     async fn one<T: DeserializeOwned>(
@@ -134,27 +163,98 @@ impl HttpDatabasus {
 #[async_trait]
 impl DatabasusPort for HttpDatabasus {
     async fn connect(&self, email: &str, password: &str) -> Result<(), BackupError> {
-        #[derive(Deserialize)]
-        struct R {
-            #[serde(default)]
-            outcome: String,
-            #[serde(default)]
-            token: String,
-        }
-        let r: R = self
-            .one(
+        let r = match self
+            .call_reply(
                 Method::POST,
                 "/sessions",
+                &[],
                 Some(json!({"email": email, "password": password})),
             )
-            .await?;
-        if r.outcome != "COMPLETED" || r.token.is_empty() {
-            return Err(BackupError::config(
-                "databasus : connexion incomplète (code par e-mail exigé ? utilisez un compte technique sans second facteur)",
-            ));
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return Err(sign_in_refusal(e, &self.base)),
+        };
+        let cookie_names = || {
+            let n: Vec<&str> = r.cookies.iter().map(|(n, _)| n.as_str()).collect();
+            if n.is_empty() {
+                "aucun".to_string()
+            } else {
+                n.join(", ")
+            }
+        };
+        // Jeton éventuel d'un en-tête (anciens ou futurs formats) ; le cookie de session a déjà été retenu par `call_reply`.
+        if let Some(t) = header_token(&r.headers) {
+            *self.token.lock().unwrap() = t;
         }
-        *self.token.lock().unwrap() = r.token;
-        Ok(())
+        let v: Value = match serde_json::from_slice(&r.body) {
+            Ok(v) => v,
+            Err(_) => {
+                let head = String::from_utf8_lossy(&r.body[..r.body.len().min(64)])
+                    .trim_start()
+                    .to_lowercase();
+                let html = head.starts_with("<!doctype")
+                    || head.starts_with("<html")
+                    || head.starts_with('<');
+                return Err(BackupError::config(if html {
+                    format!(
+                        "databasus : {} a répondu une page HTML et non l'API (HTTP {}) : DATABASUS_URL pointe-t-il vers un proxy ou une page de connexion ? (cookies reçus : {})",
+                        safe_url(&self.base),
+                        r.status,
+                        cookie_names()
+                    )
+                } else {
+                    format!(
+                        "databasus : connexion : réponse inattendue, corps non JSON (HTTP {}, cookies reçus : {})",
+                        r.status,
+                        cookie_names()
+                    )
+                }));
+            }
+        };
+        let outcome = v.get("outcome").and_then(Value::as_str).unwrap_or("");
+        let body_token = v
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty());
+        let has_session =
+            |s: &Self| !s.token.lock().unwrap().is_empty() || !s.session.lock().unwrap().is_empty();
+        match outcome {
+            "CODE_REQUIRED" => Err(BackupError::config(
+                "databasus : second facteur exigé : code envoyé par e-mail (CODE_REQUIRED) ; utilisez un compte technique sans second facteur",
+            )),
+            "AUTHENTICATOR_CODE_REQUIRED" => Err(BackupError::config(
+                "databasus : second facteur exigé : code de l'application d'authentification (AUTHENTICATOR_CODE_REQUIRED) ; utilisez un compte technique sans second facteur",
+            )),
+            "AUTHENTICATOR_SETUP_REQUIRED" => Err(BackupError::config(
+                "databasus : second facteur à configurer : l'instance exige une application d'authentification (AUTHENTICATOR_SETUP_REQUIRED) ; utilisez un compte technique dispensé du second facteur",
+            )),
+            // COMPLETED, ou réponse sans `outcome` mais portant un jeton (corps, en-tête ou cookie de session).
+            "COMPLETED" | "" => {
+                if let Some(t) = body_token {
+                    *self.token.lock().unwrap() = t.to_string();
+                }
+                if has_session(self) {
+                    Ok(())
+                } else {
+                    Err(BackupError::config(format!(
+                        "databasus : réponse de connexion sans session (HTTP {}) : outcome « {} », jeton dans le corps : non, jeton en en-tête : non, cookie de session {SESSION_COOKIE} : non ; champs reçus : {} ; cookies reçus : {}",
+                        r.status,
+                        if outcome.is_empty() { "absent" } else { outcome },
+                        field_names(&v),
+                        cookie_names()
+                    )))
+                }
+            }
+            other => Err(BackupError::config(format!(
+                "databasus : réponse de connexion inattendue : outcome « {} », jeton dans le corps : {}, cookie de session : {} ; champs reçus : {} ; cookies reçus : {}",
+                truncate(other, 40),
+                if body_token.is_some() { "oui" } else { "non" },
+                if has_session(self) { "oui" } else { "non" },
+                field_names(&v),
+                cookie_names()
+            ))),
+        }
     }
 
     async fn version(&self) -> Result<String, BackupError> {
@@ -308,6 +408,71 @@ impl DatabasusPort for HttpDatabasus {
         )
         .await
     }
+}
+
+/// Noms (jamais les valeurs) des champs d'un objet JSON.
+fn field_names(v: &Value) -> String {
+    match v.as_object() {
+        Some(o) if !o.is_empty() => o.keys().cloned().collect::<Vec<_>>().join(", "),
+        Some(_) => "aucun".into(),
+        None => "pas un objet".into(),
+    }
+}
+
+/// Précise un refus de connexion : identifiants, compte désactivé, limite de débit, vérification humaine (Turnstile).
+fn sign_in_refusal(e: BackupError, base: &str) -> BackupError {
+    let BackupError::Databasus {
+        status,
+        code,
+        detail,
+        fields,
+    } = &e
+    else {
+        return e;
+    };
+    if (300..400).contains(status) {
+        return BackupError::config(format!(
+            "databasus : {} redirige la connexion (HTTP {status}) au lieu de répondre à l'API : DATABASUS_URL pointe-t-il vers un proxy, une page de connexion ou la mauvaise adresse (http au lieu de https) ?",
+            safe_url(base)
+        ));
+    }
+    let text = format!("{code} {detail} {}", fields.join(" ")).to_lowercase();
+    let msg = if text.contains("turnstile") || text.contains("captcha") || text.contains("human") {
+        "databasus : vérification humaine (Turnstile) exigée : utilisez un compte technique sur une instance sans Turnstile, ou désactivez-le".to_string()
+    } else if *status == 429 {
+        "databasus : connexion refusée : trop de tentatives (limite de débit par adresse), réessayez plus tard".to_string()
+    } else if code == "user_deactivated" {
+        "databasus : identifiants refusés : compte désactivé (user_deactivated)".to_string()
+    } else if matches!(*status, 400 | 401 | 403) {
+        let c = if code.is_empty() { "sans code" } else { code };
+        format!("databasus : identifiants refusés (HTTP {status}, {c}) : vérifiez DATABASUS_EMAIL et DATABASUS_PASSWORD")
+    } else {
+        return e;
+    };
+    BackupError::config(msg)
+}
+
+/// URL sans identifiants, chemin ni requête (jamais de secret dans un message).
+fn safe_url(base: &str) -> String {
+    match url::Url::parse(base) {
+        Ok(u) => format!(
+            "{}://{}{}",
+            u.scheme(),
+            u.host_str().unwrap_or("?"),
+            u.port().map(|p| format!(":{p}")).unwrap_or_default()
+        ),
+        Err(_) => "DATABASUS_URL".into(),
+    }
+}
+
+/// Jeton porté par un en-tête de réponse (`Authorization: Bearer …` ou `X-…-Token`).
+fn header_token(headers: &[(String, String)]) -> Option<String> {
+    headers.iter().find_map(|(n, v)| {
+        let ok = n == "authorization"
+            || (n.starts_with("x-") && (n.contains("token") || n.contains("session")));
+        let t = v.strip_prefix("Bearer ").unwrap_or(v).trim();
+        (ok && !t.is_empty()).then(|| t.to_string())
+    })
 }
 
 #[cfg(test)]
