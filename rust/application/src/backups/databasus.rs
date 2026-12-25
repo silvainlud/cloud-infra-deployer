@@ -153,6 +153,11 @@ pub struct Database {
     pub workspace_id: String,
     pub settings: DbSettings,
     pub notifier_ids: Vec<String>,
+    /// Dernière sauvegarde (horodatage RFC 3339 ou époque) et son erreur éventuelle ; lecture seule, `None` si l'API ne les donne pas.
+    #[serde(skip_serializing)]
+    pub last_backup_time: Option<serde_json::Value>,
+    #[serde(skip_serializing)]
+    pub last_backup_error_message: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

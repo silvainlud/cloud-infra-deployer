@@ -15,6 +15,7 @@ use deployer_domain::backups::depot::Depot;
 use deployer_domain::backups::generate::{check_backups_md, generate, parse_lock, LOCK_FILE};
 use deployer_domain::backups::jobs::JobsFile;
 use deployer_domain::backups::resolve::{analyze, Analysis, Lock, Options};
+use deployer_domain::backups::Plan;
 use deployer_domain::backups::MANAGED_PREFIX;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -169,32 +170,9 @@ pub fn validate_backups(args: &[String], env: EnvFn, out: &mut dyn Write) -> Res
     Ok(())
 }
 
-/// `sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]`.
-/// Exécution locale : les secrets viennent de l'environnement du processus, les URL de DATABASUS_URL, HC_URL et ZEROBYTE_URL (sinon déduites
-/// du dépôt). Simulation par défaut : il faut `--dry-run=false` pour écrire.
-pub async fn sync_backups(
-    args: &[String],
-    env: EnvFn<'_>,
-    out: &mut dyn Write,
-) -> Result<(), String> {
-    const USAGE: &str = "usage: deployer-web sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]";
-    let a = parse_args(
-        args,
-        &["dry-run", "supprimer-orphelins"],
-        &["depot", "rapport"],
-    )?;
-    if a.pos.len() != 1 || a.value("depot").is_empty() {
-        return Err(USAGE.into());
-    }
-    let (_, r, _, _) = analyze_jobs(&a.pos[0], &a.value("depot"), false, env)?;
-    print_diagnostics(out, &r);
-    if !r.ok() {
-        return Err(format!(
-            "{} erreur(s) de validation : synchronisation annulée",
-            r.errors().len()
-        ));
-    }
-    let mut plan = r.plan;
+/// Complète le plan avec les URL de l'environnement (`DATABASUS_URL`, `HC_URL`, `ZEROBYTE_URL`, `HC_SITE_URL`) et construit les clients
+/// HTTP des outils. Les identifiants des bases viennent de `DBADMIN_*` : `variables` reste vide (la gateway y branche Coolify).
+pub(crate) fn prepare(plan: &mut Plan, env: EnvFn) -> Result<SyncDeps, String> {
     if let Some(u) = env("DATABASUS_URL") {
         plan.databasus_url = u;
     }
@@ -233,6 +211,36 @@ pub async fn sync_backups(
             &env("ZEROBYTE_API_KEY").unwrap_or_default(),
         )));
     }
+    Ok(deps)
+}
+
+/// `sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]`.
+/// Exécution locale : les secrets viennent de l'environnement du processus, les URL de DATABASUS_URL, HC_URL et ZEROBYTE_URL (sinon déduites
+/// du dépôt). Simulation par défaut : il faut `--dry-run=false` pour écrire.
+pub async fn sync_backups(
+    args: &[String],
+    env: EnvFn<'_>,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    const USAGE: &str = "usage: deployer-web sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]";
+    let a = parse_args(
+        args,
+        &["dry-run", "supprimer-orphelins"],
+        &["depot", "rapport"],
+    )?;
+    if a.pos.len() != 1 || a.value("depot").is_empty() {
+        return Err(USAGE.into());
+    }
+    let (_, r, _, _) = analyze_jobs(&a.pos[0], &a.value("depot"), false, env)?;
+    print_diagnostics(out, &r);
+    if !r.ok() {
+        return Err(format!(
+            "{} erreur(s) de validation : synchronisation annulée",
+            r.errors().len()
+        ));
+    }
+    let mut plan = r.plan;
+    let deps = prepare(&mut plan, env)?;
     let snapshot: BTreeMap<String, String> = std::env::vars().collect();
     let env_arc: deployer_application::backups::EnvFn = {
         let own: BTreeMap<String, String> = snapshot;

@@ -45,7 +45,10 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   partageait d'autres clés par ressource.
 - **Persistance** : le rapport d'une opération de crons stocké en base contient les URL de ping (comme la réponse du `GET`) ;
   la base du volume `/data` doit donc rester privée et sauvegardée comme les autres secrets.
-- **Interface** : pages Traefik et Crons en lecture seule (dernières opérations). La page Sauvegardes appelle `/api/sauvegardes`,
-  `/api/sauvegardes/sync` et `/api/sauvegardes/sync/{id}`, qui n'existent pas encore côté Rust : **à fournir** (lecture de l'état
-  Databasus/Zerobyte/Healthchecks et déclenchement de la synchronisation depuis une session Keycloak opérateur, avec simulation par
-  défaut). Rien n'a été inventé côté API pour cela.
+- **Interface** : pages Traefik et Crons en lecture seule (dernières opérations). La page Sauvegardes est servie par
+  `GET /api/sauvegardes` (jobs de `jobs.yaml`, état Databasus et Zerobyte quand leur API donne la dernière exécution, état et dernier
+  ping Healthchecks, orphelins, avertissements ; un outil injoignable donne une entrée `indisponible`), `POST /api/sauvegardes/sync`
+  (opérateur, simulation par défaut, 202 / 409) et `GET /api/sauvegardes/sync/{id}`. La synchronisation est un run de la pipeline
+  `sauvegardes-sync` : traces dans Exécutions, rapport persisté en SQLite. Limite : la dernière exécution Databasus/Zerobyte dépend des
+  champs `lastBackupTime` / `lastBackupAt` de leur API (non vérifiés contre un vrai serveur) ; sans eux l'état reste « unknown » et seul
+  Healthchecks renseigne.

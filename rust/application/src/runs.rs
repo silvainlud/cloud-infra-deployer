@@ -40,6 +40,16 @@ impl RunService {
         pipeline_id: &str,
         trigger: Trigger,
     ) -> Result<String, AppError> {
+        self.launch_with(pipeline_id, trigger, serde_json::Value::Null)
+    }
+
+    /// Comme `launch`, avec des paramètres lus par la pipeline (`RunContext::params`).
+    pub fn launch_with(
+        self: &Arc<Self>,
+        pipeline_id: &str,
+        trigger: Trigger,
+        params: serde_json::Value,
+    ) -> Result<String, AppError> {
         let pipeline = self
             .pipelines
             .get(pipeline_id)
@@ -73,6 +83,7 @@ impl RunService {
             run: run.clone(),
             clock: self.clock.clone(),
             steps: Arc::new(Mutex::new(vec![])),
+            params,
         };
         tokio::spawn(async move {
             let outcome = pipeline.execute(&ctx).await;

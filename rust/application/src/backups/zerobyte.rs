@@ -259,6 +259,13 @@ pub struct Schedule {
     pub max_retries: i32,
     /// Délai entre essais, en minutes.
     pub retry_delay: i32,
+    /// Dernière exécution (horodatage ou époque), son statut et son erreur : lecture seule, `None` si l'API ne les donne pas.
+    #[serde(skip_serializing)]
+    pub last_backup_at: Option<Value>,
+    #[serde(skip_serializing)]
+    pub last_backup_status: Option<String>,
+    #[serde(skip_serializing)]
+    pub last_backup_error: Option<String>,
     pub volume: Option<NameRef>,
     pub repository: Option<NameRef>,
     #[serde(deserialize_with = "null_as_empty")]

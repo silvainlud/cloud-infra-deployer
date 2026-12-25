@@ -146,19 +146,19 @@ pub fn coolify_clients(
     Ok(out)
 }
 
-/// Volet sauvegardes : `None` sans bloc `sauvegardes` dans `ressources.yaml`. Les clients Coolify (lecture des identifiants des bases)
-/// existent pour chaque équipe dont `COOLIFY_<ÉQUIPE>_URL` et `_TOKEN` sont définis.
-pub fn build_backups(
-    resources: &ResourcesConfig,
-    env: deployer_application::backups::EnvFn,
+/// Clients Coolify (lecture des identifiants des bases) pour chaque équipe dont `COOLIFY_<ÉQUIPE>_URL` et `_TOKEN` sont définis.
+pub fn coolify_variable_clients(
+    cfg: &deployer_domain::deploy::BackupsConfig,
+    env: &deployer_application::backups::EnvFn,
     envs_path: &str,
-    ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
-) -> Option<Arc<deployer_application::backups::BackupManager>> {
-    use deployer_application::backups::variables::{AliasVariableReader, CoolifyVariableSource};
-    use deployer_application::backups::{BackupManager, DepsFactory, SyncDeps};
-    let cfg = resources.backups.clone()?;
-    let mut clients: std::collections::BTreeMap<String, Arc<dyn CoolifyVariableSource>> =
-        Default::default();
+) -> std::collections::BTreeMap<
+    String,
+    Arc<dyn deployer_application::backups::variables::CoolifyVariableSource>,
+> {
+    let mut clients: std::collections::BTreeMap<
+        String,
+        Arc<dyn deployer_application::backups::variables::CoolifyVariableSource>,
+    > = Default::default();
     for team in cfg.teams() {
         if let (Some(url), Some(token)) = (
             env(&format!("COOLIFY_{team}_URL")),
@@ -172,6 +172,21 @@ pub fn build_backups(
             );
         }
     }
+    clients
+}
+
+/// Volet sauvegardes : `None` sans bloc `sauvegardes` dans `ressources.yaml`. Les clients Coolify (lecture des identifiants des bases)
+/// existent pour chaque équipe dont `COOLIFY_<ÉQUIPE>_URL` et `_TOKEN` sont définis.
+pub fn build_backups(
+    resources: &ResourcesConfig,
+    env: deployer_application::backups::EnvFn,
+    envs_path: &str,
+    ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
+) -> Option<Arc<deployer_application::backups::BackupManager>> {
+    use deployer_application::backups::variables::AliasVariableReader;
+    use deployer_application::backups::{BackupManager, DepsFactory, SyncDeps};
+    let cfg = resources.backups.clone()?;
+    let clients = coolify_variable_clients(&cfg, &env, envs_path);
     let reader_cfg = cfg.clone();
     let env_for_deps = env.clone();
     let factory: DepsFactory = Arc::new(move |plan, op| {

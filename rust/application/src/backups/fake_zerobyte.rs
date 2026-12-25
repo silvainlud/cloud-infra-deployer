@@ -149,6 +149,9 @@ impl FakeZerobyte {
                 include_paths: vec!["/x".into()],
                 max_retries: 3,
                 retry_delay: 20,
+                last_backup_at: None,
+                last_backup_status: None,
+                last_backup_error: None,
                 volume: Some(NameRef {
                     short_id: String::new(),
                     name: volume.into(),
@@ -564,6 +567,9 @@ impl ZerobytePort for FakeZerobyte {
             include_paths: b.include_paths.clone(),
             max_retries: 2,
             retry_delay: 15,
+            last_backup_at: None,
+            last_backup_status: None,
+            last_backup_error: None,
             volume: Some(NameRef {
                 short_id: vol.short_id,
                 name: vol.name,

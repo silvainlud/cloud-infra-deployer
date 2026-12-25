@@ -8,6 +8,8 @@ use std::sync::Mutex;
 pub const KIND_TRAEFIK: &str = "traefik";
 pub const KIND_CRONS: &str = "crons";
 pub const KIND_BACKUPS: &str = "sauvegardes";
+/// Synchronisations lancées depuis l'interface (ne se mélangent pas à celles du proxy GitHub).
+pub const KIND_BACKUPS_UI: &str = "sauvegardes-ui";
 
 /// Texte laissé sur une opération qui tournait quand le service s'est arrêté.
 pub const INTERRUPTED: &str = "interrompue par un redémarrage du service";

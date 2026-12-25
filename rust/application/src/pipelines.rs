@@ -15,9 +15,21 @@ pub struct RunContext {
     pub(crate) run: Arc<Mutex<Run>>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) steps: Arc<Mutex<Vec<StepReport>>>,
+    pub(crate) params: serde_json::Value,
 }
 
 impl RunContext {
+    /// Paramètres du lancement (`null` si aucun) : la pipeline les relit, ils ne contiennent jamais de secret.
+    pub fn params(&self) -> &serde_json::Value {
+        &self.params
+    }
+    /// Qui a lancé le run (identité de la session, ou `schedule`).
+    pub fn actor(&self) -> String {
+        self.run.lock().unwrap().trigger.actor.clone()
+    }
+    pub fn run_id(&self) -> String {
+        self.run.lock().unwrap().id.clone()
+    }
     pub fn log(&self, level: Level, step: &str, message: impl Into<String>) {
         self.run
             .lock()

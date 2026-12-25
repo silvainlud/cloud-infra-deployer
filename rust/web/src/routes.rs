@@ -38,9 +38,8 @@ pub const ROUTES: &[(&str, &str)] = &[
 pub struct OperationViews {
     pub traefik: Option<Arc<deployer_application::traefik::TraefikManager>>,
     pub crons: Option<Arc<deployer_application::crons::CronsManager>>,
-    /// Gestionnaire de synchronisation des sauvegardes de la gateway ; `main` en fait `backups` une fois le dépôt cloud-infra connu.
-    pub backup_manager: Option<Arc<deployer_application::backups::BackupManager>>,
-    pub backups: Option<Arc<crate::sauvegardes::BackupsApi>>,
+    /// Volet sauvegardes de l'interface (état agrégé et synchronisation lancée comme un run) ; absent sans jobs.yaml configuré.
+    pub backups: Option<Arc<deployer_application::backups::overview::BackupsUi>>,
 }
 
 pub struct AppState {
@@ -393,26 +392,33 @@ fn backups_off() -> ApiError {
     ApiError(
         StatusCode::NOT_FOUND,
         "sauvegardes_inactives",
-        "le volet sauvegardes n'est pas configuré (section `sauvegardes` de DEPLOY_RESSOURCES_FILE)".into(),
+        "le volet sauvegardes n'est pas configuré (jobs.yaml du dépôt cloud-infra introuvable)"
+            .into(),
     )
 }
 
-/// État des sauvegardes (jobs de `jobs.yaml` + checks Healthchecks) ; un outil injoignable donne un état inconnu, jamais une erreur.
+/// État des sauvegardes (jobs de `jobs.yaml`, état Databasus/Zerobyte, checks Healthchecks, orphelins) ; un outil injoignable donne
+/// une entrée `indisponible` et des états inconnus, jamais une erreur.
 async fn backups_view(
     State(st): State<Shared>,
     _a: Authed,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let b = st.operations.backups.as_ref().ok_or_else(backups_off)?;
-    Ok(Json(b.view().await))
+    Ok(Json(json!(b.view().await)))
 }
 
 #[derive(Deserialize, Default)]
 struct SyncBody {
     /// Absent = simulation.
     dry_run: Option<bool>,
+    /// Alias de `dry_run: false` quand il est vrai.
+    appliquer: Option<bool>,
+    #[serde(default)]
+    supprimer_orphelins: bool,
 }
 
-/// Lance une synchronisation (rôle opérateur) : simulation sauf `dry_run: false`, une seule à la fois (409 sinon).
+/// Lance une synchronisation (rôle opérateur) : simulation sauf `dry_run: false` (ou `appliquer: true`), une seule à la fois (409).
+/// Elle s'exécute comme un run de la pipeline `sauvegardes-sync` : traces et rapport dans l'historique de l'interface.
 async fn backups_sync(
     State(st): State<Shared>,
     Authed(s): Authed,
@@ -433,28 +439,40 @@ async fn backups_sync(
     } else {
         s.identity.name.clone()
     };
-    // Corps facultatif : vide ou `{}` = simulation ; un JSON invalide est refusé.
-    let dry = if body.is_empty() {
-        true
+    // Corps facultatif : vide ou `{}` = simulation ; un JSON invalide ou contradictoire est refusé.
+    let req = if body.is_empty() {
+        SyncBody::default()
     } else {
-        serde_json::from_slice::<SyncBody>(&body)
-            .map_err(|e| {
-                ApiError(
-                    StatusCode::BAD_REQUEST,
-                    "demande_invalide",
-                    format!("corps JSON invalide : {e}"),
-                )
-            })?
-            .dry_run
-            .unwrap_or(true)
+        serde_json::from_slice::<SyncBody>(&body).map_err(|e| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "demande_invalide",
+                format!("corps JSON invalide : {e}"),
+            )
+        })?
     };
-    tracing::info!(acteur = %actor, dry_run = dry, "synchronisation des sauvegardes demandée depuis l'interface");
-    match b.launch(dry, &actor).await {
+    let apply = match (req.dry_run, req.appliquer) {
+        (Some(d), Some(a)) if d == a => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "demande_invalide",
+                "dry_run et appliquer se contredisent".into(),
+            ))
+        }
+        (Some(d), _) => !d,
+        (None, a) => a.unwrap_or(false),
+    };
+    tracing::info!(acteur = %actor, appliquer = apply, orphelins = req.supprimer_orphelins, "synchronisation des sauvegardes demandée depuis l'interface");
+    let params = deployer_application::backups::overview::SyncParams {
+        apply,
+        delete_orphans: req.supprimer_orphelins,
+    };
+    match b.launch(&st.runs, &actor, params).await {
         Ok(op) => Ok((StatusCode::ACCEPTED, Json(op)).into_response()),
-        Err(deployer_application::backups::LaunchError::Busy(id)) => Err(ApiError(
+        Err(deployer_application::backups::LaunchError::Busy(m)) => Err(ApiError(
             StatusCode::CONFLICT,
             "synchronisation_en_cours",
-            format!("une synchronisation est déjà en cours ({id})"),
+            m,
         )),
         Err(deployer_application::backups::LaunchError::BadRequest(m)) => {
             Err(ApiError(StatusCode::BAD_REQUEST, "demande_invalide", m))
@@ -466,9 +484,9 @@ async fn backups_sync_get(
     State(st): State<Shared>,
     _a: Authed,
     Path(id): Path<String>,
-) -> Result<Json<deployer_application::backups::Operation>, ApiError> {
+) -> Result<Json<deployer_application::backups::overview::SyncOpView>, ApiError> {
     let b = st.operations.backups.as_ref().ok_or_else(backups_off)?;
-    b.get(&id).map(Json).ok_or(ApiError(
+    b.sync_op(&id).map(Json).ok_or(ApiError(
         StatusCode::NOT_FOUND,
         "introuvable",
         "opération inconnue".into(),

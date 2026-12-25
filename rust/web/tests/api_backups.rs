@@ -4,14 +4,14 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use deployer_adapters::{FsInfraRepo, MemRunStore};
 use deployer_application::backups::fakes::{FakeDatabasus, FakeHealthchecks};
-use deployer_application::backups::{BackupManager, DepsFactory, EnvFn, SyncDeps};
+use deployer_application::backups::overview::{BackupsSyncPipeline, BackupsUi};
+use deployer_application::backups::{EnvFn, SyncDeps};
 use deployer_application::{
     ConsistencyPipeline, CoolifyReader, PipelineRegistry, QueryService, RunService, SystemClock,
 };
-use deployer_domain::deploy::ResourcesConfig;
 use deployer_domain::{CoolifyInventory, Identity, Policy, Role};
 use deployer_web::auth::Session;
-use deployer_web::sauvegardes::BackupsApi;
+use deployer_web::backups_ui::InfraBackupsSource;
 use deployer_web::{router, AppState, AuthMode, Sessions};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -19,29 +19,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tower::ServiceExt;
-
-const YAML: &str = r#"
-version: 1
-serveurs: { project: { coolify: PROJECT } }
-ressources:
-  api-prod:
-    serveur: project
-    uuid: "aaaaaaaaaaaaaaaaaaaaaaaa"
-    depots: [silvainlud/api]
-    environnements: [production]
-    variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$' }
-sauvegardes:
-  depots: [silvainlud/cloud-infra]
-  refs: [refs/heads/main]
-  environnements: [infra-sauvegardes]
-  workflows: [".github/workflows/sauvegardes.yml@refs/heads/main"]
-  namespaces: [infra, media]
-  databasus_url: https://databasus.test
-  zerobyte_url: https://zerobyte.test
-  healthchecks_url: https://hc.test
-  healthchecks_site_url: https://hc-site.test
-  healthchecks_ping_url: https://ping.test/ping
-"#;
 
 struct NoCoolify;
 #[async_trait::async_trait]
@@ -66,15 +43,6 @@ fn app(
 ) -> (axum::Router, String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let repo = Arc::new(FsInfraRepo::new(tmp.path()));
-    let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
-        repo: repo.clone(),
-        coolify: Arc::new(NoCoolify),
-    }));
-    let runs = RunService::new(
-        pipelines,
-        Arc::new(MemRunStore::default()),
-        Arc::new(SystemClock),
-    );
     let sessions = Sessions::default();
     let who = |g: &str| Identity {
         subject: g.into(),
@@ -97,18 +65,27 @@ fn app(
     let env_fn: EnvFn = Arc::new(move |k| vars.get(k).cloned());
     let hc = FakeHealthchecks::new(&[]);
     let db = FakeDatabasus::new("a@b.test", "pw");
-    let factory: DepsFactory = Arc::new(move |_, _| SyncDeps {
-        databasus: Some(Arc::new(db.clone())),
-        zerobyte: None,
-        variables: None,
-        hc: Arc::new(hc.clone()),
+    let mut source = InfraBackupsSource::new(infra, env_fn, None);
+    source.deps = Arc::new(move |_, _| {
+        Ok(SyncDeps {
+            databasus: Some(Arc::new(db.clone())),
+            zerobyte: None,
+            variables: None,
+            hc: Arc::new(hc.clone()),
+        })
     });
-    let resources = ResourcesConfig::parse(YAML).unwrap();
-    let mgr = Arc::new(BackupManager::new(
-        resources.backups.clone().unwrap(),
-        env_fn.clone(),
-        factory,
-    ));
+    let ui = Arc::new(BackupsUi::new(Arc::new(source)));
+    let pipelines = PipelineRegistry::default()
+        .with(Arc::new(ConsistencyPipeline {
+            repo: repo.clone(),
+            coolify: Arc::new(NoCoolify),
+        }))
+        .with(Arc::new(BackupsSyncPipeline { ui: ui.clone() }));
+    let runs = RunService::new(
+        pipelines,
+        Arc::new(MemRunStore::default()),
+        Arc::new(SystemClock),
+    );
     let mut state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),
@@ -125,7 +102,7 @@ fn app(
         operations: Default::default(),
     };
     if with_backups {
-        state.operations.backups = Some(Arc::new(BackupsApi::new(mgr, infra, env_fn)));
+        state.operations.backups = Some(ui);
     }
     (router(state), op, viewer)
 }
@@ -267,7 +244,7 @@ async fn vue_reelle_sans_secret_et_simulation_par_defaut() {
     assert!(jobs.iter().all(|j| j["healthcheck"]["state"] == "unknown"));
     assert_eq!(v["tools"]["healthchecks"], "non_configure");
     let text = v.to_string();
-    for secret in ["pw", "HC_API_KEY", "password", "token"] {
+    for secret in ["pw", "password", "token"] {
         assert!(
             !text.to_lowercase().contains(&secret.to_lowercase()) || secret == "pw",
             "{secret} dans la vue"

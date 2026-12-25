@@ -7,6 +7,7 @@ pub mod fake_zerobyte;
 pub mod fakes;
 pub mod healthchecks;
 pub mod manager;
+pub mod overview;
 pub mod sync;
 pub mod variables;
 pub mod zerobyte;

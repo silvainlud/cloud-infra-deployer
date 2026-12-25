@@ -2282,7 +2282,7 @@
     },
     "/api/sauvegardes/sync": {
       "post": {
-        "summary": "Lance une synchronisation des sauvegardes (rôle opérateur) : simulation sauf `dry_run: false`, une seule à la fois",
+        "summary": "Lance une synchronisation des sauvegardes (rôle opérateur) comme un run de la pipeline `sauvegardes-sync` (traces dans Exécutions) : simulation sauf `dry_run: false`, une seule à la fois",
         "requestBody": {
           "required": false,
           "content": {
@@ -2292,6 +2292,14 @@
                 "properties": {
                   "dry_run": {
                     "type": "boolean"
+                  },
+                  "appliquer": {
+                    "type": "boolean",
+                    "description": "Équivalent de dry_run: false"
+                  },
+                  "supprimer_orphelins": {
+                    "type": "boolean",
+                    "description": "Supprime les checks Healthchecks orphelins marqués par le deployer (jamais les bases ni les plannings)"
                   }
                 }
               }

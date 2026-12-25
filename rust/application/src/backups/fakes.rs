@@ -368,6 +368,14 @@ impl FakeDatabasus {
     pub fn set_version(&self, v: &str) {
         self.state.lock().unwrap().version = v.into();
     }
+    /// Fixe la dernière sauvegarde d'une base existante (tests de lecture d'état).
+    pub fn set_last_backup(&self, name: &str, time: Option<&str>, error: Option<&str>) {
+        let mut s = self.state.lock().unwrap();
+        for (d, _) in s.databases.iter_mut().filter(|(d, _)| d.name == name) {
+            d.last_backup_time = time.map(|t| serde_json::json!(t));
+            d.last_backup_error_message = error.map(String::from);
+        }
+    }
     pub fn writes(&self) -> Vec<String> {
         self.state.lock().unwrap().writes.clone()
     }
@@ -469,6 +477,8 @@ impl FakeDatabasus {
                 workspace_id: workspace_id.into(),
                 settings: st,
                 notifier_ids: notifiers,
+                last_backup_time: None,
+                last_backup_error_message: None,
             },
             pw,
         ));
@@ -695,6 +705,8 @@ impl DatabasusPort for FakeDatabasus {
                 workspace_id: ws.into(),
                 settings: shown,
                 notifier_ids: notifiers.to_vec(),
+                last_backup_time: None,
+                last_backup_error_message: None,
             };
             s.databases.push((d.clone(), pw));
             Ok(d)

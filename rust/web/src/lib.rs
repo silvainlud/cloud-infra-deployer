@@ -1,6 +1,7 @@
 //! Adaptateur entrant HTTP : API JSON, session OIDC, fichiers statiques du front.
 
 pub mod auth;
+pub mod backups_ui;
 pub mod cli;
 pub mod cli_backups;
 pub mod cli_crons;
@@ -14,7 +15,6 @@ pub mod gateway_config;
 pub mod gateway_crons;
 pub mod gateway_traefik;
 pub mod routes;
-pub mod sauvegardes;
 pub mod status;
 
 pub use auth::{AuthMode, Sessions};

@@ -184,7 +184,6 @@ async fn start_gateway(
     let views = deployer_web::routes::OperationViews {
         traefik: traefik.clone(),
         crons: crons.clone(),
-        backup_manager: backups.clone(),
         backups: None,
     };
     Ok((
@@ -292,10 +291,44 @@ async fn serve() {
     let db = open_storage(&cfg.db_path, &imports, cfg.retention_days).unwrap_or_else(|e| fail(&e));
     let store = Arc::new(SqliteRunStore::new(db.clone()));
     let gateway_runs: Arc<dyn RunStore> = store.clone();
-    let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
+    // Volet sauvegardes de l'interface : actif si jobs.yaml existe dans le dépôt ; les identifiants des bases sont lus dans Coolify
+    // quand DEPLOY_RESSOURCES_FILE décrit le bloc `sauvegardes`, sinon dans DBADMIN_*.
+    let backups_ui = {
+        use deployer_application::backups::overview::BackupsUi;
+        let env = deployer_web::backups_ui::process_env_arc();
+        let variables = process_env("DEPLOY_RESSOURCES_FILE")
+            .and_then(|f| {
+                deployer_web::gateway_config::load_resources(std::path::Path::new(&f)).ok()
+            })
+            .and_then(|r| r.backups)
+            .map(|cfg| deployer_web::backups_ui::CoolifyVariables {
+                clients: deployer_web::gateway_config::coolify_variable_clients(
+                    &cfg,
+                    &env,
+                    deployer_adapters::coolify_deployer::DEFAULT_ENVS_PATH,
+                ),
+                cfg,
+            });
+        let source = deployer_web::backups_ui::InfraBackupsSource::new(
+            cfg.infra_dir.clone(),
+            env,
+            variables,
+        );
+        source.jobs_file.is_file().then(|| {
+            Arc::new(BackupsUi::new(Arc::new(source)).with_store(Arc::new(
+                deployer_adapters::SqliteOperationStore::new(db.clone()),
+            )))
+        })
+    };
+    let mut pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
         repo: repo.clone(),
         coolify,
     }));
+    if let Some(ui) = &backups_ui {
+        pipelines = pipelines.with(Arc::new(
+            deployer_application::backups::overview::BackupsSyncPipeline { ui: ui.clone() },
+        ));
+    }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
     let queries = QueryService::new(repo, runs.clone());
 
@@ -328,6 +361,7 @@ async fn serve() {
         web_dist: cfg.web_dist.clone(),
         operations: Default::default(),
     };
+    state.operations.backups = backups_ui;
     // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
     if let Some(file) = process_env("DEPLOY_RESSOURCES_FILE") {
@@ -344,14 +378,9 @@ async fn serve() {
         )
         .await
         .unwrap_or_else(|e| fail(&e));
+        let backups_ui = state.operations.backups.take();
         state.operations = views;
-        state.operations.backups = state.operations.backup_manager.clone().map(|m| {
-            Arc::new(deployer_web::sauvegardes::BackupsApi::new(
-                m,
-                cfg.infra_dir.clone(),
-                Arc::new(|k: &str| process_env(k)),
-            ))
-        });
+        state.operations.backups = backups_ui;
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");
