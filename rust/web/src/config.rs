@@ -3,6 +3,36 @@
 use deployer_adapters::oidc::OidcConfig;
 use std::path::{Path, PathBuf};
 
+/// Rôle du processus (`DEPLOYER_MODE`) : l'interface et le proxy de déploiement vivent dans deux stacks distinctes
+/// (interface derrière le VPN, proxy exposé à GitHub) ou ensemble (`all`, défaut).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Interface, `/api/*` et `/auth/*` seulement : ni `DEPLOY_OWNER_IDS` ni jeton de déploiement exigés.
+    Ui,
+    /// Proxy `/v1/*` seul sur `DEPLOY_LISTEN` (défaut 8081) : pas de Keycloak.
+    Gateway,
+    /// Les deux (comportement historique).
+    All,
+}
+
+impl Mode {
+    /// `None` ou vide : `all`. Toute autre valeur que `ui`, `gateway`, `all` est refusée (pas de repli silencieux).
+    pub fn parse(v: Option<&str>) -> Result<Self, String> {
+        match v.map(str::trim).filter(|s| !s.is_empty()) {
+            None | Some("all") => Ok(Self::All),
+            Some("ui") => Ok(Self::Ui),
+            Some("gateway") => Ok(Self::Gateway),
+            Some(o) => Err(format!(
+                "DEPLOYER_MODE invalide : {o:?} (ui, gateway ou all attendu)"
+            )),
+        }
+    }
+
+    pub fn from_env() -> Result<Self, String> {
+        Self::parse(std::env::var("DEPLOYER_MODE").ok().as_deref())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub listen: String,
@@ -120,6 +150,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mode_defaults_to_all_and_refuses_unknown_values() {
+        assert_eq!(Mode::parse(None), Ok(Mode::All));
+        assert_eq!(Mode::parse(Some("")), Ok(Mode::All));
+        assert_eq!(Mode::parse(Some("ui")), Ok(Mode::Ui));
+        assert_eq!(Mode::parse(Some(" gateway ")), Ok(Mode::Gateway));
+        assert_eq!(Mode::parse(Some("all")), Ok(Mode::All));
+        assert!(Mode::parse(Some("proxy"))
+            .unwrap_err()
+            .contains("DEPLOYER_MODE"));
+    }
 
     #[test]
     fn retention_defaults_to_90_days_and_refuses_nonsense() {

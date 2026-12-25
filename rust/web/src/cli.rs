@@ -64,12 +64,19 @@ pub async fn diagnostic(
 /// `sante` : interroge `/healthz` en local (HEALTHCHECK du conteneur, sans curl).
 pub async fn health(env: EnvFn<'_>) -> Result<(), String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let listen = env("DEPLOY_LISTEN").unwrap_or_else(|| ":8080".into());
+    // Port sondé selon le mode : ui → DEPLOYER_LISTEN (8080), gateway → DEPLOY_LISTEN (8081), all/absent → DEPLOY_LISTEN (8080).
+    let mode = crate::config::Mode::parse(env("DEPLOYER_MODE").as_deref())?;
+    let (var, default) = match mode {
+        crate::config::Mode::Ui => ("DEPLOYER_LISTEN", "0.0.0.0:8080"),
+        crate::config::Mode::Gateway => ("DEPLOY_LISTEN", "0.0.0.0:8081"),
+        crate::config::Mode::All => ("DEPLOY_LISTEN", ":8080"),
+    };
+    let listen = env(var).unwrap_or_else(|| default.into());
     let port = listen
         .rsplit(':')
         .next()
         .filter(|p| p.parse::<u16>().is_ok())
-        .ok_or("DEPLOY_LISTEN invalide")?;
+        .ok_or(format!("{var} invalide"))?;
     let probe = async {
         let mut s = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}"))
             .await

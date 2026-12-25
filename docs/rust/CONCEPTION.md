@@ -98,9 +98,22 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 - `DEPLOYER_AUTH_DEV=1` désactive l'authentification : développement local uniquement.
 - En ce mode seulement, Swagger UI est servi sur `/api/docs` (spécification : `/api/openapi.json`, écrite à la main dans `rust/web/src/openapi.json`) ; ces routes n'existent pas avec OIDC. Ouvrir `/auth/login` d'abord pour obtenir la session ; l'interface charge Swagger UI depuis unpkg.
 
+## Modes de démarrage (`DEPLOYER_MODE`)
+
+| Mode | Sert | Écoute | Exige | N'exige pas |
+|---|---|---|---|---|
+| `ui` | interface, `/api/*`, `/auth/*`, Swagger (en dev) | `DEPLOYER_LISTEN` (8080) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URL` (ou `DEPLOYER_AUTH_DEV=1`) | `DEPLOY_OWNER_IDS`, jetons de déploiement, `ressources.yaml` |
+| `gateway` | proxy `/v1/*` seul (déploiements, `/v1/crons`, `/v1/traefik`, `/v1/sauvegardes`) | `DEPLOY_LISTEN` (8081) | `DEPLOY_RESSOURCES_FILE`, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` | tout ce qui est Keycloak ; pas de dépôt cloud-infra |
+| `all` (défaut) | les deux : interface sur 8080, proxy sur 8081 si `DEPLOY_RESSOURCES_FILE` est défini | les deux | selon ce qui est activé | |
+
+Une valeur inconnue est refusée au démarrage (code 2). La sonde `deployer-web sante` (HEALTHCHECK de l'image) vise le port du mode.
+Chaque mode a sa propre base SQLite (`DEPLOYER_DATA_DIR`) : deux stacks séparées ont donc deux historiques ; l'interface ne montre pas les
+déploiements du proxy (les opérations `/v1/*` et leurs vues `/api/traefik|crons` ne sont servies que là où le proxy tourne, donc en `all`).
+Tests : `web/tests/modes.rs` (vrai binaire).
+
 ## Configuration
 
-`CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
+`DEPLOYER_MODE`, `CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
 
 ## Feuille de route
 

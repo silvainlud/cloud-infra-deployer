@@ -47,7 +47,7 @@ async fn main() {
     let rest = args.get(1..).unwrap_or(&[]);
     match args.first().map(String::as_str) {
         None | Some("serve") => serve().await,
-        Some("gateway") => gateway_only(rest).await,
+        Some("gateway") => gateway_only(rest, "0.0.0.0:8080").await,
         Some("valider") => {
             if let Err(e) = cli::validate(rest, &mut std::io::stdout()) {
                 fail(&e)
@@ -199,8 +199,9 @@ async fn start_gateway(
     ))
 }
 
-/// `deployer-web gateway [ressources.yaml]` : remplaçant direct de `deploy-gateway serve` (port 8080 par défaut).
-async fn gateway_only(args: &[String]) {
+/// `deployer-web gateway [ressources.yaml]` : remplaçant direct de `deploy-gateway serve` (port 8080 par défaut) ;
+/// avec `DEPLOYER_MODE=gateway`, même code sur le port 8081 par défaut. Aucune configuration Keycloak n'est lue.
+async fn gateway_only(args: &[String], default_listen: &str) {
     init_logs();
     if args.len() > 1 {
         fail("usage: deployer-web gateway [ressources.yaml]");
@@ -208,7 +209,7 @@ async fn gateway_only(args: &[String]) {
     let gcfg = GatewayConfig::from_env(
         &process_env,
         args.first().map(String::as_str),
-        "0.0.0.0:8080",
+        default_listen,
     )
     .unwrap_or_else(|e| fail(&e));
     let retention =
@@ -217,7 +218,10 @@ async fn gateway_only(args: &[String]) {
     let db_path = gcfg
         .db_path
         .clone()
-        .or_else(|| gcfg.state_dir.as_ref().map(|d| d.join("deployer.db")));
+        .or_else(|| gcfg.state_dir.as_ref().map(|d| d.join("deployer.db")))
+        .or_else(|| {
+            process_env("DEPLOYER_DATA_DIR").map(|d| std::path::Path::new(&d).join("deployer.db"))
+        });
     type Stores = (
         Arc<dyn RunStore>,
         Arc<dyn deployer_application::deploy::DeployStateStore>,
@@ -247,6 +251,13 @@ async fn gateway_only(args: &[String]) {
 }
 
 async fn serve() {
+    let mode = deployer_web::config::Mode::from_env().unwrap_or_else(|e| {
+        eprintln!("configuration invalide : {e}");
+        std::process::exit(2)
+    });
+    if mode == deployer_web::config::Mode::Gateway {
+        return gateway_only(&[], "0.0.0.0:8081").await;
+    }
     init_logs();
     let cfg = match Config::from_env() {
         Ok(c) => c,
@@ -364,7 +375,9 @@ async fn serve() {
     state.operations.backups = backups_ui;
     // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
-    if let Some(file) = process_env("DEPLOY_RESSOURCES_FILE") {
+    let gateway_file =
+        process_env("DEPLOY_RESSOURCES_FILE").filter(|_| mode != deployer_web::config::Mode::Ui);
+    if let Some(file) = gateway_file {
         let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
             .unwrap_or_else(|e| fail(&e));
         gcfg.state_dir = None;
