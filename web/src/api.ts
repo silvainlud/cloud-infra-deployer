@@ -1,4 +1,4 @@
-import type { DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary } from "./types";
+import type { BackupsView, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -21,5 +21,8 @@ export const api = {
   launch: (id: string) => request<{ id: string }>(`/api/pipelines/${encodeURIComponent(id)}/runs`, { method: "POST" }),
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
+  backups: () => request<BackupsView>("/api/sauvegardes"),
+  syncBackups: (dry_run: boolean) => request<SyncOp>("/api/sauvegardes/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run }) }),
+  syncOp: (id: string) => request<SyncOp>(`/api/sauvegardes/sync/${encodeURIComponent(id)}`),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
 };

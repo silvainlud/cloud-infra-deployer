@@ -44,3 +44,31 @@ export interface DiagramStatus {
   unreachable: Record<string, string>;
   resources: ResourceStatus[];
 }
+
+// --- Sauvegardes (Databasus, Zerobyte, Healthchecks) : contrat de GET /api/sauvegardes et POST /api/sauvegardes/sync ---
+export type HcState = "up" | "late" | "down" | "new" | "paused" | "unknown";
+export type ToolRunState = "ok" | "echec" | "en_cours" | "unknown";
+export type ToolReach = "ok" | "injoignable" | "non_configure";
+export interface BackupJob {
+  /** Unique sur tous les jobs : « database/<clé> » ou « files/<clé> » (une même clé existe dans les deux sections de jobs.yaml). */
+  id: string; nom: string; namespace: string;
+  tool: "databasus" | "zerobyte"; kind: "base" | "fichiers"; db_type?: string;
+  /** « <serveur>/<stack>#<service> » (base) ou liste de sources (fichiers). */
+  sources: string[]; stack: string | null;
+  cron: string; tz: string; retention: string; active: boolean;
+  last_run: { at: string | null; state: ToolRunState; detail?: string };
+  healthcheck: { slug: string; state: HcState; last_ping: string | null; period_s: number | null; grace_s: number; url?: string };
+  tool_url?: string;
+}
+export interface SyncElement { type: string; cle: string; namespace?: string; action: "creer" | "modifier" | "supprimer" | "inchange"; detail?: string }
+export interface SyncOp {
+  id: string; etat: "en_cours" | "reussi" | "echec"; dry_run: boolean; debut: string; fin?: string; erreur?: string;
+  rapport?: { elements: SyncElement[] }; run_id?: string;
+}
+export interface BackupsView {
+  generated_at: string;
+  namespaces: { id: string; nom: string }[];
+  tools: { databasus: ToolReach; zerobyte: ToolReach; healthchecks: ToolReach };
+  jobs: BackupJob[];
+  sync: { running: boolean; current_id?: string | null; last?: SyncOp | null };
+}

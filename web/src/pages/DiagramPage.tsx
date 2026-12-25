@@ -143,6 +143,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     return () => clearTimeout(t);
   }, [expanded, hiddenVia, proxyAll, level]);
 
+  const focusParam = useRef<string | null>(new URLSearchParams(window.location.search).get("focus"));
   const focusNode = useCallback((id: string) => {
     const c = model.containers.get(id);
     if (level === "servers") setLevel("stacks");
@@ -151,6 +152,11 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     setPending(id);
     setQuery("");
   }, [model, level]);
+  // Lien depuis une autre page (/diagramme?focus=<stack>) : sélectionne et cadre la stack une fois le modèle prêt.
+  useEffect(() => {
+    const f = focusParam.current;
+    if (f && model.stacks.has(f)) { focusParam.current = null; focusNode(f); }
+  }, [model, focusNode]);
 
   // Changement de niveau : on recadre sur l'ensemble une fois la nouvelle mise en page posée.
   useEffect(() => {

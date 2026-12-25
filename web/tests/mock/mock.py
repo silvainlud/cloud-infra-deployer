@@ -1,0 +1,77 @@
+# API simulée pour les tests de bout en bout : sert web/dist et construit /api/diagram depuis cloud-infra (chemins du poste de dev). Usage : python3 web/tests/mock/mock.py 8765
+import http.server, json, os, sys, yaml, glob, random
+sys.path.insert(0, os.path.dirname(__file__))
+import bmock
+import re
+ENDP='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra/src/'
+def expo(p):
+    out=[]
+    if p.startswith('project') and not p.endswith(('backups-agent','dozzle-agent')):
+        return [{'url':'https://%s.silvain.eu'%p.split('/')[-1],'port':None,'source':'coolify'}]
+    f=ENDP+p+'/endpoint.md'
+    if os.path.exists(f):
+        for line in open(f):
+            if line.startswith('|') and '://' in line:
+                for u in re.findall(r'`(https?://[^`]+)`',line)[0].split(','):
+                    m=re.match(r'(.*?)(?::(\d+))?$',u)
+                    out.append({'url':m.group(1),'port':m.group(2),'source':'endpoint.md'})
+    return out
+def mws(p):
+    return ['private-app@file'] if p=='data2/dozzle' else []
+ROOT='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra'
+DIST='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra-deployer/web/dist'
+d=yaml.safe_load(open(f'{ROOT}/diagrammes/reseau.yaml'))
+for f in d['flux']:
+    f.setdefault('ports',[]); f.setdefault('usage',''); f.setdefault('a_confirmer',False); f.setdefault('sans_proxy',False); f.setdefault('ports_internes',[])
+nodes={}
+dirs=set()
+for c in glob.glob(f'{ROOT}/src/*/*/**/compose.yaml',recursive=True):
+    dirs.add(os.path.dirname(c)[len(ROOT)+5:])
+for p in sorted(dirs):
+    svcs=sorted((yaml.safe_load(open(f'{ROOT}/src/{p}/compose.yaml')) or {}).get('services',{}).keys())
+    nodes[p]={'path':p,'server':p.split('/')[0],'has_compose':True,'own_services':svcs,'all_services':svcs,'link':None}
+# agrège all_services sur parents
+for p in list(nodes):
+    parts=p.split('/')
+    for i in range(2,len(parts)):
+        par='/'.join(parts[:i])
+        nodes.setdefault(par,{'path':par,'server':parts[0],'has_compose':False,'own_services':[],'all_services':[],'link':None})
+        nodes[par]['all_services']=sorted(set(nodes[par]['all_services'])|set(nodes[p]['all_services']))
+random.seed(3)
+res=[]
+for p,n in nodes.items():
+    if n['has_compose'] and p.count('/')==1 or p.count('/')==2 and not nodes.get('/'.join(p.split('/')[:2]),{}).get('has_compose',False) is False and False:
+        pass
+for p in sorted(nodes):
+    if nodes[p]['has_compose'] and len(p.split('/'))>=2:
+        st=random.choices(['running','running','running','running','degraded','stopped','unknown'])[0]
+        res.append({'path':p,'team':p.split('/')[0],'uuid':'u-'+p.replace('/','-'),'kind':'service','name':p.split('/')[-1],'state':st,'health':{'running':'healthy','degraded':'unhealthy','stopped':'unknown','unknown':'unknown'}[st],'raw_status':st+':x','updated_at':'2026-12-24T09:12:00Z','last_online_at':'2026-12-25T13:50:00Z','url':'https://coolify.example/project/x/environment/y/service/'+p,'exposures':expo(p),'middlewares':mws(p),'domains':([] if p.endswith(('beeper','backups','dozzle-agent')) else ['https://%s.silvain.eu%s'%(p.split('/')[-1], ':8080' if 'headscale' in p else '')])})
+view={'diagram':d,'catalog':{'nodes':nodes,'revision':'abc123'},'findings':[{'code':'x','severity':'warning','subject':'data2/dozzle','message':'constat de démonstration'},{'code':'y','severity':'error','subject':'project/bield','message':'exemple'}],'findings_run':'run-1'}
+status={'generated_at':'2026-12-25T13:55:00Z','unreachable':{},'resources':res}
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s,*a,**k): super().__init__(*a,directory=DIST,**k)
+    def log_message(s,*a): pass
+    def j(s,o,code=200):
+        b=json.dumps(o).encode(); s.send_response(code); s.send_header('Content-Type','application/json'); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
+    def do_GET(s):
+        if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':os.environ.get('ROLE','operator')})
+        if s.path=='/api/sauvegardes':
+            if os.environ.get('BKDOWN'): return s.j({'code':'x','message':'service indisponible'},502)
+            return s.j(bmock.view())
+        if s.path.startswith('/api/sauvegardes/sync/'):
+            o=bmock.get(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
+        if s.path=='/api/diagram': return s.j(view)
+        if s.path=='/api/diagram/status':
+            if os.environ.get('NOSTATUS'): return s.j({'code':'x','message':'down'},502)
+            return s.j(status)
+        if '.' not in s.path.split('/')[-1] and not s.path.startswith('/assets'): s.path='/index.html'
+        return super().do_GET()
+def _post(s):
+    if s.path=='/api/sauvegardes/sync':
+        n=int(s.headers.get('Content-Length') or 0); b=json.loads(s.rfile.read(n) or b'{}')
+        o=bmock.start(bool(b.get('dry_run',True)))
+        if not o: return s.j({'message':'une synchronisation est déjà en cours'},409)
+        return s.j({k:v for k,v in o.items() if not k.startswith('_')})
+    s.j({'message':'non'},404)
+H.do_POST=_post
+http.server.ThreadingHTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()
