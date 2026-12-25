@@ -8,6 +8,7 @@ import { CronsPage, TraefikPage } from "./pages/Operations";
 import Confirmations from "./pages/Confirmations";
 import Dashboard from "./pages/Dashboard";
 import RunDetail from "./pages/RunDetail";
+import { DepotBandeau, DepotChip, useDepot } from "./components/DepotFraicheur";
 import { type ThemeChoice, useTheme } from "./theme";
 import type { Me } from "./types";
 
@@ -32,6 +33,7 @@ function ThemeToggle() {
 function Shell({ me }: { me: Me }) {
   const path = useLocation().pathname;
   const wide = path.startsWith("/diagramme") || path.startsWith("/sauvegardes");
+  const depot = useDepot();
   const link = ({ isActive }: { isActive: boolean }) => (isActive ? "menu-active" : "");
   return (
     <div className="min-h-screen bg-base-200">
@@ -48,12 +50,14 @@ function Shell({ me }: { me: Me }) {
           </ul>
         </div>
         <div className="flex items-center gap-3 text-sm">
+          <DepotChip me={me} depot={depot} />
           <ThemeToggle />
           <span>{me.identity.name || me.identity.subject}</span>
           <span className="badge badge-outline">{me.role}</span>
           <button className="btn btn-ghost btn-sm" onClick={async () => { await api.logout(); location.href = "/"; }}><LogOut size={16} /> Quitter</button>
         </div>
       </div>
+      <DepotBandeau depot={depot} />
       <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} />} />

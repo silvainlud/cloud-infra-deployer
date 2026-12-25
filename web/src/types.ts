@@ -102,3 +102,9 @@ export interface ConfirmationsView {
   publication: { disponible: boolean; raison: string | null; depot: string; base: string };
 }
 export interface ProposedPr { url: string; numero: number; branche: string }
+
+export interface DepotRevision { sha: string; court: string; sujet: string | null; date: string | null; date_source: "commit" | "fichier"; cible: string | null }
+export interface DepotState {
+  revision: DepotRevision | null; age_secondes: number | null; seuil_secondes: number; perime: boolean;
+  synchro: { disponible: boolean; raison: string | null; cible: string | null };
+}
