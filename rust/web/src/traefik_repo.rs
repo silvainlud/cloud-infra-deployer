@@ -3,6 +3,7 @@
 //! Jamais de valeur secrète : seulement des noms de variables et leur présence.
 
 use crate::endpoints::parse_endpoint_md;
+use deployer_domain::traefik::exposition::{interpret, Reseau};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -70,33 +71,56 @@ fn flows(root: &Path) -> Vec<(String, String, String)> {
         .unwrap_or_default()
 }
 
-/// Exposition d'une stack (`serveur/stack`) : `private-app` (middleware), `public`, `tailnet`, `sso` (Keycloak), d'après endpoint.md et reseau.yaml.
-fn exposure(
-    path: &str,
-    middlewares: &[String],
-    flows: &[(String, String, String)],
-) -> Vec<&'static str> {
+/// Une route est « OIDC par flux » quand `reseau.yaml` déclare un flux SSO (Keycloak) pour sa stack.
+fn sso_flow(path: &str, flows: &[(String, String, String)]) -> bool {
     let within = |p: &str| p == path || p.starts_with(&format!("{path}/"));
-    let mut out = vec![];
-    if middlewares.iter().any(|m| m.starts_with("private-app")) {
-        out.push("private-app");
-    }
-    let inbound = |via: &str| {
-        flows
-            .iter()
-            .any(|(de, vers, v)| within(vers) && v == via && !within(de) && !de.contains('/'))
-    };
-    if inbound("public") {
-        out.push("public");
-    }
-    if inbound("tailnet") {
-        out.push("tailnet");
-    }
-    if flows
+    flows
         .iter()
         .any(|(de, vers, v)| v == "sso" && (within(de) || within(vers)))
-    {
-        out.push("sso");
+}
+
+/// Domaines résolus par le DNS Headscale (`commun/headscale/ips-tailnet.yaml`, section `domaines`) ; `None` si le fichier est absent.
+fn headscale_domains(root: &Path) -> Option<std::collections::HashSet<String>> {
+    let y: serde_yaml::Value = serde_yaml::from_str(
+        &std::fs::read_to_string(root.join("commun/headscale/ips-tailnet.yaml")).ok()?,
+    )
+    .ok()?;
+    let mut out = std::collections::HashSet::new();
+    for (_, list) in y.get("domaines")?.as_mapping()? {
+        for d in list.as_sequence()? {
+            if let Some(d) = d.as_str() {
+                out.insert(d.to_lowercase());
+            }
+        }
+    }
+    Some(out)
+}
+
+fn host_of(url: &str) -> String {
+    let u = url
+        .trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    u.split(['/', ':']).next().unwrap_or("").to_lowercase()
+}
+
+/// Noms (minuscules, sans fournisseur) des middlewares de type `forwardAuth` déclarés dans les fichiers dynamiques du dépôt.
+fn forward_auth_names(root: &Path) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    let dynamic = dynamic(root);
+    for lot in dynamic["lots"].as_array().into_iter().flatten() {
+        for f in lot["fichiers"].as_array().into_iter().flatten() {
+            for m in f["middlewares"].as_array().into_iter().flatten() {
+                if m["type"]
+                    .as_str()
+                    .is_some_and(|t| t.eq_ignore_ascii_case("forwardAuth"))
+                {
+                    if let Some(n) = m["nom"].as_str() {
+                        out.insert(n.to_lowercase());
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -132,6 +156,8 @@ fn stack_dirs(server: &Path) -> Vec<(String, std::path::PathBuf)> {
 pub fn depot(root: &Path) -> Value {
     let src = root.join("src");
     let flows = flows(root);
+    let forward_auth = forward_auth_names(root);
+    let headscale = headscale_domains(root);
     let mut servers = vec![];
     let mut dirs: Vec<_> = std::fs::read_dir(&src)
         .into_iter()
@@ -148,19 +174,32 @@ pub fn depot(root: &Path) -> Value {
                 continue;
             };
             let doc = parse_endpoint_md(&md);
-            let expo = exposure(&format!("{server}/{stack}"), &doc.middlewares, &flows);
+            let i = interpret(
+                &doc.middlewares,
+                &forward_auth,
+                sso_flow(&format!("{server}/{stack}"), &flows),
+            );
+            let restricted = i.reseau == Reseau::RestreintVpn;
             for d in &doc.domains {
+                // Règle du dépôt : tout domaine en `private-app` figure dans le DNS Headscale (ips-tailnet.yaml).
+                let dns = match (&headscale, restricted) {
+                    (Some(h), true) => json!(h.contains(&host_of(&d.url))),
+                    _ => Value::Null,
+                };
                 routes.push(json!({
                     "stack": stack,
                     "service": d.service,
                     "domaine": d.url,
                     "port": d.port,
                     "middlewares": doc.middlewares,
-                    "exposition": expo,
+                    "reseau": i.reseau,
+                    "auth": i.auth,
+                    "middlewares_inconnus": i.inconnus,
+                    "dns_headscale": dns,
                 }));
             }
             if doc.domains.is_empty() {
-                routes.push(json!({"stack": stack, "service": null, "domaine": null, "port": null, "middlewares": doc.middlewares, "exposition": expo}));
+                routes.push(json!({"stack": stack, "service": null, "domaine": null, "port": null, "middlewares": doc.middlewares, "reseau": i.reseau, "auth": i.auth, "middlewares_inconnus": i.inconnus, "dns_headscale": null}));
             }
         }
         if !routes.is_empty() {
@@ -461,33 +500,41 @@ mod tests {
     }
 
     #[test]
-    fn exposure_comes_from_middlewares_and_flows() {
-        let flows = vec![
-            (
-                "utilisateurs".to_string(),
-                "project/deployer/ui".to_string(),
-                "tailnet".to_string(),
-            ),
-            (
-                "project/deployer/ui".to_string(),
-                "data2/keycloak/keycloak".to_string(),
-                "sso".to_string(),
-            ),
-            (
-                "github".to_string(),
-                "project/deployer/api".to_string(),
-                "public".to_string(),
-            ),
-        ];
-        let mw = vec!["private-app@file".to_string()];
+    fn routes_carry_both_axes_and_the_headscale_dns_check() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        let ui = r.join("src/project/deployer/ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("endpoint.md"), "## Domaine\n\n| Service | Domaine | Port | Middleware |\n|---|---|---|---|\n| ui | `https://deployer.example.test:8080` | 8080 | `private-app@file` |\n").unwrap();
+        let other = r.join("src/project/other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("endpoint.md"), "## Domaine\n\n| Service | Domaine | Port | Middleware |\n|---|---|---|---|\n| ui2 | `https://absent.example.test:8080` | 8080 | `private-app@file`, `proxy-auth@file` |\n").unwrap();
+        std::fs::create_dir_all(r.join("commun/headscale")).unwrap();
+        std::fs::write(
+            r.join("commun/headscale/ips-tailnet.yaml"),
+            "domaines:\n  project:\n    - deployer.example.test\n",
+        )
+        .unwrap();
+        let dynd = r.join("commun/traefik/dynamic/commun");
+        std::fs::create_dir_all(&dynd).unwrap();
+        std::fs::write(dynd.join("auth.yaml"), "http:\n  middlewares:\n    proxy-auth:\n      forwardAuth:\n        address: http://oauth2-proxy:4180\n").unwrap();
+        let v = depot(r);
+        let routes = v["serveurs"][0]["routes"].as_array().unwrap();
+        assert!(!routes.is_empty());
+        let by = |dom: &str| {
+            routes
+                .iter()
+                .find(|x| x["domaine"].as_str().is_some_and(|u| u.contains(dom)))
+                .unwrap()
+        };
+        let a = by("deployer.example");
         assert_eq!(
-            exposure("project/deployer/ui", &mw, &flows),
-            vec!["private-app", "tailnet", "sso"]
+            (a["reseau"].as_str(), a["auth"].as_str()),
+            (Some("restreint_vpn"), Some("aucune"))
         );
-        assert_eq!(
-            exposure("project/deployer/api", &[], &flows),
-            vec!["public"]
-        );
-        assert!(exposure("data2/autre", &[], &flows).is_empty());
+        assert_eq!(a["dns_headscale"], true);
+        let b = by("absent.example");
+        assert_eq!(b["auth"], "oidc_forward_auth");
+        assert_eq!(b["dns_headscale"], false);
     }
 }

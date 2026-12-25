@@ -62,12 +62,15 @@ pub fn parse_endpoint_md(md: &str) -> EndpointDoc {
     let mut doc = EndpointDoc::default();
     let mut in_domains = false;
     let mut in_middlewares_table = false;
+    // Colonne « Middleware » de l'en-tête du tableau des domaines (une colonne « Remarques » ne doit pas être lue).
+    let mut mw_col: Option<usize> = None;
     for line in md.lines() {
         let l = line.trim();
         if l.starts_with('#') {
             let low = l.to_lowercase();
             in_domains = low.contains("domaine");
             in_middlewares_table = low.contains("middleware");
+            mw_col = None;
             continue;
         }
         let low = l.to_lowercase();
@@ -78,7 +81,28 @@ pub fn parse_endpoint_md(md: &str) -> EndpointDoc {
             {
                 continue; // ligne de séparation
             }
+            if in_domains
+                && mw_col.is_none()
+                && !c.iter().any(|x| x.contains("://"))
+                && c.iter().any(|x| x.to_lowercase().contains("middleware"))
+            {
+                mw_col = c
+                    .iter()
+                    .position(|x| x.to_lowercase().contains("middleware"));
+                continue;
+            }
             if in_domains && c.len() >= 2 && backticked(c[1]).iter().any(|u| u.contains("://")) {
+                // Colonne « Middleware » du tableau des domaines (`private-app@file`) : sans elle, une route restreinte passerait pour publique.
+                if let Some(cell) = mw_col.and_then(|i| c.get(i)) {
+                    for m in backticked(cell)
+                        .into_iter()
+                        .filter(|m| is_middleware_name(m))
+                    {
+                        if !doc.middlewares.iter().any(|x| x == m) {
+                            doc.middlewares.push(m.to_string());
+                        }
+                    }
+                }
                 for u in backticked(c[1]).into_iter().flat_map(|u| u.split(',')) {
                     if !u.contains("://") {
                         continue;
@@ -176,6 +200,15 @@ mod tests {
         assert_eq!(d.domains[1].url, "https://p.data.eu");
         assert_eq!(d.domains[1].port.as_deref(), Some("80"));
         assert_eq!(d.domains[0].service, "panel");
+    }
+
+    #[test]
+    fn the_middleware_column_of_the_domains_table_is_read_and_remarks_are_not() {
+        let md = "## Domaine\n\n| Service | Domaine | Port | Middleware |\n|---|---|---|---|\n| ui | `https://u.example.test:8080` | 8080 | `private-app@file` (label `coolify.traefik.middlewares`) |\n\n## Domaine bis\n\n| Service | Domaine | Port | Remarques |\n|---|---|---|---|\n| a | `https://a.example.test:80` | 80 | `crowdsec@file` commenté |\n";
+        assert_eq!(
+            parse_endpoint_md(md).middlewares,
+            vec!["private-app@file".to_string()]
+        );
     }
 
     #[test]

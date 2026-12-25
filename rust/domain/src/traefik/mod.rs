@@ -3,6 +3,7 @@
 
 pub mod batch;
 pub mod config;
+pub mod exposition;
 pub mod proxy;
 
 pub use batch::*;
