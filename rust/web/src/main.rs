@@ -40,6 +40,10 @@ fn fail(msg: &str) -> ! {
 async fn main() {
     // Développement : `.env.local` (jamais en production, où le fichier est absent de l'image).
     deployer_web::dotenv_local::load_local();
+    match deployer_web::urls::check(std::env::vars().map(|(k, _)| k), &|k| process_env(k)) {
+        Ok(w) => w.iter().for_each(|m| eprintln!("avertissement: {m}")),
+        Err(e) => fail(&e),
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--healthcheck") {
         std::process::exit(healthcheck().await);

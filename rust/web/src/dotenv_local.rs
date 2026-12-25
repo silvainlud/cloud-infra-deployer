@@ -44,6 +44,31 @@ pub fn parse(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Variables définies plusieurs fois : (nom, numéros de ligne). La première valeur est celle qui s'applique ; jamais les valeurs.
+pub fn duplicates(text: &str) -> Vec<(String, Vec<usize>)> {
+    let mut seen: Vec<(String, Vec<usize>)> = vec![];
+    for (i, l) in text.lines().enumerate() {
+        let l = l.trim();
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        let l = l.strip_prefix("export ").unwrap_or(l);
+        let Some((k, _)) = l.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        match seen.iter_mut().find(|(n, _)| n == k) {
+            Some((_, lines)) => lines.push(i + 1),
+            None => seen.push((k.to_string(), vec![i + 1])),
+        }
+    }
+    seen.retain(|(_, l)| l.len() > 1);
+    seen
+}
+
 /// Applique le contenu via `get`/`set`. Renvoie les noms des variables posées (jamais leurs valeurs).
 pub fn apply(
     text: &str,
@@ -86,6 +111,14 @@ pub fn load_local() {
         return;
     };
     let base = file.parent().unwrap_or(Path::new("."));
+    for (nom, lignes) in duplicates(&text) {
+        let l: Vec<String> = lignes.iter().map(usize::to_string).collect();
+        eprintln!(
+            "avertissement: {} : {nom} définie plusieurs fois (lignes {}) ; la première valeur est gardée",
+            file.display(),
+            l.join(", ")
+        );
+    }
     let posees = apply(
         &text,
         base,
@@ -116,6 +149,34 @@ mod tests {
         assert_eq!(m["D"], "val");
         assert_eq!(m["E"], "");
         assert_eq!(m.len(), 5);
+    }
+
+    #[test]
+    fn duplicated_variables_are_reported_by_name_and_line_only() {
+        let d = duplicates("A=1\n# c\nDATABASUS_URL=secret-un\nB=2\nexport DATABASUS_URL=secret-deux\nA=3\nDATABASUS_URL=t\n");
+        assert_eq!(
+            d,
+            vec![
+                ("A".to_string(), vec![1, 6]),
+                ("DATABASUS_URL".to_string(), vec![3, 5, 7])
+            ]
+        );
+        assert!(!format!("{d:?}").contains("secret"));
+        assert!(duplicates("A=1\nB=2\n").is_empty());
+    }
+
+    #[test]
+    fn the_first_value_of_a_duplicate_is_kept() {
+        let posees = RefCell::new(BTreeMap::new());
+        apply(
+            "X=premier\nX=second\n",
+            Path::new("/"),
+            |k| posees.borrow().get(k).cloned(),
+            |k, v| {
+                posees.borrow_mut().insert(k.to_string(), v.to_string());
+            },
+        );
+        assert_eq!(posees.borrow()["X"], "premier");
     }
 
     #[test]
