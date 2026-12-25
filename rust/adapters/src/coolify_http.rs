@@ -108,7 +108,7 @@ pub fn resource_url(
 
 /// Même normalisation que le deployer Go : tolère `/`, `/api` et `/api/v1` en fin d'URL.
 pub fn normalize_base(base: &str) -> String {
-    let mut b = base.trim().trim_end_matches('/').to_string();
+    let mut b = crate::backup_http::normalize_url("COOLIFY_<NOM>_URL", base);
     for suf in ["/api/v1", "/api"] {
         if let Some(s) = b.strip_suffix(suf) {
             b = s.trim_end_matches('/').to_string();
@@ -166,7 +166,7 @@ impl HttpCoolify {
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|_| format!("GET {path} : réseau"))?;
+            .map_err(|e| format!("GET {path} : réseau ({})", crate::backup_http::cause(e)))?;
         let code = resp.status();
         if !code.is_success() {
             let hint = if code.as_u16() == 403 {

@@ -114,7 +114,10 @@ impl HttpCoolifyDeployer {
             if e.is_timeout() {
                 CoolifyError::Timeout
             } else {
-                CoolifyError::Unavailable(format!("{op}: {method} {clean}: réseau"))
+                CoolifyError::Unavailable(format!(
+                    "{op}: {method} {clean}: réseau ({})",
+                    crate::backup_http::cause(e)
+                ))
             }
         })?;
         let code = resp.status().as_u16();

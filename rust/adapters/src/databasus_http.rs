@@ -32,7 +32,7 @@ const SESSION_COOKIE: &str = "databasus_session";
 impl HttpDatabasus {
     pub fn new(base: &str) -> Self {
         Self {
-            base: base.trim_end_matches('/').to_string(),
+            base: crate::backup_http::normalize_url("DATABASUS_URL", base),
             http: client(Duration::from_secs(60)),
             token: Mutex::new(String::new()),
             session: Mutex::new(String::new()),
@@ -67,7 +67,20 @@ impl HttpDatabasus {
         }
         let session = self.session.lock().unwrap().clone();
         if !session.is_empty() {
-            req = req.header("Cookie", format!("{SESSION_COOKIE}={session}"));
+            let v = format!("{SESSION_COOKIE}={session}");
+            match reqwest::header::HeaderValue::from_str(&v) {
+                Ok(mut h) => {
+                    h.set_sensitive(true);
+                    req = req.header(reqwest::header::COOKIE, h);
+                }
+                Err(_) => {
+                    // Cookie inutilisable (caractère interdit) : on l'oublie et on le dit, sans sa valeur.
+                    self.session.lock().unwrap().clear();
+                    return Err(BackupError::Network(
+                        "databasus : en-tête Cookie invalide (le cookie de session contient un caractère interdit) ; nouvelle connexion au prochain essai".into(),
+                    ));
+                }
+            }
         }
         if let Some(b) = body {
             req = req.json(&b);
@@ -483,6 +496,28 @@ mod tests {
     use axum::routing::{get, post};
     use axum::{Json, Router};
     use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn a_base_without_scheme_gets_https_and_reports_the_connection_step() {
+        let d = HttpDatabasus::new(" databasus.invalid.test/ ");
+        assert_eq!(d.base, "https://databasus.invalid.test");
+    }
+
+    #[tokio::test]
+    async fn an_unusable_session_cookie_is_dropped_with_a_named_step() {
+        let d = HttpDatabasus::new("http://127.0.0.1:1");
+        *d.session.lock().unwrap() = "abc\ndef".into();
+        let e = d
+            .call(Method::GET, "/x", &[], None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("en-tête Cookie invalide") && !e.contains("abc"),
+            "{e}"
+        );
+        assert!(d.session.lock().unwrap().is_empty());
+    }
 
     async fn serve() -> String {
         async fn session(Json(b): Json<Value>) -> (StatusCode, Json<Value>) {

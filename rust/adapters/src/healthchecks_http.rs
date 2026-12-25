@@ -22,7 +22,7 @@ pub struct HttpHealthchecks {
 impl HttpHealthchecks {
     pub fn new(base: &str, key: &str) -> Self {
         Self {
-            base: base.trim_end_matches('/').to_string(),
+            base: crate::backup_http::normalize_url("HC_URL", base),
             key: key.to_string(),
             http: client(Duration::from_secs(30)),
         }

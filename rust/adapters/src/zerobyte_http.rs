@@ -25,7 +25,7 @@ pub struct HttpZerobyte {
 impl HttpZerobyte {
     pub fn new(base: &str, key: &str) -> Self {
         Self {
-            base: base.trim_end_matches('/').to_string(),
+            base: crate::backup_http::normalize_url("ZEROBYTE_URL", base),
             key: key.into(),
             http: client(Duration::from_secs(60)),
         }
