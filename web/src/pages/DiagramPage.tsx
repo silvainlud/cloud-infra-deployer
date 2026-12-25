@@ -268,7 +268,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
               else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack((n.data as unknown as { stack: { id: string } }).stack.id);
               else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!.replace(/^overlay:/, ""), false);
             }}
-            onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as unknown as EdgeData).flows, title: `${e.source} ↔ ${e.target}` })}
+            onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as unknown as EdgeData).flows, title: `${e.source} ↔ ${e.target}`, source: e.source, target: e.target })}
             onPaneClick={clearSelection}
             onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)} onEdgeMouseLeave={() => setHoverEdge(null)}
           >

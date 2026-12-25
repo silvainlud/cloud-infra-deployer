@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowLeftRight, Crosshair, Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
 import { type ReactNode } from "react";
 import { fmtDate } from "../format";
-import type { Severity } from "../types";
+import type { ResourceStatus, Severity } from "../types";
 import { NodeIcon } from "./icons";
 import { type Endpoint, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
 import { StateDot } from "./nodes";
@@ -37,7 +37,7 @@ export function flowsOf(model: Model, id: string) {
   return { incoming, outgoing, internal };
 }
 
-export type Selection = { type: "node"; id: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string } | null;
+export type Selection = { type: "node"; id: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string; source?: string; target?: string } | null;
 
 
 /** Rôle d'un conteneur d'après son stockage déclaré et son nom (indicatif). */
@@ -132,7 +132,7 @@ function ContainerPorts({ incoming, outgoing }: { incoming: ResolvedFlow[]; outg
   );
 }
 
-function CoolifyCard({ status, available }: { status: StackStatus | undefined; available: boolean }) {
+function CoolifyCard({ status, available, only }: { status: StackStatus | undefined; available: boolean; only?: ResourceStatus[] }) {
   if (!status) {
     return (
       <div className="rounded-xl bg-base-200 px-3 py-2.5 text-sm flex items-center gap-2">
@@ -143,7 +143,7 @@ function CoolifyCard({ status, available }: { status: StackStatus | undefined; a
   }
   return (
     <div className="space-y-2">
-      {status.resources.map((r) => {
+      {(only ?? status.resources).map((r) => {
         const st = STATE_STYLE[r.state];
         return (
           <div key={r.uuid} className="rounded-xl border border-base-300/70 p-3 space-y-2">
@@ -154,7 +154,7 @@ function CoolifyCard({ status, available }: { status: StackStatus | undefined; a
             </div>
             <dl className="grid grid-cols-[5.5rem_1fr] gap-y-0.5 text-xs">
               <dt className="text-base-content/50">Santé</dt><dd>{HEALTH[r.health]}{r.raw_status ? <span className="text-base-content/50"> · {r.raw_status}</span> : null}</dd>
-              <dt className="text-base-content/50">Type</dt><dd>{r.kind}</dd>
+              <dt className="text-base-content/50">Type</dt><dd>{r.kind} <span className="font-mono text-base-content/45" title={r.uuid}>· {r.uuid.slice(0, 8)}</span></dd>
               {r.last_online_at && (<><dt className="text-base-content/50">Mise en ligne</dt><dd>{fmtDate(r.last_online_at)}</dd></>)}
               {r.updated_at && (<><dt className="text-base-content/50">Modifiée</dt><dd>{fmtDate(r.updated_at)}</dd></>)}
             </dl>
@@ -193,6 +193,62 @@ function Exposure({ stackStatus, exposed, internal, available, service }: { stac
         </p>
       )}
     </Section>
+  );
+}
+
+/** Ressource Coolify qui contient un conteneur : celle dont le dossier déclare ce service (la plus profonde), sinon aucune. */
+function resourceOfContainer(model: Model, status: StackStatus | undefined, name: string): ResourceStatus | undefined {
+  const nodes = model.view.catalog.nodes;
+  return [...(status?.resources ?? [])]
+    .filter((r) => nodes[r.path]?.own_services?.includes(name))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+}
+
+function StateChip({ state }: { state: StackStatus["state"] }) {
+  const st = STATE_STYLE[state];
+  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-semibold bg-base-200 ${st.text}`}><StateDot state={state} />{st.label}</span>;
+}
+
+/** Les deux extrémités d'un lien (nœuds du diagramme), côte à côte, pour repérer vite laquelle est arrêtée. */
+function LinkEnds({ model, source, target, status, onPick }: { model: Model; source: string; target: string; status: Map<string, StackStatus>; onPick: (id: string) => void }) {
+  const end = (id: string) => {
+    const c = model.containers.get(id);
+    const stackId = c?.stack ?? (model.stacks.has(id) ? id : null);
+    const st = stackId ? status.get(stackId) : undefined;
+    const label = c ? `${leaf(c.stack)} / ${c.name}` : stackId ? stackId : id.startsWith("ext:") ? (model.externals.get(id)?.label ?? id.slice(4)) : id.startsWith("traefik:") ? `Traefik · ${id.slice(8)}` : id.startsWith("host:") ? `Hôte ${id.slice(5)}` : id;
+    return (
+      <button key={id} className="rounded-xl border border-base-300/70 p-2.5 text-left min-w-0 hover:bg-base-200/60 space-y-1.5" onClick={() => onPick(id)} title={label}>
+        <div className="text-xs font-medium truncate">{label}</div>
+        {stackId ? <StateChip state={st?.state ?? "unknown"} /> : <span className="text-xs text-base-content/55">{id.startsWith("ext:") ? "Extérieur : pas d'état Coolify" : "Proxy / hôte : voir le serveur"}</span>}
+      </button>
+    );
+  };
+  return <div className="grid grid-cols-[1fr_auto_1fr] items-stretch gap-1.5">{end(source)}<ArrowRight size={14} className="self-center text-base-content/45" />{end(target)}</div>;
+}
+
+/** Serveur, Traefik ou hôte : pas d'API de proxy ici, on résume l'état des stacks du serveur. */
+function ServerSummary({ model, server, status, onPick }: { model: Model; server: string; status: Map<string, StackStatus>; onPick: (id: string) => void }) {
+  const stacks = [...model.stacks.values()].filter((s) => s.server === server);
+  const by = { running: 0, degraded: 0, stopped: 0, unknown: 0 };
+  for (const s of stacks) by[status.get(s.id)?.state ?? "unknown"]++;
+  const bad = stacks.filter((s) => (status.get(s.id)?.state ?? "unknown") !== "running");
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-4 gap-1.5">
+        {(Object.keys(by) as (keyof typeof by)[]).map((k) => (
+          <div key={k} className="rounded-lg bg-base-200/60 py-1.5 text-center" title={STATE_STYLE[k].label}>
+            <div className={`text-lg font-bold leading-none ${STATE_STYLE[k].text}`}>{by[k]}</div>
+            <div className="text-[10px] text-base-content/55 mt-1 truncate px-0.5">{STATE_STYLE[k].label}</div>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] text-base-content/50">État du proxy non lu : résumé des {stacks.length} stacks de {server}.</p>
+      {bad.slice(0, 8).map((s) => (
+        <button key={s.id} className="flex items-center gap-2 w-full text-left text-sm px-1.5 py-1 rounded-lg hover:bg-base-200" onClick={() => onPick(s.id)}>
+          <StateDot state={status.get(s.id)?.state ?? "unknown"} /><span className="truncate flex-1" title={s.id}>{s.name}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -239,7 +295,7 @@ function Header({ title, sub, icon, onClose, onCenter, crumbs, children }: { tit
 }
 
 /** Résumé global quand rien n'est sélectionné. */
-function Overview({ model, status, coolifyAvailable, onClose }: Pick<Props, "model" | "status" | "coolifyAvailable" | "onClose">) {
+function Overview({ model, status, coolifyAvailable, onClose, onPick }: Pick<Props, "model" | "status" | "coolifyAvailable" | "onClose" | "onPick">) {
   const states = { running: 0, degraded: 0, stopped: 0, unknown: 0 };
   for (const st of model.stacks.keys()) states[status.get(st)?.state ?? "unknown"]++;
   const vias = { public: 0, tailnet: 0, local: 0 } as Record<string, number>;
@@ -268,6 +324,18 @@ function Overview({ model, status, coolifyAvailable, onClose }: Pick<Props, "mod
             ))}
           </div>
         </Section>
+        {(() => {
+          const bad = [...model.stacks.values()].map((st) => ({ st, state: status.get(st.id)?.state ?? "unknown" })).filter((x) => x.state !== "running").sort((a, b) => ["stopped", "degraded", "unknown"].indexOf(a.state) - ["stopped", "degraded", "unknown"].indexOf(b.state));
+          return bad.length > 0 && (
+            <Section title="Stacks à regarder" count={bad.length}>
+              {bad.slice(0, 10).map(({ st, state }) => (
+                <button key={st.id} className="flex items-center gap-2 w-full text-left text-sm px-1.5 py-1 rounded-lg hover:bg-base-200" onClick={() => onPick(st.id)}>
+                  <StateDot state={state} /><span className="truncate flex-1" title={st.id}>{st.id}</span><span className={`text-xs ${STATE_STYLE[state].text}`}>{STATE_STYLE[state].label}</span>
+                </button>
+              ))}
+            </Section>
+          );
+        })()}
         {(() => {
           const all = [...model.stacks.keys()].flatMap((id) => domainsOf(status.get(id)).map((d) => ({ ...d, id })));
           return (
@@ -305,12 +373,15 @@ function Overview({ model, status, coolifyAvailable, onClose }: Pick<Props, "mod
 }
 
 export default function DetailPanel({ model, selection, status, coolifyAvailable, onPick, onClose }: Props) {
-  if (!selection) return <Overview model={model} status={status} coolifyAvailable={coolifyAvailable} onClose={onClose} />;
+  if (!selection) return <Overview model={model} status={status} coolifyAvailable={coolifyAvailable} onClose={onClose} onPick={onPick} />;
   if (selection.type === "edge") {
     return (
       <Frame>
         <Header title={selection.title} sub={`${selection.flows.length} flux`} icon={<ArrowLeftRight size={22} className="text-base-content/60" />} onClose={onClose} />
         <div className="p-4 space-y-2.5">
+          {selection.source && selection.target && (
+            <Section title="Coolify · extrémités du lien"><LinkEnds model={model} source={selection.source} target={selection.target} status={status} onPick={onPick} />{!coolifyAvailable && <p className="text-xs text-warning">Coolify injoignable : états inconnus.</p>}</Section>
+          )}
           {selection.flows.map((rf) => (
             <div key={rf.index} className="rounded-lg bg-base-200/50 p-2 space-y-1.5">
               <div className="flex items-center gap-1.5 text-xs font-mono min-w-0">
@@ -358,11 +429,18 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
         {container?.db && <span className="badge badge-md badge-info badge-soft gap-1"><Database size={12} />{container.db === "stockage" ? "avec stockage" : "sans stockage"}</span>}
       </Header>
       <div className="p-4 space-y-3">
-        {(stack || container) && (
-          <Section title="Coolify">
-            {container && <p className="text-xs text-base-content/55 px-0.5">État par stack : Coolify ne distingue pas les conteneurs d'une stack, l'état affiché est celui de <b>{leaf(container.stack)}</b>.</p>}
-            <CoolifyCard status={stackStatus} available={coolifyAvailable} />
-          </Section>
+        {(stack || container) && (() => {
+          const own = container ? resourceOfContainer(model, stackStatus, container.name) : undefined;
+          return (
+            <Section title={container ? (own ? "Coolify · ressource du conteneur" : "Coolify · état de la stack") : `Coolify · stack (${stackStatus?.resources.length ?? 0} ressource${(stackStatus?.resources.length ?? 0) > 1 ? "s" : ""})`}>
+              {container && !own && <p className="text-xs text-base-content/55 px-0.5">État par stack : Coolify ne distingue pas les conteneurs d'une stack, l'état affiché est celui de <b>{leaf(container.stack)}</b>.</p>}
+              {container && own && <p className="text-xs text-base-content/55 px-0.5">Ressource <b>{own.name}</b> qui contient ce conteneur (<span className="font-mono">{own.path}</span>).</p>}
+              <CoolifyCard status={stackStatus} available={coolifyAvailable} only={own ? [own] : undefined} />
+            </Section>
+          );
+        })()}
+        {!stack && !container && (id.startsWith("srv:") || id.startsWith("traefik:") || id.startsWith("host:")) && (
+          <Section title="Coolify · serveur"><ServerSummary model={model} server={id.replace(/^(srv|traefik|host):/, "")} status={status} onPick={onPick} /></Section>
         )}
         {container && <ContainerPorts incoming={incoming} outgoing={outgoing} />}
         {(stack || container) && (stack?.exposed || domainsOf(stackStatus).some((d) => !container || d.service === container.name) || incoming.some((r) => r.flow.via === "public")) && (
