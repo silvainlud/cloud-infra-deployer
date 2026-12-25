@@ -91,7 +91,7 @@ pub fn router(state: AppState) -> Router {
     let index = state.web_dist.join("index.html");
     let statics = ServeDir::new(&state.web_dist).fallback(ServeFile::new(index));
     let st: Shared = Arc::new(state);
-    Router::new()
+    let mut app = Router::new()
         .route("/healthz", get(healthz))
         .route("/auth/login", get(login))
         .route("/auth/callback", get(callback))
@@ -101,9 +101,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/pipelines/{id}/runs", post(launch))
         .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}", get(get_run))
-        .route("/api/diagram", get(diagram))
-        .fallback_service(statics)
-        .with_state(st)
+        .route("/api/diagram", get(diagram));
+    // Swagger : uniquement en développement local, jamais derrière OIDC.
+    if matches!(st.auth, AuthMode::Dev(_)) {
+        app = app.merge(crate::docs::routes());
+    }
+    app.fallback_service(statics).with_state(st)
 }
 
 async fn healthz(State(st): State<Shared>) -> Json<serde_json::Value> {

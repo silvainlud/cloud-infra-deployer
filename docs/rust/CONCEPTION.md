@@ -41,6 +41,7 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 - Jeton d'identité vérifié : RS256 seul, JWKS, `iss`, `aud`, `exp`, `nonce`. Cookie de session opaque, `HttpOnly`, `SameSite=Lax`, `Secure` en HTTPS ; état de connexion à usage unique.
 - Le dépôt cloud-infra est monté en lecture seule (`CLOUD_INFRA_DIR`) ; l'API Coolify n'est appelée qu'en GET.
 - `DEPLOYER_AUTH_DEV=1` désactive l'authentification : développement local uniquement.
+- En ce mode seulement, Swagger UI est servi sur `/api/docs` (spécification : `/api/openapi.json`, écrite à la main dans `rust/crates/web/src/openapi.json`) ; ces routes n'existent pas avec OIDC. Ouvrir `/auth/login` d'abord pour obtenir la session ; l'interface charge Swagger UI depuis unpkg.
 
 ## Configuration
 

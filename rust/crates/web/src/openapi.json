@@ -1,0 +1,85 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "cloud-infra-deployer",
+    "version": "0.1.0",
+    "description": "API du deployer. Disponible en local uniquement (DEPLOYER_AUTH_DEV=1). La session passe par un cookie : ouvrir /auth/login d'abord."
+  },
+  "servers": [{ "url": "/" }],
+  "components": {
+    "securitySchemes": {
+      "session": { "type": "apiKey", "in": "cookie", "name": "deployer_session" }
+    },
+    "parameters": {
+      "XRequestedWith": {
+        "name": "X-Requested-With",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string", "enum": ["deployer"] },
+        "description": "Protection CSRF : doit valoir `deployer`."
+      }
+    },
+    "schemas": {
+      "Erreur": {
+        "type": "object",
+        "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+      },
+      "Libre": { "type": "object", "additionalProperties": true }
+    },
+    "responses": {
+      "NonAuthentifie": { "description": "Connexion requise", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Erreur" } } } },
+      "Interdit": { "description": "Rôle insuffisant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Erreur" } } } }
+    }
+  },
+  "security": [{ "session": [] }],
+  "paths": {
+    "/healthz": {
+      "get": { "summary": "Santé", "security": [], "responses": { "200": { "description": "ok", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } } } }
+    },
+    "/auth/login": {
+      "get": { "summary": "Ouvre une session (identité fixe en mode dev)", "security": [], "responses": { "303": { "description": "Redirection vers /" } } }
+    },
+    "/auth/logout": {
+      "post": { "summary": "Ferme la session", "parameters": [{ "$ref": "#/components/parameters/XRequestedWith" }], "responses": { "200": { "description": "ok" } } }
+    },
+    "/api/me": {
+      "get": { "summary": "Identité et rôle courants", "responses": { "200": { "description": "Identité", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" } } }
+    },
+    "/api/pipelines": {
+      "get": { "summary": "Pipelines lançables", "responses": { "200": { "description": "Liste", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Libre" } } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" }, "403": { "$ref": "#/components/responses/Interdit" } } }
+    },
+    "/api/pipelines/{id}/runs": {
+      "post": {
+        "summary": "Lance une pipeline (rôle opérateur)",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/XRequestedWith" }
+        ],
+        "responses": {
+          "202": { "description": "Exécution acceptée", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" } } } } } },
+          "401": { "$ref": "#/components/responses/NonAuthentifie" },
+          "403": { "$ref": "#/components/responses/Interdit" },
+          "404": { "description": "Pipeline inconnue" },
+          "409": { "description": "Conflit" }
+        }
+      }
+    },
+    "/api/runs": {
+      "get": {
+        "summary": "Dernières exécutions (sans traces détaillées)",
+        "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "maximum": 200 } }],
+        "responses": { "200": { "description": "Liste", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Libre" } } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" } }
+      }
+    },
+    "/api/runs/{id}": {
+      "get": {
+        "summary": "Exécution complète : traces et rapport",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Exécution", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } }, "404": { "description": "Introuvable" } }
+      }
+    },
+    "/api/diagram": {
+      "get": { "summary": "Diagramme (reseau.yaml) avec les écarts de cohérence", "responses": { "200": { "description": "Diagramme", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" } } }
+    }
+  }
+}
