@@ -10,6 +10,7 @@ pub mod finding;
 pub mod identity;
 pub mod run;
 pub mod stack;
+pub mod traefik;
 
 pub use consistency::{check_consistency, ConsistencyInput};
 pub use diagram::{Flow, NetworkDiagram, Port, Storage, Via};

@@ -12,6 +12,7 @@ pub mod oidc;
 pub mod repo_fs;
 pub mod sqlite;
 pub mod store_mem;
+pub mod writer_fs;
 pub mod zerobyte_http;
 
 pub use coolify_deployer::HttpCoolifyDeployer;
@@ -24,4 +25,5 @@ pub use journal_tracing::TracingJournal;
 pub use repo_fs::FsInfraRepo;
 pub use sqlite::{import_json, SqliteDb, SqliteDeployStateStore, SqliteRunStore};
 pub use store_mem::MemRunStore;
+pub use writer_fs::FsWriter;
 pub use zerobyte_http::HttpZerobyte;
