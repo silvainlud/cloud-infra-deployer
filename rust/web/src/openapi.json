@@ -2377,7 +2377,7 @@
         "summary": "Synchronisations Traefik : cibles, verrou global et dernières opérations (lecture seule)",
         "responses": {
           "200": {
-            "description": "`actif: false` si DEPLOY_TRAEFIK_FILE n'est pas défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret)",
+            "description": "`actif: false` si DEPLOY_TRAEFIK_FILE n'est pas défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret). Toujours : `configuration` (variables manquantes), `depot` (routes par serveur avec exposition, `synchronisation`, `dynamique` : fichiers Traefik dynamiques parsés, valeurs secrètes masquées), `deploye` (dernière synchronisation réussie par cible, noms de fichiers) et `simulation` (non disponible, avec la raison)",
             "content": {
               "application/json": {
                 "schema": {

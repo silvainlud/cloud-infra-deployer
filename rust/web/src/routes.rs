@@ -405,6 +405,12 @@ async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::
     if let Some(root) = &st.operations.repo_root {
         v["depot"] = crate::traefik_repo::depot(root);
     }
+    // Comparaison dépôt ↔ déployé : d'après les opérations reçues (noms de fichiers) ; le contenu déployé n'est pas lisible ici.
+    v["deploye"] = crate::traefik_repo::deployed(&v["operations"]);
+    v["simulation"] = serde_json::json!({
+        "disponible": false,
+        "raison": "le lot de fichiers est construit par le workflow GitHub et comparé par le proxy à la réception : l'interface ne reçoit ni plan ni simulation avant la synchronisation",
+    });
     Json(v)
 }
 

@@ -146,6 +146,12 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
             .unwrap();
     }
     let t = get("/api/traefik").await;
+    assert_eq!(t["simulation"]["disponible"], false);
+    assert!(t["simulation"]["raison"]
+        .as_str()
+        .unwrap()
+        .contains("workflow"));
+    assert!(t["deploye"].is_object());
     assert_eq!(t["operations"][0]["etat"], "echec");
     assert_eq!(t["verrou"]["verrou"], false);
     let r = get("/api/runs").await;
