@@ -149,7 +149,7 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
   let title = id, sub = "", kind: Parameters<typeof NodeIcon>[0]["kind"] = "container", iconName = id.split("/").pop() ?? id;
   if (stack) { title = stack.name; sub = `Stack · ${stack.server}`; kind = "stack"; iconName = stack.name; }
   else if (container) { title = container.name; sub = `Conteneur · ${container.stack}`; iconName = container.name; }
-  else if (id.startsWith("ext:")) { title = model.externals.get(id)?.label ?? id.slice(4); sub = "Extérieur"; kind = "external"; iconName = title; }
+  else if (id.startsWith("ext:")) { title = model.externals.get(id)?.label ?? id.slice(4); sub = "Extérieur"; kind = "external"; iconName = id.slice(4); }
   else if (id.startsWith("traefik:")) { title = "Traefik"; sub = `Reverse proxy · ${id.slice(8)}`; kind = "traefik"; iconName = "traefik"; }
   else if (id.startsWith("host:")) { title = `Hôte ${id.slice(5)}`; sub = model.servers.find((s) => s.id === id.slice(5))?.host ?? ""; kind = "host"; }
   else if (id.startsWith("srv:")) { title = id.slice(4); sub = `Serveur · ${model.servers.find((s) => s.id === id.slice(4))?.host ?? ""}`; kind = "server"; iconName = title; }
@@ -202,7 +202,7 @@ function Header({ title, sub, icon, onClose, state, children }: { title: string;
   return (
     <div className="space-y-2">
       <div className="flex items-start gap-3">
-        <span className="grid place-items-center w-11 h-11 rounded-xl bg-base-200 shrink-0">{icon}</span>
+        <span className="grid place-items-center w-11 h-11 rounded-xl bg-white ring-1 ring-base-300 shrink-0">{icon}</span>
         <div className="min-w-0 flex-1">
           <h2 className="font-bold text-lg leading-tight break-words flex items-center gap-2">{title}{state && <StateDot state={state} />}</h2>
           <div className="text-xs text-base-content/60 break-all">{sub}</div>

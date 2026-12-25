@@ -137,7 +137,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     }
     for (const it of items.filter((i) => i.id.startsWith("ext:"))) {
       const p = blk.pos.get(it.id)!;
-      nodes.push({ id: it.id, type: "external", position: p, data: { kind: "external", label: model.externals.get(it.id)?.label ?? it.id } });
+      nodes.push({ id: it.id, type: "external", position: p, data: { kind: "external", label: model.externals.get(it.id)?.label ?? it.id, key: model.externals.get(it.id)?.key } });
       rects.set(it.id, { ...p, w: it.w, h: it.h });
     }
   } else {
@@ -221,7 +221,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       const top = Math.max(targetY.get(id)! - SIZE.external.h / 2, cursor);
       cursor = top + SIZE.external.h + 24;
       rects.set(id, { x: -(SIZE.external.w + 90), y: top, ...SIZE.external });
-      nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 90), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id } });
+      nodes.push({ id, type: "external", position: { x: -(SIZE.external.w + 90), y: top }, data: { kind: "external", label: model.externals.get(id)?.label ?? id, key: model.externals.get(id)?.key } });
     }
     // Les parents doivent précéder leurs enfants.
     const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.parentId && n.type === "container" ? 3 : 2);

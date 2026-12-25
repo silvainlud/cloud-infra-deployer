@@ -8,7 +8,7 @@ import { STATE_STYLE } from "./status";
 
 /** Données ajoutées par la page (mise en avant, état Coolify) sans toucher à la mise en page. */
 export interface Decor { dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState }
-type D = Decor & { kind: string; label: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
+type D = Decor & { kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
 
 const SIDES: [string, Position][] = [["r", Position.Right], ["l", Position.Left], ["t", Position.Top], ["b", Position.Bottom]];
 const hidden = { opacity: 0, width: 1, height: 1, minWidth: 1, minHeight: 1, border: 0 };
@@ -45,7 +45,7 @@ export function StackNode({ data }: NodeProps) {
     <div className={`w-full h-full rounded-xl border-2 bg-base-100 shadow-sm px-3 py-2 flex flex-col justify-between cursor-pointer hover:shadow-md ${severityBorder(s)} ${ring(d)}`}>
       <Handles />
       <div className="flex items-center gap-2.5 min-w-0">
-        <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-base-200"><NodeIcon name={s.name} kind="stack" size={22} /></span>
+        <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} kind="stack" size={22} /></span>
         <div className="min-w-0 flex-1">
           <div className="font-semibold text-sm truncate leading-tight" title={s.id}>{s.name}</div>
           <div className="text-[11px] text-base-content/60">{s.containers.length} conteneur{s.containers.length > 1 ? "s" : ""}</div>
@@ -99,7 +99,7 @@ export function ExternalNode({ data }: NodeProps) {
   const d = data as unknown as D;
   return (
     <Pill d={d} tone="rounded-full border-2 border-secondary/60 bg-base-100">
-      <NodeIcon name={d.label} kind="external" size={18} className="text-secondary shrink-0" />
+      <NodeIcon name={d.key ?? d.label} kind="external" size={18} className="text-secondary shrink-0" />
       <span className="font-medium truncate">{d.label}</span>
     </Pill>
   );
