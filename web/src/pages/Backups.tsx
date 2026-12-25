@@ -1,5 +1,5 @@
 import { CheckCircle2, ChevronLeft, CircleHelp, Clock, Database, ExternalLink, FolderArchive, History, Info, Loader2, Network, PauseCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, X, XCircle } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { logoFor } from "../diagram/logos";
@@ -129,10 +129,32 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
   return <><dt className="text-base-content/50">{k}</dt><dd className="min-w-0 break-words">{children}</dd></>;
 }
 
-function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
+/** Détail d'un job dans un tiroir à droite : fond cliquable, Échap, focus sur « Fermer » puis restitué, navigation entre les jobs de la ressource. */
+function Detail({ job, siblings, onPick, onClose }: { job: BackupJob; siblings: BackupJob[]; onPick: (id: string) => void; onClose: () => void }) {
   const sev = severity(job);
+  const box = useRef<HTMLElement>(null);
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    closeBtn.current?.focus();
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+      if (e.key !== "Tab" || !box.current) return;
+      const f = [...box.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+      if (f.length === 0) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      else if (!box.current.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("keydown", key); prev?.focus?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   return (
-    <aside className="panel-in bg-base-100 border border-base-300 rounded-box shadow-lg overflow-y-auto max-h-[calc(100vh-9rem)] sticky top-4" aria-label={`Détail de ${job.nom}`}>
+    <div className="fixed inset-0 z-50">
+      <div className="drawer-fade absolute inset-0 bg-black/45" onClick={onClose} data-drawer-backdrop aria-hidden />
+    <aside ref={box} role="dialog" aria-modal="true" className="drawer-in absolute inset-y-0 right-0 w-[28rem] max-w-full bg-base-100 border-l border-base-300 shadow-2xl overflow-y-auto overscroll-contain" aria-label={`Détail de ${job.nom}`}>
       <div className="p-4 border-b border-base-300 flex items-start gap-3">
         <ResLogo job={job} size={44} />
         <div className="min-w-0 flex-1">
@@ -140,8 +162,18 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
           <h2 className="font-semibold text-lg leading-tight truncate" title={job.nom}>{job.nom}</h2>
           <p className="text-xs text-base-content/55 font-mono truncate" title={job.id}>{job.namespace} / {job.id}</p>
         </div>
-        <button className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Fermer le détail"><X size={16} /></button>
+        <button ref={closeBtn} className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Fermer le détail"><X size={16} /></button>
       </div>
+      {siblings.length > 1 && (
+        <nav className="px-4 pt-3 flex flex-wrap gap-1.5" aria-label="Sauvegardes de cette ressource">
+          {siblings.map((j) => (
+            <button key={j.id} type="button" onClick={() => onPick(j.id)} aria-current={j.id === job.id ? "true" : undefined}
+              className={`btn btn-xs gap-1.5 ${j.id === job.id ? "btn-primary" : "btn-soft"}`} title={j.nom}>
+              <SevDot sev={severity(j)} />{TOOL_LABEL[j.tool]}<span className="max-w-32 truncate font-normal">{j.kind === "base" ? "base" : "fichiers"}</span>
+            </button>
+          ))}
+        </nav>
+      )}
       <div className="p-4 space-y-4 text-sm">
         {!job.active && <div className="alert alert-soft alert-info py-2 text-xs"><Info size={14} />Job décrit mais inactif (<code>actif: false</code>) : ni validé ni synchronisé.</div>}
         <section>
@@ -172,6 +204,7 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
         </div>
       </div>
     </aside>
+    </div>
   );
 }
 
@@ -495,9 +528,9 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
         </div>
       </section>
 
-      <div className={`grid grid-cols-1 gap-4 ${selected ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : ""} items-start`}>
+      <div className="grid grid-cols-1 gap-4 items-start">
         <div className="space-y-5 min-w-0">
-          <div className={`grid grid-cols-1 gap-3 ${selected ? "xl:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-3"}`}>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {groups.map((g) => <ResourceGroup key={g.key} g={g} sel={sel} onSel={onSel} />)}
           </div>
           {jobs.length === 0 && (
@@ -513,7 +546,7 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
             </details>
           )}
         </div>
-        {selected && <Detail job={selected} onClose={() => onSel(null)} />}
+        {selected && <Detail job={selected} siblings={groups.find((g) => g.jobs.some((j) => j.id === selected.id))?.jobs ?? all.filter((j) => resKey(j) === resKey(selected))} onPick={onSel} onClose={() => onSel(null)} />}
       </div>
     </div>
   );

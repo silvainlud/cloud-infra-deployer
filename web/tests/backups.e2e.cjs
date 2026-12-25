@@ -41,11 +41,29 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     chk('logos présents', (await p.locator('main section:has([data-job]) img').count()) >= 5);
     chk('les ressources en difficulté d\'abord', /Pelican|Garage|Keycloak|Warpgate|Healthcheck/i.test(await res.first().innerText()));
     chk('pas de débordement (namespace)', await noOverflow(p));
-    await res.first().click(); await p.waitForTimeout(400);
-    chk('détail latéral', await p.locator('aside[aria-label^="Détail"]').isVisible());
+    // Drawer : ouverture, fermeture par X / Échap / fond, navigation entre jobs de la ressource, ?job= direct
+    const dlg = p.locator('[role="dialog"][aria-label^="Détail"]');
+    await p.locator('[data-job="database/pelican"]').click(); await p.waitForTimeout(500);
+    chk('drawer ouvert (dialog modal)', await dlg.isVisible() && (await dlg.getAttribute('aria-modal')) === 'true');
     chk('URL ?job=', /job=/.test(p.url()));
-    await p.screenshot({ path: C + '19-sauvegardes-namespace-clair.png' });
-    await p.getByRole('button', { name: 'Fermer le détail' }).click();
+    chk('focus sur « Fermer » à l\'ouverture', await p.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label') === 'Fermer le détail'));
+    chk('drawer à droite, largeur ≤ 28rem', await dlg.evaluate((e) => { const r = e.getBoundingClientRect(); return Math.abs(r.right - innerWidth) < 2 && r.width <= 449; }));
+    chk('les cartes gardent toute la largeur (pas de colonne latérale)', await p.evaluate(() => { const s = document.querySelector('main section[aria-label="Pelican"]'); return s.getBoundingClientRect().width > 300; }));
+    chk('navigation entre jobs de la ressource', (await dlg.locator('nav[aria-label^="Sauvegardes de cette"] button').count()) === 2);
+    await dlg.locator('nav button').nth(1).click(); await p.waitForTimeout(300);
+    chk('changement de job dans le drawer', /files%2Fpelican|files\/pelican/.test(p.url()) || /job=files/.test(decodeURIComponent(p.url())));
+    await p.screenshot({ path: C + '19-sauvegardes-drawer-clair.png' });
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    chk('Échap ferme le drawer', !(await dlg.count()) && !/job=/.test(p.url()));
+    await p.locator('[data-job]').first().click(); await p.waitForTimeout(400);
+    await p.getByRole('button', { name: 'Fermer le détail' }).click(); await p.waitForTimeout(300);
+    chk('bouton X ferme le drawer', !(await dlg.count()));
+    await p.locator('[data-job]').first().click(); await p.waitForTimeout(400);
+    await p.mouse.click(60, 500); await p.waitForTimeout(300);
+    chk('clic sur le fond ferme le drawer', !(await dlg.count()) && !/job=/.test(p.url()));
+    await p.goto(BASE + '/sauvegardes?job=database%2Fpelican'); await p.waitForTimeout(1200);
+    chk('?job= direct ouvre le drawer dans le bon namespace', await dlg.isVisible() && /Pelican/.test(await dlg.innerText()));
+    await p.goto(BASE + '/sauvegardes?ns=silvain-eu-cloud-provider'); await p.waitForTimeout(1000);
     // 4. Filtres
     await p.getByRole('button', { name: 'Fichiers', exact: true }).click(); await p.waitForTimeout(300);
     chk('filtre outil', (await res.allInnerTexts()).every((t) => /Zerobyte/.test(t)));
@@ -75,7 +93,10 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     await p.goto(BASE + '/sauvegardes?ns=silvain-eu-cloud-provider'); await p.waitForTimeout(1200);
     chk('ressources en sombre', (await p.locator('[data-job]').count()) >= 8);
     chk('aucun <table> (sombre)', (await p.locator('table').count()) === 0);
-    await p.locator('[data-job]').first().click(); await p.waitForTimeout(400);
+    await p.locator('[data-job]').first().click(); await p.waitForTimeout(500);
+    chk('drawer en sombre', await p.locator('[role="dialog"]').isVisible());
+    await p.screenshot({ path: C + '19-sauvegardes-drawer-sombre.png' });
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
     await p.screenshot({ path: C + '19-sauvegardes-namespace-sombre.png' });
     // 7. Mobile 390
     for (const t of ['light', 'dark']) {
@@ -87,6 +108,10 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
       await p.goto(BASE + '/sauvegardes?ns=silvain-eu-cloud-provider'); await p.waitForTimeout(1200);
       chk(`mobile ${t} : pas de débordement (namespace)`, await noOverflow(p));
       await p.screenshot({ path: C + `19-sauvegardes-namespace-mobile-${t}.png`, fullPage: true });
+      await p.locator('[data-job]').first().click(); await p.waitForTimeout(500);
+      chk(`mobile ${t} : drawer plein écran`, await p.locator('[role="dialog"]').evaluate((e) => { const r = e.getBoundingClientRect(); return r.width >= innerWidth - 1 && r.height >= innerHeight - 1; }));
+      await p.screenshot({ path: C + `19-sauvegardes-drawer-mobile-${t}.png` });
+      await p.keyboard.press('Escape'); await p.waitForTimeout(200);
     }
   } else if (SC === 'viewer') {
     chk('bouton désactivé pour viewer', await p.getByRole('button', { name: 'Synchroniser' }).isDisabled());

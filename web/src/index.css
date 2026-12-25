@@ -29,6 +29,13 @@
 .panel-in { animation: panel-in 220ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .panel-in { animation: none; } }
 
+/* Tiroir de détail (page Sauvegardes) : glissement depuis la droite sur fond assombri. */
+@keyframes drawer-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes drawer-fade { from { opacity: 0; } to { opacity: 1; } }
+.drawer-in { animation: drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+.drawer-fade { animation: drawer-fade 200ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .drawer-in, .drawer-fade { animation: none; } }
+
 /* React Flow suit le thème daisyUI (fond, contrôles, minimap, attribution). */
 .react-flow { --xy-background-color: var(--color-base-100); --xy-background-pattern-dots-color-default: color-mix(in oklab, var(--color-base-content) 22%, transparent);
   --xy-controls-button-background-color: var(--color-base-100); --xy-controls-button-color: var(--color-base-content); --xy-controls-button-border-color: var(--color-base-300);
