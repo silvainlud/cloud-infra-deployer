@@ -1,0 +1,9 @@
+[package]
+name = "deployer-domain"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde.workspace = true
+chrono.workspace = true
+serde_yaml.workspace = true

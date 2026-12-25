@@ -1,0 +1,22 @@
+//! Domaine du deployer : types et règles pures, sans entrée/sortie.
+//!
+//! Rien ici ne dépend d'un framework web, d'un client HTTP ni du système de fichiers.
+
+pub mod consistency;
+pub mod diagram;
+pub mod finding;
+pub mod identity;
+pub mod run;
+pub mod stack;
+
+pub use consistency::{check_consistency, ConsistencyInput};
+pub use diagram::{Flow, NetworkDiagram, Port, Storage, Via};
+pub use finding::{Finding, Severity};
+pub use identity::{Action, Identity, Policy, Role};
+pub use run::{
+    Level, PipelineSpec, Report, Run, RunStatus, StepReport, StepStatus, TraceEvent, Trigger,
+};
+pub use stack::{
+    Catalog, CoolifyInventory, CoolifyKind, CoolifyLink, CoolifyLinkEntry, CoolifyResource,
+    Endpoint, Node,
+};
