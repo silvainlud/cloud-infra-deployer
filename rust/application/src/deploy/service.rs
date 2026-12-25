@@ -174,6 +174,17 @@ impl DeploymentService {
         &self.p.journal
     }
 
+    /// Limitation de débit des volets de la gateway (Traefik, crons) : par dépôt et par volet. `Err(secondes)` = réessayer plus tard.
+    pub fn rate_limit(&self, repository: &str, scope: &str) -> Result<(), u32> {
+        self.limiter.lock().unwrap().check(
+            self.p.clock.now(),
+            &format!("depot:{repository}"),
+            self.p.options.rate_per_repository,
+            &format!("ressource:{scope}"),
+            self.p.options.rate_per_resource,
+        )
+    }
+
     // ---- journal et persistance ----
 
     /// `subject` = (alias, variable) ; `outcome` = (décision, code HTTP).

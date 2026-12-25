@@ -298,6 +298,223 @@
             }
           }
         }
+      },
+      "TraefikDemande": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cibles"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "cibles": {
+            "type": "object",
+            "description": "Un lot par cible déclarée dans traefik.yaml (project, data2…)",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fichiers": {
+                  "type": "object",
+                  "description": "Nom de fichier plat (^[a-z0-9][a-z0-9._-]{0,63}\\.(ya?ml|crt)$) → contenu en base64",
+                  "additionalProperties": {
+                    "type": "string",
+                    "format": "byte"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "TraefikAcceptee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "reussi",
+              "echec"
+            ]
+          }
+        }
+      },
+      "TraefikRestauration": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cible",
+          "entree"
+        ],
+        "properties": {
+          "cible": {
+            "type": "string"
+          },
+          "entree": {
+            "type": "string",
+            "description": "Identifiant d'une entrée de l'historique (AAAAMMJJThhmmssZ-<commit>)"
+          }
+        }
+      },
+      "TraefikProxyDemande": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "configurations"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "configurations": {
+            "type": "object",
+            "description": "Compose complet du proxy par cible",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TraefikEtat": {
+        "type": "object",
+        "properties": {
+          "verrou": {
+            "type": "boolean"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "depuis": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TraefikOperation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "synchronisation",
+              "restauration",
+              "proxy"
+            ]
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "reussi",
+              "echec"
+            ]
+          },
+          "commit": {
+            "type": "string"
+          },
+          "debut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fin": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "cibles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "etat": {
+                  "type": "string",
+                  "enum": [
+                    "en_cours",
+                    "reussi",
+                    "echec"
+                  ]
+                },
+                "erreur": {
+                  "type": "string"
+                },
+                "service_supprime": {
+                  "type": "boolean"
+                },
+                "resultat": {
+                  "type": "object",
+                  "description": "Dernière ligne JSON du writer",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "erreur": {
+                      "type": "string"
+                    },
+                    "ecrits": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "supprimes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "inchanges": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "sha256": {
+                      "type": "string"
+                    },
+                    "sauvegarde": {
+                      "type": "string"
+                    },
+                    "premiere": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "proxy": {
+                  "type": "object",
+                  "properties": {
+                    "etat": {
+                      "type": "string",
+                      "enum": [
+                        "applique",
+                        "inchange",
+                        "annule",
+                        "critique",
+                        "non_execute"
+                      ]
+                    },
+                    "sauvegarde": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -1053,6 +1270,566 @@
             }
           }
         }
+      }
+    },
+    "/v1/traefik/syncs": {
+      "post": {
+        "summary": "Synchronise les fichiers dynamiques de Traefik : un lot par cible, un service Coolify éphémère par serveur",
+        "tags": [
+          "traefik"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraefikDemande"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Opération acceptée, exécutée en arrière-plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikAcceptee"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Demande identique déjà connue : opération existante renvoyée (idempotence, 10 minutes)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikAcceptee"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "requete_invalide : lot, nom de fichier, cible ou compose invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : une opération est déjà en cours (en-tête Retry-After, champ actif)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "corps_trop_volumineux (limite 512 Kio)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/traefik/syncs/{id}": {
+      "get": {
+        "summary": "État d'une opération Traefik (synchronisation ou restauration)",
+        "tags": [
+          "traefik"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Opération",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "introuvable : opération inconnue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/traefik/restaurations": {
+      "post": {
+        "summary": "Remet une entrée de l'historique sur une cible",
+        "tags": [
+          "traefik"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraefikRestauration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Restauration acceptée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikAcceptee"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "requete_invalide : lot, nom de fichier, cible ou compose invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : une opération est déjà en cours (en-tête Retry-After, champ actif)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "corps_trop_volumineux (limite 512 Kio)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/traefik/etat": {
+      "get": {
+        "summary": "État du verrou global des opérations Traefik",
+        "tags": [
+          "traefik"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "État du verrou",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikEtat"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/traefik/proxy": {
+      "post": {
+        "summary": "Remplace le compose du proxy Coolify, cible par cible (sauvegarde, redémarrage, contrôle de santé, retour arrière automatique)",
+        "tags": [
+          "traefik"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraefikProxyDemande"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Mise à jour acceptée, exécutée en arrière-plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikAcceptee"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "requete_invalide : lot, nom de fichier, cible ou compose invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : une opération est déjà en cours (en-tête Retry-After, champ actif)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "corps_trop_volumineux (limite 512 Kio)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/traefik/proxy/{id}": {
+      "get": {
+        "summary": "État d'une mise à jour du proxy",
+        "tags": [
+          "traefik"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Opération de type proxy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraefikOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "introuvable : opération inconnue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     }
   }

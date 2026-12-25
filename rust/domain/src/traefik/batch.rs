@@ -18,7 +18,7 @@ fn re_name() -> &'static regex::Regex {
 }
 
 /// Octets en base64 dans le JSON (comme `[]byte` en Go).
-mod b64_map {
+pub mod b64_map {
     use super::*;
     use base64::Engine;
 

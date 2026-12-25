@@ -113,6 +113,7 @@ fn env() -> Env {
         service: Arc::new(service),
         version: "t".into(),
         backups: Some(backups),
+        traefik: None,
     });
     Env { gw, journal, hc }
 }

@@ -124,6 +124,22 @@ async fn start_gateway(
     if backups.is_some() {
         tracing::info!("volet sauvegardes actif (/v1/sauvegardes)");
     }
+    let traefik = deployer_web::gateway_config::build_traefik(gcfg, &process_env)?;
+    if let Some(t) = &traefik {
+        // balayage des services éphémères orphelins d'un arrêt brutal ; un échec ne bloque pas le démarrage
+        match tokio::time::timeout(std::time::Duration::from_secs(30), t.recover()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                tracing::warn!(erreur = %e, "balayage des services Traefik orphelins impossible")
+            }
+            Err(_) => tracing::warn!("balayage des services Traefik orphelins : délai dépassé"),
+        }
+        tracing::info!(
+            cibles = t.config().targets.len(),
+            historique = t.config().history,
+            "synchronisation Traefik activée (/v1/traefik)"
+        );
+    }
     let (service, jwks) =
         build_service(gcfg, resources, &process_env, runs, state_store, &version())?;
     tokio::spawn(async move {
@@ -144,6 +160,7 @@ async fn start_gateway(
             service,
             version: version(),
             backups,
+            traefik,
         }),
     ))
 }

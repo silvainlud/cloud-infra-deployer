@@ -6,6 +6,7 @@ pub mod error;
 pub mod pipelines;
 pub mod ports;
 pub mod runs;
+pub mod traefik;
 pub mod views;
 
 pub use error::AppError;

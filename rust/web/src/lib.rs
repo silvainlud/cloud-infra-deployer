@@ -10,6 +10,7 @@ pub mod endpoints;
 pub mod gateway;
 pub mod gateway_backups;
 pub mod gateway_config;
+pub mod gateway_traefik;
 pub mod routes;
 pub mod status;
 

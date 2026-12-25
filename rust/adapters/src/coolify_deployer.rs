@@ -94,7 +94,7 @@ impl HttpCoolifyDeployer {
         self.envs_path.replace("{uuid}", &path_escape(uuid))
     }
 
-    async fn call(
+    pub(crate) async fn call(
         &self,
         op: &str,
         method: reqwest::Method,

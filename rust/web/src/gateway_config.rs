@@ -199,6 +199,42 @@ pub fn build_backups(
     Some(Arc::new(BackupManager::new(cfg, env, factory)))
 }
 
+/// Synchronisation Traefik, active si `DEPLOY_TRAEFIK_FILE` est défini. `DEPLOY_TRAEFIK_COOLIFY` désigne la paire
+/// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui porte les deux serveurs). Un `traefik.yaml` invalide
+/// interdit le démarrage.
+pub fn build_traefik(
+    cfg: &GatewayConfig,
+    env: EnvFn,
+) -> Result<Option<Arc<deployer_application::traefik::TraefikManager>>, String> {
+    let Some(file) = env("DEPLOY_TRAEFIK_FILE") else {
+        return Ok(None);
+    };
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("traefik.yaml {file} : {e}"))?;
+    let tcfg = deployer_domain::traefik::TraefikConfig::parse(&text)
+        .map_err(|e| format!("traefik.yaml invalide (refus de démarrer): {e}"))?;
+    let name = env("DEPLOY_TRAEFIK_COOLIFY")
+        .ok_or("DEPLOY_TRAEFIK_COOLIFY est obligatoire avec DEPLOY_TRAEFIK_FILE")?;
+    let (url, token) = match (
+        env(&format!("COOLIFY_{name}_URL")),
+        env(&format!("COOLIFY_{name}_TOKEN")),
+    ) {
+        (Some(u), Some(t)) => (u, t),
+        _ => {
+            return Err(format!(
+                "COOLIFY_{name}_URL et COOLIFY_{name}_TOKEN sont obligatoires (synchronisation Traefik)"
+            ))
+        }
+    };
+    let client = Arc::new(deployer_adapters::HttpCoolifyDeployer::new(
+        &url,
+        &token,
+        &cfg.envs_path,
+    ));
+    Ok(Some(Arc::new(
+        deployer_application::traefik::TraefikManager::new(tcfg, client, cfg.state_dir.clone()),
+    )))
+}
+
 /// Ouvre la base SQLite, importe une fois les anciens JSON (`runs/*.json`, `etat.json`) des dossiers donnés, applique la
 /// rétention puis la reprogramme chaque jour.
 pub fn open_storage(

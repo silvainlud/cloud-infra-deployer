@@ -3,8 +3,10 @@
 pub mod backup_http;
 pub mod coolify_deployer;
 pub mod coolify_http;
+pub mod coolify_services;
 pub mod databasus_http;
 pub mod depot_fs;
+pub mod fake_traefik;
 pub mod github_oidc;
 pub mod healthchecks_http;
 pub mod journal_tracing;
@@ -19,6 +21,7 @@ pub use coolify_deployer::HttpCoolifyDeployer;
 pub use coolify_http::HttpCoolify;
 pub use databasus_http::HttpDatabasus;
 pub use depot_fs::FsDepot;
+pub use fake_traefik::FakeTraefikCoolify;
 pub use github_oidc::{GithubOidcVerifier, HttpJwks};
 pub use healthchecks_http::{HttpHealthchecks, HttpHealthchecksFactory};
 pub use journal_tracing::TracingJournal;

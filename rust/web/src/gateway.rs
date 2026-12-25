@@ -10,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_application::backups::BackupManager;
 use deployer_application::deploy::{Created, DeployError, DeploymentService, RequestMeta};
+use deployer_application::traefik::TraefikManager;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -24,6 +25,12 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/deployments/{id}/rollback"),
     ("POST", "/v1/sauvegardes/syncs"),
     ("GET", "/v1/sauvegardes/syncs/{id}"),
+    ("POST", "/v1/traefik/syncs"),
+    ("GET", "/v1/traefik/syncs/{id}"),
+    ("POST", "/v1/traefik/restaurations"),
+    ("GET", "/v1/traefik/etat"),
+    ("POST", "/v1/traefik/proxy"),
+    ("GET", "/v1/traefik/proxy/{id}"),
 ];
 
 #[derive(Clone)]
@@ -33,6 +40,8 @@ pub struct GatewayState {
     pub version: String,
     /// Volet sauvegardes (`sauvegardes:` de `ressources.yaml`) ; absent = routes `/v1/sauvegardes` non montées.
     pub backups: Option<Arc<BackupManager>>,
+    /// Synchronisation Traefik (`DEPLOY_TRAEFIK_FILE`) ; absent = routes `/v1/traefik` non montées.
+    pub traefik: Option<Arc<TraefikManager>>,
 }
 
 pub fn gateway_router(state: GatewayState) -> Router {
@@ -48,6 +57,16 @@ pub fn gateway_router(state: GatewayState) -> Router {
                 "/v1/sauvegardes/syncs/{id}",
                 get(crate::gateway_backups::read),
             );
+    }
+    if state.traefik.is_some() {
+        use crate::gateway_traefik as t;
+        r = r
+            .route("/v1/traefik/syncs", post(t::sync))
+            .route("/v1/traefik/syncs/{id}", get(t::read))
+            .route("/v1/traefik/restaurations", post(t::restore))
+            .route("/v1/traefik/etat", get(t::state))
+            .route("/v1/traefik/proxy", post(t::proxy))
+            .route("/v1/traefik/proxy/{id}", get(t::proxy_read));
     }
     r.layer(middleware::from_fn(no_store)).with_state(state)
 }
