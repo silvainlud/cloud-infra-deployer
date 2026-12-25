@@ -5,6 +5,7 @@
 pub mod backups;
 pub mod confirmations;
 pub mod consistency;
+pub mod coolify_link;
 pub mod crons;
 pub mod deploy;
 pub mod diagram;

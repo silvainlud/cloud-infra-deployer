@@ -1,0 +1,174 @@
+//! Menu « Conformité » : en-tête de suivi commun (brouillon par source, diff global, dernière pull request), pull request unique, et page
+//! des liaisons `.coolify.yaml`.
+//!
+//! Lecture : tout compte autorisé. Écrire le brouillon et proposer : rôle opérateur et en-tête `X-Requested-With: deployer`.
+//! cloud-infra n'est jamais écrit sur disque : seule la pull request (branche `conformite/…`) le modifie. Coolify n'est lu qu'en lecture.
+
+use crate::routes::{require_header, ApiError, Authed, Shared};
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use deployer_application::compliance::{ChangeSource, ComplianceService, LinksService};
+use deployer_application::confirmations::ProposeError;
+use deployer_application::{AppError, CoolifyReader, InfraRepo, SystemClock};
+use deployer_domain::Action;
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::Arc;
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/conformite", get(tracking))
+        .route("/api/conformite/pull-request", post(propose))
+        .route("/api/conformite/coolify", get(coolify_overview))
+        .route("/api/conformite/coolify/brouillon", put(coolify_draft))
+}
+
+pub struct Compliance {
+    pub tracking: Arc<ComplianceService>,
+    pub links: Arc<LinksService>,
+}
+
+/// Assemble les sources (confirmations existantes + liaisons `.coolify.yaml`) derrière le même publieur GitHub.
+pub fn build(
+    repo: Arc<dyn InfraRepo>,
+    coolify: Arc<dyn CoolifyReader>,
+    db: deployer_adapters::SqliteDb,
+    confirmations: Option<Arc<deployer_application::confirmations::ConfirmationService>>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Compliance {
+    let links = Arc::new(LinksService::new(
+        repo,
+        coolify,
+        Arc::new(deployer_adapters::SqliteLinkDraftStore::new(db)),
+        Arc::new(SystemClock),
+    ));
+    let mut sources: Vec<Arc<dyn ChangeSource>> = vec![];
+    if let Some(c) = confirmations {
+        sources.push(c);
+    }
+    sources.push(links.clone());
+    let publisher = Arc::new(crate::confirmations_api::build_publisher(env));
+    Compliance {
+        tracking: Arc::new(ComplianceService::new(
+            sources,
+            publisher,
+            Arc::new(SystemClock),
+        )),
+        links,
+    }
+}
+
+fn inactive() -> ApiError {
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "conformite_inactive",
+        "le menu Conformité n'est pas configuré".into(),
+    )
+}
+
+fn operator(s: &crate::auth::Session) -> Result<String, ApiError> {
+    if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "role_insuffisant",
+            "le rôle opérateur (admin) est requis pour modifier le brouillon ou proposer une pull request".into(),
+        ));
+    }
+    Ok(if s.identity.name.is_empty() {
+        s.identity.subject.clone()
+    } else {
+        s.identity.name.clone()
+    })
+}
+
+fn app_err(e: AppError) -> ApiError {
+    match e {
+        AppError::NotFound(m) => ApiError(StatusCode::NOT_FOUND, "introuvable", m),
+        AppError::Other(m) => ApiError(StatusCode::CONFLICT, "demande_impossible", m),
+        other => {
+            tracing::error!(error = %other, "conformité : erreur interne");
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "erreur_interne",
+                "erreur interne (voir les journaux)".into(),
+            )
+        }
+    }
+}
+
+async fn tracking(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    Ok(Json(json!(c.tracking.tracking().await.map_err(app_err)?)))
+}
+
+async fn coolify_overview(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    Ok(Json(json!(c.links.overview().await.map_err(app_err)?)))
+}
+
+#[derive(Deserialize)]
+struct DraftBody {
+    stack: String,
+    /// `ajouter` (la correction proposée) ou `retirer`.
+    action: String,
+}
+
+async fn coolify_draft(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    headers: HeaderMap,
+    Json(body): Json<DraftBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_header(&headers)?;
+    let who = operator(&s)?;
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    match body.action.as_str() {
+        "ajouter" => c.links.draft_add(&body.stack, &who).await,
+        "retirer" => c.links.draft_remove(&body.stack).await,
+        _ => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "demande_invalide",
+                "action attendue : ajouter ou retirer".into(),
+            ))
+        }
+    }
+    .map_err(app_err)?;
+    tracing::info!(acteur = %who, stack = %body.stack, action = %body.action, "conformité : brouillon .coolify.yaml modifié");
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn propose(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    headers: HeaderMap,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    require_header(&headers)?;
+    let who = operator(&s)?;
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    match c.tracking.propose(&who).await {
+        Ok(pr) => {
+            tracing::info!(acteur = %who, pr = %pr.url, "conformité : pull request créée");
+            Ok((
+                StatusCode::CREATED,
+                Json(json!({"url": pr.url, "numero": pr.number, "branche": pr.branch})),
+            ))
+        }
+        Err(ProposeError::Refused(m)) => {
+            Err(ApiError(StatusCode::CONFLICT, "proposition_impossible", m))
+        }
+        Err(ProposeError::Remote(m)) => {
+            tracing::warn!(acteur = %who, erreur = %m, "conformité : GitHub a refusé la proposition");
+            Err(ApiError(StatusCode::BAD_GATEWAY, "github_indisponible", m))
+        }
+        Err(ProposeError::App(e)) => Err(app_err(e)),
+    }
+}

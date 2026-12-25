@@ -34,6 +34,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/confirmations"),
     ("PUT", "/api/confirmations/decision"),
     ("POST", "/api/confirmations/pull-request"),
+    ("GET", "/api/conformite"),
+    ("POST", "/api/conformite/pull-request"),
+    ("GET", "/api/conformite/coolify"),
+    ("PUT", "/api/conformite/coolify/brouillon"),
     ("GET", "/api/depot"),
     ("POST", "/api/depot/synchroniser"),
 ];
@@ -55,6 +59,8 @@ pub struct OperationViews {
     pub links: Option<Arc<crate::run_links::RunLinks>>,
     /// Fraîcheur du clone cloud-infra lu (révision, âge, synchronisation immédiate).
     pub depot: Option<Arc<deployer_application::depot::DepotService>>,
+    /// Menu « Conformité » : suivi commun, pull request unique, liaisons `.coolify.yaml`.
+    pub compliance: Option<Arc<crate::compliance_api::Compliance>>,
 }
 
 pub struct AppState {
@@ -160,7 +166,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sauvegardes/sync", post(backups_sync))
         .route("/api/sauvegardes/sync/{id}", get(backups_sync_get))
         .merge(crate::confirmations_api::routes())
-        .merge(crate::depot_api::routes());
+        .merge(crate::depot_api::routes())
+        .merge(crate::compliance_api::routes());
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {
         app = app.merge(crate::docs::routes());

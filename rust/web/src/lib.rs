@@ -5,6 +5,7 @@ pub mod backups_ui;
 pub mod cli;
 pub mod cli_backups;
 pub mod cli_crons;
+pub mod compliance_api;
 pub mod config;
 pub mod confirmations_api;
 pub mod depot_api;

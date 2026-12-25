@@ -14,6 +14,10 @@ pub trait InfraRepo: Send + Sync {
     async fn revision(&self) -> Result<Option<crate::depot::RepoRevision>, AppError> {
         Ok(None)
     }
+    /// Tous les `.coolify.yaml` du dépôt (texte brut, dossier relatif à `src/`), pour la conformité des liaisons.
+    async fn link_files(&self) -> Result<Vec<deployer_domain::coolify_link::LinkFile>, AppError> {
+        Ok(vec![])
+    }
 }
 
 /// Déclenche une synchronisation immédiate du clone lu (webhook interne de git-sync). Aucun secret ne sort de l'adaptateur.
@@ -31,6 +35,21 @@ pub trait RepoSync: Send + Sync {
 #[async_trait]
 pub trait CoolifyReader: Send + Sync {
     async fn inventory(&self, teams: &[String]) -> CoolifyInventory;
+    /// Ressources avec Base Directory, serveur, projet et environnement (contrôle des `.coolify.yaml`). Lecture seule.
+    async fn observed(&self, teams: &[String]) -> deployer_domain::coolify_link::ObservedInventory {
+        deployer_domain::coolify_link::ObservedInventory {
+            resources: vec![],
+            unreachable: teams
+                .iter()
+                .map(|t| {
+                    (
+                        t.clone(),
+                        "lecture détaillée de Coolify indisponible".to_string(),
+                    )
+                })
+                .collect(),
+        }
+    }
 }
 
 #[async_trait]

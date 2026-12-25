@@ -14,12 +14,14 @@
 
 mod confirmation_store;
 mod import;
+mod link_draft_store;
 mod operation_store;
 mod run_store;
 mod state_store;
 
 pub use confirmation_store::SqliteDraftStore;
 pub use import::{import_json, ImportReport};
+pub use link_draft_store::SqliteLinkDraftStore;
 pub use operation_store::SqliteOperationStore;
 pub use run_store::SqliteRunStore;
 pub use state_store::SqliteDeployStateStore;
@@ -52,6 +54,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         5,
         "confirmations",
         include_str!("../../migrations/0005_confirmations.sql"),
+    ),
+    (
+        6,
+        "coolify_link_drafts",
+        include_str!("../../migrations/0006_coolify_link_drafts.sql"),
     ),
 ];
 

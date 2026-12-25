@@ -60,6 +60,22 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         identity: who("v"),
         role: Some(Role::Viewer),
     });
+    let dbdir = std::env::temp_dir().join(format!(
+        "deployer-api-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dbdir).unwrap();
+    let compliance = deployer_web::compliance_api::build(
+        repo.clone(),
+        Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
+        deployer_adapters::SqliteDb::open(dbdir.join("d.db")).unwrap(),
+        None,
+        &|_| None,
+    );
     let depot = deployer_web::depot_api::build_service(repo.clone(), &|_| None).unwrap();
     let state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
@@ -77,6 +93,7 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         operations: deployer_web::routes::OperationViews {
             links: Some(Arc::new(deployer_web::run_links::RunLinks::default())),
             depot: Some(depot),
+            compliance: Some(Arc::new(compliance)),
             ..Default::default()
         },
     };
@@ -312,4 +329,70 @@ async fn depot_freshness_is_readable_and_the_immediate_sync_is_guarded() {
     let (st, v) = call(&app, "POST", sync, Some(&op), true).await;
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(v["code"], "synchronisation_impossible");
+}
+
+#[tokio::test]
+async fn compliance_reports_missing_links_and_guards_the_draft_and_the_pull_request() {
+    let d = repo_fixture();
+    let (app, op, viewer) = app(d.path());
+    assert_eq!(
+        call(&app, "GET", "/api/conformite", None, false).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (st, t) = call(&app, "GET", "/api/conformite", Some(&viewer), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(t["total"], 0);
+    assert!(t["blocage"]
+        .as_str()
+        .unwrap()
+        .contains("DEPLOY_GITHUB_TOKEN"));
+    let (st, v) = call(&app, "GET", "/api/conformite/coolify", Some(&viewer), false).await;
+    assert_eq!(st, StatusCode::OK);
+    let immich = v["stacks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["stack"] == "data2/immich")
+        .unwrap();
+    assert_eq!(immich["etat"], "manquant");
+    assert!(immich["proposition"].is_null());
+    assert_eq!(v["resume"]["manquants"], 1);
+    // brouillon : CSRF, rôle, puis refus expliqué quand aucune correction n'existe (Coolify illisible)
+    let put = |cookie: &str, header: bool| {
+        let mut b = Request::builder()
+            .method("PUT")
+            .uri("/api/conformite/coolify/brouillon")
+            .header(header::COOKIE, format!("deployer_session={cookie}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if header {
+            b = b.header("x-requested-with", "deployer");
+        }
+        b.body(Body::from(r#"{"stack":"data2/immich","action":"ajouter"}"#))
+            .unwrap()
+    };
+    assert_eq!(
+        app.clone().oneshot(put(&op, false)).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(put(&viewer, true))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.clone().oneshot(put(&op, true)).await.unwrap().status(),
+        StatusCode::CONFLICT
+    );
+    let pr = "/api/conformite/pull-request";
+    assert_eq!(
+        call(&app, "POST", pr, Some(&viewer), true).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        call(&app, "POST", pr, Some(&op), true).await.0,
+        StatusCode::CONFLICT
+    );
 }

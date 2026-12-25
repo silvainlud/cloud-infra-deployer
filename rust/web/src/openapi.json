@@ -2665,6 +2665,127 @@
           }
         }
       }
+    },
+    "/api/conformite": {
+      "get": {
+        "summary": "En-tête de suivi commun du menu Conformité : changements en attente par source (confirmations, liaisons .coolify.yaml), aperçu du diff global, état de la publication, dernière pull request et raison éventuelle du blocage (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "Suivi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Menu non configuré"
+          }
+        }
+      }
+    },
+    "/api/conformite/pull-request": {
+      "post": {
+        "summary": "Propose UNE pull request regroupant les changements de toutes les sources prêtes (branche conformite/…, un commit ; rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit jamais dans cloud-infra autrement que par cette pull request",
+        "responses": {
+          "201": {
+            "description": "Pull request créée (url, numero, branche)"
+          },
+          "400": {
+            "description": "En-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "409": {
+            "description": "Rien à proposer, jeton absent, source obsolète ou dépôt distant divergent"
+          },
+          "502": {
+            "description": "GitHub a refusé la proposition"
+          }
+        }
+      }
+    },
+    "/api/conformite/coolify": {
+      "get": {
+        "summary": "Liaisons .coolify.yaml par stack : état (lié, manquant, incohérent, illisible, non vérifiable), anomalies détaillées contre Coolify (lecture seule), candidats, correction proposée et état du brouillon (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Menu non configuré"
+          }
+        }
+      }
+    },
+    "/api/conformite/coolify/brouillon": {
+      "put": {
+        "summary": "Ajoute au brouillon la correction proposée pour une stack, ou la retire (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stack",
+                  "action"
+                ],
+                "properties": {
+                  "stack": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "ajouter",
+                      "retirer"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Brouillon modifié"
+          },
+          "400": {
+            "description": "Action inconnue ou en-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "404": {
+            "description": "Stack ou brouillon introuvable"
+          },
+          "409": {
+            "description": "Aucune correction à proposer pour cette stack"
+          }
+        }
+      }
     }
   }
 }

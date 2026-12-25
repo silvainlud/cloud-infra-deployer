@@ -24,6 +24,17 @@ pub fn routes() -> Router<Shared> {
         .route("/api/confirmations/pull-request", post(propose))
 }
 
+/// Publieur GitHub commun à la page Confirmations et au menu Conformité (mêmes variables `DEPLOY_GITHUB_*`).
+pub fn build_publisher(
+    env: &dyn Fn(&str) -> Option<String>,
+) -> deployer_adapters::GithubPullRequests {
+    let repo = env("DEPLOY_GITHUB_REPO").unwrap_or_else(|| "silvainlud/cloud-infra".into());
+    let base = env("DEPLOY_GITHUB_BASE_BRANCH").unwrap_or_else(|| "main".into());
+    let api = env("DEPLOY_GITHUB_API_URL")
+        .unwrap_or_else(|| deployer_adapters::github_pr::DEFAULT_API.into());
+    deployer_adapters::GithubPullRequests::new(&api, &repo, &base, env("DEPLOY_GITHUB_TOKEN"))
+}
+
 /// Assemble le service : dépôt lu sur disque, brouillon dans la base partagée, publication via GitHub.
 ///
 /// Variables : `DEPLOY_GITHUB_TOKEN` (jeton fine-grained, Contents et Pull requests en écriture ; absent = bouton désactivé),
@@ -33,12 +44,7 @@ pub fn build_service(
     db: deployer_adapters::SqliteDb,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Arc<ConfirmationService> {
-    let repo = env("DEPLOY_GITHUB_REPO").unwrap_or_else(|| "silvainlud/cloud-infra".into());
-    let base = env("DEPLOY_GITHUB_BASE_BRANCH").unwrap_or_else(|| "main".into());
-    let api = env("DEPLOY_GITHUB_API_URL")
-        .unwrap_or_else(|| deployer_adapters::github_pr::DEFAULT_API.into());
-    let publisher =
-        deployer_adapters::GithubPullRequests::new(&api, &repo, &base, env("DEPLOY_GITHUB_TOKEN"));
+    let publisher = build_publisher(env);
     {
         use deployer_application::confirmations::PullRequestPublisher;
         let st = publisher.status();

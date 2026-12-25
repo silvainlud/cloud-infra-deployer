@@ -117,13 +117,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 5);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 5);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 6);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 6);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 5);
+    assert_eq!(n, 6);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -146,7 +146,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 5);
+    assert_eq!(db.schema_version().unwrap(), 6);
     let r = SqliteRunStore::new(db).get("old").await.unwrap().unwrap();
     assert_eq!(
         (r.status, r.trigger.actor.as_str()),
@@ -317,7 +317,7 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 5);
+    assert_eq!(db.schema_version().unwrap(), 6);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }
@@ -381,4 +381,47 @@ fn confirmation_drafts_persist_replace_and_get_attached_to_a_pull_request() {
     );
     s.set("mention:b:0", "BACKUPS.md", None, "x", at).unwrap();
     assert_eq!(s.list().unwrap().len(), 1);
+}
+
+#[test]
+fn link_drafts_roundtrip_and_are_marked_proposed() {
+    use deployer_application::compliance::{LinkDraft, LinkDraftStore};
+    let dir = tempfile::tempdir().unwrap();
+    let store = deployer_adapters::sqlite::SqliteLinkDraftStore::new(
+        SqliteDb::open(dir.path().join("d.db")).unwrap(),
+    );
+    let d = LinkDraft {
+        fichier: "src/a/.coolify.yaml".into(),
+        stacks: vec!["a".into(), "a/b".into()],
+        base: None,
+        content: "version: 1\n".into(),
+        explications: vec!["a : créer".into()],
+        by: "alice".into(),
+        at: chrono::Utc::now(),
+        pr_url: None,
+    };
+    store.put(&d).unwrap();
+    let got = store.list().unwrap();
+    assert_eq!(
+        (
+            got[0].stacks.clone(),
+            got[0].base.clone(),
+            got[0].pr_url.clone()
+        ),
+        (d.stacks.clone(), None, None)
+    );
+    store
+        .mark_proposed(&["src/a/.coolify.yaml".into()], "https://x/pull/1")
+        .unwrap();
+    assert_eq!(
+        store.list().unwrap()[0].pr_url.as_deref(),
+        Some("https://x/pull/1")
+    );
+    store.put(&d).unwrap();
+    assert!(
+        store.list().unwrap()[0].pr_url.is_none(),
+        "une nouvelle décision remplace la proposée"
+    );
+    store.remove("src/a/.coolify.yaml").unwrap();
+    assert!(store.list().unwrap().is_empty());
 }

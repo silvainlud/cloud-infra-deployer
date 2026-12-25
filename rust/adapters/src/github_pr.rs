@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 pub const DEFAULT_API: &str = "https://api.github.com";
-const BRANCH_PREFIX: &str = "confirmations/";
+const BRANCH_PREFIXES: [&str; 2] = ["confirmations/", "conformite/"];
 
 pub struct GithubPullRequests {
     api: String,
@@ -150,11 +150,14 @@ impl PullRequestPublisher for GithubPullRequests {
         if !st.disponible {
             return Err(PublishError::Unavailable(st.raison.unwrap_or_default()));
         }
-        if !p.branch.starts_with(BRANCH_PREFIX) || p.branch == self.base || p.branch.contains("..")
+        if !BRANCH_PREFIXES.iter().any(|x| p.branch.starts_with(x))
+            || p.branch == self.base
+            || p.branch.contains("..")
         {
             return Err(PublishError::Remote(format!(
-                "branche refusée : « {} » (les propositions vivent sous {BRANCH_PREFIX})",
-                p.branch
+                "branche refusée : « {} » (les propositions vivent sous {})",
+                p.branch,
+                BRANCH_PREFIXES.join(" ou ")
             )));
         }
         // 1. Tête de la base et son arbre.
@@ -192,6 +195,10 @@ impl PullRequestPublisher for GithubPullRequests {
                     None,
                 )
                 .await?;
+            // Création d'un fichier : absent de la base distante, `before` vide.
+            if status == reqwest::StatusCode::NOT_FOUND && c.before.is_empty() {
+                continue;
+            }
             if !status.is_success() {
                 return Err(PublishError::Remote(failure(&c.path, status, &text)));
             }

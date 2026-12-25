@@ -154,6 +154,45 @@ impl InfraRepo for FsInfraRepo {
         .map_err(|e| AppError::Other(e.to_string()))?
     }
 
+    async fn link_files(&self) -> Result<Vec<deployer_domain::coolify_link::LinkFile>, AppError> {
+        let src = self.root.join("src");
+        tokio::task::spawn_blocking(move || {
+            fn walk(dir: &Path, rel: &str, out: &mut Vec<deployer_domain::coolify_link::LinkFile>) {
+                if let Ok(text) = std::fs::read_to_string(dir.join(".coolify.yaml")) {
+                    if !rel.is_empty() {
+                        out.push(deployer_domain::coolify_link::LinkFile {
+                            dir: rel.to_string(),
+                            text,
+                        });
+                    }
+                }
+                let mut subs: Vec<_> = std::fs::read_dir(dir)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .filter(|e| {
+                        e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.')
+                    })
+                    .collect();
+                subs.sort_by_key(|e| e.file_name());
+                for e in subs {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let r = if rel.is_empty() {
+                        name
+                    } else {
+                        format!("{rel}/{name}")
+                    };
+                    walk(&e.path(), &r, out);
+                }
+            }
+            let mut out = vec![];
+            walk(&src, "", &mut out);
+            Ok(out)
+        })
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))?
+    }
+
     async fn revision(
         &self,
     ) -> Result<Option<deployer_application::depot::RepoRevision>, AppError> {
@@ -271,5 +310,45 @@ mod tests {
             repo.revision().await.unwrap().unwrap().cible.as_deref(),
             Some("v2")
         );
+    }
+
+    #[tokio::test]
+    async fn link_files_lists_every_coolify_yaml_with_its_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "src/data2/a/.coolify.yaml", "version: 1\n");
+        write(r, "src/project/keycloak/.coolify.yaml", "version: 1\n");
+        write(
+            r,
+            "src/project/keycloak/database/compose.yaml",
+            "services: {}\n",
+        );
+        write(r, "src/project/.git/.coolify.yaml", "caché");
+        let files = FsInfraRepo::new(r).link_files().await.unwrap();
+        assert_eq!(
+            files.iter().map(|f| f.dir.as_str()).collect::<Vec<_>>(),
+            ["data2/a", "project/keycloak"]
+        );
+    }
+
+    /// Les `.coolify.yaml` réels du dépôt voisin (lecture seule, sans objet s'il est absent) se relisent et se réécrivent à l'identique.
+    #[tokio::test]
+    async fn real_link_files_parse_and_render_byte_for_byte_when_available() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra");
+        if !root.join("src").is_dir() {
+            return;
+        }
+        let files = FsInfraRepo::new(root).link_files().await.unwrap();
+        assert!(!files.is_empty());
+        for f in files {
+            let doc = deployer_domain::coolify_link::LinkDoc::parse(&f.text)
+                .unwrap_or_else(|e| panic!("{} : {e}", f.dir));
+            assert_eq!(
+                deployer_domain::coolify_link::render(&doc),
+                f.text,
+                "{}",
+                f.dir
+            );
+        }
     }
 }

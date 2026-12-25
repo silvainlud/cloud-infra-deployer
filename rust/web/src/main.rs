@@ -194,6 +194,7 @@ async fn start_gateway(
         confirmations: None,
         links: None,
         depot: None,
+        compliance: None,
     };
     Ok((
         listener,
@@ -352,7 +353,7 @@ async fn serve() {
     };
     let mut pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
         repo: repo.clone(),
-        coolify,
+        coolify: coolify.clone(),
     }));
     if let Some(ui) = &backups_ui {
         pipelines = pipelines.with(Arc::new(
@@ -436,6 +437,13 @@ async fn serve() {
         db.clone(),
         &process_env,
     ));
+    state.operations.compliance = Some(Arc::new(deployer_web::compliance_api::build(
+        repo.clone(),
+        coolify.clone(),
+        db.clone(),
+        state.operations.confirmations.clone(),
+        &process_env,
+    )));
     state.operations.depot = Some(
         deployer_web::depot_api::build_service(repo.clone(), &process_env)
             .unwrap_or_else(|e| fail(&e)),

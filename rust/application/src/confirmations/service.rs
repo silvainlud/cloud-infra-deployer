@@ -222,6 +222,61 @@ impl ConfirmationService {
             .set(item_id, &item.file, decision, by, self.clock.now())
     }
 
+    /// Modifications en attente (décisions non encore proposées), pour une pull request commune à plusieurs sources.
+    pub async fn pending(&self) -> Result<crate::compliance::Pending, AppError> {
+        let (files, items) = self.scan().await?;
+        let stored: BTreeMap<String, StoredDecision> = self
+            .draft
+            .list()?
+            .into_iter()
+            .map(|d| (d.item_id.clone(), d))
+            .collect();
+        let pending: Vec<(&Item, &StoredDecision)> = items
+            .iter()
+            .filter_map(|i| {
+                stored
+                    .get(&i.id)
+                    .filter(|d| d.pr_url.is_none())
+                    .map(|d| (i, d))
+            })
+            .collect();
+        let changes = match self.changes(&files, &items, &stored) {
+            Ok(c) => c.into_iter().map(|(c, _)| c).collect::<Vec<_>>(),
+            Err(e) => {
+                return Ok(crate::compliance::Pending {
+                    erreur: Some(format!("le brouillon ne s'applique plus au dépôt : {e}")),
+                    ..Default::default()
+                })
+            }
+        };
+        Ok(crate::compliance::Pending {
+            nombre: pending.len(),
+            ids: pending.iter().map(|(i, _)| i.id.clone()).collect(),
+            notes: if pending.is_empty() {
+                String::new()
+            } else {
+                list_section(&pending)
+            },
+            changes,
+            erreur: None,
+        })
+    }
+
+    /// Dernière pull request qui porte des décisions de ce brouillon.
+    pub fn last_pr(&self) -> Result<Option<(chrono::DateTime<chrono::Utc>, String)>, AppError> {
+        Ok(self
+            .draft
+            .list()?
+            .into_iter()
+            .filter_map(|d| d.pr_url.map(|u| (d.decided_at, u)))
+            .max_by_key(|(at, _)| *at))
+    }
+
+    /// Rattache les décisions à la pull request commune qui les propose.
+    pub fn mark_proposed(&self, ids: &[String], pr_url: &str) -> Result<(), AppError> {
+        self.draft.mark_proposed(ids, pr_url)
+    }
+
     /// Propose les décisions du brouillon non encore proposées dans une pull request.
     pub async fn propose(&self, by: &str) -> Result<ProposedPullRequest, ProposeError> {
         let st = self.publisher.status();
@@ -288,9 +343,16 @@ impl ConfirmationService {
 }
 
 fn body(pending: &[(&Item, &StoredDecision)], by: &str) -> String {
-    let mut s = format!(
-        "Pull request proposée depuis l'onglet « Confirmations » du deployer par {by}.\n\n\
-         Confirmer retire le marqueur ; infirmer supprime le flux ou remplace la mention par « infirmé : à corriger » (à reprendre à la relecture).\n"
+    format!(
+        "Pull request proposée depuis l'onglet « Confirmations » du deployer par {by}.\n\n{}",
+        list_section(pending)
+    )
+}
+
+/// Corps décrivant les décisions (sans l'introduction), réutilisé par la pull request de la conformité.
+fn list_section(pending: &[(&Item, &StoredDecision)]) -> String {
+    let mut s = String::from(
+        "Confirmer retire le marqueur ; infirmer supprime le flux ou remplace la mention par « infirmé : à corriger » (à reprendre à la relecture).\n",
     );
     for (title, d) in [
         ("Confirmés", Decision::Confirme),

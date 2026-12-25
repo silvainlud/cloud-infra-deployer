@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use deployer_application::CoolifyReader;
+use deployer_domain::coolify_link::{Named, Observed, ObservedInventory};
 use deployer_domain::{CoolifyInventory, CoolifyKind, CoolifyResource};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -34,6 +35,26 @@ struct Item {
     /// Domaines des applications (séparés par des virgules) ; absent pour les services et bases.
     #[serde(default)]
     fqdn: Option<String>,
+    /// Applications Git : dossier de base et emplacement du compose (contrôle des `.coolify.yaml`).
+    #[serde(default)]
+    base_directory: Option<String>,
+    #[serde(default)]
+    docker_compose_location: Option<String>,
+    /// Forme variable selon le type de ressource : lue de façon tolérante (`server.name` ou `destination.server.name`).
+    #[serde(default)]
+    server: Option<serde_json::Value>,
+    #[serde(default)]
+    destination: Option<serde_json::Value>,
+}
+
+impl Item {
+    fn server_name(&self) -> Option<String> {
+        let name = |v: &serde_json::Value| v.get("name").and_then(|n| n.as_str()).map(String::from);
+        self.server
+            .as_ref()
+            .and_then(name)
+            .or_else(|| self.destination.as_ref()?.get("server").and_then(name))
+    }
 }
 
 /// Ressource Coolify avec de quoi afficher son état et son lien dans l'interface web (lecture seule).
@@ -71,11 +92,15 @@ struct EnvRef {
     id: i64,
     #[serde(default)]
     uuid: Option<String>,
+    #[serde(default)]
+    name: String,
 }
 
 #[derive(Deserialize)]
 struct ProjectDetail {
     uuid: String,
+    #[serde(default)]
+    name: String,
     #[serde(default)]
     environments: Vec<EnvRef>,
 }
@@ -221,6 +246,42 @@ impl HttpCoolify {
         out
     }
 
+    /// `environment_id` → (projet, environnement) avec leurs noms, pour comparer aux `.coolify.yaml`. Échec = pas de comparaison.
+    async fn environment_names(&self, a: &TeamAccess) -> BTreeMap<i64, (Named, Named)> {
+        let mut out = BTreeMap::new();
+        let Ok(projects) = self
+            .get_json::<Vec<ProjectRef>>(a, "/api/v1/projects")
+            .await
+        else {
+            return out;
+        };
+        for p in projects {
+            if let Ok(d) = self
+                .get_json::<ProjectDetail>(a, &format!("/api/v1/projects/{}", p.uuid))
+                .await
+            {
+                for e in d.environments {
+                    if let Some(eu) = e.uuid {
+                        out.insert(
+                            e.id,
+                            (
+                                Named {
+                                    nom: d.name.clone(),
+                                    uuid: d.uuid.clone(),
+                                },
+                                Named {
+                                    nom: e.name,
+                                    uuid: eu,
+                                },
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// État de toutes les ressources des équipes demandées (applications, services, bases), en lecture seule.
     pub async fn snapshot(&self, teams: &[String]) -> StatusSnapshot {
         let mut snap = StatusSnapshot::default();
@@ -273,6 +334,60 @@ impl HttpCoolify {
 
 #[async_trait]
 impl CoolifyReader for HttpCoolify {
+    async fn observed(&self, teams: &[String]) -> ObservedInventory {
+        let mut inv = ObservedInventory::default();
+        for t in teams {
+            let Some(access) = self.teams.get(t) else {
+                inv.unreachable.insert(
+                    t.clone(),
+                    "équipe non configurée (variables COOLIFY_<NOM>_URL / _TOKEN)".into(),
+                );
+                continue;
+            };
+            let mut found = vec![];
+            let mut err = None;
+            for (path, kind) in [
+                ("/api/v1/applications", CoolifyKind::Application),
+                ("/api/v1/services", CoolifyKind::Service),
+                ("/api/v1/databases", CoolifyKind::Database),
+            ] {
+                match self.get_json::<Vec<Item>>(access, path).await {
+                    Ok(v) => found.extend(v.into_iter().map(|i| (kind, i))),
+                    Err(e) => {
+                        err = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = err {
+                inv.unreachable.insert(t.clone(), e);
+                continue;
+            }
+            let envs = self.environment_names(access).await;
+            for (kind, i) in found {
+                let (project, environment) = match i.environment_id.and_then(|id| envs.get(&id)) {
+                    Some((p, e)) => (Some(p.clone()), Some(e.clone())),
+                    None => (None, None),
+                };
+                inv.resources.push(Observed {
+                    team: t.clone(),
+                    server: i.server_name(),
+                    base_directory: i
+                        .base_directory
+                        .clone()
+                        .filter(|_| kind == CoolifyKind::Application),
+                    compose_location: i.docker_compose_location.clone(),
+                    uuid: i.uuid,
+                    name: i.name,
+                    kind,
+                    project,
+                    environment,
+                });
+            }
+        }
+        inv
+    }
+
     async fn inventory(&self, teams: &[String]) -> CoolifyInventory {
         let mut inv = CoolifyInventory::default();
         for t in teams {
@@ -393,6 +508,74 @@ mod tests {
         assert_eq!(
             normalize_base(" https://c.example/api "),
             "https://c.example"
+        );
+    }
+
+    /// Serveur HTTP minimal : `GET chemin` → JSON fixe (404 sinon). Retourne l'URL de base.
+    fn serve(routes: Vec<(&'static str, &'static str)>) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (code, body) = routes
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map_or(("404 Not Found", "{}"), |(_, b)| ("200 OK", *b));
+                let _ = c.write_all(
+                    format!("HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+                );
+            }
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn observed_reads_base_directory_server_project_and_environment() {
+        let base = serve(vec![
+            (
+                "/api/v1/applications",
+                r#"[{"uuid":"app-1","name":"deployer-ui","environment_id":7,"base_directory":"/src/project/deployer","docker_compose_location":"/ui/compose.yaml","destination":{"server":{"name":"project"}}}]"#,
+            ),
+            (
+                "/api/v1/services",
+                r#"[{"uuid":"svc-1","name":"hub","environment_id":7,"server":{"name":"data2"}}]"#,
+            ),
+            ("/api/v1/databases", "[]"),
+            ("/api/v1/projects", r#"[{"uuid":"proj-1"}]"#),
+            (
+                "/api/v1/projects/proj-1",
+                r#"{"uuid":"proj-1","name":"Deployer","environments":[{"id":7,"uuid":"env-1","name":"production"}]}"#,
+            ),
+        ]);
+        let c = HttpCoolify::new(
+            [(
+                "projet".to_string(),
+                TeamAccess {
+                    base,
+                    token: "t".into(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let inv = c.observed(&["projet".into(), "absente".into()]).await;
+        assert!(inv.unreachable.contains_key("absente"));
+        let app = inv.resources.iter().find(|o| o.uuid == "app-1").unwrap();
+        assert_eq!(app.base_directory.as_deref(), Some("/src/project/deployer"));
+        assert_eq!(app.compose_location.as_deref(), Some("/ui/compose.yaml"));
+        assert_eq!(app.server.as_deref(), Some("project"));
+        assert_eq!(app.project.as_ref().unwrap().nom, "Deployer");
+        assert_eq!(app.environment.as_ref().unwrap().uuid, "env-1");
+        let svc = inv.resources.iter().find(|o| o.uuid == "svc-1").unwrap();
+        assert_eq!(
+            (svc.server.as_deref(), svc.base_directory.as_deref()),
+            (Some("data2"), None)
         );
     }
 }
