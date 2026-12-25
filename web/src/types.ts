@@ -31,6 +31,8 @@ export type ResourceHealth = "healthy" | "unhealthy" | "unknown";
 export interface ResourceStatus {
   path: string; team: string; uuid: string; kind: "application" | "service" | "database"; name: string;
   state: ResourceState; health: ResourceHealth; raw_status: string | null; updated_at: string | null; last_online_at: string | null; url: string | null;
+  /** Domaines d'exposition (`fqdn` Coolify) ; vides si Coolify n'en renvoie pas. */
+  domains: string[];
 }
 export interface DiagramStatus {
   generated_at: string;

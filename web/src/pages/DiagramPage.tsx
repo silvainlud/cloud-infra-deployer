@@ -5,6 +5,7 @@ import { api } from "../api";
 import DetailPanel, { type Selection } from "../diagram/DetailPanel";
 import { buildLayout, type EdgeData } from "../diagram/layout";
 import { buildModel, type Level, type Model, VIA_COLOR, VIA_LABEL } from "../diagram/model";
+import { domainsOf } from "../diagram/status";
 import { edgeTypes } from "../diagram/FlowEdge";
 import { nodeTypes, StateDot } from "../diagram/nodes";
 import { indexStatus, STATE_STYLE } from "../diagram/status";
@@ -110,6 +111,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         match: matched.has(n.id),
         onToggle: toggleStack,
         state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
+        domains: n.type === "stack" ? domainsOf(statusIndex.get(stackId!)).map((x) => x.host + (x.port ? `:${x.port}` : "")) : undefined,
       },
     };
   }), [layout, active, selection, matched, statusIndex, toggleStack]);
@@ -171,6 +173,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   }, [pending, layout, rf, model]);
 
   /** Désélection : la vue revient en douceur au cadrage d'avant le zoom sur la sélection. */
+  const [overview, setOverview] = useState(false);
   const clearSelection = useCallback(() => {
     setSelection(null);
     setPending(null);
@@ -242,13 +245,14 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
             <Legend hiddenVia={hiddenVia} onToggle={toggleVia} />
           </ReactFlow>
         </div>
-        {selection ? (
+        {selection || overview ? (
           <aside className="absolute top-3 right-3 bottom-3 w-[24rem] max-w-[90%] z-20 bg-base-100 border border-base-300 rounded-box shadow-xl overflow-y-auto" aria-label="Détail">
-            <DetailPanel model={model} selection={selection} status={statusIndex} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={clearSelection} />
+            <DetailPanel model={model} selection={selection} status={statusIndex} coolifyAvailable={coolifyAvailable} onPick={focusNode} onClose={() => { setOverview(false); clearSelection(); }} />
           </aside>
         ) : (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 text-xs text-base-content/70 bg-base-100/90 border border-base-300 rounded-full px-4 py-1.5 shadow pointer-events-none">
-            Cliquez un élément pour voir ses flux · double-clic sur une stack pour la déplier · <kbd className="kbd kbd-xs">/</kbd> pour chercher
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 text-xs text-base-content/70 bg-base-100/90 border border-base-300 rounded-full pl-4 pr-1.5 py-1 shadow">
+            <span className="pointer-events-none">Cliquez un élément pour voir ses flux · double-clic sur une stack pour la déplier · <kbd className="kbd kbd-xs">/</kbd> pour chercher</span>
+            <button className="btn btn-xs btn-primary btn-soft rounded-full" onClick={() => setOverview(true)}>Vue d'ensemble</button>
           </div>
         )}
       </div>

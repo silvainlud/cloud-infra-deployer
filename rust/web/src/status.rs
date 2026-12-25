@@ -67,6 +67,8 @@ pub struct ResourceStatus {
     pub updated_at: Option<String>,
     pub last_online_at: Option<String>,
     pub url: Option<String>,
+    /// Domaines d'exposition (`fqdn` Coolify), vides si Coolify n'en renvoie pas.
+    pub domains: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -119,6 +121,7 @@ pub fn map_status(catalog: &Catalog, snap: &StatusSnapshot, now: String) -> Diag
             updated_at: found.and_then(|i| i.updated_at.clone()),
             last_online_at: found.and_then(|i| i.last_online_at.clone()),
             url: found.and_then(|i| i.url.clone()),
+            domains: found.map(|i| i.domains.clone()).unwrap_or_default(),
         });
     }
     DiagramStatus {
@@ -228,6 +231,7 @@ mod tests {
             updated_at: Some("2026-12-24T09:00:00Z".into()),
             last_online_at: None,
             url: Some("https://c/project/p/environment/e/service/u1".into()),
+            domains: vec!["https://immich.silvain.eu:2283".into()],
         }
     }
 
@@ -252,6 +256,10 @@ mod tests {
         assert_eq!(get("data2/immich").state, State::Running);
         assert_eq!(get("data2/immich").health, Health::Healthy);
         assert_eq!(get("data2/immich").name, "immich");
+        assert_eq!(
+            get("data2/immich").domains,
+            vec!["https://immich.silvain.eu:2283"]
+        );
         assert!(get("data2/immich").url.is_some());
         assert_eq!(get("data2/paperless").state, State::Unknown);
         assert_eq!(get("data2/paperless").name, "nom-du-lien");

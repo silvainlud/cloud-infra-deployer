@@ -30,3 +30,15 @@ export function indexStatus(status: DiagramStatus | undefined): Map<string, Stac
   }
   return out;
 }
+
+/** Domaines d'exposition d'une stack, dédoublonnés (hôte seul, port conservé à part). */
+export function domainsOf(st: StackStatus | undefined): { url: string; host: string; port: string | null }[] {
+  const seen = new Set<string>(), out: { url: string; host: string; port: string | null }[] = [];
+  for (const r of st?.resources ?? []) for (const d of r.domains ?? []) {
+    if (seen.has(d)) continue;
+    seen.add(d);
+    const url = /^https?:\/\//.test(d) ? d : `https://${d}`;
+    try { const u = new URL(url); out.push({ url, host: u.hostname, port: u.port || null }); } catch { out.push({ url, host: d, port: null }); }
+  }
+  return out;
+}

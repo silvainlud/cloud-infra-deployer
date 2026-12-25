@@ -7,7 +7,7 @@ import type { ContainerM, StackM } from "./model";
 import { STATE_STYLE } from "./status";
 
 /** Données ajoutées par la page (mise en avant, état Coolify) sans toucher à la mise en page. */
-export interface Decor { dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState }
+export interface Decor { dim?: boolean; picked?: boolean; match?: boolean; state?: ResourceState; domains?: string[] }
 type D = Decor & { open?: boolean; overlay?: boolean; onToggle?: (id: string) => void; id?: string; kind: string; label: string; key?: string; sub?: string; stack?: StackM; container?: ContainerM; stacks?: number; containers?: number; exposed?: number; index?: number; expanded?: boolean };
 
 const SIDES: [string, Position][] = [["r", Position.Right], ["l", Position.Left], ["t", Position.Top], ["b", Position.Bottom]];
@@ -47,7 +47,7 @@ export function StackNode({ data }: NodeProps) {
       <div className="flex items-center gap-2.5 min-w-0">
         <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} kind="stack" size={22} /></span>
         <div className="min-w-0 flex-1">
-          <div className="font-semibold text-sm truncate leading-tight" title={s.id}>{s.name}</div>
+          <div className="font-semibold text-sm truncate leading-tight" title={d.domains?.length ? `${s.id}\n${d.domains.join("\n")}` : s.id}>{s.name}</div>
           <div className="lod-meta text-[11px] text-base-content/60">{s.containers.length} conteneur{s.containers.length > 1 ? "s" : ""}</div>
         </div>
         <StateDot state={d.state} />

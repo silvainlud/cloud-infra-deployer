@@ -31,6 +31,9 @@ struct Item {
     last_online_at: Option<String>,
     #[serde(default)]
     environment_id: Option<i64>,
+    /// Domaines des applications (séparés par des virgules) ; absent pour les services et bases.
+    #[serde(default)]
+    fqdn: Option<String>,
 }
 
 /// Ressource Coolify avec de quoi afficher son état et son lien dans l'interface web (lecture seule).
@@ -46,6 +49,8 @@ pub struct StatusItem {
     pub last_online_at: Option<String>,
     /// Page de la ressource dans l'interface Coolify (meilleur effort : repli sur la page du projet ou de l'instance).
     pub url: Option<String>,
+    /// Domaines d'exposition déclarés dans Coolify (`fqdn`), vides si Coolify n'en donne pas.
+    pub domains: Vec<String>,
 }
 
 /// Lecture groupée de plusieurs équipes Coolify : les équipes illisibles n'empêchent pas les autres.
@@ -252,6 +257,7 @@ impl HttpCoolify {
                     status: i.status,
                     updated_at: i.updated_at,
                     last_online_at: i.last_online_at,
+                    domains: split_domains(i.fqdn.as_deref()),
                 });
             }
         }
@@ -295,8 +301,27 @@ impl CoolifyReader for HttpCoolify {
     }
 }
 
+/// `https://a.example,https://b.example:8080` → liste de domaines propres.
+pub fn split_domains(fqdn: Option<&str>) -> Vec<String> {
+    fqdn.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn splits_fqdn_list() {
+        assert_eq!(
+            super::split_domains(Some("https://a.eu, https://b.eu:80,")),
+            vec!["https://a.eu", "https://b.eu:80"]
+        );
+        assert!(super::split_domains(None).is_empty());
+    }
+
     use super::*;
 
     #[test]

@@ -1,11 +1,11 @@
-import { Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowLeft, ArrowRight, ArrowLeftRight, Crosshair, Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
+import { type ReactNode } from "react";
 import { fmtDate } from "../format";
 import type { Severity } from "../types";
 import { NodeIcon } from "./icons";
 import { type Endpoint, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
 import { StateDot } from "./nodes";
-import { STATE_STYLE, type StackStatus } from "./status";
+import { domainsOf, STATE_STYLE, type StackStatus } from "./status";
 
 /** Identifiant de nœud visible le plus précis pour une extrémité de flux (pour la navigation). */
 export const endpointTarget = (e: Endpoint) => e.container ?? e.stack ?? e.id;
@@ -36,32 +36,37 @@ export function flowsOf(model: Model, id: string) {
 
 export type Selection = { type: "node"; id: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string } | null;
 
-function Section({ title, children, count }: { title: string; children: ReactNode; count?: number }) {
+
+const leaf = (n: string) => n.split("/").pop() ?? n;
+const HEALTH = { healthy: "saine", unhealthy: "défaillante", unknown: "inconnue" } as const;
+
+/** Section repliable : titre, compteur, contenu. */
+function Section({ title, count, children, open = true }: { title: string; count?: number; children: ReactNode; open?: boolean }) {
   return (
-    <section className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-base-content/50">{title}{count !== undefined && <span className="ml-1.5 badge badge-xs badge-ghost">{count}</span>}</h3>
-      {children}
-    </section>
+    <details open={open} className="group rounded-xl border border-base-300/70 bg-base-100">
+      <summary className="flex items-center gap-2 px-3 py-2 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-base-content/55">{title}</span>
+        {count !== undefined && <span className="badge badge-sm badge-ghost">{count}</span>}
+        <span className="ml-auto text-base-content/40 transition-transform group-open:rotate-90">›</span>
+      </summary>
+      <div className="px-3 pb-3 space-y-2">{children}</div>
+    </details>
   );
 }
 
-function FlowRow({ rf, dir, onPick }: { rf: ResolvedFlow; dir?: "in" | "out"; onPick: (id: string) => void }) {
+function ViaBadge({ via }: { via: keyof typeof VIA_COLOR }) {
+  return <span className="badge badge-sm text-white border-0 shrink-0" style={{ background: VIA_COLOR[via] }}>{VIA_LABEL[via]}</span>;
+}
+
+/** Un flux : usage en texte, pastilles de ports et de type. */
+function FlowLine({ rf }: { rf: ResolvedFlow }) {
   const f = rf.flow;
-  const other = dir === "in" ? rf.from : dir === "out" ? rf.to : null;
-  const otherName = dir === "in" ? f.de : dir === "out" ? f.vers : null;
   return (
-    <div className="text-sm border-l-4 pl-2.5 py-0.5" style={{ borderColor: VIA_COLOR[f.via], borderLeftStyle: f.a_confirmer ? "dashed" : "solid" }}>
-      {other ? (
-        <button className="link link-hover font-mono text-xs text-left break-all" onClick={() => onPick(endpointTarget(other))}>{otherName}</button>
-      ) : (
-        <div className="font-mono text-xs break-all">
-          <button className="link link-hover" onClick={() => onPick(endpointTarget(rf.from))}>{f.de}</button> → <button className="link link-hover" onClick={() => onPick(endpointTarget(rf.to))}>{f.vers}</button>
-        </div>
-      )}
-      {f.usage && <div className="leading-snug">{f.usage}</div>}
-      <div className="flex flex-wrap items-center gap-1 mt-0.5">
-        <span className="badge badge-sm text-white border-0" style={{ background: VIA_COLOR[f.via] }}>{VIA_LABEL[f.via]}</span>
-        {f.ports.length > 0 && <span className="badge badge-sm badge-outline font-mono">port {f.ports.join(", ")}</span>}
+    <div className="border-l-[3px] pl-2.5 py-1 space-y-1" style={{ borderColor: VIA_COLOR[f.via], borderLeftStyle: f.a_confirmer ? "dashed" : "solid" }}>
+      {f.usage && <div className="text-[13px] leading-snug text-base-content/85">{f.usage}</div>}
+      <div className="flex flex-wrap items-center gap-1">
+        <ViaBadge via={f.via} />
+        {f.ports.map((p) => <span key={p} className="badge badge-sm badge-outline font-mono">{p}</span>)}
         {f.ports_internes.length > 0 && <span className="badge badge-sm badge-ghost font-mono" title="Port du conteneur joint par Traefik">→ {f.ports_internes.join(", ")}</span>}
         {f.a_confirmer && <span className="badge badge-sm badge-warning badge-soft">à confirmer</span>}
         {f.sans_proxy && <span className="badge badge-sm badge-ghost">sans proxy</span>}
@@ -70,10 +75,39 @@ function FlowRow({ rf, dir, onPick }: { rf: ResolvedFlow; dir?: "in" | "out"; on
   );
 }
 
-function CoolifyBlock({ status, available }: { status: StackStatus | undefined; available: boolean }) {
+/** Flux regroupés par voisin : une carte par voisin, cliquable pour le centrer. */
+function FlowGroups({ flows, dir, onPick }: { flows: ResolvedFlow[]; dir: "in" | "out"; onPick: (id: string) => void }) {
+  if (!flows.length) return <p className="text-sm text-base-content/55 py-1">Aucun flux.</p>;
+  const groups = new Map<string, { ep: Endpoint; name: string; list: ResolvedFlow[] }>();
+  for (const rf of flows) {
+    const ep = dir === "in" ? rf.from : rf.to;
+    const key = endpointTarget(ep);
+    const g = groups.get(key) ?? { ep, name: dir === "in" ? rf.flow.de : rf.flow.vers, list: [] };
+    g.list.push(rf);
+    groups.set(key, g);
+  }
+  const Arrow = dir === "in" ? ArrowLeft : ArrowRight;
+  return (
+    <>
+      {[...groups.entries()].map(([key, g]) => (
+        <div key={key} className="rounded-lg bg-base-200/50 p-2 space-y-1.5">
+          <button className="flex items-center gap-2 w-full text-left rounded hover:bg-base-300/50 px-1 py-0.5" onClick={() => onPick(key)} title={`Centrer sur ${g.name}`}>
+            <span className="grid place-items-center w-7 h-7 rounded-lg bg-white ring-1 ring-base-300 shrink-0"><NodeIcon name={leaf(key.replace(/^ext:/, ""))} kind={key.startsWith("ext:") ? "external" : key.startsWith("host:") ? "host" : key.startsWith("traefik:") ? "traefik" : "container"} size={16} /></span>
+            <Arrow size={14} className="text-base-content/50 shrink-0" />
+            <span className="font-medium text-sm truncate flex-1" title={g.name}>{g.name}</span>
+            {g.list.length > 1 && <span className="badge badge-sm badge-ghost">{g.list.length}</span>}
+          </button>
+          {g.list.map((rf) => <FlowLine key={rf.index} rf={rf} />)}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function CoolifyCard({ status, available }: { status: StackStatus | undefined; available: boolean }) {
   if (!status) {
     return (
-      <div className="rounded-lg bg-base-200 p-3 text-sm flex items-center gap-2">
+      <div className="rounded-xl bg-base-200 px-3 py-2.5 text-sm flex items-center gap-2">
         <StateDot state="unknown" />
         <span className="text-base-content/70">{available ? "Aucune ressource Coolify liée à cette stack." : "État inconnu : Coolify est injoignable."}</span>
       </div>
@@ -84,23 +118,46 @@ function CoolifyBlock({ status, available }: { status: StackStatus | undefined; 
       {status.resources.map((r) => {
         const st = STATE_STYLE[r.state];
         return (
-          <div key={r.uuid} className="rounded-lg bg-base-200 p-3 text-sm space-y-1">
+          <div key={r.uuid} className="rounded-xl border border-base-300/70 p-3 space-y-2">
             <div className="flex items-center gap-2">
-              <StateDot state={r.state} />
-              <span className={`font-semibold ${st.text}`}>{st.label}</span>
-              <span className="text-base-content/60 truncate">· {r.name}</span>
-              {r.url && <a className="ml-auto btn btn-xs btn-ghost" href={r.url} target="_blank" rel="noreferrer noopener" title="Ouvrir dans Coolify"><ExternalLink size={13} />Coolify</a>}
+              <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-semibold bg-base-200 ${st.text}`}><StateDot state={r.state} />{st.label}</span>
+              <span className="text-xs text-base-content/60 truncate flex-1" title={r.name}>{r.name}</span>
+              {r.url && <a className="btn btn-xs btn-primary btn-soft gap-1" href={r.url} target="_blank" rel="noreferrer noopener" title="Ouvrir dans Coolify"><ExternalLink size={12} />Coolify</a>}
             </div>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-xs text-base-content/70">
-              <dt>Santé</dt><dd>{r.health === "healthy" ? "saine" : r.health === "unhealthy" ? "défaillante" : "inconnue"}{r.raw_status ? ` (${r.raw_status})` : ""}</dd>
-              <dt>Type</dt><dd>{r.kind}</dd>
-              {r.last_online_at && (<><dt>En ligne</dt><dd>{fmtDate(r.last_online_at)}</dd></>)}
-              {r.updated_at && (<><dt>Modifiée</dt><dd>{fmtDate(r.updated_at)}</dd></>)}
+            <dl className="grid grid-cols-[5.5rem_1fr] gap-y-0.5 text-xs">
+              <dt className="text-base-content/50">Santé</dt><dd>{HEALTH[r.health]}{r.raw_status ? <span className="text-base-content/50"> · {r.raw_status}</span> : null}</dd>
+              <dt className="text-base-content/50">Type</dt><dd>{r.kind}</dd>
+              {r.last_online_at && (<><dt className="text-base-content/50">Mise en ligne</dt><dd>{fmtDate(r.last_online_at)}</dd></>)}
+              {r.updated_at && (<><dt className="text-base-content/50">Modifiée</dt><dd>{fmtDate(r.updated_at)}</dd></>)}
             </dl>
           </div>
         );
       })}
     </div>
+  );
+}
+
+/** Domaines d'exposition : lien cliquable, badge public/privé, port interne Traefik des flux entrants. */
+function Exposure({ stackStatus, exposed, internal, available }: { stackStatus: StackStatus | undefined; exposed: boolean; internal: string[]; available: boolean }) {
+  const domains = domainsOf(stackStatus);
+  return (
+    <Section title="Exposition" count={domains.length}>
+      {domains.map((d) => (
+        <a key={d.url} href={d.url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-2 rounded-lg bg-base-200/60 hover:bg-base-200 px-2.5 py-1.5 text-sm" title={d.url}>
+          <Globe size={14} className="shrink-0 text-base-content/55" />
+          <span className="truncate flex-1 font-medium">{d.host}</span>
+          {d.port && <span className="badge badge-sm badge-ghost font-mono" title="Port interne (Traefik)">:{d.port}</span>}
+          <span className={`badge badge-sm ${exposed ? "badge-warning" : "badge-ghost"} badge-soft`}>{exposed ? "public" : "privé"}</span>
+          <ExternalLink size={12} className="shrink-0 text-base-content/45" />
+        </a>
+      ))}
+      {!domains.length && (
+        <p className="text-xs text-base-content/60">
+          {exposed ? "Stack exposée, mais aucun domaine n'est renvoyé par Coolify" : "Aucun domaine déclaré"}{available ? "" : " (Coolify injoignable)"}.
+          {internal.length > 0 && <> Port interne visé : <span className="font-mono">{internal.join(", ")}</span>.</>}
+        </p>
+      )}
+    </Section>
   );
 }
 
@@ -113,26 +170,114 @@ interface Props {
   onClose: () => void;
 }
 
-export default function DetailPanel({ model, selection, status, coolifyAvailable, onPick, onClose }: Props) {
-  if (!selection) {
-    return (
-      <div className="p-4 space-y-3 text-sm text-base-content/70">
-        <h2 className="font-semibold text-base-content">Détail</h2>
-        <p>Cliquez sur une stack, un conteneur ou un lien pour voir ses flux, ses ports et son état Coolify.</p>
-        <ul className="list-disc pl-5 space-y-1">
-          <li>Le reste du diagramme s'estompe pour ne garder que les voisins.</li>
-          <li>Double-clic sur une stack : voir ses conteneurs.</li>
-          <li><kbd className="kbd kbd-xs">/</kbd> pour chercher, <kbd className="kbd kbd-xs">Échap</kbd> pour désélectionner.</li>
-        </ul>
+const sevClass = (s: Severity) => (s === "error" ? "alert-error" : s === "warning" ? "alert-warning" : "alert-info");
+
+function Frame({ children }: { children: ReactNode }) {
+  return <div className="panel-in flex flex-col min-h-full">{children}</div>;
+}
+
+function Header({ title, sub, icon, onClose, onCenter, children }: { title: string; sub: string; icon: ReactNode; onClose: () => void; onCenter?: () => void; children?: ReactNode }) {
+  return (
+    <header className="sticky top-0 z-10 bg-base-100/95 backdrop-blur px-4 pt-4 pb-3 border-b border-base-300/70 space-y-2.5">
+      <div className="flex items-start gap-3">
+        <span className="grid place-items-center w-12 h-12 rounded-2xl bg-white ring-1 ring-base-300 shadow-sm shrink-0">{icon}</span>
+        <div className="min-w-0 flex-1">
+          <h2 className="font-bold text-lg leading-tight truncate" title={title}>{title}</h2>
+          <div className="text-xs text-base-content/60 truncate" title={sub}>{sub}</div>
+        </div>
+        {onCenter && <button className="btn btn-ghost btn-sm btn-square" onClick={onCenter} aria-label="Centrer" title="Centrer sur le diagramme"><Crosshair size={16} /></button>}
+        <button className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Fermer" title="Fermer (Échap)"><X size={16} /></button>
       </div>
-    );
-  }
+      {children && <div className="flex flex-wrap gap-1.5">{children}</div>}
+    </header>
+  );
+}
+
+/** Résumé global quand rien n'est sélectionné. */
+function Overview({ model, status, coolifyAvailable, onClose }: Pick<Props, "model" | "status" | "coolifyAvailable" | "onClose">) {
+  const states = { running: 0, degraded: 0, stopped: 0, unknown: 0 };
+  for (const st of model.stacks.keys()) states[status.get(st)?.state ?? "unknown"]++;
+  const vias = { public: 0, tailnet: 0, local: 0 } as Record<string, number>;
+  for (const rf of model.flows) vias[rf.flow.via] = (vias[rf.flow.via] ?? 0) + 1;
+  const f = model.view.findings;
+  const sev = (k: Severity) => f.filter((x) => x.severity === k).length;
+  return (
+    <Frame>
+      <div className="p-4 space-y-4">
+        <div className="flex items-start">
+          <div className="flex-1">
+            <h2 className="font-bold text-lg">Vue d'ensemble</h2>
+            <p className="text-xs text-base-content/60">{model.servers.length} serveurs · {model.stacks.size} stacks · {model.flows.length} flux</p>
+          </div>
+          <button className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Fermer" title="Fermer"><X size={16} /></button>
+        </div>
+        <Section title="État Coolify" count={model.stacks.size}>
+          {!coolifyAvailable && <p className="text-xs text-warning">Coolify est injoignable : états inconnus.</p>}
+          <div className="grid grid-cols-2 gap-2">
+            {(Object.keys(states) as (keyof typeof states)[]).map((k) => (
+              <div key={k} className="flex items-center gap-2 rounded-lg bg-base-200/60 px-3 py-2">
+                <StateDot state={k} />
+                <span className="text-xl font-bold leading-none">{states[k]}</span>
+                <span className={`text-xs ${STATE_STYLE[k].text}`}>{STATE_STYLE[k].label}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+        {(() => {
+          const all = [...model.stacks.keys()].flatMap((id) => domainsOf(status.get(id)).map((d) => ({ ...d, id })));
+          return (
+            <Section title="Domaines exposés" count={all.length} open={all.length > 0 && all.length <= 12}>
+              {all.length === 0 && <p className="text-xs text-base-content/60">Coolify ne renvoie aucun domaine{coolifyAvailable ? "" : " (injoignable)"}.</p>}
+              {all.map((d) => <a key={d.url} href={d.url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-2 text-sm hover:underline" title={d.id}><Globe size={13} className="text-base-content/50 shrink-0" /><span className="truncate flex-1">{d.host}</span><ExternalLink size={11} className="text-base-content/40" /></a>)}
+            </Section>
+          );
+        })()}
+        <Section title="Flux par type" count={model.flows.length}>
+          <div className="space-y-1.5">
+            {(Object.keys(vias) as (keyof typeof VIA_COLOR)[]).map((v) => (
+              <div key={v} className="flex items-center gap-2 text-sm">
+                <ViaBadge via={v} /><div className="flex-1 h-1.5 rounded-full bg-base-200 overflow-hidden"><div className="h-full" style={{ width: `${(vias[v] / Math.max(1, model.flows.length)) * 100}%`, background: VIA_COLOR[v] }} /></div><span className="tabular-nums w-6 text-right">{vias[v]}</span>
+              </div>
+            ))}
+          </div>
+        </Section>
+        <Section title="Constats de cohérence" count={f.length} open={f.length > 0 && f.length < 8}>
+          {f.length === 0 ? <p className="text-sm text-success">Aucun constat.</p> : (
+            <>
+              <div className="flex gap-1.5 text-xs">
+                {sev("error") > 0 && <span className="badge badge-error badge-soft">{sev("error")} erreur{sev("error") > 1 ? "s" : ""}</span>}
+                {sev("warning") > 0 && <span className="badge badge-warning badge-soft">{sev("warning")} avertissement{sev("warning") > 1 ? "s" : ""}</span>}
+                {sev("info") > 0 && <span className="badge badge-info badge-soft">{sev("info")} infos</span>}
+              </div>
+              {f.slice(0, 6).map((x, i) => <div key={i} className={`alert alert-soft ${sevClass(x.severity)} py-1.5 text-xs`}><TriangleAlert size={13} /><span className="min-w-0"><b>{x.code}</b> · {x.message}</span></div>)}
+            </>
+          )}
+        </Section>
+        <p className="text-xs text-base-content/50 leading-relaxed">Cliquez une carte ou un lien pour le détail · double-clic pour déplier une stack · <kbd className="kbd kbd-xs">/</kbd> chercher · <kbd className="kbd kbd-xs">Échap</kbd> désélectionner.</p>
+      </div>
+    </Frame>
+  );
+}
+
+export default function DetailPanel({ model, selection, status, coolifyAvailable, onPick, onClose }: Props) {
+  if (!selection) return <Overview model={model} status={status} coolifyAvailable={coolifyAvailable} onClose={onClose} />;
   if (selection.type === "edge") {
     return (
-      <div className="p-4 space-y-3">
-        <Header title={selection.title} sub={`${selection.flows.length} flux`} icon={<NodeIcon name="" kind="host" size={22} />} onClose={onClose} />
-        {selection.flows.map((rf) => <FlowRow key={rf.index} rf={rf} onPick={onPick} />)}
-      </div>
+      <Frame>
+        <Header title={selection.title} sub={`${selection.flows.length} flux`} icon={<ArrowLeftRight size={22} className="text-base-content/60" />} onClose={onClose} />
+        <div className="p-4 space-y-2.5">
+          {selection.flows.map((rf) => (
+            <div key={rf.index} className="rounded-lg bg-base-200/50 p-2 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-mono min-w-0">
+                <button className="link link-hover truncate" title={rf.flow.de} onClick={() => onPick(endpointTarget(rf.from))}>{rf.flow.de}</button>
+                <ArrowRight size={12} className="shrink-0 text-base-content/50" />
+                <button className="link link-hover truncate" title={rf.flow.vers} onClick={() => onPick(endpointTarget(rf.to))}>{rf.flow.vers}</button>
+              </div>
+              <FlowLine rf={rf} />
+            </div>
+          ))}
+        </div>
+      </Frame>
     );
   }
   const id = selection.id;
@@ -141,12 +286,11 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
   const { incoming, outgoing, internal } = flowsOf(model, id);
   const findings = model.view.findings.filter((f) => {
     const first = f.subject.split(" → ")[0];
-    return stack ? first === id || first.startsWith(`${id}/`) : container ? first === id : first === id;
+    return stack ? first === id || first.startsWith(`${id}/`) : first === id;
   });
   const stackStatus = stack ? status.get(stack.id) : container ? status.get(container.stack) : undefined;
-  const sevClass = (s: Severity) => (s === "error" ? "alert-error" : s === "warning" ? "alert-warning" : "alert-info");
 
-  let title = id, sub = "", kind: Parameters<typeof NodeIcon>[0]["kind"] = "container", iconName = id.split("/").pop() ?? id;
+  let title = id, sub = "", kind: Parameters<typeof NodeIcon>[0]["kind"] = "container", iconName = leaf(id);
   if (stack) { title = stack.name; sub = `Stack · ${stack.server}`; kind = "stack"; iconName = stack.name; }
   else if (container) { title = container.name; sub = `Conteneur · ${container.stack}`; iconName = container.name; }
   else if (id.startsWith("ext:")) { title = model.externals.get(id)?.label ?? id.slice(4); sub = "Extérieur"; kind = "external"; iconName = id.slice(4); }
@@ -154,62 +298,46 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
   else if (id.startsWith("host:")) { title = `Hôte ${id.slice(5)}`; sub = model.servers.find((s) => s.id === id.slice(5))?.host ?? ""; kind = "host"; }
   else if (id.startsWith("srv:")) { title = id.slice(4); sub = `Serveur · ${model.servers.find((s) => s.id === id.slice(4))?.host ?? ""}`; kind = "server"; iconName = title; }
 
+  const st = stackStatus ? STATE_STYLE[stackStatus.state] : STATE_STYLE.unknown;
   return (
-    <div className="p-4 space-y-5">
-      <Header title={title} sub={sub} icon={<NodeIcon name={iconName} kind={kind} size={24} />} onClose={onClose}
-        state={stackStatus?.state}>
-        {stack?.exposed && <span className="badge badge-sm badge-warning badge-soft gap-1"><Globe size={11} />publique</span>}
-        {stack?.hasDb && <span className="badge badge-sm badge-info badge-soft gap-1"><Database size={11} />base</span>}
-        {container?.db && <span className="badge badge-sm badge-info badge-soft gap-1"><Database size={11} />{container.db === "stockage" ? "avec stockage" : "sans stockage"}</span>}
+    <Frame>
+      <Header title={title} sub={sub} icon={<NodeIcon name={iconName} kind={kind} size={26} />} onClose={onClose} onCenter={() => onPick(stack?.id ?? container?.id ?? id)}>
+        {(stack || container) && <span className={`badge badge-md gap-1.5 bg-base-200 border-0 font-semibold ${st.text}`}><StateDot state={stackStatus?.state ?? "unknown"} />{st.label}</span>}
+        {stack?.exposed && <span className="badge badge-md badge-warning badge-soft gap-1"><Globe size={12} />publique</span>}
+        {stack?.hasDb && <span className="badge badge-md badge-info badge-soft gap-1"><Database size={12} />base</span>}
+        {container?.db && <span className="badge badge-md badge-info badge-soft gap-1"><Database size={12} />{container.db === "stockage" ? "avec stockage" : "sans stockage"}</span>}
       </Header>
-      {(stack || container) && (
-        <Section title="Coolify"><CoolifyBlock status={stackStatus} available={coolifyAvailable} /></Section>
-      )}
-      {stack && (
-        <Section title="Conteneurs" count={stack.containers.length}>
-          <ul className="space-y-1">
-            {stack.containers.map((c) => (
-              <li key={c.id}>
-                <button className="flex items-center gap-2 w-full text-left text-sm px-2 py-1 rounded hover:bg-base-200" onClick={() => onPick(c.id)}>
-                  <NodeIcon name={c.name} size={15} className="shrink-0" /><span className="truncate flex-1">{c.name}</span>
-                  {c.db && <span className="badge badge-xs badge-info badge-soft">{c.db === "stockage" ? "stockage" : "sans stockage"}</span>}
-                </button>
-              </li>
-            ))}
-            {!stack.containers.length && <li className="text-sm text-base-content/60">Aucun conteneur connu.</li>}
-          </ul>
-        </Section>
-      )}
-      {findings.length > 0 && (
-        <Section title="Constats de cohérence" count={findings.length}>
-          {findings.map((f, i) => (
-            <div key={i} className={`alert alert-soft ${sevClass(f.severity)} py-2 text-xs`}><TriangleAlert size={14} /><span><b>{f.code}</b> · {f.message}</span></div>
-          ))}
-        </Section>
-      )}
-      <Section title="Flux entrants" count={incoming.length}>
-        {incoming.length ? <div className="space-y-2.5">{incoming.map((rf) => <FlowRow key={rf.index} rf={rf} dir="in" onPick={onPick} />)}</div> : <p className="text-sm text-base-content/60">Aucun.</p>}
-      </Section>
-      <Section title="Flux sortants" count={outgoing.length}>
-        {outgoing.length ? <div className="space-y-2.5">{outgoing.map((rf) => <FlowRow key={rf.index} rf={rf} dir="out" onPick={onPick} />)}</div> : <p className="text-sm text-base-content/60">Aucun.</p>}
-      </Section>
-      {internal > 0 && <p className="text-xs text-base-content/50">{internal} flux interne{internal > 1 ? "s" : ""} entre conteneurs de cette stack (visibles au niveau Conteneurs).</p>}
-    </div>
-  );
-}
-
-function Header({ title, sub, icon, onClose, state, children }: { title: string; sub: string; icon: ReactNode; onClose: () => void; state?: Parameters<typeof StateDot>[0]["state"]; children?: ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <div className="flex items-start gap-3">
-        <span className="grid place-items-center w-11 h-11 rounded-xl bg-white ring-1 ring-base-300 shrink-0">{icon}</span>
-        <div className="min-w-0 flex-1">
-          <h2 className="font-bold text-lg leading-tight break-words flex items-center gap-2">{title}{state && <StateDot state={state} />}</h2>
-          <div className="text-xs text-base-content/60 break-all">{sub}</div>
-        </div>
-        <button className="btn btn-ghost btn-xs btn-square" onClick={onClose} aria-label="Fermer"><X size={16} /></button>
+      <div className="p-4 space-y-3">
+        {(stack || container) && <Section title="Coolify"><CoolifyCard status={stackStatus} available={coolifyAvailable} /></Section>}
+        {(stack || container) && (stack?.exposed || domainsOf(stackStatus).length > 0) && (
+          <Exposure stackStatus={stackStatus} exposed={!!stack?.exposed || !!container} available={coolifyAvailable}
+            internal={[...new Set(incoming.filter((r) => r.flow.via === "public").flatMap((r) => r.flow.ports_internes))]} />
+        )}
+        {stack && (
+          <Section title="Conteneurs" count={stack.containers.length}>
+            <ul className="space-y-0.5">
+              {stack.containers.map((c) => (
+                <li key={c.id}>
+                  <button className="flex items-center gap-2.5 w-full text-left text-sm px-1.5 py-1 rounded-lg hover:bg-base-200" onClick={() => onPick(c.id)}>
+                    <span className="grid place-items-center w-7 h-7 rounded-lg bg-white ring-1 ring-base-300 shrink-0"><NodeIcon name={c.name} size={16} /></span>
+                    <span className="truncate flex-1" title={c.name}>{c.name}</span>
+                    {c.db && <span className="badge badge-sm badge-info badge-soft gap-1 shrink-0"><Database size={10} />{c.db === "stockage" ? "stockage" : "sans stockage"}</span>}
+                  </button>
+                </li>
+              ))}
+              {!stack.containers.length && <li className="text-sm text-base-content/60">Aucun conteneur connu.</li>}
+            </ul>
+          </Section>
+        )}
+        {findings.length > 0 && (
+          <Section title="Constats" count={findings.length}>
+            {findings.map((f, i) => <div key={i} className={`alert alert-soft ${sevClass(f.severity)} py-1.5 text-xs`}><TriangleAlert size={13} /><span className="min-w-0"><b>{f.code}</b> · {f.message}</span></div>)}
+          </Section>
+        )}
+        <Section title="Flux entrants" count={incoming.length}><FlowGroups flows={incoming} dir="in" onPick={onPick} /></Section>
+        <Section title="Flux sortants" count={outgoing.length}><FlowGroups flows={outgoing} dir="out" onPick={onPick} /></Section>
+        {internal > 0 && <p className="text-xs text-base-content/50 px-1">{internal} flux interne{internal > 1 ? "s" : ""} entre conteneurs de cette stack (visibles au niveau Conteneurs).</p>}
       </div>
-      {children && <div className="flex flex-wrap gap-1.5">{children}</div>}
-    </div>
+    </Frame>
   );
 }
