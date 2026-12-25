@@ -79,6 +79,10 @@ function ResLogo({ job, size = 40 }: { job: BackupJob; size?: number }) {
   );
 }
 
+/** Ressource = stack sauvegardée (« data2/paperless »). Repli : chemin de la première source, puis nom du job. */
+const resKey = (j: BackupJob) => j.stack ?? (j.sources[0]?.split("#")[0].split("/").slice(0, 2).join("/") || j.id);
+const resName = (key: string) => (key.split("/").pop() ?? key).replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+
 /** Logos distincts des ressources d'un namespace (aperçu sur sa carte). */
 function LogoStrip({ jobs, max = 6 }: { jobs: BackupJob[]; max?: number }) {
   const logos = useMemo(() => [...new Set(jobs.map(logoOfJob).filter((l): l is string => !!l))], [jobs]);
@@ -377,8 +381,9 @@ function NamespaceCard({ id, nom, jobs, orphans }: { id: string; nom: string; jo
   const worst = worstOf(jobs.filter((j) => j.active)), c = countBy(jobs);
   const last = jobs.map((j) => j.last_run.at).filter((x): x is string => !!x).sort().pop() ?? null;
   const tools = TOOLS.filter((t) => jobs.some((j) => j.tool === t));
+  const nbRes = new Set(jobs.map(resKey)).size;
   return (
-    <Link to={`?ns=${encodeURIComponent(id)}`} className="group block bg-base-100 border border-base-300 rounded-box p-4 space-y-3 transition hover:border-primary/60 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Namespace ${nom} : ${SEV_STYLE[worst].label}, ${plural(jobs.length, "ressource")}`}>
+    <Link to={`?ns=${encodeURIComponent(id)}`} className="group block bg-base-100 border border-base-300 rounded-box p-4 space-y-3 transition hover:border-primary/60 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Namespace ${nom} : ${SEV_STYLE[worst].label}, ${plural(nbRes, "ressource")}`}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold leading-tight truncate" title={nom}>{nom}</h3>
@@ -389,7 +394,7 @@ function NamespaceCard({ id, nom, jobs, orphans }: { id: string; nom: string; jo
       <LogoStrip jobs={jobs} />
       <SevBar jobs={jobs} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/60">
-        <span className="font-medium text-base-content/80">{plural(jobs.length, "ressource")}</span>
+        <span className="font-medium text-base-content/80">{plural(nbRes, "ressource")} <span className="font-normal text-base-content/55">({plural(jobs.length, "job")})</span></span>
         {SEV_ORDER.filter((s) => s !== "ok" && c[s] > 0).map((s) => <span key={s} className={SEV_STYLE[s].text}>{c[s]} {SEV_STYLE[s].label.toLowerCase()}</span>)}
         {orphans > 0 && <span className="text-warning">{plural(orphans, "orphelin")}</span>}
         <span className="ml-auto">{ago(last)}</span>
@@ -401,28 +406,39 @@ function NamespaceCard({ id, nom, jobs, orphans }: { id: string; nom: string; jo
 
 // --- Vue d'un namespace : ses ressources en cartes ---
 
-function ResourceCard({ job, selected, onPick }: { job: BackupJob; selected: boolean; onPick: () => void }) {
-  const sev = severity(job);
+/** Une ressource (stack) : logo, nom, état pire-de, barre d'état et une ligne compacte par sauvegarde. */
+function ResourceGroup({ g, sel, onSel }: { g: { key: string; nom: string; jobs: BackupJob[] }; sel: string | null; onSel: (id: string | null) => void }) {
+  const act = g.jobs.filter((j) => j.active), gw = worstOf(act);
   return (
-    <button type="button" onClick={onPick} aria-pressed={selected}
-      className={`min-w-0 text-left bg-base-100 border rounded-box p-3.5 space-y-2.5 transition hover:shadow-md ${selected ? "border-primary ring-2 ring-primary/30" : "border-base-300 hover:border-primary/50"} ${job.active ? "" : "opacity-60"}`}>
-      <div className="flex items-start gap-3">
-        <ResLogo job={job} />
+    <section className="min-w-0 bg-base-100 border border-base-300 rounded-box p-4 space-y-3" aria-label={g.nom}>
+      <div className="flex items-center gap-3">
+        <ResLogo job={g.jobs[0]} size={48} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><SevDot sev={sev} /><span className="font-medium truncate" title={job.nom}>{job.nom}</span></div>
-          <p className="text-xs text-base-content/50 font-mono truncate" title={job.sources.join("\n")}>{job.sources[0] ?? "—"}{job.sources.length > 1 && ` +${job.sources.length - 1}`}</p>
+          <h3 className="font-semibold leading-tight truncate" title={g.nom}>{g.nom}</h3>
+          <p className="text-xs text-base-content/50 font-mono truncate" title={g.key}>{g.key}</p>
         </div>
+        <span className={`badge badge-sm badge-soft gap-1.5 shrink-0 ${SEV_STYLE[gw].badge}`}><SevDot sev={gw} />{SEV_STYLE[gw].label}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <ToolBadge tool={job.tool} />
-        <HcBadge state={job.healthcheck.state} />
-        {!job.active && <span className="badge badge-sm badge-ghost">inactif</span>}
-      </div>
-      <div className="flex items-center gap-2 text-xs text-base-content/60">
-        <span title={job.last_run.at ? fmtDate(job.last_run.at) : undefined}>{ago(job.last_run.at)} <span className={job.last_run.state === "echec" ? "text-error" : ""}>· {RUN_LABEL[job.last_run.state].toLowerCase()}</span></span>
-        <code className="ml-auto">{job.cron}</code>
-      </div>
-    </button>
+      <SevBar jobs={g.jobs} />
+      <ul className="space-y-1">
+        {g.jobs.map((j) => {
+          const selected = sel === j.id;
+          return (
+            <li key={j.id}>
+              <button type="button" data-job={j.id} aria-pressed={selected} onClick={() => onSel(selected ? null : j.id)}
+                className={`w-full min-w-0 text-left rounded-lg px-2.5 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 transition ${selected ? "bg-primary/10 ring-2 ring-primary/40" : "bg-base-200/60 hover:bg-base-200"} ${j.active ? "" : "opacity-60"}`}>
+                <SevDot sev={severity(j)} />
+                <ToolBadge tool={j.tool} />
+                <span className="font-medium text-sm truncate min-w-0 flex-1 basis-32" title={j.nom}>{j.nom}</span>
+                <span className="text-xs text-base-content/60 whitespace-nowrap" title={j.last_run.at ? fmtDate(j.last_run.at) : undefined}>{ago(j.last_run.at)}{j.last_run.state === "echec" && <span className="text-error"> · échec</span>}</span>
+                <HcBadge state={j.healthcheck.state} />
+                {!j.active && <span className="badge badge-xs badge-ghost">inactif</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -436,9 +452,17 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
   const jobs = useMemo(() => {
     const t = q.trim().toLowerCase();
     return all
-      .filter((j) => (tool === "all" || j.tool === tool) && (sev === "all" || severity(j) === sev) && (!t || [j.nom, j.id, j.healthcheck.slug, j.stack ?? "", ...j.sources].some((x) => x.toLowerCase().includes(t))))
+      .filter((j) => (tool === "all" || j.tool === tool) && (sev === "all" || severity(j) === sev) && (!t || [j.nom, j.id, j.healthcheck.slug, j.stack ?? "", resName(resKey(j)), ...j.sources].some((x) => x.toLowerCase().includes(t))))
       .sort((a, b) => SEV_ORDER.indexOf(severity(a)) - SEV_ORDER.indexOf(severity(b)) || a.nom.localeCompare(b.nom, "fr"));
   }, [all, tool, sev, q]);
+  /** Regroupement par application (stack) : ses bases et ses fichiers ensemble, les groupes en difficulté d'abord. */
+  const groups = useMemo(() => {
+    const m = new Map<string, BackupJob[]>();
+    for (const j of jobs) { const k = resKey(j); m.set(k, [...(m.get(k) ?? []), j]); }
+    return [...m.entries()]
+      .map(([key, js]) => ({ key, nom: resName(key), jobs: js.sort((a, b) => SEV_ORDER.indexOf(severity(a)) - SEV_ORDER.indexOf(severity(b)) || a.tool.localeCompare(b.tool)) }))
+      .sort((x, y) => SEV_ORDER.indexOf(worstOf(x.jobs)) - SEV_ORDER.indexOf(worstOf(y.jobs)) || x.nom.localeCompare(y.nom, "fr"));
+  }, [jobs]);
   const selected = all.find((j) => j.id === sel) ?? null;
   const c = countBy(all), worst = worstOf(all.filter((j) => j.active));
 
@@ -473,18 +497,9 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
 
       <div className={`grid grid-cols-1 gap-4 ${selected ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : ""} items-start`}>
         <div className="space-y-5 min-w-0">
-          {TOOLS.map((t) => {
-            const group = jobs.filter((j) => j.tool === t);
-            if (group.length === 0) return null;
-            return (
-              <section key={t} className="space-y-2" aria-label={TOOL_HINT[t]}>
-                <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-base-content/55"><ToolBadge tool={t} />{TOOL_HINT[t]} · {group.length}</h3>
-                <div className={`grid grid-cols-1 gap-3 ${selected ? "sm:grid-cols-2" : "sm:grid-cols-2 xl:grid-cols-3"}`}>
-                  {group.map((j) => <ResourceCard key={j.id} job={j} selected={sel === j.id} onPick={() => onSel(sel === j.id ? null : j.id)} />)}
-                </div>
-              </section>
-            );
-          })}
+          <div className={`grid grid-cols-1 gap-3 ${selected ? "xl:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-3"}`}>
+            {groups.map((g) => <ResourceGroup key={g.key} g={g} sel={sel} onSel={onSel} />)}
+          </div>
           {jobs.length === 0 && (
             <div className="bg-base-100 border border-dashed border-base-300 rounded-box py-10 text-center text-base-content/60 text-sm">
               {all.length === 0 ? "Aucune ressource dans ce namespace." : "Aucune ressource ne correspond aux filtres."}

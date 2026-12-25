@@ -19,7 +19,7 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     chk('verdict', /échec|surveiller|sauvegardé/i.test(await p.getByRole('region', { name: 'État global' }).innerText()));
     const cards = p.locator('a[href*="?ns="]');
     chk('cartes de namespaces (≥ 3)', (await cards.count()) >= 3);
-    chk('aucune ressource listée sur l\'accueil', (await p.locator('button[aria-pressed]').count()) === 0);
+    chk('aucune ressource listée sur l\'accueil', (await p.locator('[data-job]').count()) === 0);
     chk('aucun <table>', (await p.locator('table').count()) === 0);
     chk('logos sur les cartes d\'accueil', (await cards.first().locator('img').count()) >= 1);
     chk('pas de débordement (accueil)', await noOverflow(p));
@@ -31,11 +31,15 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     // 3. Namespace : cartes de ressources, détail latéral
     await p.locator('a[href*="ns=silvain-eu-cloud-provider"]').click(); await p.waitForTimeout(500);
     chk('URL ?ns=', /[?&]ns=silvain-eu-cloud-provider/.test(p.url()));
-    const res = p.locator('button[aria-pressed]').filter({ has: p.locator('code') });
-    chk('cartes de ressources (≥ 8)', (await res.count()) >= 8);
+    const res = p.locator('[data-job]');
+    chk('lignes de sauvegarde (≥ 8)', (await res.count()) >= 8);
     chk('aucun <table> (namespace)', (await p.locator('table').count()) === 0);
-    chk('logos présents', (await res.locator('img').count()) >= 5);
-    chk('les problèmes d\'abord', /Riftbound|Pelican|Garage|Keycloak|Warpgate/i.test(await res.first().innerText()));
+    chk('regroupé par application (stack)', (await p.locator('main section[aria-label="Pelican"] [data-job]').count()) === 2);
+    chk('une carte par ressource (moins de cartes que de jobs)', (await p.locator('main section[aria-label]:has([data-job])').count()) < (await res.count()));
+    chk('carte de ressource : logo et nom', await p.locator('main section[aria-label="Pelican"] img').first().isVisible());
+    chk('filtre : une ressource plusieurs jobs, outils mélangés', /Databasus/.test(await p.locator('main section[aria-label="Pelican"]').innerText()) && /Zerobyte/.test(await p.locator('main section[aria-label="Pelican"]').innerText()));
+    chk('logos présents', (await p.locator('main section:has([data-job]) img').count()) >= 5);
+    chk('les ressources en difficulté d\'abord', /Pelican|Garage|Keycloak|Warpgate|Healthcheck/i.test(await res.first().innerText()));
     chk('pas de débordement (namespace)', await noOverflow(p));
     await res.first().click(); await p.waitForTimeout(400);
     chk('détail latéral', await p.locator('aside[aria-label^="Détail"]').isVisible());
@@ -69,9 +73,9 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     chk('cartes lisibles en sombre', await p.locator('a[href*="?ns="]').first().isVisible());
     await p.screenshot({ path: C + '19-sauvegardes-accueil-sombre.png' });
     await p.goto(BASE + '/sauvegardes?ns=silvain-eu-cloud-provider'); await p.waitForTimeout(1200);
-    chk('ressources en sombre', (await p.locator('button[aria-pressed]').count()) >= 8);
+    chk('ressources en sombre', (await p.locator('[data-job]').count()) >= 8);
     chk('aucun <table> (sombre)', (await p.locator('table').count()) === 0);
-    await p.locator('button[aria-pressed]').first().click(); await p.waitForTimeout(400);
+    await p.locator('[data-job]').first().click(); await p.waitForTimeout(400);
     await p.screenshot({ path: C + '19-sauvegardes-namespace-sombre.png' });
     // 7. Mobile 390
     for (const t of ['light', 'dark']) {
