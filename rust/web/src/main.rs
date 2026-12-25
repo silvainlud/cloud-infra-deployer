@@ -6,6 +6,7 @@ use deployer_application::{
     ConsistencyPipeline, PipelineRegistry, QueryService, RunService, SystemClock,
 };
 use deployer_domain::{Identity, Policy};
+use deployer_web::config::infra_dir_problem;
 use deployer_web::{router, AppState, AuthMode, Config, Sessions};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
@@ -27,6 +28,10 @@ async fn main() {
         }
     };
 
+    if let Some(aide) = infra_dir_problem(&cfg.infra_dir) {
+        tracing::warn!("{aide}");
+        eprintln!("AVERTISSEMENT : {aide}");
+    }
     let repo = Arc::new(FsInfraRepo::new(&cfg.infra_dir));
     // Équipes Coolify : celles que nomment les `.coolify.yaml` du dépôt (convention COOLIFY_<NOM>_URL / _TOKEN).
     let teams: Vec<String> = {

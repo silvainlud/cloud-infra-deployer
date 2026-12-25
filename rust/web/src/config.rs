@@ -1,7 +1,7 @@
 //! Configuration par variables d'environnement.
 
 use deployer_adapters::oidc::OidcConfig;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -25,6 +25,24 @@ fn list(name: &str, default: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// Aide affichée quand le dépôt cloud-infra (dossier `src/`) est introuvable ; `None` si tout va bien.
+pub fn infra_dir_problem(dir: &Path) -> Option<String> {
+    if dir.join("src").is_dir() {
+        return None;
+    }
+    let raison = if dir.exists() {
+        "ne contient pas de dossier `src/`"
+    } else {
+        "n'existe pas"
+    };
+    Some(format!(
+        "dépôt cloud-infra introuvable : {} {raison}. Définir CLOUD_INFRA_DIR vers le clone de cloud-infra \
+         (chemin absolu, ex. CLOUD_INFRA_DIR=$HOME/cloud-infra) ; `make rust-run` le déduit de ../cloud-infra. \
+         Dans le conteneur, monter le dépôt sur /cloud-infra.",
+        dir.display()
+    ))
 }
 
 impl Config {
@@ -70,5 +88,40 @@ impl Config {
             secure_cookies,
             version: get("DEPLOYER_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dossier_temp(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("deployer-cfg-{}-{nom}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn depot_absent_donne_une_aide() {
+        let d = dossier_temp("absent").join("inexistant");
+        let msg = infra_dir_problem(&d).expect("problème attendu");
+        assert!(msg.contains("n'existe pas") && msg.contains("CLOUD_INFRA_DIR"));
+    }
+
+    #[test]
+    fn depot_sans_src_donne_une_aide() {
+        let d = dossier_temp("sans-src");
+        let msg = infra_dir_problem(&d).expect("problème attendu");
+        assert!(msg.contains("src/"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn depot_valide_ne_signale_rien() {
+        let d = dossier_temp("ok");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        assert!(infra_dir_problem(&d).is_none());
+        let _ = std::fs::remove_dir_all(d);
     }
 }

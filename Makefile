@@ -35,8 +35,10 @@ rust-test: ## cargo test
 rust-build: ## Binaire release deployer-web
 	cd rust && cargo build --release -p deployer-web
 
+CLOUD_INFRA_DIR ?= $(abspath $(CURDIR)/../cloud-infra)
+
 rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080)
-	cd rust && DEPLOYER_AUTH_DEV=1 CLOUD_INFRA_DIR=../../cloud-infra DEPLOYER_DATA_DIR=/tmp/deployer-data \
+	cd rust && DEPLOYER_AUTH_DEV=1 CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_DATA_DIR=/tmp/deployer-data \
 	DEPLOYER_WEB_DIST=../web/dist DEPLOYER_LISTEN=127.0.0.1:8080 cargo run -p deployer-web
 
 # --- Front (web/) ---
