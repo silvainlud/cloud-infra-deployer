@@ -4,7 +4,7 @@ import { fmtDate } from "../format";
 import type { BackupsView, ResourceStatus, Severity } from "../types";
 import { NodeIcon } from "./icons";
 import { type Endpoint, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
-import { StateDot } from "./nodes";
+import { PortIcon, StateDot, TONE } from "./nodes";
 import { HC_LABEL, jobsOf, portsOf, type Port } from "./ports";
 import { domainsOf, middlewaresOf, STATE_STYLE, type StackStatus } from "./status";
 
@@ -38,7 +38,7 @@ export function flowsOf(model: Model, id: string) {
   return { incoming, outgoing, internal };
 }
 
-export type Selection = { type: "node"; id: string; section?: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string; source?: string; target?: string } | null;
+export type Selection = { type: "node"; id: string; section?: string } | { type: "port"; stack: string; key: string } | { type: "edge"; id: string; flows: ResolvedFlow[]; title: string; source?: string; target?: string } | null;
 
 
 /** Rôle d'un conteneur d'après son stockage déclaré et son nom (indicatif). */
@@ -164,6 +164,71 @@ function CoolifyCard({ status, available, only, onSelect }: { status: StackStatu
         );
       })}
     </div>
+  );
+}
+
+/** Vue d'un connecteur de bord : sens, flux qui y passent (conteneur → cible), détail propre au type. */
+function ConnectorView({ model, sel, status, backups, coolifyAvailable, onPick, onClose }: { model: Model; sel: { stack: string; key: string }; status: Map<string, StackStatus>; backups?: BackupsView; coolifyAvailable: boolean; onPick: (id: string) => void; onClose: () => void }) {
+  const stack = model.stacks.get(sel.stack);
+  const stackStatus = status.get(sel.stack);
+  const port = stack ? portsOf(model, sel.stack, { backups, status: stackStatus }).find((p) => p.key === sel.key) : undefined;
+  if (!stack || !port) {
+    return (
+      <Frame>
+        <Header title="Connecteur" sub="Introuvable" icon={<ArrowLeftRight size={22} className="text-base-content/60" />} onClose={onClose} />
+        <div className="p-4"><p className="text-sm text-base-content/60">Ce connecteur n'existe plus (flux filtrés ou stack repliée).</p><button className="btn btn-sm mt-2" onClick={() => onPick(sel.stack)}>Retour à la stack</button></div>
+      </Frame>
+    );
+  }
+  const dir = port.group === "in" || port.key === "svc:logs" ? "in" : "out";
+  const dirLabel = port.group === "svc" ? "Service transverse" : dir === "in" ? "Entrée" : "Sortie";
+  const kindTitle = { http: "HTTP exposé (Traefik)", internet: "Internet", tailnet: "Tailnet (Headscale)", local: "Réseau Docker local", vpn: "VPN", sso: "SSO Keycloak", logs: "Logs (Dozzle)", backup: port.tool === "zerobyte" ? "Sauvegarde Zerobyte" : "Sauvegarde Databasus" }[port.kind];
+  const flows = port.flows;
+  const tailNodes = port.kind === "vpn" ? [...new Set(flows.map((rf) => (rf.to.stack === stack.id ? rf.from : rf.to)).map((e) => e.stack ?? e.id))] : [];
+  const jobs = port.kind === "backup" ? jobsOf(backups, stack.id, true).filter((j) => j.tool === port.tool) : [];
+  return (
+    <Frame>
+      <Header title={kindTitle} sub={`${dirLabel} · ${stack.name}`} icon={<span className={`grid place-items-center w-9 h-9 rounded-full border-2 bg-base-100 ${TONE[port.tone]}`}><PortIcon p={port} size={18} /></span>} onClose={onClose} onCenter={() => onPick(stack.id)}
+        crumbs={[{ label: stack.server, onClick: () => onPick(`srv:${stack.server}`) }, { label: stack.name, onClick: () => onPick(stack.id) }, { label: kindTitle }]}>
+        <span className="badge badge-md badge-ghost">{dirLabel}</span>
+        {port.count > 0 && port.kind !== "backup" && <span className="badge badge-md badge-ghost">{port.count} flux</span>}
+      </Header>
+      <div className="p-4 space-y-3">
+        {port.kind === "http" && dir === "in" && (
+          <Exposure stackStatus={stackStatus} exposed available={coolifyAvailable} internal={[...new Set(flows.flatMap((r) => r.flow.ports_internes))]} />
+        )}
+        {port.kind === "vpn" && (
+          <Section title="VPN">
+            <p className="text-sm">{port.title.replace("VPN · ", "")}</p>
+            {port.lines.filter((l) => l.startsWith("conteneur") || l.startsWith("tag")).map((l, i) => <p key={i} className="text-xs text-base-content/65">{l}</p>)}
+            {tailNodes.length > 0 && <div className="space-y-0.5">{tailNodes.map((n) => <button key={n} className="link link-hover text-sm block" onClick={() => onPick(n)}>{n}</button>)}</div>}
+            {!tailNodes.length && <p className="text-xs text-base-content/55">Aucun autre nœud joint par ce lien tailnet.</p>}
+          </Section>
+        )}
+        {port.kind === "backup" && (
+          <Section title="Sauvegarde" count={jobs.length}>
+            {jobs.map((j) => (
+              <div key={j.id} className="rounded-lg bg-base-200/60 px-2.5 py-1.5 text-sm space-y-0.5">
+                <div className="flex items-center gap-2"><span className="font-medium truncate flex-1" title={j.id}>{j.nom}</span><span className="badge badge-sm badge-soft">{HC_LABEL[j.healthcheck.state]}</span></div>
+                <div className="text-xs text-base-content/60">{j.cron} ({j.tz}) · rétention {j.retention}</div>
+                <div className="text-xs text-base-content/60 break-all">sources : {j.sources.join(", ")}</div>
+                <div className="text-xs text-base-content/60">dernier ping : {j.healthcheck.last_ping ? fmtDate(j.healthcheck.last_ping) : "aucun"}</div>
+                <div className="text-xs flex gap-3">{j.tool_url && <a className="link" href={j.tool_url} target="_blank" rel="noreferrer noopener">{j.tool === "databasus" ? "Databasus" : "Zerobyte"}</a>}{j.healthcheck.url && <a className="link" href={j.healthcheck.url} target="_blank" rel="noreferrer noopener">Healthchecks</a>}</div>
+              </div>
+            ))}
+            {!jobs.length && <p className="text-xs text-base-content/55">Aucun job pour cet outil (API des sauvegardes indisponible ?).</p>}
+          </Section>
+        )}
+        {port.kind === "sso" && <Section title="SSO"><p className="text-sm">Les conteneurs de cette stack s'authentifient auprès de Keycloak.</p><p className="text-xs text-base-content/55">Client et realm : non décrits dans reseau.yaml.</p></Section>}
+        {port.kind === "logs" && <Section title="Logs"><p className="text-sm">Les journaux de cette stack sont lus par Dozzle.</p></Section>}
+        {port.kind !== "backup" && (
+          <Section title={dir === "in" ? "Flux entrants" : "Flux sortants"} count={flows.length}>
+            <FlowGroups flows={flows} dir={dir} onPick={onPick} />
+            {flows.length > 0 && dir === "out" && <p className="text-[11px] text-base-content/50">Chaque flux part d'un conteneur de la stack, rejoint ce connecteur, puis la cible.</p>}
+          </Section>
+        )}
+      </div>
+    </Frame>
   );
 }
 
@@ -471,6 +536,7 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
   const subStack = selId ? model.stacks.get(selId) : undefined;
   const subRes = subStack ? status.get(subStack.id)?.resources.find((r) => r.uuid === subUuid) : undefined;
   if (subStack && subRes) return <ResourceView model={model} stack={subStack} status={status.get(subStack.id)} res={subRes} coolifyAvailable={coolifyAvailable} onPick={onPick} onBack={() => setSubUuid(null)} onClose={onClose} />;
+  if (selection?.type === "port") return <ConnectorView model={model} sel={selection} status={status} backups={backups} coolifyAvailable={coolifyAvailable} onPick={onPick} onClose={onClose} />;
   if (!selection) return <Overview model={model} status={status} coolifyAvailable={coolifyAvailable} onClose={onClose} onPick={onPick} />;
   if (selection.type === "edge") {
     return (

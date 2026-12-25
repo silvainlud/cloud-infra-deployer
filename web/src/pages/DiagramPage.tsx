@@ -39,6 +39,13 @@ function searchHits(model: Model, q: string): Hit[] {
 /** Nœuds et arêtes à garder en évidence quand on sélectionne un nœud ou un lien. */
 function activeSet(nodes: Node[], edges: Edge[], sel: Selection) {
   if (!sel) return null;
+  if (sel.type === "port") {
+    const pid = `port:${sel.stack}:${sel.key}`;
+    const es = edges.filter((e) => e.source === pid || e.target === pid);
+    const ids = new Set<string>([pid, sel.stack, `overlay:${sel.stack}`]);
+    for (const e of es) { ids.add(e.source); ids.add(e.target); const pa = nodes.find((n) => n.id === e.source || n.id === e.target)?.parentId; if (pa) ids.add(pa); }
+    return { nodes: ids, edges: new Set(es.map((e) => e.id)) };
+  }
   const parent = new Map(nodes.map((n) => [n.id, n.parentId ?? (n.type === "port" ? (n.data as unknown as { owner: string }).owner : undefined)]));
   const incident = (e: Edge, id: string) => [e.source, e.target].some((x) => x === id || parent.get(x) === id || parent.get(x) === `overlay:${id}`);
   let base = sel.type === "node" ? edges.filter((e) => incident(e, sel.id)) : edges.filter((e) => e.id === sel.id);
@@ -118,7 +125,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     return m;
   }, [model, level, backups, statusIndex, hideSvc]);
   const onPort = useCallback((id: string, p: Port | null, click?: boolean) => {
-    if (click && p) { setSelection({ type: "node", id, section: p.section }); setOverview(false); return; }
+    if (click && p) { setSelection({ type: "port", stack: id, key: p.key }); setOverview(false); return; }
     setHoverPort(p);
   }, []);
 
@@ -131,7 +138,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         data: {
           ...n.data,
           dim: !!active && n.type !== "zone" && !active.nodes.has(n.id),
-          picked: selection?.type === "node" && (selection.id === n.id || (n.type === "stackGroup" && selection.id === stackId)),
+          picked: (selection?.type === "port" && n.id === `port:${selection.stack}:${selection.key}`) || selection?.type === "node" && (selection.id === n.id || (n.type === "stackGroup" && selection.id === stackId)),
           match: matched.has(n.id),
           onToggle: toggleStack, onPort,
           ...(owner ? { port: fullPorts.get(owner)?.find((p) => p.key === (n.data as unknown as { portKey: string }).portKey) } : {}),
@@ -257,7 +264,8 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         // Conteneur → sa stack → vue d'ensemble → rien.
         const sel = selectionRef.current;
         const c = sel?.type === "node" ? model.containers.get(sel.id) : undefined;
-        if (c) setSelection({ type: "node", id: c.stack });
+        if (sel?.type === "port") setSelection({ type: "node", id: sel.stack });
+        else if (c) setSelection({ type: "node", id: c.stack });
         else if (sel) { clearSelection(); setOverview(true); }
         else setOverview(false);
         setQuery(""); (document.activeElement as HTMLElement | null)?.blur();

@@ -37,10 +37,10 @@ export function StateDot({ state, className = "" }: { state: ResourceState | und
   return <span title={s.label} aria-label={s.label} className={`inline-block w-2.5 h-2.5 rounded-full shrink-0 ${s.dot} ${className}`} />;
 }
 
-const TONE: Record<PortTone, string> = {
+export const TONE: Record<PortTone, string> = {
   ok: "border-success text-success", warn: "border-warning text-warning", bad: "border-error text-error", info: "border-info text-info", muted: "border-base-content/40 text-base-content/60",
 };
-function PortIcon({ p, size }: { p: Port; size: number }) {
+export function PortIcon({ p, size }: { p: Port; size: number }) {
   const I = p.kind === "http" || p.kind === "internet" ? Globe : p.kind === "tailnet" ? Network : p.kind === "local" ? Plug : p.kind === "vpn" ? ShieldCheck : p.kind === "sso" ? KeyRound : p.kind === "logs" ? ScrollText : p.tool === "zerobyte" ? HardDrive : Database;
   return <I size={size} />;
 }
