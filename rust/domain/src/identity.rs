@@ -21,6 +21,8 @@ pub enum Role {
 pub enum Action {
     View,
     LaunchPipeline,
+    /// Décider des éléments à confirmer et proposer une pull request sur cloud-infra.
+    ProposeChanges,
 }
 
 /// Correspondance groupes OIDC → rôle.
@@ -52,7 +54,7 @@ impl Role {
     pub fn allows(self, action: Action) -> bool {
         match action {
             Action::View => true,
-            Action::LaunchPipeline => self >= Role::Operator,
+            Action::LaunchPipeline | Action::ProposeChanges => self >= Role::Operator,
         }
     }
 }
