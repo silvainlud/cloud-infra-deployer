@@ -60,15 +60,15 @@ export interface BackupJob {
   healthcheck: { slug: string; state: HcState; last_ping: string | null; period_s: number | null; grace_s: number; url?: string };
   tool_url?: string;
 }
-export interface SyncElement { type: string; cle: string; namespace?: string; action: "creer" | "modifier" | "supprimer" | "inchange"; detail?: string }
+export interface SyncElement { type: string; cle: string; namespace?: string; action: string; detail?: string }
 export interface SyncOp {
   id: string; etat: "en_cours" | "reussi" | "echec"; dry_run: boolean; debut: string; fin?: string; erreur?: string;
-  rapport?: { elements: SyncElement[] }; run_id?: string;
+  rapport?: { elements: SyncElement[] }; run_id?: string; commit?: string;
 }
 export interface BackupsView {
   generated_at: string;
   namespaces: { id: string; nom: string }[];
   tools: { databasus: ToolReach; zerobyte: ToolReach; healthchecks: ToolReach };
   jobs: BackupJob[];
-  sync: { running: boolean; current_id?: string | null; last?: SyncOp | null };
+  sync: { running: boolean; current_id?: string | null; last?: SyncOp | null; history?: SyncOp[] };
 }

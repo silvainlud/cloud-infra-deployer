@@ -28,7 +28,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     await p.getByRole('button', { name: 'Synchroniser' }).click(); await p.waitForTimeout(600);
     chk('simulation lancée à l\'ouverture', await p.getByText('Simulation').first().isVisible());
     await p.waitForTimeout(4200);
-    chk('plan affiché (créations/suppressions)', (await p.getByText('Suppression').count()) > 0);
+    chk('plan affiché (créations/orphelins)', (await p.getByText('Orphelin').count()) > 0);
     chk('« Appliquer » proposé après relecture', await p.getByRole('button', { name: /Appliquer/ }).isVisible());
     await p.screenshot({ path: C + '18-sauvegardes-simulation.png' });
     await p.getByRole('button', { name: /Appliquer/ }).click(); await p.waitForTimeout(4200);

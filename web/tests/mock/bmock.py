@@ -53,9 +53,9 @@ def get(oid):
     if o['etat']=='en_cours' and time.time()-o['_t']>2.5:
         o['etat']='reussi'; o['fin']=iso(datetime.now(timezone.utc)); RUNNING['id']=None
         o['rapport']={'elements':[
-          {'type':'check','cle':'db-pelican-database','namespace':'silvain-eu-cloud-provider','action':'modifier','detail':'grâce 2 h → 3 h'},
-          {'type':'tache','cle':'files-garage','namespace':'silvain-eu-cloud-provider','action':'creer','detail':'cron 30 4 * * *'},
-          {'type':'check','cle':'files-garage','namespace':'silvain-eu-cloud-provider','action':'creer'},
-          {'type':'check','cle':'db-ancien-test','namespace':'multimedia','action':'supprimer','detail':'orphelin marqué cloud-infra-deployer'},
+          {'type':'check','cle':'db-pelican-database','namespace':'silvain-eu-cloud-provider','action':'mis_a_jour (simulation)','detail':'grâce 2 h → 3 h'},
+          {'type':'tache','cle':'files-garage','namespace':'silvain-eu-cloud-provider','action':'cree (simulation)','detail':'cron 30 4 * * *'},
+          {'type':'check','cle':'files-garage','namespace':'silvain-eu-cloud-provider','action':'cree (simulation)'},
+          {'type':'check','cle':'db-ancien-test','namespace':'multimedia','action':'orphelin','detail':'orphelin marqué cloud-infra-deployer'},
           {'type':'base','cle':'immich','namespace':'multimedia','action':'inchange'}]}
     return {k:v for k,v in o.items() if not k.startswith('_')}

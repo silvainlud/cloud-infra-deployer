@@ -82,7 +82,7 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
         <section>
           <h3 className="text-xs font-semibold uppercase tracking-wide text-base-content/55 mb-1.5">Sauvegarde · {job.tool === "databasus" ? "Databasus" : "Zerobyte"}</h3>
           <dl className="grid grid-cols-[6.5rem_1fr] gap-y-1 text-xs">
-            <Row k="Dernière exécution">{job.last_run.at ? <>{fmtDate(job.last_run.at)} <span className="text-base-content/50">({ago(job.last_run.at)})</span></> : "jamais"}</Row>
+            <Row k="Dernier ping">{job.last_run.at ? <>{fmtDate(job.last_run.at)} <span className="text-base-content/50">({ago(job.last_run.at)})</span></> : "jamais"}</Row>
             <Row k="Résultat">{RUN_LABEL[job.last_run.state]}{job.last_run.detail ? <span className="text-base-content/55"> · {job.last_run.detail}</span> : null}</Row>
             <Row k="Planification"><code className="px-1 rounded bg-base-200">{job.cron}</code> <span className="text-base-content/50">{job.tz}</span></Row>
             <Row k="Rétention">{job.retention}</Row>
@@ -110,24 +110,37 @@ function Detail({ job, onClose }: { job: BackupJob; onClose: () => void }) {
   );
 }
 
-const ACTION_STYLE = { creer: ["badge-success", "Création"], modifier: ["badge-warning", "Modification"], supprimer: ["badge-error", "Suppression"], inchange: ["badge-ghost", "Inchangé"] } as const;
+const ACTION_STYLE = {
+  creer: ["badge-success", "Création"], modifier: ["badge-warning", "Modification"], supprimer: ["badge-error", "Suppression"],
+  orphelin: ["badge-warning", "Orphelin"], echec: ["badge-error", "Échec"], inchange: ["badge-ghost", "Inchangé"],
+} as const;
+type Cat = keyof typeof ACTION_STYLE;
+/** Actions du moteur (`cree`, `cree (simulation)`, `mis_a_jour`, `supprime`, `orphelin`, `echec`, `inchange`) → catégories d'affichage. */
+function cat(action: string): Cat {
+  if (action.startsWith("cree")) return "creer";
+  if (action.startsWith("mis_a_jour")) return "modifier";
+  if (action.startsWith("supprime")) return "supprimer";
+  if (action === "orphelin") return "orphelin";
+  if (action === "echec") return "echec";
+  return "inchange";
+}
 
 /** Plan d'une simulation, groupé par action ; les éléments inchangés restent repliés. */
 function Plan({ op }: { op: SyncOp }) {
   const els = op.rapport?.elements ?? [];
-  const by = (a: keyof typeof ACTION_STYLE) => els.filter((e) => e.action === a);
-  const changes = els.filter((e) => e.action !== "inchange");
+  const by = (a: Cat) => els.filter((e) => cat(e.action) === a);
+  const changes = els.filter((e) => cat(e.action) !== "inchange");
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5">
-        {(["creer", "modifier", "supprimer", "inchange"] as const).map((a) => <span key={a} className={`badge badge-soft ${ACTION_STYLE[a][0]}`}>{by(a).length} {ACTION_STYLE[a][1].toLowerCase()}{by(a).length > 1 ? "s" : ""}</span>)}
+        {(["creer", "modifier", "supprimer", "orphelin", "echec", "inchange"] as const).filter((a) => by(a).length > 0 || a === "creer" || a === "modifier" || a === "inchange").map((a) => <span key={a} className={`badge badge-soft ${ACTION_STYLE[a][0]}`}>{by(a).length} {ACTION_STYLE[a][1].toLowerCase()}{by(a).length > 1 ? "s" : ""}</span>)}
       </div>
       {changes.length === 0
         ? <p className="text-sm text-base-content/65">Rien à changer : les outils sont déjà alignés sur <code>jobs.yaml</code>.</p>
         : <ul className="max-h-64 overflow-y-auto divide-y divide-base-300 border border-base-300 rounded-lg text-xs">
             {changes.map((e, i) => (
               <li key={i} className="flex items-start gap-2 px-2.5 py-1.5">
-                <span className={`badge badge-xs badge-soft mt-0.5 shrink-0 ${ACTION_STYLE[e.action][0]}`}>{ACTION_STYLE[e.action][1]}</span>
+                <span className={`badge badge-xs badge-soft mt-0.5 shrink-0 ${ACTION_STYLE[cat(e.action)][0]}`}>{ACTION_STYLE[cat(e.action)][1]}</span>
                 <span className="min-w-0"><b>{e.type}</b> <span className="font-mono break-all">{e.namespace ? `${e.namespace}/` : ""}{e.cle}</span>{e.detail && <span className="block text-base-content/55">{e.detail}</span>}</span>
               </li>
             ))}
@@ -220,6 +233,22 @@ function SyncBar({ view, me, onOpen }: { view: BackupsView; me: Me; onOpen: () =
       {!operator && <span className="text-xs text-base-content/55">Lecture seule : le rôle operator est nécessaire pour synchroniser.</span>}
       {running && last && <span className="text-xs text-base-content/65">Synchronisation en cours{last.run_id && <> · <Link className="link" to={`/runs/${last.run_id}`}>voir l'exécution</Link></>}</span>}
       {!running && last && <span className="text-xs text-base-content/55">Dernière synchro {last.dry_run ? "(simulation) " : ""}: {last.etat === "reussi" ? "réussie" : last.etat === "echec" ? "en échec" : "en cours"} {ago(last.fin ?? last.debut)}</span>}
+      {(view.sync.history?.length ?? 0) > 1 && (
+        <details className="basis-full text-xs">
+          <summary className="cursor-pointer text-base-content/60">Historique des synchronisations ({view.sync.history!.length})</summary>
+          <ul className="mt-1 divide-y divide-base-300 border border-base-300 rounded-lg">
+            {view.sync.history!.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+                <span className={`badge badge-xs badge-soft ${o.etat === "reussi" ? "badge-success" : o.etat === "echec" ? "badge-error" : "badge-info"}`}>{o.etat === "reussi" ? "réussie" : o.etat === "echec" ? "échec" : "en cours"}</span>
+                <span>{o.dry_run ? "simulation" : "application"}</span>
+                <span className="text-base-content/55">{fmtDate(o.debut)}</span>
+                {o.commit?.startsWith("web:") && <span className="text-base-content/55">par {o.commit.slice(4)}</span>}
+                {o.erreur && <span className="text-error break-all">{o.erreur}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
@@ -285,7 +314,7 @@ export default function Backups({ me }: { me: Me }) {
       <div className={`grid gap-4 ${selected ? "lg:grid-cols-[minmax(0,1fr)_24rem]" : ""} items-start`}>
         <div className="overflow-x-auto bg-base-100 border border-base-300 rounded-box">
           <table className="table table-sm">
-            <thead><tr><th>Job</th><th>Outil</th><th>Planification</th><th>Dernière exécution</th><th>Healthchecks</th></tr></thead>
+            <thead><tr><th>Job</th><th>Outil</th><th>Planification</th><th>Dernier ping</th><th>Healthchecks</th></tr></thead>
             <tbody>
               {jobs.map((j) => (
                 <tr key={j.id} className={`cursor-pointer hover:bg-base-200 ${sel === j.id ? "bg-base-200" : ""}`} onClick={() => setSel(sel === j.id ? null : j.id)} tabIndex={0}
