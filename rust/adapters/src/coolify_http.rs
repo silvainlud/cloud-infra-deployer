@@ -128,14 +128,20 @@ impl HttpCoolify {
     }
 
     /// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` pour chaque équipe demandée (convention du proxy Go).
+    /// L'alias `projet` des `.coolify.yaml` désigne `PROJECT` ; l'ancien nom (`COOLIFY_PROJET_*`) reste lu en repli.
     pub fn from_env(team_names: &[String]) -> Self {
         let mut teams = BTreeMap::new();
         for t in team_names {
-            let key = t.to_uppercase().replace('-', "_");
-            if let (Ok(url), Ok(token)) = (
-                std::env::var(format!("COOLIFY_{key}_URL")),
-                std::env::var(format!("COOLIFY_{key}_TOKEN")),
-            ) {
+            let found = team_env_keys(t).into_iter().find_map(|key| {
+                match (
+                    std::env::var(format!("COOLIFY_{key}_URL")),
+                    std::env::var(format!("COOLIFY_{key}_TOKEN")),
+                ) {
+                    (Ok(url), Ok(token)) => Some((url, token)),
+                    _ => None,
+                }
+            });
+            if let Some((url, token)) = found {
                 teams.insert(
                     t.clone(),
                     TeamAccess {
@@ -301,6 +307,18 @@ impl CoolifyReader for HttpCoolify {
     }
 }
 
+/// Suffixes `COOLIFY_<NOM>_*` à essayer pour une équipe, dans l'ordre : nom normalisé (`projet` → `PROJECT`),
+/// puis le nom brut en majuscules s'il diffère (ancien `COOLIFY_PROJET_*`).
+pub fn team_env_keys(team: &str) -> Vec<String> {
+    let clean = |s: &str| s.to_uppercase().replace('-', "_");
+    let mut keys = vec![clean(&deployer_domain::deploy::normalize_team(team))];
+    let raw = clean(team);
+    if !keys.contains(&raw) {
+        keys.push(raw);
+    }
+    keys
+}
+
 /// `https://a.example,https://b.example:8080` → liste de domaines propres.
 pub fn split_domains(fqdn: Option<&str>) -> Vec<String> {
     fqdn.unwrap_or_default()
@@ -313,6 +331,13 @@ pub fn split_domains(fqdn: Option<&str>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn team_names_map_to_env_suffixes() {
+        assert_eq!(team_env_keys("projet"), ["PROJECT", "PROJET"]);
+        assert_eq!(team_env_keys("infra"), ["INFRA"]);
+        assert_eq!(team_env_keys("Mon-Equipe"), ["MON_EQUIPE"]);
+    }
+
     #[test]
     fn splits_fqdn_list() {
         assert_eq!(
