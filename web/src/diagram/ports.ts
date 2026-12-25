@@ -1,6 +1,7 @@
 import type { BackupJob, BackupsView, HcState } from "../types";
 import type { Model, ResolvedFlow } from "./model";
 import type { Via } from "../types";
+import type { Rect } from "./layout";
 import { domainsOf, type StackStatus } from "./status";
 
 /** Famille d'un port : entrées (gauche), sorties (droite) ou service transverse (bord bas). */
@@ -50,7 +51,7 @@ const isSso = (rf: ResolvedFlow, dir: "in" | "out") => dir === "out" && /keycloa
 const isLogs = (rf: ResolvedFlow, dir: "in" | "out") => /dozzle/.test(nameOf(dir === "in" ? rf.flow.de : rf.flow.vers));
 
 /** Ports d'un nœud (stack ou conteneur) d'après les flux du modèle, les domaines Coolify et les jobs de sauvegarde. Rien n'est inventé : pas de donnée, pas de port. */
-export function portsOf(model: Model, id: string, opts: { backups?: BackupsView; status?: StackStatus }): Port[] {
+export function portsOf(model: Model, id: string, opts: { backups?: BackupsView; status?: StackStatus; hideSvc?: boolean }): Port[] {
   const stack = model.stacks.get(id), c = model.containers.get(id);
   if (!stack && !c) return [];
   const mine = (ep: ResolvedFlow["from"]) => (stack ? ep.stack === id : ep.container === id);
@@ -60,8 +61,8 @@ export function portsOf(model: Model, id: string, opts: { backups?: BackupsView;
   for (const dir of ["in", "out"] as const) {
     const byKind = new Map<PortKind, ResolvedFlow[]>();
     for (const rf of flows.filter((f) => (dir === "in" ? mine(f.to) : mine(f.from)))) {
-      if (isSso(rf, dir)) { svcFlows.sso.push(rf); continue; }
-      if (isLogs(rf, dir)) { svcFlows.logs.push(rf); continue; }
+      if (!opts.hideSvc && isSso(rf, dir)) { svcFlows.sso.push(rf); continue; }
+      if (!opts.hideSvc && isLogs(rf, dir)) { svcFlows.logs.push(rf); continue; }
       const k = VIA_KIND[rf.flow.via];
       (byKind.get(k) ?? byKind.set(k, []).get(k)!).push(rf);
     }
@@ -80,6 +81,7 @@ export function portsOf(model: Model, id: string, opts: { backups?: BackupsView;
       });
     }
   }
+  if (opts.hideSvc) return ports;
   if (svcFlows.sso.length) ports.push({ key: "svc:sso", group: "svc", kind: "sso", count: svcFlows.sso.length, tone: "info", title: "Authentification SSO (Keycloak)", lines: svcFlows.sso.map((rf) => flowLabel(rf, "out")), flows: svcFlows.sso, section: "Flux sortants" });
   if (svcFlows.logs.length) ports.push({ key: "svc:logs", group: "svc", kind: "logs", count: svcFlows.logs.length, tone: "muted", title: "Logs (Dozzle)", lines: svcFlows.logs.map((rf) => flowLabel(rf, "in")), flows: svcFlows.logs, section: "Services transverses" });
   // VPN : stack reliée au tailnet (flux tailnet, conteneur tailscale-*, ou serveur Headscale lui-même).
@@ -110,4 +112,24 @@ export function portsOf(model: Model, id: string, opts: { backups?: BackupsView;
     });
   }
   return ports;
+}
+
+/** Clé du port par lequel un flux sort (`out`) ou entre (`in`) dans une stack. */
+export function portKeyOf(rf: ResolvedFlow, dir: "in" | "out", hideSvc: boolean): string {
+  if (!hideSvc && isSso(rf, dir)) return "svc:sso";
+  if (!hideSvc && isLogs(rf, dir)) return "svc:logs";
+  return `${dir}:${VIA_KIND[rf.flow.via]}`;
+}
+
+/** Géométrie des poignées : pastilles de 18 px à cheval sur le bord (entrées à gauche, sorties à droite, services en bas). */
+export const CHIP = 18, CHIP_GAP = 3;
+export function portSlots(frame: Rect, ports: Port[]): Map<string, Rect> {
+  const out = new Map<string, Rect>();
+  for (const [group, x] of [["in", frame.x - CHIP / 2], ["out", frame.x + frame.w - CHIP / 2]] as const) {
+    const list = ports.filter((p) => p.group === group);
+    const total = list.length * CHIP + Math.max(0, list.length - 1) * CHIP_GAP;
+    list.forEach((p, i) => out.set(p.key, { x, y: frame.y + frame.h / 2 - total / 2 + i * (CHIP + CHIP_GAP), w: CHIP, h: CHIP }));
+  }
+  ports.filter((p) => p.group === "svc").forEach((p, i) => out.set(p.key, { x: frame.x + 14 + i * (CHIP + CHIP_GAP), y: frame.y + frame.h - CHIP / 2, w: CHIP, h: CHIP }));
+  return out;
 }

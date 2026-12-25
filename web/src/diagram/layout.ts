@@ -2,6 +2,7 @@ import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { Via } from "../types";
 import { dedupeRuns, labelAnchor, labelAnchorRuns, type Pt, type RouteRequest, routeEdges } from "./route";
+import { portKeyOf, portSlots, portsOf } from "./ports";
 import { type Endpoint, type Level, type Model, type ResolvedFlow, type StackM, VIA_COLOR } from "./model";
 
 export const SIZE = {
@@ -12,7 +13,9 @@ export const SIZE = {
   traefik: { w: 176, h: 56 },
   server: { w: 270, h: 132 },
 };
-const ZONE_PAD = 26, ZONE_HEAD = 54, GROUP_PAD = 14, GROUP_HEAD = 46;
+const ZONE_PAD = 26, ZONE_HEAD = 54, GROUP_HEAD = 46;
+/** Couloirs de l'intérieur d'une stack dépliée : les liens vont des conteneurs aux ports du cadre (côtés pour HTTP/tailnet/local, bas pour les services). */
+const GROUP_PADX = 64, GROUP_PADB = 66;
 
 export interface LayoutOpts {
   level: Level; expanded: Set<string>; hiddenVia: Set<Via>;
@@ -20,11 +23,13 @@ export interface LayoutOpts {
   proxyAll?: boolean;
   /** Fusion des liens qui partagent source ou cible (tronc commun, branches). Défaut : oui. */
   bundle?: boolean;
+  /** Masque les services transverses (VPN, SSO, logs, sauvegarde) : leurs flux passent alors par les ports génériques. */
+  hideSvc?: boolean;
 }
-export type EdgeRole = "direct" | "proxy-in" | "proxy-out";
+export type EdgeRole = "direct" | "proxy-in" | "proxy-out" | "inner";
 export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; runs?: Pt[][]; arrowEnd?: boolean; arrowStart?: boolean; labelPos?: Pt; trunk?: { text: string; pos: Pt; n: number } }
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect> }
+export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect>; /** Cadre de chaque stack (carte, surcouche ou groupe déplié) : là où se posent ses ports. */ frames: Map<string, Rect> }
 
 interface Item { id: string; w: number; h: number }
 interface Block { pos: Map<string, { x: number; y: number }>; w: number; h: number }
@@ -92,32 +97,40 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
 
   // --- Arêtes agrégées (les flux opposés de même nature se fondent en une seule arête à deux flèches) ---
   interface Agg { source: string; target: string; via: Via; flows: ResolvedFlow[]; ports: Set<string>; role: EdgeRole; fwd: boolean; back: boolean }
+  type EndMap = (node: string, other: string, rf: ResolvedFlow, dir: "in" | "out") => string;
+  /** Agrège les flux en arêtes ; `endMap` remplace une extrémité par le port de bord de sa stack. */
+  const collect = (aggs: Map<string, Agg>, usedT: Set<string>, endMap?: EndMap) => {
+    const add = (a0: string, b0: string, rf: ResolvedFlow, ports: string[], role: EdgeRole) => {
+      if (a0 === b0) return;
+      const a = endMap ? endMap(a0, b0, rf, "out") : a0, b = endMap ? endMap(b0, a0, rf, "in") : b0;
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      const key = `${lo}|${hi}|${rf.flow.via}|${role}`;
+      let e = aggs.get(key);
+      if (!e) { e = { source: a, target: b, via: rf.flow.via, flows: [], ports: new Set(), role, fwd: false, back: false }; aggs.set(key, e); }
+      if (e.source === a) e.fwd = true; else e.back = true;
+      if (!e.flows.includes(rf)) e.flows.push(rf);
+      ports.forEach((p) => e!.ports.add(p));
+    };
+    for (const rf of model.flows) {
+      if (opts.hiddenVia.has(rf.flow.via)) continue;
+      const from = vis(rf.from), to = vis(rf.to, rf.toService);
+      const ports = rf.flow.ports.map(String);
+      if (level !== "servers" && rf.viaProxy && rf.to.server && (opts.proxyAll || rf.from.kind === "external" || rf.from.kind === "host")) {
+        const p = `traefik:${rf.to.server}`;
+        if (from === p) continue;
+        usedT.add(rf.to.server);
+        add(from, p, rf, ports, "proxy-in");
+        add(p, to, rf, rf.internalPorts, "proxy-out");
+      } else add(from, to, rf, ports, "direct");
+    }
+  };
   const aggs = new Map<string, Agg>();
   const usedTraefik = new Set<string>();
-  const add = (a: string, b: string, rf: ResolvedFlow, ports: string[], role: EdgeRole) => {
-    if (a === b) return;
-    const [lo, hi] = a < b ? [a, b] : [b, a];
-    const key = `${lo}|${hi}|${rf.flow.via}|${role}`;
-    let e = aggs.get(key);
-    if (!e) { e = { source: a, target: b, via: rf.flow.via, flows: [], ports: new Set(), role, fwd: false, back: false }; aggs.set(key, e); }
-    if (e.source === a) e.fwd = true; else e.back = true;
-    if (!e.flows.includes(rf)) e.flows.push(rf);
-    ports.forEach((p) => e!.ports.add(p));
-  };
-  for (const rf of model.flows) {
-    if (opts.hiddenVia.has(rf.flow.via)) continue;
-    const from = vis(rf.from), to = vis(rf.to, rf.toService);
-    const ports = rf.flow.ports.map(String);
-    if (level !== "servers" && rf.viaProxy && rf.to.server && (opts.proxyAll || rf.from.kind === "external" || rf.from.kind === "host")) {
-      const p = `traefik:${rf.to.server}`;
-      if (from === p) continue;
-      usedTraefik.add(rf.to.server);
-      add(from, p, rf, ports, "proxy-in");
-      add(p, to, rf, rf.internalPorts, "proxy-out");
-    } else add(from, to, rf, ports, "direct");
-  }
+  collect(aggs, usedTraefik);
 
   let overlayRects = new Map<string, Rect>();
+  const frames = new Map<string, Rect>();
+  const portIds = new Set<string>();
   const nodes: Node[] = [];
   const rects = new Map<string, Rect>();
   const parentOf = new Map<string, string>();
@@ -156,9 +169,9 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       if (!isExpanded(s.id)) { stackSize.set(s.id, SIZE.stack); continue; }
       const own = s.containers.map((c) => ({ id: c.id, ...SIZE.container }));
       const pairs = edgePairs.filter(([a, b]) => a.startsWith(`${s.id}/`) && b.startsWith(`${s.id}/`));
-      const blk = layoutBlock(own, pairs, { nodesep: 14, ranksep: 56, cols: 2 });
+      const blk = layoutBlock(own, pairs, { nodesep: 48, ranksep: 90, cols: 2 });
       inner.set(s.id, blk);
-      const full = { w: Math.max(blk.w + GROUP_PAD * 2, 260), h: Math.max(blk.h, 30) + GROUP_HEAD + GROUP_PAD };
+      const full = { w: Math.max(blk.w + GROUP_PADX * 2, 260), h: Math.max(blk.h, 30) + GROUP_HEAD + GROUP_PADB };
       overlaySize.set(s.id, full);
       stackSize.set(s.id, inflow ? full : SIZE.stack);
     }
@@ -217,10 +230,10 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
             for (const c of s.containers) {
               const cp = blk2.pos.get(c.id)!;
               nodes.push({
-                id: c.id, type: "container", parentId: s.id, position: { x: cp.x + GROUP_PAD, y: cp.y + GROUP_HEAD },
+                id: c.id, type: "container", parentId: s.id, position: { x: cp.x + GROUP_PADX, y: cp.y + GROUP_HEAD },
                 data: { kind: "container", label: c.name, container: c, stack: s },
               });
-              rects.set(c.id, { x: abs.x + cp.x + GROUP_PAD, y: abs.y + cp.y + GROUP_HEAD, ...SIZE.container });
+              rects.set(c.id, { x: abs.x + cp.x + GROUP_PADX, y: abs.y + cp.y + GROUP_HEAD, ...SIZE.container });
             }
           }
         }
@@ -267,25 +280,72 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       for (const c of s.containers) {
         const cp = blk2.pos.get(c.id)!;
         nodes.push({
-          id: c.id, type: "container", parentId: `overlay:${s.id}`, position: { x: cp.x + GROUP_PAD, y: cp.y + GROUP_HEAD }, zIndex: 1001 + k * 10,
+          id: c.id, type: "container", parentId: `overlay:${s.id}`, position: { x: cp.x + GROUP_PADX, y: cp.y + GROUP_HEAD }, zIndex: 1001 + k * 10,
           data: { kind: "container", label: c.name, container: c, stack: s },
         });
-        rects.set(c.id, { x: abs.x + cp.x + GROUP_PAD, y: abs.y + cp.y + GROUP_HEAD, ...SIZE.container });
+        rects.set(c.id, { x: abs.x + cp.x + GROUP_PADX, y: abs.y + cp.y + GROUP_HEAD, ...SIZE.container });
       }
     });
     overlayRects = overlays;
+    // 5. Ports de bord : un par type de flux réellement utilisé, à cheval sur le cadre de la stack (carte, surcouche ou groupe déplié).
+    for (const s of model.stacks.values()) {
+      const open = isExpanded(s.id) && !inflow;
+      const frame = open ? overlays.get(s.id) : rects.get(s.id);
+      if (!frame) continue;
+      frames.set(s.id, frame);
+      const ps = portsOf(model, s.id, { hideSvc: opts.hideSvc }).filter((p) => p.kind !== "backup");
+      for (const [key, r] of portSlots(frame, ps)) {
+        const id = `port:${s.id}:${key}`;
+        portIds.add(id);
+        rects.set(id, r);
+        nodes.push({ id, type: "port", position: { x: r.x, y: r.y }, zIndex: open ? 1500 : 60, data: { kind: "port", owner: s.id, portKey: key, port: ps.find((p) => p.key === key) } });
+      }
+    }
     // Les parents doivent précéder leurs enfants.
-    const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.type === "container" ? 3 : 2);
+    const order = (n: Node) => (n.type === "zone" ? 0 : n.type === "stackGroup" ? 1 : n.type === "container" ? 3 : n.type === "port" ? 4 : 2);
     nodes.sort((a, b) => order(a) - order(b));
   }
 
-  const touchesOverlay = (id: string) => !inflow && level !== "servers" && rects.has(`overlay:${model.containers.get(id)?.stack}`);
+  const portInfo = (id: string) => { const m = /^port:([^:]+):(.+)$/.exec(id); return m ? { stack: m[1], key: m[2] } : null; };
+  const stackOfNode = (id: string) => model.containers.get(id)?.stack ?? portInfo(id)?.stack;
+  const touchesOverlay = (id: string) => !inflow && level !== "servers" && rects.has(`overlay:${stackOfNode(id)}`);
+  // Règle des connecteurs : un flux entre l'intérieur d'une stack et l'extérieur passe toujours par le port de bord de son type
+  // (conteneur → port, puis port → cible). Les flux entre conteneurs d'une même stack restent internes.
+  const ownerNode = (n: string) => model.containers.get(n)?.stack ?? (model.stacks.has(n) ? n : null);
+  const innerAggs = new Map<string, Agg>();
+  const endMap: EndMap = (n, other, rf, dir) => {
+    if (level === "servers") return n;
+    const st = ownerNode(n);
+    if (!st || ownerNode(other) === st) return n;
+    const pid = `port:${st}:${portKeyOf(rf, dir, !!opts.hideSvc)}`;
+    if (!portIds.has(pid)) return n;
+    if (model.containers.has(n)) {
+      const k = `${n}|${pid}|${rf.flow.via}`;
+      let e = innerAggs.get(k);
+      if (!e) { e = { source: dir === "out" ? n : pid, target: dir === "out" ? pid : n, via: rf.flow.via, flows: [], ports: new Set(), role: "inner", fwd: true, back: false }; innerAggs.set(k, e); }
+      if (!e.flows.includes(rf)) e.flows.push(rf);
+    }
+    return pid;
+  };
+  const finalAggs = new Map<string, Agg>();
+  collect(finalAggs, new Set(), endMap);
+  const portHandle = (key: string, end: "s" | "t", inner: boolean) => {
+    const kind = key.startsWith("in:") || key === "svc:logs" ? "in" : "out", svc = key.startsWith("svc:");
+    if (!inner) return end === "s" ? (svc ? "s-b" : "s-r") : (svc ? "t-b" : "t-l");
+    return kind === "out" ? (svc ? "t-t" : "t-l") : (svc ? "s-t" : "s-r");
+  };
   // Les liens certains d'abord : ils dessinent le tronc commun (plein), les liens « à confirmer » ne tracent que leurs branches.
-  const aggList = [...aggs.values()].sort((a, b) => Number(a.flows.every((f) => f.flow.a_confirmer)) - Number(b.flows.every((f) => f.flow.a_confirmer)));
+  const aggList = [...finalAggs.values(), ...innerAggs.values()].sort((a, b) => Number(a.flows.every((f) => f.flow.a_confirmer)) - Number(b.flows.every((f) => f.flow.a_confirmer)));
   const edges: Edge[] = aggList.map((e, i) => {
     const color = VIA_COLOR[e.via];
     const a = rects.get(e.source), b = rects.get(e.target);
     const h = a && b ? pickHandles(a, b) : { s: "s-r", t: "t-l" };
+    const ps = portInfo(e.source), pt = portInfo(e.target), isInner = e.role === "inner";
+    if (ps) h.s = portHandle(ps.key, "s", isInner);
+    if (pt) h.t = portHandle(pt.key, "t", isInner);
+    // Extrémité conteneur d'un lien intérieur : côté tourné vers son port.
+    if (isInner && ps) h.t = ps.key === "svc:logs" ? "t-b" : "t-l";
+    if (isInner && pt) h.s = pt.key === "svc:sso" ? "s-b" : "s-r";
     const uncertain = e.flows.every((f) => f.flow.a_confirmer);
     const all = [...e.ports];
     const label = all.length > 3 ? `${all.slice(0, 3).join(", ")} +${all.length - 3}` : all.join(", ");
@@ -311,6 +371,8 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     if (!a || !b) return [];
     const ignore = new Set<string>();
     for (const id of [e.source, e.target]) { const c = model.containers.get(id); if (c) ignore.add(`overlay:${c.stack}`); }
+    // Lien intérieur : il longe l'intérieur de la surcouche jusqu'au port de bord.
+    if (e.data && (e.data as EdgeData).role === "inner") for (const id of [e.source, e.target]) { const p = portInfo(id); if (p) ignore.add(`overlay:${p.stack}`); }
     const via = (e.data as EdgeData).via, sh = e.sourceHandle ?? "s-r", th = e.targetHandle ?? "t-l";
     // Liens du même type qui partent d'une même poignée (ou y arrivent) : candidats à la fusion.
     const groups = opts.bundle === false ? [] : [`s:${e.source}|${sh}|${via}`, `t:${e.target}|${th}|${via}`];
@@ -388,7 +450,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     // Dimensions connues d'avance : les nœuds s'affichent sans attendre la mesure du DOM.
     if (r) { n.width = r.w; n.height = r.h; n.style = { width: r.w, height: r.h, ...n.style }; }
   }
-  return { nodes, edges, rects, overlays: overlayRects };
+  return { nodes, edges, rects, overlays: overlayRects, frames };
 }
 
 const handlePoint = (r: Rect, h: string) => (h.endsWith("r") ? { x: r.x + r.w, y: r.y + r.h / 2 } : h.endsWith("l") ? { x: r.x, y: r.y + r.h / 2 } : h.endsWith("t") ? { x: r.x + r.w / 2, y: r.y } : { x: r.x + r.w / 2, y: r.y + r.h });

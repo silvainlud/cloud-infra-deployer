@@ -7,7 +7,7 @@ import DetailPanel, { type Selection } from "../diagram/DetailPanel";
 import { buildLayout, type EdgeData } from "../diagram/layout";
 import { buildModel, type Level, type Model, VIA_COLOR, VIA_LABEL } from "../diagram/model";
 import { domainsOf } from "../diagram/status";
-import { portsOf, type Port } from "../diagram/ports";
+import { portSlots, portsOf, type Port } from "../diagram/ports";
 import { edgeTypes } from "../diagram/FlowEdge";
 import { nodeTypes, StateDot } from "../diagram/nodes";
 import { indexStatus, STATE_STYLE } from "../diagram/status";
@@ -39,7 +39,7 @@ function searchHits(model: Model, q: string): Hit[] {
 /** Nœuds et arêtes à garder en évidence quand on sélectionne un nœud ou un lien. */
 function activeSet(nodes: Node[], edges: Edge[], sel: Selection) {
   if (!sel) return null;
-  const parent = new Map(nodes.map((n) => [n.id, n.parentId]));
+  const parent = new Map(nodes.map((n) => [n.id, n.parentId ?? (n.type === "port" ? (n.data as unknown as { owner: string }).owner : undefined)]));
   const incident = (e: Edge, id: string) => [e.source, e.target].some((x) => x === id || parent.get(x) === id || parent.get(x) === `overlay:${id}`);
   let base = sel.type === "node" ? edges.filter((e) => incident(e, sel.id)) : edges.filter((e) => e.id === sel.id);
   // Un flux qui passe par Traefik reste lisible de bout en bout : on garde aussi l'autre tronçon.
@@ -47,7 +47,7 @@ function activeSet(nodes: Node[], edges: Edge[], sel: Selection) {
   base = edges.filter((e) => base.includes(e) || (e.data as EdgeData).flows.some((f) => flows.has(f)));
   const ids = new Set<string>(sel.type === "node" ? [sel.id] : []);
   for (const e of base) for (const x of [e.source, e.target]) { ids.add(x); const p = parent.get(x); if (p) ids.add(p); }
-  if (sel.type === "node") ids.add(`overlay:${sel.id}`);
+  if (sel.type === "node") { ids.add(`overlay:${sel.id}`); for (const n of nodes) if (n.type === "port" && (n.data as unknown as { owner: string }).owner === sel.id) ids.add(n.id); }
   const sp = sel.type === "node" ? parent.get(sel.id) : undefined;
   if (sp) ids.add(sp);
   return { nodes: ids, edges: new Set(base.map((e) => e.id)) };
@@ -94,7 +94,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   }, [expanded]);
 
   const bundle = useMemo(() => new URLSearchParams(window.location.search).get("fusion") !== "0", []);
-  const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia, proxyAll, bundle }), [model, level, expanded, hiddenVia, proxyAll, bundle]);
+  const layout = useMemo(() => buildLayout(model, { level, expanded, hiddenVia, proxyAll, bundle, hideSvc }), [model, level, expanded, hiddenVia, proxyAll, bundle, hideSvc]);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
   const hits = useMemo(() => searchHits(model, query), [model, query]);
   const active = useMemo(() => activeSet(layout.nodes, layout.edges, selection), [layout, selection]);
@@ -110,31 +110,49 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
     return out;
   }, [layout, model, query]);
 
-  const portsFor = useCallback((n: Node): Port[] | undefined => {
-    const id = n.type === "stack" || n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : n.type === "container" ? (n.data as unknown as { container: { id: string } }).container.id : undefined;
-    return id ? portsOf(model, id, { backups, status: statusIndex.get(model.containers.get(id)?.stack ?? id) }) : undefined;
-  }, [model, backups, statusIndex]);
+  // Ports complets (infobulles, état des sauvegardes) : la mise en page ne connaît que les ports qui portent des liens.
+  const fullPorts = useMemo(() => {
+    const m = new Map<string, Port[]>();
+    if (level === "servers") return m;
+    for (const s of model.stacks.values()) m.set(s.id, portsOf(model, s.id, { backups, status: statusIndex.get(s.id), hideSvc }));
+    return m;
+  }, [model, level, backups, statusIndex, hideSvc]);
   const onPort = useCallback((id: string, p: Port | null, click?: boolean) => {
     if (click && p) { setSelection({ type: "node", id, section: p.section }); setOverview(false); return; }
     setHoverPort(p);
   }, []);
 
-  const nodes = useMemo(() => layout.nodes.map((n) => {
-    const stackId = n.type === "stack" || n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : undefined;
-    return {
-      ...n,
-      data: {
-        ...n.data,
-        dim: !!active && n.type !== "zone" && !active.nodes.has(n.id),
-        picked: selection?.type === "node" && (selection.id === n.id || (n.type === "stackGroup" && selection.id === (n.data as unknown as { stack: { id: string } }).stack.id)),
-        match: matched.has(n.id),
-        onToggle: toggleStack,
-        ports: portsFor(n), hideSvc, onPort,
-        state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
-        domains: n.type === "stack" ? domainsOf(statusIndex.get(stackId!)).map((x) => x.host + (x.port ? `:${x.port}` : "")) : undefined,
-      },
-    };
-  }), [layout, active, selection, matched, statusIndex, toggleStack, portsFor, hideSvc, onPort]);
+  const nodes = useMemo(() => {
+    const base = layout.nodes.map((n) => {
+      const stackId = n.type === "stack" || n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : undefined;
+      const owner = n.type === "port" ? (n.data as unknown as { owner: string }).owner : undefined;
+      return {
+        ...n,
+        data: {
+          ...n.data,
+          dim: !!active && n.type !== "zone" && !active.nodes.has(n.id),
+          picked: selection?.type === "node" && (selection.id === n.id || (n.type === "stackGroup" && selection.id === stackId)),
+          match: matched.has(n.id),
+          onToggle: toggleStack, onPort,
+          ...(owner ? { port: fullPorts.get(owner)?.find((p) => p.key === (n.data as unknown as { portKey: string }).portKey) } : {}),
+          state: n.type === "stack" || n.type === "stackGroup" ? statusIndex.get(stackId!)?.state : undefined,
+          domains: n.type === "stack" ? domainsOf(statusIndex.get(stackId!)).map((x) => x.host + (x.port ? `:${x.port}` : "")) : undefined,
+        },
+      };
+    });
+    // Ports de sauvegarde : décor sans lien, ajouté après la mise en page (l'API des sauvegardes arrive plus tard).
+    for (const [sid, list] of fullPorts) {
+      const frame = layout.frames.get(sid);
+      if (!frame || !list.some((p) => p.kind === "backup")) continue;
+      const slots = portSlots(frame, list), open = layout.overlays.get(sid) === frame;
+      for (const p of list.filter((x) => x.kind === "backup")) {
+        const r = slots.get(p.key)!;
+        base.push({ id: `port:${sid}:${p.key}`, type: "port", position: { x: r.x, y: r.y }, zIndex: open ? 1500 : 60, width: r.w, height: r.h, style: { width: r.w, height: r.h },
+          data: { kind: "port", owner: sid, portKey: p.key, port: p, onPort, dim: !!active && !active.nodes.has(sid) && !active.nodes.has(`overlay:${sid}`) } } as unknown as (typeof base)[number]);
+      }
+    }
+    return base;
+  }, [layout, active, selection, matched, statusIndex, toggleStack, fullPorts, onPort]);
 
   const edges = useMemo(() => layout.edges.map((e) => {
     const hover = hoverEdge === e.id;
@@ -295,7 +313,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
               else if (level === "stacks" && (n.type === "stack" || n.type === "stackGroup")) toggleStack((n.data as unknown as { stack: { id: string } }).stack.id);
               else if (level === "stacks" && n.type === "container") toggleStack(n.parentId!.replace(/^overlay:/, ""), false);
             }}
-            onEdgeClick={(_, e) => setSelection({ type: "edge", id: e.id, flows: (e.data as unknown as EdgeData).flows, title: `${e.source} ↔ ${e.target}`, source: e.source, target: e.target })}
+            onEdgeClick={(_, e) => { const ep = (id: string) => (id.startsWith("port:") ? id.split(":")[1] : id); setSelection({ type: "edge", id: e.id, flows: (e.data as unknown as EdgeData).flows, title: `${ep(e.source)} ↔ ${ep(e.target)}`, source: ep(e.source), target: ep(e.target) }); }}
             onPaneClick={clearSelection}
             onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)} onEdgeMouseLeave={() => setHoverEdge(null)}
           >
