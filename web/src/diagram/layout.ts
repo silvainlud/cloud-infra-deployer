@@ -457,7 +457,8 @@ const handlePoint = (r: Rect, h: string) => (h.endsWith("r") ? { x: r.x + r.w, y
 
 /** Écarte les pastilles de ports qui se recouvriraient, en les faisant glisser le long de leur lien. */
 function spreadLabels(edges: Edge[], rects: Map<string, Rect>) {
-  const placed: Rect[] = [];
+  // Les poignées de bord sont des obstacles pour les pastilles.
+  const placed: Rect[] = [...rects.entries()].filter(([id]) => id.startsWith("port:")).map(([, r]) => r);
   const place = (cx: number, cy: number, axis: "x" | "y", w: number, h: number) => {
     const free = (x: number, y: number) => !placed.some((p) => x - w / 2 < p.x + p.w + 3 && x + w / 2 + 3 > p.x && y - h / 2 < p.y + p.h + 3 && y + h / 2 + 3 > p.y);
     let pos = { x: cx, y: cy };

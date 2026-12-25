@@ -55,13 +55,14 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8765';
     for (const g of document.querySelectorAll('.react-flow__edge')) { const path = g.querySelector('path.react-flow__edge-path'); if (!path) continue; edges++; if (g.classList.contains('active') || path.classList.contains('active')) continue; const id = g.getAttribute('data-id'); const L = path.getTotalLength(); let prev = path.getPointAtLength(0); for (let d = 4; d < L; d += 4) { const pt = path.getPointAtLength(d); if (d < 26 || d > L - 26) { prev = pt; continue; } const o = Math.abs(pt.x - prev.x) > Math.abs(pt.y - prev.y) ? 'h' : 'v'; const key = o + ':' + Math.round(pt.x / 3) + ':' + Math.round(pt.y / 3); (map.get(key) || map.set(key, new Set()).get(key)).add(id); prev = pt; } }
     let sup = 0; const supEx = new Set(); for (const [k, ids] of map.values ? map.entries() : []) if (ids.size > 1) { sup += 4; if (supEx.size < 400) supEx.add(k + ' ' + [...ids].join(' | ')); }
     const L = [...document.querySelectorAll('.react-flow__edge-textwrapper, .edge-trunk')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+    const chipR = [...document.querySelectorAll('[data-port]')].map((e) => e.getBoundingClientRect()); let pillChip = 0; for (const a of L) for (const c of chipR) if (a.x < c.x + c.width && a.x + a.width > c.x && a.y < c.y + c.height && a.y + a.height > c.y) pillChip++;
     let pill = 0; for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const a = L[i], c = L[j]; if (a.x < c.x + c.width && a.x + a.width > c.x && a.y < c.y + c.height && a.y + a.height > c.y) pill++; }
-    return { liens: edges, chips: chips.length, chipsParType: byType, chevauchementsChips: chipOverlap, liensTraversantUneCarte: bad.length, exemplesTraversants: bad.slice(0, 5), liensIntSansConnecteur: noPort.length, exemplesSansConnecteur: noPort.slice(0, 5), liensIntHorsCadre: badFrame.length, exemplesHorsCadre: badFrame.slice(0, 5), flechesEmpilees: stacked, longueurSuperposee: sup, exemplesSup: [...supEx], pastillesChevauchees: pill };
+    return { liens: edges, chips: chips.length, chipsParType: byType, chevauchementsChips: chipOverlap, liensTraversantUneCarte: bad.length, exemplesTraversants: bad.slice(0, 5), liensIntSansConnecteur: noPort.length, exemplesSansConnecteur: noPort.slice(0, 5), liensIntHorsCadre: badFrame.length, exemplesHorsCadre: badFrame.slice(0, 5), flechesEmpilees: stacked, longueurSuperposee: sup, exemplesSup: [...supEx], pastillesChevauchees: pill, pastillesSurPoignees: pillChip };
   });
   console.log(JSON.stringify({ level, open, theme, ...r, erreurs: errs.slice(0, 3) }, null, 1));
   if (C) await p.screenshot({ path: `${C}20-${tag}-${level}${open ? '-ouvert' : ''}-${theme}.png` });
   await b.close();
-  const bad = ['liensTraversantUneCarte', 'liensIntSansConnecteur', 'liensIntHorsCadre', 'chevauchementsChips', 'flechesEmpilees'].filter((k) => r[k] > 0);
+  const bad = ['liensTraversantUneCarte', 'liensIntSansConnecteur', 'liensIntHorsCadre', 'chevauchementsChips', 'flechesEmpilees', 'pastillesSurPoignees'].filter((k) => r[k] > 0);
   console.log(bad.length ? 'ECHEC : ' + bad.join(', ') : 'OK : règles des connecteurs respectées');
   process.exit(bad.length ? 1 : 0);
 })();
