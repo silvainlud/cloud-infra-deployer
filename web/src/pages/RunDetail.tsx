@@ -4,6 +4,39 @@ import { api } from "../api";
 import { SeverityBadge, StatusBadge } from "../components/Badges";
 import { fmtDate, fmtDuration, fmtTime } from "../format";
 import { useAsync } from "../hooks";
+import type { StepReport } from "../types";
+
+const stepCls = { ok: "badge-success", warning: "badge-warning", failed: "badge-error" } as const;
+const stepLabel = { ok: "réussi", warning: "avertissement", failed: "échec" } as const;
+
+/** Une étape dépliable : statut, durée, nombre d'éléments, puis chaque élément (type, clé, action, cause). */
+function StepCard({ step: s, startOpen }: { step: StepReport; startOpen: boolean }) {
+  const els = s.elements ?? [];
+  return (
+    <details className="collapse collapse-arrow bg-base-100 border border-base-300" open={startOpen} data-testid="etape">
+      <summary className="collapse-title min-h-0 py-2 flex flex-wrap items-center gap-2">
+        <span className={`badge badge-sm ${stepCls[s.status]}`}>{stepLabel[s.status]}</span>
+        <span className="font-medium">{s.name}</span>
+        <span className="text-xs text-base-content/60">{s.duration_ms} ms{s.items ? ` · ${s.items} élément(s)` : ""}{s.started_at ? ` · ${fmtTime(s.started_at)}` : ""}</span>
+        {s.detail && <span className="text-xs text-base-content/70 truncate">{s.detail}</span>}
+      </summary>
+      {els.length > 0 && (
+        <div className="collapse-content overflow-x-auto">
+          <table className="table table-xs">
+            <thead><tr><th>Type</th><th>Clé</th><th>Namespace</th><th>Action</th><th>Détail</th></tr></thead>
+            <tbody>
+              {els.map((e, i) => (
+                <tr key={i} className={e.status === "failed" ? "text-error" : e.status === "warning" ? "text-warning" : ""}>
+                  <td>{e.kind}</td><td className="font-mono">{e.key}</td><td>{e.namespace ?? ""}</td><td>{e.action}</td><td>{e.detail ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  );
+}
 
 const levelCls = { debug: "text-base-content/50", info: "", warn: "text-warning", error: "text-error" } as const;
 
@@ -31,13 +64,11 @@ export default function RunDetail() {
         <section className="space-y-4">
           <h2 className="text-xl font-semibold">Rapport</h2>
           <p>{r.report.summary}</p>
-          <ul className="steps steps-vertical sm:steps-horizontal w-full">
-            {r.report.steps.map((s) => (
-              <li key={s.name} className={`step ${s.status === "ok" ? "step-success" : s.status === "warning" ? "step-warning" : "step-error"}`} data-content={s.status === "ok" ? "✓" : "!"}>
-                <div className="text-left"><div className="font-medium">{s.name}</div><div className="text-xs text-base-content/60">{s.duration_ms} ms</div></div>
-              </li>
+          <div className="space-y-2" data-testid="etapes">
+            {r.report.steps.map((s, i) => (
+              <StepCard key={`${i}-${s.name}`} step={s} startOpen={s.status !== "ok"} />
             ))}
-          </ul>
+          </div>
           {r.report.findings.length > 0 && (
             <div className="overflow-x-auto bg-base-100 border border-base-300 rounded-box">
               <table className="table table-sm">

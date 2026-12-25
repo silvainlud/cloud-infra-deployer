@@ -9,7 +9,14 @@ export interface RunSummary {
   started_at: string; finished_at: string | null; summary: string | null;
 }
 export interface TraceEvent { at: string; level: "debug" | "info" | "warn" | "error"; step: string; message: string }
-export interface StepReport { name: string; status: "ok" | "warning" | "failed"; duration_ms: number; detail: string }
+export type StepStatus = "ok" | "warning" | "failed";
+/** Élément traité par une étape ; `detail` porte la cause quand `status` vaut « failed » (jamais de secret). */
+export interface StepElement { kind: string; key: string; namespace?: string; action: string; status: StepStatus; detail?: string }
+export interface StepReport {
+  name: string; status: StepStatus; duration_ms: number; detail: string;
+  /** Champs ajoutés : absents des anciens runs. */
+  started_at?: string; items?: number; elements?: StepElement[];
+}
 export interface Report { summary: string; steps: StepReport[]; findings: Finding[] }
 export interface Run extends Omit<RunSummary, "summary"> { events: TraceEvent[]; report: Report | null }
 export type Via = "tailnet" | "public" | "local";
