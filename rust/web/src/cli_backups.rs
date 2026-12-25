@@ -77,7 +77,7 @@ impl Args {
 }
 
 /// jobs.yaml chargé et analysé contre le dépôt ; renvoie aussi le chemin du verrou.
-fn analyze_jobs(
+pub(crate) fn analyze_jobs(
     jobs_yaml: &str,
     depot_root: &str,
     secrets: bool,

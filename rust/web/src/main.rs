@@ -184,6 +184,8 @@ async fn start_gateway(
     let views = deployer_web::routes::OperationViews {
         traefik: traefik.clone(),
         crons: crons.clone(),
+        backup_manager: backups.clone(),
+        backups: None,
     };
     Ok((
         listener,
@@ -343,6 +345,13 @@ async fn serve() {
         .await
         .unwrap_or_else(|e| fail(&e));
         state.operations = views;
+        state.operations.backups = state.operations.backup_manager.clone().map(|m| {
+            Arc::new(deployer_web::sauvegardes::BackupsApi::new(
+                m,
+                cfg.infra_dir.clone(),
+                Arc::new(|k: &str| process_env(k)),
+            ))
+        });
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

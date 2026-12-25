@@ -2256,6 +2256,109 @@
           }
         }
       }
+    },
+    "/api/sauvegardes": {
+      "get": {
+        "summary": "État des sauvegardes : jobs de jobs.yaml, état Healthchecks, joignabilité des outils, synchronisations",
+        "responses": {
+          "200": {
+            "description": "Un outil injoignable donne un état inconnu, jamais une erreur ; `jobs_error` si jobs.yaml est invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Volet sauvegardes non configuré"
+          }
+        }
+      }
+    },
+    "/api/sauvegardes/sync": {
+      "post": {
+        "summary": "Lance une synchronisation des sauvegardes (rôle opérateur) : simulation sauf `dry_run: false`, une seule à la fois",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dry_run": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Opération acceptée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Plan invalide ou variables d'environnement absentes (noms seulement)"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "404": {
+            "description": "Volet sauvegardes non configuré"
+          },
+          "409": {
+            "description": "Une synchronisation est déjà en cours"
+          }
+        }
+      }
+    },
+    "/api/sauvegardes/sync/{id}": {
+      "get": {
+        "summary": "Opération de synchronisation : état, rapport (créations, modifications, suppressions)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Opération",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Opération inconnue"
+          }
+        }
+      }
     }
   }
 }

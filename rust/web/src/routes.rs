@@ -28,6 +28,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/diagram/status"),
     ("GET", "/api/traefik"),
     ("GET", "/api/crons"),
+    ("GET", "/api/sauvegardes"),
+    ("POST", "/api/sauvegardes/sync"),
+    ("GET", "/api/sauvegardes/sync/{id}"),
 ];
 
 /// Gestionnaires du proxy de déploiement vus par l'interface (lecture seule) ; vides si le volet n'est pas configuré.
@@ -35,6 +38,9 @@ pub const ROUTES: &[(&str, &str)] = &[
 pub struct OperationViews {
     pub traefik: Option<Arc<deployer_application::traefik::TraefikManager>>,
     pub crons: Option<Arc<deployer_application::crons::CronsManager>>,
+    /// Gestionnaire de synchronisation des sauvegardes de la gateway ; `main` en fait `backups` une fois le dépôt cloud-infra connu.
+    pub backup_manager: Option<Arc<deployer_application::backups::BackupManager>>,
+    pub backups: Option<Arc<crate::sauvegardes::BackupsApi>>,
 }
 
 pub struct AppState {
@@ -131,7 +137,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/diagram", get(diagram))
         .route("/api/diagram/status", get(diagram_status))
         .route("/api/traefik", get(traefik_view))
-        .route("/api/crons", get(crons_view));
+        .route("/api/crons", get(crons_view))
+        .route("/api/sauvegardes", get(backups_view))
+        .route("/api/sauvegardes/sync", post(backups_sync))
+        .route("/api/sauvegardes/sync/{id}", get(backups_sync_get));
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {
         app = app.merge(crate::docs::routes());
@@ -378,4 +387,90 @@ async fn crons_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Va
         None => json!({"actif": false, "operations": []}),
         Some(m) => json!({"actif": true, "operations": m.list()}),
     })
+}
+
+fn backups_off() -> ApiError {
+    ApiError(
+        StatusCode::NOT_FOUND,
+        "sauvegardes_inactives",
+        "le volet sauvegardes n'est pas configuré (section `sauvegardes` de DEPLOY_RESSOURCES_FILE)".into(),
+    )
+}
+
+/// État des sauvegardes (jobs de `jobs.yaml` + checks Healthchecks) ; un outil injoignable donne un état inconnu, jamais une erreur.
+async fn backups_view(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let b = st.operations.backups.as_ref().ok_or_else(backups_off)?;
+    Ok(Json(b.view().await))
+}
+
+#[derive(Deserialize, Default)]
+struct SyncBody {
+    /// Absent = simulation.
+    dry_run: Option<bool>,
+}
+
+/// Lance une synchronisation (rôle opérateur) : simulation sauf `dry_run: false`, une seule à la fois (409 sinon).
+async fn backups_sync(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    require_header(&headers)?;
+    if !s.role.is_some_and(|r| r.allows(Action::LaunchPipeline)) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "role_insuffisant",
+            "le rôle opérateur est requis pour synchroniser les sauvegardes".into(),
+        ));
+    }
+    let b = st.operations.backups.as_ref().ok_or_else(backups_off)?;
+    let actor = if s.identity.name.is_empty() {
+        s.identity.subject.clone()
+    } else {
+        s.identity.name.clone()
+    };
+    // Corps facultatif : vide ou `{}` = simulation ; un JSON invalide est refusé.
+    let dry = if body.is_empty() {
+        true
+    } else {
+        serde_json::from_slice::<SyncBody>(&body)
+            .map_err(|e| {
+                ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "demande_invalide",
+                    format!("corps JSON invalide : {e}"),
+                )
+            })?
+            .dry_run
+            .unwrap_or(true)
+    };
+    tracing::info!(acteur = %actor, dry_run = dry, "synchronisation des sauvegardes demandée depuis l'interface");
+    match b.launch(dry, &actor).await {
+        Ok(op) => Ok((StatusCode::ACCEPTED, Json(op)).into_response()),
+        Err(deployer_application::backups::LaunchError::Busy(id)) => Err(ApiError(
+            StatusCode::CONFLICT,
+            "synchronisation_en_cours",
+            format!("une synchronisation est déjà en cours ({id})"),
+        )),
+        Err(deployer_application::backups::LaunchError::BadRequest(m)) => {
+            Err(ApiError(StatusCode::BAD_REQUEST, "demande_invalide", m))
+        }
+    }
+}
+
+async fn backups_sync_get(
+    State(st): State<Shared>,
+    _a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<deployer_application::backups::Operation>, ApiError> {
+    let b = st.operations.backups.as_ref().ok_or_else(backups_off)?;
+    b.get(&id).map(Json).ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        "introuvable",
+        "opération inconnue".into(),
+    ))
 }

@@ -78,6 +78,7 @@ struct WireCheck {
     filter_default_fail: bool,
     status: String,
     channels: String,
+    last_ping: Option<String>,
 }
 
 impl From<WireCheck> for Check {
@@ -98,6 +99,7 @@ impl From<WireCheck> for Check {
             failure_kw: w.failure_kw,
             filter_default_fail: w.filter_default_fail,
             status: w.status,
+            last_ping: w.last_ping.unwrap_or_default(),
             channels: w.channels,
         }
     }

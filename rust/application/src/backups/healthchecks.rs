@@ -65,6 +65,8 @@ pub struct Check {
     pub failure_kw: String,
     pub filter_default_fail: bool,
     pub status: String,
+    /// Dernier ping reçu (RFC 3339), vide si le check n'en a jamais reçu ; lecture seule, ignorée de la synchronisation.
+    pub last_ping: String,
     /// Identifiants séparés par des virgules.
     pub channels: String,
 }

@@ -32,6 +32,7 @@ pub fn check_of(spec: &Spec, uuid: &str) -> Check {
         failure_kw: spec.failure_kw.clone(),
         filter_default_fail: spec.filter_default_fail,
         status: "new".into(),
+        last_ping: String::new(),
         channels: spec.channels.clone(),
     }
 }
@@ -96,6 +97,18 @@ impl FakeHealthchecks {
             .or_default()
             .checks
             .push(check);
+    }
+    /// Fixe l'état et le dernier ping d'un check existant (tests de lecture d'état).
+    pub fn set_status(&self, key: &str, slug: &str, status: &str, last_ping: &str) {
+        let mut s = self.state.lock().unwrap();
+        if let Some(c) = s
+            .projects
+            .get_mut(key)
+            .and_then(|p| p.checks.iter_mut().find(|c| c.slug == slug))
+        {
+            c.status = status.into();
+            c.last_ping = last_ping.into();
+        }
     }
     pub fn checks(&self, key: &str) -> Vec<Check> {
         self.state
