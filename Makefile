@@ -58,11 +58,9 @@ _TRAEFIK := $(wildcard $(_CFG)/traefik.yaml)
 # En local, .env.local ne doit pas déclencher la synchro git ni pointer des fichiers d'un autre dossier : on pose des valeurs vides
 # (une variable d'environnement, même vide, l'emporte sur .env.local). Pour tester le mode serveur : `make rust-run SYNC=1`
 # (l'environnement et .env.local s'appliquent alors tels quels : DEPLOYER_REPO_GIT_URL, CLOUD_INFRA_DIR = dossier de travail…).
-# SYNC s'active tout seul quand .env.local définit DEPLOYER_REPO_GIT_URL (ligne non commentée et non vide) ; `make rust-run LIVE=1` force la lecture directe.
-ifndef LIVE
+# SYNC s'active tout seul quand .env.local définit DEPLOYER_REPO_GIT_URL (ligne non commentée et non vide) .
 ifneq ($(shell grep -Es '^[[:space:]]*DEPLOYER_REPO_GIT_URL=[^[:space:]#]' .env.local 2>/dev/null),)
 SYNC := 1
-endif
 endif
 ifdef SYNC
 # En mode synchro, CLOUD_INFRA_DIR est le dossier de travail défini par .env.local : on l'impose, car une variable déjà exportée par le shell
@@ -78,7 +76,7 @@ _LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOY
 	DEPLOY_RESSOURCES_FILE='$(_RESSOURCES)' DEPLOY_TRAEFIK_FILE='$(_TRAEFIK)'
 endif
 
-rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080) ; mode serveur (clone git) automatique si .env.local définit DEPLOYER_REPO_GIT_URL, LIVE=1 pour l'éviter
+rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080) ; mode serveur (clone git) automatique si .env.local définit DEPLOYER_REPO_GIT_URL, sinon lecture directe de ../cloud-infra
 ifndef SYNC
 	@test -f '$(CLOUD_INFRA_DIR)/diagrammes/reseau.yaml' || { \
 	  echo "cloud-infra introuvable : $(CLOUD_INFRA_DIR)/diagrammes/reseau.yaml est absent."; \
