@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Appelle le proxy : met à jour la variable, déploie, attend, healthcheck, rollback éventuel, rapport.
+# Soumet la tâche « deploiement » à la gateway (POST /api/tasks) : met à jour la variable, déploie, attend, healthcheck, rollback éventuel, rapport.
 # Entrées par variables d'environnement (jamais interpolées dans un shell par le workflow) :
 #   DEP_RESSOURCE DEP_VALEUR DEP_ENVIRONNEMENT DEP_URL_PROXY DEP_AUDIENCE DEP_ROLLBACK DEP_DELAI
 #   HC_ACTIF HC_URL HC_JSONPATH HC_CODE HC_ATTENDU HC_OPERATEUR HC_DELAI HC_ESSAIS HC_INTERVALLE
@@ -26,7 +26,6 @@ STATUT=echec; MESSAGE=""; DEP_ID=""; ANCIENNE=""; URL_COOLIFY=""; SANTE=""; ETAT
 ROLLBACK_RES=""; T_DEPLOIEMENT=0; T_HC=0; T_ROLLBACK=0; DEBUT=$SECONDS
 ETAPES=()   # « emoji|libellé|résultat|durée en s » pour le récapitulatif et le rapport
 etape() { ETAPES+=("$1|$2|$3|$4"); }
-NONTERMINAUX='en_attente|en_cours'
 
 recap_console() {
   local e ico lib res d
@@ -80,7 +79,7 @@ ecrire_rapport() {
     echo "| Nouvelle valeur | \`$(md "$DEP_VALEUR")\` |"
     echo "| Ancienne valeur | $([[ -n "$ANCIENNE" ]] && echo "\`$(md "$ANCIENNE")\`" || echo "inconnue") |"
     echo "| Commit | \`${GITHUB_SHA:-?}\` |"
-    echo "| Déploiement (proxy) | \`${DEP_ID:-aucun}\` |"
+    echo "| Déploiement (gateway) | \`${DEP_ID:-aucun}\` |"
     echo "| Déploiement Coolify | ${ETAT_COOLIFY:-n/a} |"
     echo "| Santé Coolify | ${SANTE:-n/a} |"
     echo "| Durée du déploiement | $(duree_txt "$T_DEPLOIEMENT") |"
@@ -139,31 +138,53 @@ proxy_retry() {
   return 1
 }
 
-# Attend un état terminal du déploiement proxy $1. Écrit FIN_STATUT. Plafond global DEP_DELAI.
+# Soumet une tâche (POST /api/tasks) et ramène son identifiant dans TACHE_ID. Mêmes retries que `proxy_retry`.
+soumettre() { # pipeline paramètres_json
+  local corps
+  corps="$(jq -nc --arg p "$1" --argjson params "$2" '{pipeline: $p, params: $params}')"
+  proxy_retry POST /api/tasks "$corps" || return 1
+  TACHE_ID="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || TACHE_ID=""
+  [[ -n "$TACHE_ID" ]] && return 0
+  MESSAGE="Réponse de la gateway sans identifiant de tâche (HTTP $HTTP_CODE, corps: $(extrait "$HTTP_BODY"))"
+  return 1
+}
+
+# Attend la fin de la tâche $1 (GET /api/tasks/{id}/result : 202 tant qu'elle tourne, 200 une fois finie). Le résultat est la vue du
+# déploiement : écrit FIN_STATUT (termine, echec, …), SANTE, ETAT_COOLIFY, ERREUR_PROXY, COMMIT, URL_COOLIFY, RES_DEP_ID, RES_ANCIENNE.
+# Plafond global DEP_DELAI.
 attendre() {
   local id="$1" debut=$SECONDS
   DERNIER_STATUT=""; DERNIER_LOG=$SECONDS
-  FIN_STATUT=""
+  FIN_STATUT=""; RES_DEP_ID=""; RES_ANCIENNE=""
   while :; do
-    if proxy GET "/v1/deployments/$id"; then
-      FIN_STATUT="$(jq -r '.statut' <<<"$HTTP_BODY")"
-      SANTE="$(jq -r '.sante // ""' <<<"$HTTP_BODY")"
-      ETAT_COOLIFY="$(jq -r '.etat_coolify // ""' <<<"$HTTP_BODY")"
-      ERREUR_PROXY="$(jq -r '.erreur // ""' <<<"$HTTP_BODY")"
-      COMMIT="$(jq -r '.commit // ""' <<<"$HTTP_BODY")"
-      local u; u="$(jq -r '.url_coolify // ""' <<<"$HTTP_BODY")"; [[ -n "$u" ]] && URL_COOLIFY="$u"
-      [[ "$FIN_STATUT" =~ ^($NONTERMINAUX)$ ]] || return 0
-      if [[ "$FIN_STATUT" != "$DERNIER_STATUT" || $((SECONDS - DERNIER_LOG)) -ge 60 ]]; then
-        info "⏳ [$(chrono $((SECONDS - debut)))] $FIN_STATUT · déploiement Coolify : ${ETAT_COOLIFY:-n/a} · santé : ${SANTE:-n/a}"
-        DERNIER_STATUT="$FIN_STATUT"; DERNIER_LOG=$SECONDS
+    if proxy GET "/api/tasks/$id/result"; then
+      if [[ "$HTTP_CODE" == 200 ]]; then
+        FIN_STATUT="$(jq -r '.resultat.statut // ""' <<<"$HTTP_BODY")"
+        if [[ -z "$FIN_STATUT" ]]; then
+          # Refus constaté à l'exécution (résultat.erreur) ou tâche interrompue : pas de vue de déploiement.
+          MESSAGE="Tâche $id en échec : $(jq -r '.resultat.erreur.message // .resume // "sans résultat"' <<<"$HTTP_BODY")"
+          FIN_STATUT=erreur; return 1
+        fi
+        SANTE="$(jq -r '.resultat.sante // ""' <<<"$HTTP_BODY")"
+        ETAT_COOLIFY="$(jq -r '.resultat.etat_coolify // ""' <<<"$HTTP_BODY")"
+        ERREUR_PROXY="$(jq -r '.resultat.erreur // ""' <<<"$HTTP_BODY")"
+        COMMIT="$(jq -r '.resultat.commit // ""' <<<"$HTTP_BODY")"
+        RES_DEP_ID="$(jq -r '.resultat.deploiement_id // ""' <<<"$HTTP_BODY")"
+        RES_ANCIENNE="$(jq -r '.resultat.ancienne_valeur // ""' <<<"$HTTP_BODY")"
+        local u; u="$(jq -r '.resultat.url_coolify // ""' <<<"$HTTP_BODY")"; [[ -n "$u" ]] && URL_COOLIFY="$u"
+        return 0
+      fi
+      if [[ "$DERNIER_STATUT" != en_cours || $((SECONDS - DERNIER_LOG)) -ge 60 ]]; then
+        info "⏳ [$(chrono $((SECONDS - debut)))] tâche $id en cours (déploiement Coolify et santé suivis par la gateway)"
+        DERNIER_STATUT=en_cours; DERNIER_LOG=$SECONDS
       fi
     elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 \
       && ! ( "$DEP_TOLERER_COUPURE" == true && "$HTTP_CODE" == 404 ) ]]; then
-      MESSAGE="Lecture du déploiement $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
+      MESSAGE="Lecture de la tâche $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
     fi
     if (( SECONDS - debut >= DEP_DELAI )); then
       FIN_STATUT=delai_depasse
-      ERREUR_PROXY="délai de l'action dépassé (${DEP_DELAI} s) : dernier état du proxy « ${DERNIER_STATUT:-?} », déploiement Coolify « ${ETAT_COOLIFY:-?} », santé « ${SANTE:-?} »"
+      ERREUR_PROXY="délai de l'action dépassé (${DEP_DELAI} s) : la tâche $id n'est pas terminée"
       return 0
     fi
     sleep "$DEP_POLL"
@@ -173,20 +194,14 @@ attendre() {
 rollback() {
   local t0=$SECONDS id
   groupe "↩️ Rollback : restauration de l'ancienne valeur (${ANCIENNE:-inconnue})"
-  if ! proxy_retry POST "/v1/deployments/$DEP_ID/rollback"; then
-    ROLLBACK_RES="refusé: $(erreur_proxy "$HTTP_BODY")"
+  if ! soumettre deploiement-retour-arriere "$(jq -nc --arg id "$DEP_ID" '{id: $id}')"; then
+    ROLLBACK_RES="refusé: ${MESSAGE:-$(erreur_proxy "$HTTP_BODY")}"; MESSAGE=""
     MESSAGE="${MESSAGE:+$MESSAGE. }Rollback impossible (${ROLLBACK_RES}). Intervention manuelle requise."
     fin_groupe; etape "↩️" "Rollback" "❌ refusé" "$((SECONDS - t0))"; erreur_gha "↩️ $MESSAGE"
     return 1
   fi
-  id="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || id=""
-  if [[ -z "$id" ]]; then
-    ROLLBACK_RES="réponse sans identifiant ($(extrait "$HTTP_BODY"))"
-    MESSAGE="${MESSAGE:+$MESSAGE. }Rollback non suivi : intervention manuelle requise."
-    fin_groupe; etape "↩️" "Rollback" "❌ sans identifiant" "$((SECONDS - t0))"; erreur_gha "↩️ $MESSAGE"
-    return 1
-  fi
-  info "📡 rollback $id lancé"
+  id="$TACHE_ID"
+  info "📡 tâche de retour arrière $id lancée"
   attendre "$id"
   T_ROLLBACK=$((SECONDS - t0))
   if [[ "$FIN_STATUT" == termine ]]; then
@@ -227,30 +242,23 @@ main() {
 
   t0=$SECONDS
   groupe "🔐 Jeton OIDC et 📡 demande au proxy"
-  if ! proxy_retry POST /v1/deployments "$body"; then
-    MESSAGE="${MESSAGE:-Proxy ($DEP_URL_PROXY/v1/deployments): $(erreur_proxy "$HTTP_BODY")}"
-    fin_groupe; etape "📡" "Demande au proxy" "❌ refusée" "$((SECONDS - t0))"
+  if ! soumettre deploiement "$body"; then
+    MESSAGE="${MESSAGE:-Gateway ($DEP_URL_PROXY/api/tasks): $(erreur_proxy "$HTTP_BODY")}"
+    fin_groupe; etape "📡" "Demande à la gateway" "❌ refusée" "$((SECONDS - t0))"
     erreur_gha "❌ $MESSAGE"
     return 1
   fi
-  DEP_ID="$(jq -er 'select(type=="object") | .id | select(type=="string" and length>0)' <<<"$HTTP_BODY" 2>/dev/null)" || DEP_ID=""
-  if [[ -z "$DEP_ID" ]]; then
-    MESSAGE="Réponse du proxy sans identifiant de déploiement (HTTP $HTTP_CODE, corps: $(extrait "$HTTP_BODY"))"
-    fin_groupe; etape "📡" "Demande au proxy" "❌ sans identifiant" "$((SECONDS - t0))"
-    erreur_gha "❌ $MESSAGE"
-    return 1
-  fi
-  ANCIENNE="$(jq -r '.ancienne_valeur // ""' <<<"$HTTP_BODY")"
-  URL_COOLIFY="$(jq -r '.url_coolify // ""' <<<"$HTTP_BODY")"
+  local tache="$TACHE_ID"
   info "🔐 jeton OIDC obtenu (masqué)"
-  info "✅ accepté (HTTP $HTTP_CODE) : déploiement $DEP_ID, ancienne valeur ${ANCIENNE:-inconnue}"
+  info "✅ acceptée (HTTP $HTTP_CODE) : tâche $tache"
   fin_groupe
-  etape "📡" "Demande au proxy" "✅ acceptée" "$((SECONDS - t0))"
+  etape "📡" "Demande à la gateway" "✅ acceptée" "$((SECONDS - t0))"
 
   groupe "⏳ Déploiement Coolify en cours"
   t0=$SECONDS
-  attendre "$DEP_ID"
+  attendre "$tache"
   T_DEPLOIEMENT=$((SECONDS - t0))
+  DEP_ID="$RES_DEP_ID"; ANCIENNE="$RES_ANCIENNE"
   local echec=""
   if [[ "$FIN_STATUT" != termine ]]; then
     echec="Déploiement Coolify : ${FIN_STATUT:-inconnu}${ERREUR_PROXY:+ (${ERREUR_PROXY})}"

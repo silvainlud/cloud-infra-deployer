@@ -17,7 +17,7 @@ lancer() { run "$RACINE/scripts/sauvegardes-sync.sh"; }
 JSON
   lancer
   [ "$status" -eq 0 ]
-  [ "$(sortie id)" = sv1 ]
+  [ "$(sortie id)" = tk-sv1 ]
   grep -q '"dry_run":true' "$SCEN/appels.log"
   grep -q '"supprimer_orphelins":false' "$SCEN/appels.log"
   grep -q 'Simulation réussie' "$SUMMARY_DIR/sauvegardes-sync-summary.md"
@@ -40,7 +40,7 @@ JSON
   echo 2 >"$SCEN/sauv_busy"
   lancer
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^POST /v1/sauvegardes/syncs' "$SCEN/appels.log")" -eq 3 ]
+  [ "$(grep -c '^POST /api/tasks' "$SCEN/appels.log")" -eq 3 ]
 }
 
 @test "plan refusé (400) : échec avec le message de la gateway" {

@@ -75,6 +75,8 @@ done
 echo "::endgroup::"
 [ "$n" -gt 0 ] || echec "aucun compose de proxy à envoyer dans $DOSSIER"
 corps="$(jq -cn --arg c "$COMMIT" --argjson cfg "$configs" '{commit: $c, configurations: $cfg}')"
+# Tout est une tâche : traefik-proxy (POST /api/tasks), résultat lu sur /api/tasks/<id>/result.
+corps="$(jq -c --arg p traefik-proxy '{pipeline: $p, params: .}' <<<"$corps")"
 
 # Jeton OIDC court : redemandé à chaque appel, masqué dans les journaux.
 jeton() {
@@ -95,7 +97,7 @@ etape="envoi à la gateway"
 echo "::group::🚀 Envoi à la gateway ($n compose)"
 while :; do
   tmp="$(mktemp)"
-  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/v1/traefik/proxy" \
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/api/tasks" \
     -H "Authorization: Bearer $(jeton)" -H 'Content-Type: application/json' --data-binary "$corps" || echo 000)"
   case "$code" in
     202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
@@ -116,8 +118,10 @@ echo "::group::⏳ Sauvegarde, redémarrage du proxy et contrôle de santé (op�
 dernier=""
 while :; do
   tmp="$(mktemp)"
-  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/v1/traefik/proxy/$id" -H "Authorization: Bearer $(jeton)" || echo 000)"
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/api/tasks/$id/result" -H "Authorization: Bearer $(jeton)" || echo 000)"
   if [ "$code" = 200 ]; then
+    # Résultat de la tâche : l'opération est sous .resultat ; un refus constaté à l'exécution devient un échec lisible.
+    jq -c 'if (.resultat.etat // "") != "" then .resultat else {etat: "echec", erreur: (.resultat.erreur.message // .resume // "échec de la tâche")} end' "$tmp" >"$tmp.r" && mv "$tmp.r" "$tmp"
     etat="$(jq -r .etat "$tmp")"
     # Affiche l'état seulement quand il change.
     vue="$(jq -r '[.etat] + [.cibles // {} | to_entries[] | "\(.key)=\(.value.proxy.etat // "-")"] | join(" ")' "$tmp")"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Envoie à la gateway le plan des sauvegardes (jobs.yaml résolu, sans secret) et attend le résultat.
+# Soumet à la gateway (tâche sauvegardes-synchronisation) le plan des sauvegardes (jobs.yaml résolu, sans secret) et attend le résultat.
 # La gateway synchronise Databasus et Healthchecks.io avec SES secrets et SES URL : le plan n'en porte aucun.
 #
 # Variables : PLAN (fichier JSON produit par « deploy-gateway valider-sauvegardes --plan »), URL_PROXY, AUDIENCE, DELAI (s), COMMIT,
@@ -69,6 +69,8 @@ jq -r '(.jobs // [])[] | "  • \(.cle) → \(.namespace) (\(.chemin))"' "$PLAN"
 jq -r '(.fichiers // [])[] | "  • \(.cle) (fichiers) → \(.namespace) (\(.machine // "data2") : \(.sources | length) source(s))"' "$PLAN"
 echo "::endgroup::"
 corps="$(jq -c --arg c "$COMMIT" --argjson d "$dry" --argjson o "$orph" '{commit: $c, dry_run: $d, supprimer_orphelins: $o, plan: .}' "$PLAN")"
+# Tout est une tâche : sauvegardes-synchronisation (POST /api/tasks), résultat lu sur /api/tasks/<id>/result.
+corps="$(jq -c --arg p sauvegardes-synchronisation '{pipeline: $p, params: .}' <<<"$corps")"
 
 jeton() {
   local v
@@ -88,10 +90,10 @@ etape="envoi à la gateway"
 echo "::group::🚀 Envoi à la gateway"
 while :; do
   tmp="$(mktemp)"
-  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/v1/sauvegardes/syncs" \
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/api/tasks" \
     -H "Authorization: Bearer $(jeton)" -H 'Content-Type: application/json' --data-binary "$corps" || echo 000)"
   case "$code" in
-    200|202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
+    202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
     409|429|502|503|000)
       echo "⚠️ gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
       rm -f "$tmp"
@@ -109,8 +111,10 @@ etape="attente du résultat"
 echo "::group::⏳ Attente du résultat (opération $id)"
 while :; do
   tmp="$(mktemp)"
-  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/v1/sauvegardes/syncs/$id" -H "Authorization: Bearer $(jeton)" || echo 000)"
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/api/tasks/$id/result" -H "Authorization: Bearer $(jeton)" || echo 000)"
   if [ "$code" = 200 ]; then
+    # Résultat de la tâche : l'opération est sous .resultat ; un refus constaté à l'exécution devient un échec lisible.
+    jq -c 'if (.resultat.etat // "") != "" then .resultat else {etat: "echec", erreur: (.resultat.erreur.message // .resume // "échec de la tâche")} end' "$tmp" >"$tmp.r" && mv "$tmp.r" "$tmp"
     etat="$(jq -r .etat "$tmp")"
     if [ "$etat" != en_cours ]; then
       echo "::endgroup::"

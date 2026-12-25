@@ -27,10 +27,10 @@ JSON
 @test "simulation par défaut : dry_run et suppression des orphelins envoyés, résumé, aucune URL" {
   lancer
   [ "$status" -eq 0 ]
-  [ "$(sortie id)" = cr1 ]
+  [ "$(sortie id)" = tk-cr1 ]
   grep -q '"dry_run":true' "$SCEN/appels.log"
   grep -q '"supprimer_orphelins":true' "$SCEN/appels.log"
-  grep -q 'POST /v1/crons/syncs auth=oui' "$SCEN/appels.log"
+  grep -q 'POST /api/tasks auth=oui' "$SCEN/appels.log"
   [ "$(sortie urls)" = '{}' ]
   [[ "$output" == *"::add-mask::jeton-oidc-test"* ]]
   grep -q 'simulation (appliquer: false)' "$SUMMARY_DIR/crons-sync-summary.md"
@@ -66,7 +66,7 @@ JSON
   echo 2 >"$SCEN/crons_busy"
   lancer
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^POST /v1/crons/syncs' "$SCEN/appels.log")" -eq 3 ]
+  [ "$(grep -c '^POST /api/tasks' "$SCEN/appels.log")" -eq 3 ]
 }
 
 @test "plan refusé (400) : échec avec le message de la gateway" {
@@ -81,7 +81,7 @@ JSON
   echo 403 >"$SCEN/crons_post_code"
   lancer
   [ "$status" -eq 1 ]
-  [ "$(grep -c '^POST /v1/crons/syncs' "$SCEN/appels.log")" -eq 1 ]
+  [ "$(grep -c '^POST /api/tasks' "$SCEN/appels.log")" -eq 1 ]
 }
 
 @test "synchronisation en échec côté gateway : code 1, URL masquées, résumé sans URL" {

@@ -28,7 +28,7 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   [ "$status" -ne 0 ]
   [ "$(sortie statut)" = echec ]
   [[ "$output" == *"non_autorise"* ]]
-  ! grep -q '^GET /v1/deployments' "$SCEN/appels.log"
+  ! grep -q '^GET /api/tasks' "$SCEN/appels.log"
 }
 
 @test "déploiement en échec sans rollback" {
@@ -45,7 +45,7 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   lancer
   [ "$status" -ne 0 ]
   [ "$(sortie statut)" = restaure ]
-  grep -q 'POST /v1/deployments/dep1/rollback' "$SCEN/appels.log"
+  grep -q 'POST /api/tasks .*deploiement-retour-arriere' "$SCEN/appels.log"
   grep -q 'Rollback' "$GITHUB_STEP_SUMMARY"
 }
 
@@ -107,13 +107,13 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   grep -q 'id-token' "$GITHUB_STEP_SUMMARY"
 }
 
-@test "régression : POST 200 sans corps (rejeu vide) = échec explicite, pas de GET sur /v1/deployments/" {
+@test "régression : POST 200 sans corps (rejeu vide) = échec explicite, pas de GET sur /api/tasks/" {
   : >"$SCEN/post_raw"; echo 200 >"$SCEN/post_code"
   export DEP_ROLLBACK=true
   lancer
   [ "$status" -ne 0 ]
   [[ "$output" == *"sans identifiant"* && "$output" == *"HTTP 200"* && "$output" == *"(vide)"* ]]
-  ! grep -q '^GET /v1/deployments' "$SCEN/appels.log"
+  ! grep -q '^GET /api/tasks' "$SCEN/appels.log"
   ! grep -q '/rollback' "$SCEN/appels.log"
 }
 
@@ -153,9 +153,9 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   ! grep -q '/health' "$SCEN/appels.log"   # pas de healthcheck HTTP tant que le déploiement n'est pas terminé
 }
 
-@test "expiration côté action : dernier état brut affiché" {
+@test "expiration côté action : la tâche non terminée est nommée" {
   echo "en_cours" >"$SCEN/statuts.txt"; echo in_progress >"$SCEN/etat_coolify"; echo running:starting >"$SCEN/sante"
   export DEP_DELAI=0
   lancer
-  [[ "$output" == *"délai de l'action dépassé"*"in_progress"*"running:starting"* ]]
+  [[ "$output" == *"délai de l'action dépassé"*"tk-dep1"* ]]
 }

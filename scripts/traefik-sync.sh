@@ -98,6 +98,8 @@ for cible in $(tr ',' ' ' <<<"$CIBLES"); do
   cibles_json="$(jq -c --arg c "$cible" --argjson f "$fichiers" '. + {($c): {fichiers: $f}}' <<<"$cibles_json")"
 done
 corps="$(jq -cn --arg c "$COMMIT" --argjson ci "$cibles_json" '{commit: $c, cibles: $ci}')"
+# Tout est une tâche : traefik-synchronisation (POST /api/tasks), résultat lu sur /api/tasks/<id>/result.
+corps="$(jq -c --arg p traefik-synchronisation '{pipeline: $p, params: .}' <<<"$corps")"
 
 # Jeton OIDC court : redemandé à chaque appel, masqué dans les journaux.
 jeton() {
@@ -118,10 +120,10 @@ etape="envoi à la gateway"
 echo "::group::🚀 Envoi à la gateway ($total fichier(s), $(jq 'length' <<<"$cibles_json") cible(s))"
 while :; do
   tmp="$(mktemp)"
-  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/v1/traefik/syncs" \
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' -X POST "$URL_PROXY/api/tasks" \
     -H "Authorization: Bearer $(jeton)" -H 'Content-Type: application/json' --data-binary "$corps" || echo 000)"
   case "$code" in
-    200|202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
+    202) id="$(jq -r .id "$tmp")"; rm -f "$tmp"; break ;;
     409|429|502|503|000)
       echo "⚠️ gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
       rm -f "$tmp"
@@ -139,8 +141,10 @@ echo "::group::⏳ Attente du résultat (opération $id)"
 dernier=""
 while :; do
   tmp="$(mktemp)"
-  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/v1/traefik/syncs/$id" -H "Authorization: Bearer $(jeton)" || echo 000)"
+  code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/api/tasks/$id/result" -H "Authorization: Bearer $(jeton)" || echo 000)"
   if [ "$code" = 200 ]; then
+    # Résultat de la tâche : l'opération est sous .resultat ; un refus constaté à l'exécution devient un échec lisible.
+    jq -c 'if (.resultat.etat // "") != "" then .resultat else {etat: "echec", erreur: (.resultat.erreur.message // .resume // "échec de la tâche")} end' "$tmp" >"$tmp.r" && mv "$tmp.r" "$tmp"
     etat="$(jq -r .etat "$tmp")"
     # Affiche l'état seulement quand il change.
     vue="$(jq -r '[.etat] + [.cibles // {} | to_entries[] | "\(.key)=\(.value.etat)"] | join(" ")' "$tmp")"
