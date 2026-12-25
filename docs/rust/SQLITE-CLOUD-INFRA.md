@@ -1,12 +1,13 @@
 # SQLite du deployer : texte à reporter dans cloud-infra
 
 Ce fichier est à copier dans le dépôt **cloud-infra** (il ne le modifie pas lui-même). Il décrit le volume SQLite du service
-`deploy-gateway` / deployer et la ligne de sauvegarde à ajouter.
+`deployer-ui` (stack `project/deployer-ui`, voir `BASCULE.md`) et la ligne de sauvegarde à ajouter. Le proxy `deploy-gateway`
+garde sa propre base (`/state` ou `/data`) : état d'idempotence de 24 h et historique des opérations, reconstructibles ; non sauvegardée par défaut.
 
-## 1. Volume de la stack `project/deploy-gateway`
+## 1. Volume de la stack `project/deployer-ui`
 
 Le deployer écrit une base SQLite (`deployer.db`, plus `deployer.db-wal` et `deployer.db-shm` tant qu'il tourne) dans `/data`.
-Dans `src/project/deploy-gateway/compose.yaml`, sur le service du deployer :
+Dans `src/project/deployer-ui/compose.yaml`, sur le service `deployer-ui` :
 
 ```yaml
     environment:
@@ -14,10 +15,10 @@ Dans `src/project/deploy-gateway/compose.yaml`, sur le service du deployer :
       DEPLOYER_DB_PATH: /data/deployer.db      # défaut : $DEPLOYER_DATA_DIR/deployer.db
       DEPLOYER_RETENTION_DAYS: "90"            # conservation des runs (l'état d'idempotence est gardé 24 h)
     volumes:
-      - /app-data/deploy-gateway/data:/data    # bind mount : un volume nommé n'est pas atteignable par Zerobyte
+      - /app-data/deployer-ui/data:/data    # bind mount : un volume nommé n'est pas atteignable par Zerobyte
 ```
 
-- L'utilisateur du conteneur (uid 10001 dans l'image) doit pouvoir écrire dans `/app-data/deploy-gateway/data`.
+- L'utilisateur du conteneur (uid 10001 dans l'image) doit pouvoir écrire dans `/app-data/deployer-ui/data`.
 - Un seul processus écrit dans la base : ne pas lancer deux répliques sur le même dossier.
 - Les anciens dossiers `runs/` et `etat.json` (ancien `DEPLOY_STATE_DIR`) sont importés une fois au premier démarrage ; les
   laisser dans le volume jusqu'à la vérification, puis les supprimer.
@@ -27,21 +28,21 @@ Dans `src/project/deploy-gateway/compose.yaml`, sur le service du deployer :
 Règle de cloud-infra : **tout nouveau volume est sauvegardé**. Section `project.silvain.eu` de `BACKUPS.md` :
 
 ```markdown
-| deploy-gateway | `/app-data/deploy-gateway/data` | base SQLite du deployer (runs, traces, état) | fichiers | ZB (agent project) | `30 3 * * *` | 7 | `files-deploy-gateway` | |
+| deployer-ui | `/app-data/deployer-ui/data` | base SQLite du deployer (runs, traces, état) | fichiers | ZB (agent project) | `30 3 * * *` | 7 | `files-deployer-ui` | |
 ```
 
 Job `files` correspondant dans `jobs.yaml` (agent distant `project`, comme Headscale) :
 
 ```yaml
-    deploy-gateway:
+    deployer-ui:
       nom: "Deployer : base SQLite"
       namespace: infra
       agent: project
       avant: sqlite
       sources:
-        - "project/deploy-gateway#deploy-gateway:/data"
+        - "project/deployer-ui#deployer-ui:/data"
       cron: "30 3 * * *"
-      check: { slug: files-deploy-gateway }
+      check: { slug: files-deployer-ui }
 ```
 
 ## 3. Copie cohérente avant la sauvegarde de fichiers

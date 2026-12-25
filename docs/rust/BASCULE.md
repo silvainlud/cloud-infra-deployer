@@ -1,173 +1,329 @@
 # Bascule du deploy-gateway Go vers l'image Rust
 
-Checklist ordonnée et **réversible**. Principe : l'image Rust est publiée à côté de l'image Go (`ghcr.io/silvainlud/cloud-infra-deployer-rs`,
+Checklist ordonnée et **réversible**. Deux stacks : l'interface (`project/deployer-ui`, mode `ui`, nouvelle, derrière le VPN) et le proxy
+(`project/deploy-gateway`, mode `gateway`, image Go jusqu'à validation). Principe : l'image Rust est publiée à côté de l'image Go (`ghcr.io/silvainlud/cloud-infra-deployer-rs`,
 `…/traefik-writer-rs`, mêmes tags `vX.Y.Z` et `X.Y.Z`) et **n'est jamais redéployée automatiquement** : le job `redeployer` de `release.yml`
 ne touche que l'image Go. La production reste sur Go tant que chaque étape ci-dessous n'est pas validée. Ce document ne modifie pas le dépôt
 cloud-infra : les textes marqués « à reporter » y sont à copier.
 
 ## 0. Prérequis (à faire une fois, sans effet sur la production)
 
-1. **Keycloak** : client OIDC `deployer` (confidentiel, flux « authorization code »), URI de redirection `https://<domaine-ui>/auth/callback`,
-   mapper « Group Membership » (claim `groups`, chemin complet désactivé) ; groupes `deployer-viewers` (lecture) et `deployer-admins`
-   (opérateur : lancer une pipeline, synchroniser les sauvegardes). Le secret du client va dans Coolify (`OIDC_CLIENT_SECRET`).
-2. **Domaine de l'interface** (derrière le VPN) : `<domaine-ui>`, ex. `deployer.project.silvain.eu`, routé avec le middleware `private-app`.
-   Règle de cloud-infra : l'ajouter à `commun/headscale/ips-tailnet.yaml` (domaines de project), puis `make dns` (enregistrement DNS
-   Headscale ; `make dns-check` le vérifie). Vérifier le tag Headscale / l'ACL des utilisateurs autorisés à l'atteindre.
-3. **Domaine du proxy** `/v1/*` (public, appelé par GitHub) : pour l'essai, un domaine distinct de celui de production
-   (ex. `deploy-rs.project.silvain.eu`, DNS public vers project) ; la bascule finale réutilisera `deploy.project.silvain.eu`.
+1. **Keycloak** : client `deployer` et groupes `deployer-viewers` / `deployer-admins` (§1.1.6).
+2. **DNS Headscale** : `deployer.project.silvain.eu` dans `commun/headscale/ips-tailnet.yaml` puis `make dns` ; tag Headscale / ACL des utilisateurs
+   autorisés à joindre `100.64.0.13` (§1.1.4). DNS public vers project pour le certificat.
+3. **Domaine d'essai du proxy** public `deploy-rs.project.silvain.eu` (§1.2).
 4. **Images** : la première release qui contient `publier-rs` publie `cloud-infra-deployer-rs:vX.Y.Z` (privée ; le jeton `read:packages` déjà
    enregistré dans Coolify convient). Vérifier dans l'onglet *Packages* du dépôt avant de continuer.
-5. **Sauvegarde du volume** : appliquer le texte de `docs/rust/SQLITE-CLOUD-INFRA.md` (ligne `BACKUPS.md` + job `files-deploy-gateway`)
-   **avant** le premier démarrage en production.
+5. **Jetons** : jetons Coolify en lecture seule (un par équipe), jeton Git en lecture seule sur cloud-infra (§1.1.3, §1.1.5).
+6. **Sauvegarde du volume** : appliquer `docs/rust/SQLITE-CLOUD-INFRA.md` **avant** le premier démarrage en production.
 
-## 1. Stack d'essai `project/deploy-gateway-rs` (en parallèle de la production)
+## 1. Deux stacks cloud-infra, deux modes (`DEPLOYER_MODE`)
 
-À reporter dans cloud-infra, nouveau dossier `src/project/deploy-gateway-rs/` (la stack Go `deploy-gateway` reste intacte).
-`config/ressources.yaml` et `config/traefik.yaml` sont **les mêmes fichiers** que ceux de la stack Go (format inchangé) : copie, ou lien
-si Coolify le permet. Pas de routeur Traefik dans le compose : les deux domaines se saisissent dans Coolify (voir `endpoint.md`).
+L'interface web a **sa propre stack**, séparée du proxy : elles cohabitent tant que le Rust n'est pas validé en réel.
+
+| Stack | Rôle | Image | `DEPLOYER_MODE` | Port | Accès |
+|---|---|---|---|---|---|
+| `project/deploy-gateway` (existante) | proxy `/v1/*` seul (+ `/v1/crons`, `/v1/traefik`, `/v1/sauvegardes`) | Go aujourd'hui, Rust (`-rs`) après validation | `gateway` | 8080 (inchangé : `DEPLOY_LISTEN=0.0.0.0:8080`) | public, appelé par GitHub |
+| `project/deployer-ui` (nouvelle) | interface, `/api/*`, `/auth/*` | Rust (`-rs`) | `ui` | 8080 | `private-app` (VPN seulement) |
+
+Mode `ui` : ne lit ni `DEPLOY_OWNER_IDS`, ni jetons de déploiement, ni `ressources.yaml`. Mode `gateway` : ne lit aucune variable Keycloak.
+Chaque stack a sa base SQLite : l'interface n'affiche donc pas les déploiements du proxy (voir `CONCEPTION.md`, « Modes de démarrage »).
+Tous les textes ci-dessous sont **à reporter dans cloud-infra** (ce dépôt ne le modifie pas) ; ce qui ne se déduit pas du dépôt est marqué « à confirmer ».
+
+### 1.1 Stack `project/deployer-ui` (nouvelle)
+
+Ressource Coolify : Base Directory `/src/project/deployer-ui`, Docker Compose Location `/compose.yaml`, « Preserve Repository » activé
+(`stack.env`, `config/`). Aucun label Traefik dans le compose : le domaine se saisit dans Coolify (§1.1.4).
+
+#### 1.1.1 `src/project/deployer-ui/compose.yaml`
 
 ```yaml
+# deployer-ui : interface web du deployer (diagramme, exécutions, sauvegardes, Traefik, crons), derrière le VPN et Keycloak.
+# Ne porte PAS le proxy /v1/* (stack project/deploy-gateway). Code et image : dépôt cloud-infra-deployer.
+# Image privée sur ghcr.io : le jeton de lecture (read:packages) déjà enregistré dans Coolify convient.
 services:
-  deploy-gateway-rs:
-    container_name: deploy-gateway-rs
-    image: ghcr.io/silvainlud/cloud-infra-deployer-rs:${TAG_VERSION_DEPLOY_GATEWAY_RS:-v1.0.0}   # tag exact, jamais latest
+  deployer-ui:
+    container_name: deployer-ui
+    image: ghcr.io/silvainlud/cloud-infra-deployer-rs:${TAG_VERSION_DEPLOYER_UI:-v1.0.0}   # tag exact, jamais latest
     restart: unless-stopped
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-      - "databasus.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
-      - "ping.healthcheck.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
-      - "zerobyte.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
     env_file:
       - stack.env
     environment:
-      # secrets (variables Coolify, jamais dans Git) : mêmes noms que la stack Go + ceux de l'interface
-      COOLIFY_PROJECT_TOKEN: ${COOLIFY_PROJECT_TOKEN:?}
-      COOLIFY_INFRA_TOKEN: ${COOLIFY_INFRA_TOKEN:?}
+      # secrets (variables Coolify, jamais dans Git) : voir .env.example
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
+      COOLIFY_INFRA_TOKEN: ${COOLIFY_INFRA_TOKEN:?}
+      COOLIFY_PROJET_TOKEN: ${COOLIFY_PROJET_TOKEN:?}
+      # sauvegardes (onglet Sauvegardes) : facultatifs, un secret absent n'est signalé qu'à la synchronisation
       DATABASUS_EMAIL: ${DATABASUS_EMAIL:-}
       DATABASUS_PASSWORD: ${DATABASUS_PASSWORD:-}
-      S3_S3_SWISS_BACKUP_ACCESS_KEY: ${S3_S3_SWISS_BACKUP_ACCESS_KEY:-}
-      S3_S3_SWISS_BACKUP_SECRET_KEY: ${S3_S3_SWISS_BACKUP_SECRET_KEY:-}
       ZEROBYTE_API_KEY: ${ZEROBYTE_API_KEY:-}
-      RESTIC_S3_SWISS_BACKUP_PASSWORD: ${RESTIC_S3_SWISS_BACKUP_PASSWORD:-}
-      ZEROBYTE_CREER_PLANNINGS: ${ZEROBYTE_CREER_PLANNINGS:-false}
-      ZEROBYTE_RETIRER_ANCIENS: ${ZEROBYTE_RETIRER_ANCIENS:-false}
-      ZEROBYTE_ADOPTER_DEPOT_EXISTANT: ${ZEROBYTE_ADOPTER_DEPOT_EXISTANT:-false}
       HC_API_KEY_SILVAIN_EU_CLOUD_PROVIDER: ${HC_API_KEY_SILVAIN_EU_CLOUD_PROVIDER:-}
       HC_API_KEY_MULTIMEDIA: ${HC_API_KEY_MULTIMEDIA:-}
       HC_API_KEY_RIFTBOUND: ${HC_API_KEY_RIFTBOUND:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"          # API Coolify de project (COOLIFY_*_URL)
+      - "databasus.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
+      - "ping.healthcheck.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
+      - "zerobyte.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
+      - "auth.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"   # Keycloak, si le DNS de Docker ne résout pas le DNS Headscale (à confirmer)
     volumes:
-      - ./config/ressources.yaml:/config/ressources.yaml:ro
-      - ./config/traefik.yaml:/config/traefik.yaml:ro
-      # dépôt cloud-infra lu par l'interface (diagramme, sauvegardes : src/data2/backups/jobs.yaml) ; chemin relatif au dossier de la
-      # stack (src/project/deploy-gateway-rs → racine du dépôt), « Preserve Repository » activé : À CONFIRMER au premier déploiement
-      - ../../..:/cloud-infra:ro
-      # base SQLite : bind mount (un volume nommé n'est pas atteignable par Zerobyte), propriétaire uid 10001
-      - /app-data/deploy-gateway-rs/data:/data
+      - /app-data/deployer-ui/data:/data                           # SQLite (propriétaire 10001:10001)
+      - deployer-ui-git:/cloud-infra:ro                            # clone de cloud-infra tenu à jour par git-sync (§1.1.5)
+    depends_on:
+      cloud-infra-sync:
+        condition: service_healthy
     user: "10001:10001"
     read_only: true
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "/usr/local/bin/deployer-web", "sante"]   # sonde /healthz de DEPLOY_LISTEN (le proxy)
+      test: ["CMD", "/usr/local/bin/deployer-web", "sante"]       # mode ui : sonde DEPLOYER_LISTEN (8080)
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s
     labels:
-      dev.dozzle.name: "Deploy gateway (Rust)"
-      dev.dozzle.group: "deploy-gateway"
+      dev.dozzle.name: "Deployer UI"
+      dev.dozzle.group: "deployer"
       dev.dozzle.icon: "github"
+      dev.dozzle.url: "https://deployer.project.silvain.eu"
+
+  cloud-infra-sync:
+    container_name: deployer-ui-git-sync
+    image: registry.k8s.io/git-sync/git-sync:v4.4.0               # épingler le tag/digest publié (à confirmer)
+    restart: unless-stopped
+    user: "65533:65533"
+    environment:
+      GITSYNC_REPO: https://github.com/silvainlud/cloud-infra.git
+      GITSYNC_REF: main
+      GITSYNC_ROOT: /git
+      GITSYNC_LINK: current
+      GITSYNC_PERIOD: 120s
+      GITSYNC_DEPTH: "1"
+      GITSYNC_USERNAME: silvainlud
+      GITSYNC_PASSWORD: ${CLOUD_INFRA_READ_TOKEN:?}                # jeton à lecture seule (Contents: read) sur ce seul dépôt
+    volumes:
+      - deployer-ui-git:/git
+    healthcheck:
+      test: ["CMD", "test", "-e", "/git/current/src"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  deployer-ui-git:
 ```
 
-`stack.env` (valeurs non secrètes ; **noms seulement** à saisir pour les secrets, voir plus haut) :
+`CLOUD_INFRA_DIR=/cloud-infra/current` (le lien symbolique est dans le volume monté : il se résout dans le conteneur de l'interface). À confirmer
+au premier démarrage : `FsInfraRepo` lit bien à travers ce lien ; sinon, option A ci-dessous.
+
+#### 1.1.2 `src/project/deployer-ui/stack.env` (valeurs non secrètes)
 
 ```
-# proxy /v1/* (port 8081) ; l'interface écoute sur 8080 (DEPLOYER_LISTEN, défaut)
-DEPLOY_LISTEN=0.0.0.0:8081
-DEPLOY_RESSOURCES_FILE=/config/ressources.yaml
-DEPLOY_TRAEFIK_FILE=/config/traefik.yaml
-DEPLOY_TRAEFIK_COOLIFY=INFRA
-DEPLOY_OIDC_ISSUER=https://token.actions.githubusercontent.com
-DEPLOY_OIDC_AUDIENCE=deploy-gateway
-DEPLOY_OWNER_IDS=37145433,362718870
-COOLIFY_PROJECT_URL=http://host.docker.internal:8000
-COOLIFY_INFRA_URL=http://host.docker.internal:8000
-# interface (derrière Keycloak)
-OIDC_ISSUER=https://<keycloak>/realms/<realm>
-OIDC_CLIENT_ID=deployer
-OIDC_REDIRECT_URL=https://<domaine-ui>/auth/callback
-OIDC_GROUPS_CLAIM=groups
-DEPLOYER_VIEWER_GROUPS=deployer-viewers
-DEPLOYER_OPERATOR_GROUPS=deployer-admins
-# données
+DEPLOYER_MODE=ui
+DEPLOYER_LISTEN=0.0.0.0:8080
 DEPLOYER_DATA_DIR=/data
 DEPLOYER_DB_PATH=/data/deployer.db
 DEPLOYER_RETENTION_DAYS=90
-CLOUD_INFRA_DIR=/cloud-infra
+CLOUD_INFRA_DIR=/cloud-infra/current
+# Keycloak (client « deployer », §1.1.6)
+OIDC_ISSUER=https://auth.data2.silvain.eu/realms/<realm>
+OIDC_CLIENT_ID=deployer
+OIDC_REDIRECT_URL=https://deployer.project.silvain.eu/auth/callback
+OIDC_GROUPS_CLAIM=groups
+DEPLOYER_VIEWER_GROUPS=deployer-viewers
+DEPLOYER_OPERATOR_GROUPS=deployer-admins
+# API Coolify (lecture) : une paire COOLIFY_<NOM>_URL / _TOKEN par équipe nommée dans les .coolify.yaml du dépôt (valeurs `coolify:` en majuscules)
+COOLIFY_INFRA_URL=http://host.docker.internal:8000
+COOLIFY_PROJET_URL=http://host.docker.internal:8000
+# Onglet Sauvegardes : lit src/data2/backups/jobs.yaml ; les URL de Databasus/Zerobyte/Healthchecks viennent de ressources.yaml si DEPLOY_RESSOURCES_FILE
+# est fourni (non requis par le mode ui)
 ```
 
-Sans `DEPLOY_STATE_DIR` : l'état d'idempotence et les anciens runs vivent dans SQLite. Pour reprendre l'historique de la stack Go, copier
-(pas déplacer) son dossier d'état dans `/app-data/deploy-gateway-rs/data/` avant le premier démarrage (import unique, voir SQLITE-CLOUD-INFRA.md).
-`DEPLOYER_AUTH_DEV` ne doit **jamais** être défini ici (aucune authentification).
+`DEPLOYER_AUTH_DEV` ne doit **jamais** être défini ici (aucune authentification). Le nom `COOLIFY_PROJET_*` suit la valeur `coolify: projet` des
+`.coolify.yaml` de project (à confirmer avec `grep -rh "coolify:" src/*/*/.coolify.yaml`).
 
-**Domaines à saisir dans Coolify** (`endpoint.md` de la stack) :
+#### 1.1.3 `src/project/deployer-ui/.env.example` (secrets, noms seulement : valeurs dans Coolify)
 
-| Service | Domaine (avec port interne) | Accès |
-|---|---|---|
-| deploy-gateway-rs | `https://deploy-rs.project.silvain.eu:8081` | public (GitHub) : `/v1/*` et `/healthz` seulement |
-| deploy-gateway-rs | `https://<domaine-ui>:8080` | middleware `private-app` (VPN) : interface, `/api/*`, `/auth/*` |
+```
+OIDC_CLIENT_SECRET=
+COOLIFY_INFRA_TOKEN=
+COOLIFY_PROJET_TOKEN=
+CLOUD_INFRA_READ_TOKEN=
+DATABASUS_EMAIL=
+DATABASUS_PASSWORD=
+ZEROBYTE_API_KEY=
+HC_API_KEY_SILVAIN_EU_CLOUD_PROVIDER=
+HC_API_KEY_MULTIMEDIA=
+HC_API_KEY_RIFTBOUND=
+```
 
-Le domaine de l'interface doit porter le middleware `private-app` : le proxy public n'expose jamais `/api` ni `/auth`.
-Ligne `BACKUPS.md` : voir `SQLITE-CLOUD-INFRA.md` §2 (dossier `/app-data/deploy-gateway-rs/data` à la place de `/app-data/deploy-gateway/data`).
+**Jetons Coolify en lecture** : créer un jeton par équipe (Keys & Tokens) avec la **seule** permission `read` (pas `write`, pas `deploy`), distinct de ceux
+du proxy. Coolify limite les appels d'API par adresse : si une liste d'IP autorisées est activée (Settings → Allowed IPs), y ajouter le **sous-réseau du
+réseau Docker de la stack** (à relever : `docker network inspect <stack>_default --format '{{(index .IPAM.Config 0).Subnet}}'`, p. ex. `10.0.x.0/24`),
+car l'appel part du conteneur vers `host.docker.internal`, vu par Coolify avec l'IP de la passerelle de ce réseau (à confirmer avec un appel en erreur 403).
+
+#### 1.1.4 `src/project/deployer-ui/endpoint.md` : accès VPN seulement
+
+| Service | Domaine (avec port interne) | Port | Middleware |
+|---|---|---|---|
+| deployer-ui | `https://deployer.project.silvain.eu:8080` | 8080 | `private-app@file` (label Coolify `coolify.traefik.middlewares=private-app@file`, comme `commun/traefik/dynamic/commun/private-app.yaml`) |
+
+- Redirection HTTP→HTTPS et certificat Let's Encrypt gérés par Coolify (DNS public vers project pour le certificat, comme `bield.silvain.eu`).
+- **DNS Headscale** : ajouter `deployer.project.silvain.eu` sous `domaines.project` de `commun/headscale/ips-tailnet.yaml` (IP tailnet de project
+  `100.64.0.13`), puis `make dns` (`make dns-check` vérifie). Vérifier qu'un poste hors tailnet obtient 403.
+- ACL Headscale : les utilisateurs autorisés (groupe `deployer-*`) joignent `100.64.0.13:443` ; l'hôte de project (`100.64.0.13`) joint `100.64.0.23:443`
+  (data2 : Databasus, Zerobyte, Healthchecks, Keycloak) : même règle que `project/deploy-gateway/HEADSCALE-ACL.md`, rien à ajouter si elle existe.
+- Seule l'interface est exposée ici : le proxy `/v1/*` n'existe pas dans cette stack (404).
+
+#### 1.1.5 Comment cloud-infra arrive sur project (lecture seule) : options et recommandation
+
+| Option | Fonctionnement | Avantages | Limites |
+|---|---|---|---|
+| **A** : « Preserve Repository » | Coolify clone le dépôt au déploiement ; le compose monte `../../..:/cloud-infra:ro` | aucun jeton, aucun conteneur en plus | contenu figé au dernier déploiement de la stack : le diagramme est périmé après un commit sans redéploiement ; chemin relatif à confirmer |
+| **B** : sidecar `git-sync` (**recommandée**) | un conteneur clone et met à jour toutes les 2 min un volume monté en `:ro` dans l'interface | toujours à jour, indépendant des déploiements Coolify, lien atomique | un jeton Git en lecture à créer ; un conteneur de plus |
+| C : volume partagé alimenté par un job | `git pull` planifié (cron Coolify) dans un dossier de l'hôte | pas de sidecar | pas de healthcheck, un cron à surveiller, chemins hôte |
+
+Recommandation : **B**. L'interface doit refléter ce qui est dans `main`, pas le dernier déploiement ; le compose ci-dessus la met en œuvre.
+Jeton : fine-grained, dépôt `cloud-infra` seul, `Contents: read`, variable Coolify `CLOUD_INFRA_READ_TOKEN`. Repli : option A en remplaçant
+le volume `deployer-ui-git` par `../../..:/cloud-infra:ro`, en retirant le service `cloud-infra-sync` et en mettant `CLOUD_INFRA_DIR=/cloud-infra`.
+
+#### 1.1.6 Keycloak (data2) : client `deployer`
+
+Client OIDC confidentiel, flux « authorization code » + PKCE ; URI de redirection valide `https://deployer.project.silvain.eu/auth/callback` ;
+URI de déconnexion `https://deployer.project.silvain.eu/` ; mapper « Group Membership » (claim `groups`, chemin complet désactivé) ; groupes
+`deployer-viewers` (lecture) et `deployer-admins` (opérateur : lancer une pipeline, synchroniser les sauvegardes). Le secret va dans `OIDC_CLIENT_SECRET`.
+Documenter dans `src/project/deployer-ui/KEYCLOAK-CLIENT.md` comme pour `bield` et `dozzle`.
+
+#### 1.1.7 Sauvegarde du volume SQLite (`BACKUPS.md`, `jobs.yaml`)
+
+Texte exact : `docs/rust/SQLITE-CLOUD-INFRA.md` (ligne `BACKUPS.md` `deployer-ui`, job `files-deployer-ui`, volume `/app-data/deployer-ui/data`).
+**Copie cohérente avant la sauvegarde** : un sidecar d'instantané (`avant: sqlite`, comme Headscale) exécute
+`sqlite3 /data/deployer.db ".backup /data/sauvegarde/deployer.db"` ; la source du job est `/data/sauvegarde` (jamais `deployer.db` + `-wal` +
+`-shm` vivants). Restauration : arrêter le service, remplacer `deployer.db` par la copie, supprimer `-wal` et `-shm`, redémarrer.
+Le volume `deployer-ui-git` n'est pas sauvegardé (reconstruit par git-sync).
+
+#### 1.1.8 `diagrammes/reseau.yaml` : flux à ajouter (puis `scripts/diagramme.py`)
+
+```yaml
+  # Interface du deployer (stack project/deployer-ui) : derrière le VPN et Keycloak
+  - de: utilisateurs
+    vers: project/deployer-ui
+    ports: [443]
+    via: tailnet
+    usage: Interface du deployer (middleware private-app, DNS Headscale)
+    ports_internes: ["deployer-ui 8080"]
+  - de: project/deployer-ui
+    vers: data2/keycloak
+    ports: [443]
+    via: tailnet
+    usage: Connexion OIDC des utilisateurs (client deployer)
+    ports_internes: ["keycloak 8080"]
+    a_confirmer: true
+  - de: project/deployer-ui
+    vers: project
+    ports: [8000]
+    via: local
+    usage: API Coolify de project, jetons en lecture (host.docker.internal)
+    a_confirmer: true
+  - de: project/deployer-ui
+    vers: github
+    ports: [443]
+    via: public
+    usage: Clone de cloud-infra (git-sync, jeton en lecture)
+    a_confirmer: true
+  - de: project/deployer-ui
+    vers: data2/backups/databasus
+    ports: [443]
+    via: tailnet
+    usage: État des sauvegardes (onglet Sauvegardes, via l'hôte project)
+    a_confirmer: true
+```
+
+Ajouter `project/deployer-ui` aux serveurs/stacks du fichier avec `deployer-ui: sans_stockage` (le volume SQLite est sauvegardé par le job ci-dessus).
+Utilisateur → interface en `tailnet` (et non `public`) : le diagramme montre ainsi que l'accès exige le VPN.
+
+### 1.2 Stack `project/deploy-gateway` (existante) : proxy seul
+
+Aujourd'hui : image Go, aucune modification. **Variante Rust** (après validation, §2) : seules ces lignes changent dans `compose.yaml`
+et `stack.env`, le reste (`ressources.yaml`, `traefik.yaml`, secrets, `extra_hosts`, `read_only`) étant identique :
+
+```yaml
+    image: ghcr.io/silvainlud/cloud-infra-deployer-rs:${TAG_VERSION_DEPLOY_GATEWAY:-v1.0.0}
+    user: "10001:10001"                       # 65532 dans l'image Go : revoir le propriétaire de /app-data/deploy-gateway/state
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/deployer-web", "sante"]   # mode gateway : sonde DEPLOY_LISTEN
+```
+
+```
+DEPLOYER_MODE=gateway
+DEPLOY_LISTEN=0.0.0.0:8080          # même port que l'image Go : le domaine Coolify ne change pas
+DEPLOYER_DATA_DIR=/state            # base SQLite (deployer.db) dans le volume d'état existant ; l'ancien etat.json y est importé une fois
+```
+
+Aucune variable Keycloak, aucun montage de cloud-infra. Pour la validation, une **copie temporaire** `project/deploy-gateway-rs` (même
+compose avec l'image Rust, domaine d'essai `https://deploy-rs.project.silvain.eu:8080`, volume d'état séparé) évite de toucher la production ;
+elle est supprimée après la bascule.
+
+## Ordre des opérations
+
+1. Publier les images `-rs` (prérequis 4). 2. Créer la stack `deployer-ui` (§1.1) et valider l'interface (§2, partie A). 3. Créer la copie
+`deploy-gateway-rs` (§1.2) et valider le proxy (§2, partie B). 4. Basculer le proxy (§3). 5. Supprimer `legacy-go/` (§5).
 
 ## 2. Plan de validation en réel (production Go inchangée)
 
 Chaque case est cochée avec une preuve (lien du run, extrait de journal sans secret). Arrêt à la première anomalie.
 
-- [ ] `GET https://deploy-rs.project.silvain.eu/healthz` → 200 et `version` attendue ; le conteneur est `healthy` dans Coolify.
-- [ ] Connexion à l'interface par Keycloak : un membre de `deployer-admins` est opérateur, de `deployer-viewers` lecteur, un autre compte → 403.
-- [ ] **Diagnostic** : `deployer-web diagnostic <alias>` et `diagnostic-sauvegardes` (dans le conteneur) : variables Coolify lues, références
-  `{{team.X}}` résolues, aucune valeur affichée.
-- [ ] **Déploiement de test** : `actions/deployer` avec `url_proxy: https://deploy-rs.project.silvain.eu` sur **une ressource sans risque**
-  (environnement de test / ressource jetable), avec rollback activé ; vérifier le Deployment GitHub, l'idempotence (même `cle_idempotence`
-  → même résultat) et la trace dans l'interface (onglet Exécutions).
-- [ ] **Sauvegardes** : onglet Sauvegardes (état Databasus, Zerobyte, Healthchecks), puis *simulation* de synchronisation ; comparer le
-  rapport avec celui de l'action `actions/sauvegardes` côté Go (mêmes éléments `cree`/`inchange`/`orphelin`). Appliquer seulement si la
-  simulation est identique.
-- [ ] **Traefik** : `GET /v1/traefik` (lecture) via `actions/traefik` en simulation ; onglet Traefik de l'interface ; aucune écriture.
-- [ ] **Crons** : `actions/crons` en validation (pull request) puis une synchronisation sur un dépôt de test ; onglet Crons.
-- [ ] Redémarrage du conteneur : l'historique est conservé, une opération en cours devient « échec (interrompue par un redémarrage) ».
-- [ ] La sauvegarde du dossier `/data` apparaît dans Healthchecks (job `files-deploy-gateway`).
+### Partie A : interface (`deployer-ui`, aucun risque pour la production)
 
-## 3. Bascule
+- [ ] Conteneurs `deployer-ui` et `deployer-ui-git-sync` `healthy` dans Coolify ; `https://deployer.project.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
+- [ ] Connexion Keycloak : un membre de `deployer-admins` est opérateur, de `deployer-viewers` lecteur, un autre compte → 403.
+- [ ] Le diagramme montre l'état de `main` : un commit de test dans cloud-infra apparaît en moins de 3 minutes (git-sync) sans redéploiement.
+- [ ] **Diagnostic** (`deployer-web diagnostic-sauvegardes` dans le conteneur) : variables Coolify lues, références `{{team.X}}` résolues, aucune valeur affichée.
+- [ ] Onglet **Sauvegardes** : états Databasus, Zerobyte et Healthchecks, puis *simulation* de synchronisation ; comparer avec le rapport de
+  `actions/sauvegardes` côté Go (mêmes éléments `cree`/`inchange`/`orphelin`). N'appliquer que si la simulation est identique.
+- [ ] Redémarrage du conteneur : l'historique est conservé ; une opération en cours devient « échec (interrompue par un redémarrage) ».
+- [ ] Copie cohérente SQLite produite par le sidecar et job `files-deployer-ui` visible dans Healthchecks.
+
+### Partie B : proxy Rust (`deploy-gateway-rs`, copie temporaire, domaine d'essai)
+
+- [ ] `GET https://deploy-rs.project.silvain.eu/healthz` → 200 et `version` attendue ; `/api/me` → 404 (aucune interface sur ce port).
+- [ ] **Déploiement de test** : `actions/deployer` avec `url_proxy: https://deploy-rs.project.silvain.eu` sur **une ressource sans risque**, rollback activé ;
+  Deployment GitHub, idempotence (même `cle_idempotence`, même résultat), trace dans les journaux.
+- [ ] **Sauvegardes** : `actions/sauvegardes` en simulation via le proxy d'essai, rapport identique à celui du Go.
+- [ ] **Traefik** : `actions/traefik` en simulation (lecture seule) ; **crons** : validation (pull request) puis synchronisation sur un dépôt de test.
+- [ ] Redémarrage du conteneur : l'état d'idempotence est conservé (SQLite) ; aucun secret dans `docker logs`.
+
+## 3. Bascule du proxy
+
+L'interface (`deployer-ui`) est déjà en production à ce stade ; seule la passerelle change.
 
 1. Fenêtre calme (aucun déploiement GitHub en cours). Noter le tag Go en production (variable Coolify `TAG_VERSION_DEPLOY_GATEWAY`).
-2. Retirer le domaine `deploy.project.silvain.eu` de la stack Go **et** l'ajouter à la stack Rust (`https://deploy.project.silvain.eu:8081`).
-   Les actions des dépôts appelants (`url_proxy` par défaut) n'ont rien à changer.
-3. Surveiller 24 h : déploiements réels, `/healthz`, journaux (`docker logs deploy-gateway-rs`), sauvegarde du volume.
-4. Le workflow `release.yml` redéploie encore la ressource `deploy-gateway` (Go). Quand la stack Rust devient la production, **changer la
-   ressource ciblée par `redeployer` et l'image publiée** dans une release dédiée (jamais en même temps que la bascule).
+2. Appliquer la variante Rust (§1.2) à `project/deploy-gateway` : image `-rs`, `DEPLOYER_MODE=gateway`, `DEPLOY_LISTEN=0.0.0.0:8080` ; le domaine
+   `deploy.project.silvain.eu:8080` et les actions des dépôts appelants (`url_proxy` par défaut) ne changent pas. Supprimer `deploy-gateway-rs`.
+3. Surveiller 24 h : déploiements réels, `/healthz`, journaux, sauvegarde du volume.
+4. `release.yml` redéploie encore la ressource `deploy-gateway` avec l'image Go : dans une release **dédiée** (jamais en même temps que la bascule),
+   publier l'image Rust comme image principale du `redeployer`.
 
 ## 4. Retour arrière (à tout moment avant l'étape 5)
 
-Critères : `/healthz` en échec plus de 5 min, un déploiement de production qui échoue pour une cause propre au proxy, une divergence du
+Critères : `/healthz` du proxy en échec plus de 5 min, un déploiement de production qui échoue pour une cause propre au proxy, une divergence du
 rapport de sauvegardes avec le Go, une fuite de secret dans un journal ou une réponse, une corruption de la base SQLite.
 
-1. Domaine `deploy.project.silvain.eu` : le retirer de la stack Rust et le remettre sur la stack Go (restée intacte, tag épinglé).
-2. Si l'image Go elle-même est en cause : repasser `TAG_VERSION_DEPLOY_GATEWAY` à l'ancien tag noté en 3.1 et redéployer.
-3. Arrêter la stack Rust (ne pas supprimer `/app-data/deploy-gateway-rs/data` : analyse). Les déploiements en vol côté Rust sont terminés
-   par Coolify ; relire leur état dans Coolify.
+1. **Proxy** : repasser `project/deploy-gateway` à l'image Go (tag noté en 3.1, `TAG_VERSION_DEPLOY_GATEWAY`), rétablir l'ancien `stack.env` et redéployer.
+   Le dossier d'état n'est pas détruit (le Go relit `etat.json`) ; les opérations en vol côté Rust sont terminées par Coolify : relire leur état dans Coolify.
+2. **Interface** : indépendante du proxy, elle peut rester en service ; sinon arrêter la stack `deployer-ui` (ne pas supprimer `/app-data/deployer-ui/data` : analyse).
 
 ## 5. Étape finale : supprimer `legacy-go/`
 
 À faire seulement après plusieurs jours en production sur Rust sans retour arrière :
 
-1. `release.yml` : supprimer `IMAGE`/`IMAGE_WRITER` Go, la construction depuis `legacy-go/`, les étapes `go vet`/`go test`, et faire du job Rust
-   (`publier-rs`) la publication principale ; adapter `redeployer` à l'image Rust. `ci.yml` : supprimer le job `go` et les builds `legacy-go/`.
+1. `release.yml` : supprimer `IMAGE`/`IMAGE_WRITER` Go, la construction depuis `legacy-go/`, les étapes `go vet`/`go test`, et faire de `publier-rs`
+   la publication principale ; adapter `redeployer` à l'image Rust. `ci.yml` : supprimer le job `go` et les builds `legacy-go/`.
 2. `actions/crons` et `actions/sauvegardes` : remplacer `go run ./cmd/deploy-gateway …` par le binaire Rust (`deployer-web valider-crons`,
    `ecrire-crons`, `valider-sauvegardes`), et retirer `setup-go`.
 3. Rust : déplacer les fixtures encore lues dans `legacy-go/internal/*/testdata` (sauvegardes, traefik, éditeur `.golden`) vers `rust/**/testdata`.
 4. Makefile (`legacy-test`, `dev`, `run`), `.devcontainer` (image Go, `go mod download`), README et `docs/rust/PARITE.md` : retirer les mentions Go.
 5. `git rm -r legacy-go/` en un commit, après avoir créé un tag `legacy-go-final` pour pouvoir le retrouver.
-6. Retirer la stack Go `src/project/deploy-gateway` de cloud-infra (et renommer `deploy-gateway-rs` si souhaité).
+6. cloud-infra : retirer l'ancienne configuration Go de `project/deploy-gateway` (HEADSCALE-ACL, spécifications) ; le dossier reste, avec l'image Rust.
