@@ -1,0 +1,60 @@
+import { Activity, LogIn, LogOut, Network, Rocket } from "lucide-react";
+import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
+import { api, ApiError } from "./api";
+import { useAsync } from "./hooks";
+import DiagramPage from "./pages/DiagramPage";
+import Dashboard from "./pages/Dashboard";
+import RunDetail from "./pages/RunDetail";
+import Runs from "./pages/Runs";
+import type { Me } from "./types";
+
+function Shell({ me }: { me: Me }) {
+  const link = ({ isActive }: { isActive: boolean }) => (isActive ? "menu-active" : "");
+  return (
+    <div className="min-h-screen bg-base-200">
+      <div className="navbar bg-base-100 border-b border-base-300 px-4">
+        <div className="flex-1 gap-6">
+          <span className="text-lg font-semibold flex items-center gap-2"><Rocket size={20} /> Deployer</span>
+          <ul className="menu menu-horizontal gap-1">
+            <li><NavLink to="/" end className={link}><Rocket size={16} /> Pipelines</NavLink></li>
+            <li><NavLink to="/runs" className={link}><Activity size={16} /> Exécutions</NavLink></li>
+            <li><NavLink to="/diagramme" className={link}><Network size={16} /> Diagramme</NavLink></li>
+          </ul>
+        </div>
+        <div className="flex items-center gap-3 text-sm">
+          <span>{me.identity.name || me.identity.subject}</span>
+          <span className="badge badge-outline">{me.role}</span>
+          <button className="btn btn-ghost btn-sm" onClick={async () => { await api.logout(); location.href = "/"; }}><LogOut size={16} /> Quitter</button>
+        </div>
+      </div>
+      <main className="p-6 max-w-7xl mx-auto">
+        <Routes>
+          <Route path="/" element={<Dashboard me={me} />} />
+          <Route path="/runs" element={<Runs />} />
+          <Route path="/runs/:id" element={<RunDetail />} />
+          <Route path="/diagramme" element={<DiagramPage />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  const me = useAsync(api.me, []);
+  if (me.loading) return <div className="min-h-screen grid place-items-center"><span className="loading loading-spinner loading-lg" /></div>;
+  if (me.error instanceof ApiError && me.error.status === 401)
+    return (
+      <div className="min-h-screen grid place-items-center bg-base-200">
+        <div className="card bg-base-100 border border-base-300 w-96">
+          <div className="card-body items-center text-center">
+            <Rocket size={32} />
+            <h1 className="card-title">Deployer</h1>
+            <p className="text-base-content/70">Accès réservé, via le VPN, avec votre compte Keycloak.</p>
+            <a className="btn btn-primary" href="/auth/login"><LogIn size={16} /> Se connecter</a>
+          </div>
+        </div>
+      </div>
+    );
+  if (!me.data) return <div role="alert" className="alert alert-error m-6">{me.error?.message}</div>;
+  return <BrowserRouter><Shell me={me.data} /></BrowserRouter>;
+}
