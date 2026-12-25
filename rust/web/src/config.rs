@@ -8,6 +8,10 @@ pub struct Config {
     pub listen: String,
     pub infra_dir: PathBuf,
     pub data_dir: PathBuf,
+    /// Base SQLite (`DEPLOYER_DB_PATH`, défaut `<data_dir>/deployer.db`).
+    pub db_path: PathBuf,
+    /// Conservation des runs, en jours (`DEPLOYER_RETENTION_DAYS`, défaut 90).
+    pub retention_days: i64,
     pub web_dist: PathBuf,
     pub oidc: Option<OidcConfig>,
     /// Mode développement : aucune authentification, identité fixe opérateur. Refusé sans `DEPLOYER_AUTH_DEV=1` explicite.
@@ -45,6 +49,21 @@ pub fn infra_dir_problem(dir: &Path) -> Option<String> {
     ))
 }
 
+/// `DEPLOYER_RETENTION_DAYS` : entier positif, 90 par défaut.
+pub fn retention_days(v: Option<&str>) -> Result<i64, String> {
+    match v {
+        None => Ok(90),
+        Some(s) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                format!("DEPLOYER_RETENTION_DAYS invalide : {s:?} (entier positif attendu)")
+            }),
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -70,14 +89,21 @@ impl Config {
             .as_ref()
             .map(|o| o.redirect_url.starts_with("https://"))
             .unwrap_or(false);
+        let data_dir: PathBuf = get("DEPLOYER_DATA_DIR")
+            .unwrap_or_else(|| "/data".into())
+            .into();
+        let db_path = get("DEPLOYER_DB_PATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data_dir.join("deployer.db"));
+        let retention_days = retention_days(get("DEPLOYER_RETENTION_DAYS").as_deref())?;
         Ok(Self {
             listen: get("DEPLOYER_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into()),
             infra_dir: get("CLOUD_INFRA_DIR")
                 .unwrap_or_else(|| "/cloud-infra".into())
                 .into(),
-            data_dir: get("DEPLOYER_DATA_DIR")
-                .unwrap_or_else(|| "/data".into())
-                .into(),
+            data_dir,
+            db_path,
+            retention_days,
             web_dist: get("DEPLOYER_WEB_DIST")
                 .unwrap_or_else(|| "/app/web".into())
                 .into(),
@@ -94,6 +120,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retention_defaults_to_90_days_and_refuses_nonsense() {
+        assert_eq!(retention_days(None), Ok(90));
+        assert_eq!(retention_days(Some("30")), Ok(30));
+        for bad in ["0", "-3", "abc", ""] {
+            assert!(
+                retention_days(Some(bad))
+                    .unwrap_err()
+                    .contains("DEPLOYER_RETENTION_DAYS"),
+                "{bad}"
+            );
+        }
+    }
 
     fn dossier_temp(nom: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("deployer-cfg-{}-{nom}", std::process::id()));

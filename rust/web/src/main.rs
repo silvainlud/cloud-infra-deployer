@@ -1,13 +1,17 @@
 //! Composition root : assemble les adaptateurs derrière les ports et démarre le serveur.
 
 use deployer_adapters::oidc::OidcClient;
-use deployer_adapters::{FsInfraRepo, FsRunStore, HttpCoolify, MemRunStore};
+use deployer_adapters::{
+    FsInfraRepo, HttpCoolify, MemRunStore, SqliteDeployStateStore, SqliteRunStore,
+};
 use deployer_application::{
     ConsistencyPipeline, PipelineRegistry, QueryService, RunService, RunStore, SystemClock,
 };
 use deployer_domain::{Identity, Policy};
 use deployer_web::config::infra_dir_problem;
-use deployer_web::gateway_config::{build_service, load_resources, process_env, GatewayConfig};
+use deployer_web::gateway_config::{
+    build_service, load_resources, open_storage, process_env, GatewayConfig, MemoryOnly,
+};
 use deployer_web::{
     cli, gateway_router, router, AppState, AuthMode, Config, GatewayState, Sessions,
 };
@@ -97,6 +101,7 @@ async fn main() {
 async fn start_gateway(
     gcfg: &GatewayConfig,
     runs: Arc<dyn RunStore>,
+    state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
 ) -> Result<(tokio::net::TcpListener, axum::Router), String> {
     let resources = load_resources(&gcfg.resources_file).map_err(|e| {
         format!("fichier d'autorisation invalide ou absent (refus de démarrer): {e}")
@@ -117,7 +122,8 @@ async fn start_gateway(
     if backups.is_some() {
         tracing::info!("volet sauvegardes actif (/v1/sauvegardes)");
     }
-    let (service, jwks) = build_service(gcfg, resources, &process_env, runs, &version())?;
+    let (service, jwks) =
+        build_service(gcfg, resources, &process_env, runs, state_store, &version())?;
     tokio::spawn(async move {
         // Informatif : un échec est journalisé sans bloquer le démarrage.
         match jwks.probe().await {
@@ -152,13 +158,28 @@ async fn gateway_only(args: &[String]) {
         "0.0.0.0:8080",
     )
     .unwrap_or_else(|e| fail(&e));
-    let runs: Arc<dyn RunStore> = match &gcfg.state_dir {
-        Some(d) => {
-            Arc::new(FsRunStore::new(d.join("runs")).unwrap_or_else(|e| fail(&e.to_string())))
+    let retention =
+        deployer_web::config::retention_days(process_env("DEPLOYER_RETENTION_DAYS").as_deref())
+            .unwrap_or_else(|e| fail(&e));
+    let db_path = gcfg
+        .db_path
+        .clone()
+        .or_else(|| gcfg.state_dir.as_ref().map(|d| d.join("deployer.db")));
+    let (runs, state): (
+        Arc<dyn RunStore>,
+        Arc<dyn deployer_application::deploy::DeployStateStore>,
+    ) = match db_path {
+        Some(p) => {
+            let imports: Vec<_> = gcfg.state_dir.iter().cloned().collect();
+            let db = open_storage(&p, &imports, retention).unwrap_or_else(|e| fail(&e));
+            (
+                Arc::new(SqliteRunStore::new(db.clone())),
+                Arc::new(SqliteDeployStateStore::new(db)),
+            )
         }
-        None => Arc::new(MemRunStore::default()),
+        None => (Arc::new(MemRunStore::default()), Arc::new(MemoryOnly)),
     };
-    let (listener, app) = start_gateway(&gcfg, runs)
+    let (listener, app) = start_gateway(&gcfg, runs, state)
         .await
         .unwrap_or_else(|e| fail(&e));
     axum::serve(listener, app)
@@ -207,7 +228,12 @@ async fn serve() {
         deployer_web::status::StatusService::new(repo.clone(), coolify.clone())
             .with_endpoints_root(&cfg.infra_dir),
     );
-    let store = Arc::new(FsRunStore::new(cfg.data_dir.join("runs")).expect("dossier de données"));
+    let mut imports = vec![cfg.data_dir.clone(), cfg.data_dir.join("deploy")];
+    if let Some(d) = process_env("DEPLOY_STATE_DIR") {
+        imports.push(d.into());
+    }
+    let db = open_storage(&cfg.db_path, &imports, cfg.retention_days).unwrap_or_else(|e| fail(&e));
+    let store = Arc::new(SqliteRunStore::new(db.clone()));
     let gateway_runs: Arc<dyn RunStore> = store.clone();
     let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
         repo: repo.clone(),
@@ -249,15 +275,14 @@ async fn serve() {
     if let Some(file) = process_env("DEPLOY_RESSOURCES_FILE") {
         let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
             .unwrap_or_else(|e| fail(&e));
-        let dir = gcfg
-            .state_dir
-            .clone()
-            .unwrap_or_else(|| cfg.data_dir.join("deploy"));
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&e.to_string()));
-        gcfg.state_dir = Some(dir);
-        let (gl, gapp) = start_gateway(&gcfg, gateway_runs)
-            .await
-            .unwrap_or_else(|e| fail(&e));
+        gcfg.state_dir = None;
+        let (gl, gapp) = start_gateway(
+            &gcfg,
+            gateway_runs,
+            Arc::new(SqliteDeployStateStore::new(db.clone())),
+        )
+        .await
+        .unwrap_or_else(|e| fail(&e));
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");

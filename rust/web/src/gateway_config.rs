@@ -21,6 +21,8 @@ pub struct GatewayConfig {
     pub listen: String,
     pub resources_file: PathBuf,
     pub state_dir: Option<PathBuf>,
+    /// `DEPLOYER_DB_PATH`, sinon `<state_dir>/deployer.db` ; sans l'un ni l'autre, tout reste en mémoire.
+    pub db_path: Option<PathBuf>,
     pub issuer: String,
     pub jwks_url: String,
     pub audience: String,
@@ -86,6 +88,7 @@ impl GatewayConfig {
                 .unwrap_or_else(|| "/config/ressources.yaml".into())
                 .into(),
             state_dir: env("DEPLOY_STATE_DIR").map(PathBuf::from),
+            db_path: env("DEPLOYER_DB_PATH").map(PathBuf::from),
             audience: env("DEPLOY_OIDC_AUDIENCE").unwrap_or_else(|| "deploy-gateway".into()),
             owner_ids: owner_ids(
                 env("DEPLOY_OWNER_ID").as_deref(),
@@ -196,12 +199,58 @@ pub fn build_backups(
     Some(Arc::new(BackupManager::new(cfg, env, factory)))
 }
 
+/// Ouvre la base SQLite, importe une fois les anciens JSON (`runs/*.json`, `etat.json`) des dossiers donnés, applique la
+/// rétention puis la reprogramme chaque jour.
+pub fn open_storage(
+    db_path: &std::path::Path,
+    import_dirs: &[PathBuf],
+    retention_days: i64,
+) -> Result<deployer_adapters::SqliteDb, String> {
+    let db = deployer_adapters::SqliteDb::open(db_path).map_err(|e| e.to_string())?;
+    for d in import_dirs {
+        match deployer_adapters::import_json(&db, d) {
+            Ok(r) if r.runs > 0 || r.state => tracing::info!(
+                dossier = %d.display(), runs = r.runs, ignores = r.skipped, etat = r.state,
+                "anciens fichiers JSON importés dans SQLite (les fichiers restent en place)"
+            ),
+            Ok(_) => {}
+            Err(e) => return Err(format!("importation de {} : {e}", d.display())),
+        }
+    }
+    let purge =
+        |db: &deployer_adapters::SqliteDb| match db.purge(chrono::Utc::now(), retention_days) {
+            Ok(n) if n > 0 => {
+                tracing::info!(runs = n, jours = retention_days, "runs expirés supprimés")
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "purge des runs impossible"),
+        };
+    purge(&db);
+    let bg = db.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+        tick.tick().await;
+        loop {
+            tick.tick().await;
+            let b = bg.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Err(e) = b.purge(chrono::Utc::now(), retention_days) {
+                    tracing::warn!(error = %e, "purge des runs impossible");
+                }
+            })
+            .await;
+        }
+    });
+    Ok(db)
+}
+
 /// Assemble le service : adaptateurs réels derrière les ports. Renvoie aussi le JWKS (sonde au démarrage).
 pub fn build_service(
     cfg: &GatewayConfig,
     resources: ResourcesConfig,
     env: EnvFn,
     runs: Arc<dyn deployer_application::RunStore>,
+    state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
     version: &str,
 ) -> Result<
     (
@@ -225,11 +274,6 @@ pub fn build_service(
         clock.clone(),
     ));
     let coolify = coolify_clients(&resources, env, &cfg.envs_path)?;
-    let state_store: Arc<dyn deployer_application::deploy::DeployStateStore> = match &cfg.state_dir
-    {
-        Some(d) => Arc::new(deployer_adapters::FsDeployStateStore::new(d)),
-        None => Arc::new(MemoryOnly),
-    };
     let service = DeploymentService::new(ServiceParts {
         config: Arc::new(resources),
         verifier,
@@ -249,8 +293,8 @@ pub fn build_service(
     Ok((Arc::new(service), jwks))
 }
 
-/// Sans `DEPLOY_STATE_DIR` : état en mémoire seulement (perdu au redémarrage).
-struct MemoryOnly;
+/// Sans base SQLite : état en mémoire seulement (perdu au redémarrage).
+pub struct MemoryOnly;
 impl deployer_application::deploy::DeployStateStore for MemoryOnly {
     fn load(&self) -> Result<Option<String>, String> {
         Ok(None)
