@@ -4,6 +4,7 @@
 
 pub mod backups;
 pub mod consistency;
+pub mod crons;
 pub mod deploy;
 pub mod diagram;
 pub mod finding;

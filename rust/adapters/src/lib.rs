@@ -4,6 +4,7 @@ pub mod backup_http;
 pub mod coolify_deployer;
 pub mod coolify_http;
 pub mod coolify_services;
+pub mod crons_fs;
 pub mod databasus_http;
 pub mod depot_fs;
 pub mod fake_traefik;
