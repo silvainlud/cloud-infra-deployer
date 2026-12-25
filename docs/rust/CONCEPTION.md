@@ -46,7 +46,7 @@ Variables : `DEPLOY_LISTEN`, `DEPLOY_RESSOURCES_FILE`, `DEPLOY_STATE_DIR`, `DEPL
 
 Démarrage : `deployer-web gateway [ressources.yaml]` remplace `deploy-gateway serve` (port 8080). `deployer-web serve` (défaut) sert l'interface et, si `DEPLOY_RESSOURCES_FILE` est défini, le proxy sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, le proxy est exposé à GitHub.
 
-Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes` (voir ci-dessous), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
+Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes`, `valider-crons`, `ecrire-crons` (voir ci-dessous), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
 
 ## Sauvegardes (`/v1/sauvegardes/*` et commandes locales)
 
@@ -55,6 +55,22 @@ Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.ya
 - **Adaptateurs** : clients HTTP (`databasus_http`, `healthchecks_http`, `zerobyte_http`), `FsDepot` (lecture du dépôt cloud-infra).
 - **Routes** : `POST /v1/sauvegardes/syncs` (corps ≤ 512 Kio, 202/400/403/409/413), `GET /v1/sauvegardes/syncs/{id}`.
 - **Commandes** : `valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--plan f] [--generer]`, `sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport f]`, `diagnostic-sauvegardes [ressources.yaml]`. Les tests de résolution réutilisent le dépôt de test Go (`internal/sauvegardes/testdata`).
+
+## Traefik (`/v1/traefik/*`, binaire `traefik-writer`)
+
+- **Domaine** (`domain::traefik`) : lot de fichiers dynamiques (`Batch`, JSON `fichiers` en base64, 32 fichiers, 64 Kio par fichier, 256 Kio au total, clés privées refusées, certificats PEM contrôlés, références `/traefik/dynamic/…` vérifiées), `TraefikConfig` (`traefik.yaml`, claims épinglés pour les volets fichiers et proxy), `ProxyConfig` (compose du proxy).
+- **Application** (`application::traefik`) : `TraefikManager` (synchronisation, restauration, mise à jour du proxy avec retour arrière, verrou global à bail persisté dans `<état>/traefik.lock`, reprise des services `traefik-sync-*` orphelins au démarrage), port `TraefikCoolify` (adaptateur `HttpCoolifyDeployer`, double en mémoire `FakeTraefikCoolify` qui exécute le vrai `FsWriter`).
+- **Routes** : `POST /v1/traefik/syncs`, `GET /v1/traefik/syncs/{id}`, `POST /v1/traefik/restaurations`, `GET /v1/traefik/etat`, `POST /v1/traefik/proxy`, `GET /v1/traefik/proxy/{id}` (corps ≤ 512 Kio, 202/400/403/409/413/429).
+- **Configuration** : `DEPLOY_TRAEFIK_FILE` (traefik.yaml) et `DEPLOY_TRAEFIK_COOLIFY` (équipe Coolify, avec `COOLIFY_<NOM>_URL` / `_TOKEN`) ; sans elles les routes ne sont pas montées.
+- **Binaire `traefik-writer`** (crate `traefik-writer`, remplace `cmd/traefik-writer`) : exécuté dans le service Coolify éphémère ; `appliquer`, `restaurer <id>`, `lister`, `version`, variables `CIBLE`, `HISTORIQUE`, `HISTORIQUE_MAX`, `FICHIERS_B64` ; dernière ligne de stdout = résultat JSON.
+
+## Crons (`/v1/crons/*` et commandes locales)
+
+- **Domaine** (`domain::crons`) : `crons.yaml` strict (`CronsFile`), validation (`validate`, expression cinq champs, durées `1h30m`/`2j`, fuseaux IANA, chemins properties/dotenv/yaml), `Plan` avec empreinte sha256 (JSON canonique identique à celui du Go) et `Plan::check` (revalidation complète côté gateway), `targets` (valeurs à écrire par destination), éditeur de fichiers (`apply_writes` : properties, dotenv, yaml ; édition minimale, idempotente). Les sorties de l'éditeur sont comparées aux fichiers `internal/editeur/testdata/*.golden` du Go.
+- **Application** (`application::crons`) : `synchronize` (upsert par slug, reprise par UUID, pause, purge bornée par les deux tags de propriété, gardes plan vide / plus de la moitié) et `CronsManager` (une synchronisation par ressource, 20 opérations gardées en mémoire, URL de ping réservées au dépôt qui a lancé la demande).
+- **Adaptateurs** : `adapters::crons_fs` (confinement sous la racine du dépôt, liens symboliques compris, écriture conservant les droits).
+- **Routes** : `POST /v1/crons/syncs` (corps ≤ 64 Kio, simulation par défaut, 202/400/403/409/413/429), `GET /v1/crons/syncs/{id}` ; montées dès qu'une ressource a un bloc `crons` et que `sauvegardes` fournit les URL Healthchecks ; clé `HC_API_KEY_<NAMESPACE>` dans l'environnement de la gateway.
+- **Commandes** : `valider-crons <crons.yaml> [--racine d] [--ressource a] [--maximum n] [--plan f]`, `ecrire-crons <crons.yaml> --reponse r.json [--racine d] [--sortie f]` (n'affiche jamais les valeurs écrites).
 
 ## Stockage SQLite
 
@@ -89,10 +105,10 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 ## Feuille de route
 
 1. (fait) Lecture du dépôt, cohérence, traces, interface, diagrammes, OIDC.
-2. (fait) Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, runs `deploiement`. Pas encore repris : les blocs `sauvegardes` et `crons` de `ressources.yaml` sont acceptés mais non interprétés (étapes 3 et 4).
+2. (fait) Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, runs `deploiement`. Les blocs `sauvegardes` et `crons` de `ressources.yaml` sont interprétés aux étapes 3 et 5.
 3. (fait) Synchronisations sauvegardes (Databasus, Zerobyte, Healthchecks) et commandes associées.
 4. (fait) Stockage SQLite.
-5. Traefik, crons.
+5. (fait) Traefik (synchronisation, restauration, mise à jour du proxy, `traefik-writer`), crons (validation, synchronisation Healthchecks, éditeur de fichiers). Reste : interface web pour Traefik et les crons.
 6. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
 
 ## Développer en local
