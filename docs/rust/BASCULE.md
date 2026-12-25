@@ -45,8 +45,7 @@ change). Variables :
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `DEPLOYER_REPO_MAX_AGE` | `15m` | au-delà, bandeau « Données périmées » (secondes, ou `90s`, `15m`, `2h`) |
-| `DEPLOYER_REPO_GIT_URL` | (absent : pas de synchronisation intégrée) | dépôt à lire, sans identifiants dans l'adresse. Active la synchronisation intégrée : le service fait lui-même un `git fetch` en lecture seule, sans sidecar |
-| `DEPLOYER_REPO_SYNC_DIR` | obligatoire avec la précédente | dossier de travail (volume `/data/repo` conseillé) : `repo.git`, `worktrees/<sha>` et `current`. **`CLOUD_INFRA_DIR` doit valoir `<dossier>/current`**, sinon refus de démarrer |
+| `DEPLOYER_REPO_GIT_URL` | (absent : pas de synchronisation intégrée) | dépôt à lire, sans identifiants dans l'adresse. Active la synchronisation intégrée : le service fait lui-même un `git fetch` en lecture seule, sans sidecar. Alors **`CLOUD_INFRA_DIR` est le dossier de travail** (`repo.git`, `worktrees/<sha>`, `current`) et le dépôt lu est `<CLOUD_INFRA_DIR>/current` : une seule variable de chemin (volume `/data/repo` conseillé). Sans cette variable, `CLOUD_INFRA_DIR` est un clone existant, lu tel quel |
 | `DEPLOYER_REPO_GIT_BRANCH` | `main` | branche suivie |
 | `DEPLOYER_REPO_GIT_TOKEN` | (absent) | jeton `Contents: read` sur ce seul dépôt (`CLOUD_INFRA_READ_TOKEN`) ; envoyé dans un en-tête par l'environnement du processus git, jamais dans une adresse ni un journal |
 | `DEPLOYER_REPO_SYNC_INTERVAL` | `15m` | minuteur de secours si le webhook est manqué (`0` le coupe) |
@@ -58,7 +57,7 @@ change). Variables :
 exige la signature et répond 202 sans attendre), minuteur lent de secours, et au démarrage. Le sidecar interrogeait toutes les 2 minutes pour rien et git-sync v4 n'a pas de webhook
 entrant. Chaque révision est extraite dans `worktrees/<sha>` puis le lien `current` est basculé de façon atomique (les deux derniers worktrees sont conservés pour les lectures en cours) ;
 un échec (réseau, jeton) laisse le clone courant intact et la fraîcheur affiche le bandeau « Données périmées » au-delà de `DEPLOYER_REPO_MAX_AGE`. L'image contient `git`.
-Migration : retirer `deployer-ui-git-sync` du compose, monter un volume sur `/data/repo`, définir `CLOUD_INFRA_DIR=/data/repo/current` et les variables ci-dessus.
+Migration : retirer `deployer-ui-git-sync` du compose, monter un volume sur `/data/repo`, définir `CLOUD_INFRA_DIR=/data/repo` et les variables ci-dessus.
 sans `git`, c'est la date de dernière mise à jour du clone, signalée comme telle.
 
 ## Cloud-infra : une seule stack (à faire, ce dépôt ne le modifie pas)

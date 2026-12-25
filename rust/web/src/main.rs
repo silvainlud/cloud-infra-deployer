@@ -228,7 +228,7 @@ async fn serve() {
         std::process::exit(2)
     }
     init_logs();
-    let cfg = match Config::from_env() {
+    let mut cfg = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("configuration invalide : {e}");
@@ -239,14 +239,9 @@ async fn serve() {
     // Synchronisation intégrée du clone (DEPLOYER_REPO_GIT_URL) : première lecture avant tout, un échec n'empêche pas de démarrer.
     let (repo_sync, synced_dir) =
         deployer_web::depot_api::build_sync(&process_env).unwrap_or_else(|e| fail(&e));
-    if let Some(dir) = &synced_dir {
-        if *dir != cfg.infra_dir {
-            fail(&format!(
-                "CLOUD_INFRA_DIR doit valoir {} avec DEPLOYER_REPO_GIT_URL (valeur actuelle : {})",
-                dir.display(),
-                cfg.infra_dir.display()
-            ));
-        }
+    if let Some(dir) = synced_dir {
+        // CLOUD_INFRA_DIR est le dossier de travail ; le dépôt lu est le lien `current` qu'on y tient à jour.
+        cfg.infra_dir = dir;
         match repo_sync.trigger().await {
             Ok(o) => tracing::info!(sha = ?o.sha, "dépôt : clone initial prêt"),
             Err(e) => {

@@ -24,7 +24,7 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// Mode de synchronisation choisi par l'environnement : `git fetch` intégré (`DEPLOYER_REPO_GIT_URL`, recommandé), sinon webhook
-/// d'un relais externe (`DEPLOY_GITSYNC_URL`, ancien sidecar), sinon aucune. Le second résultat est le dossier à lire (`CLOUD_INFRA_DIR`).
+/// d'un relais externe (`DEPLOY_GITSYNC_URL`, ancien sidecar), sinon aucune. Le second résultat est le dépôt à lire (`<CLOUD_INFRA_DIR>/current`).
 pub fn build_sync(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(Arc<dyn RepoSync>, Option<std::path::PathBuf>), String> {

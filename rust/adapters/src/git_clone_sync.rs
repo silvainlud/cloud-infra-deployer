@@ -26,15 +26,15 @@ pub struct GitCloneConfig {
 }
 
 impl GitCloneConfig {
-    /// Variables : `DEPLOYER_REPO_GIT_URL`, `DEPLOYER_REPO_GIT_BRANCH` (main), `DEPLOYER_REPO_SYNC_DIR`, `DEPLOYER_REPO_GIT_TOKEN`.
+    /// Variables : `DEPLOYER_REPO_GIT_URL`, `DEPLOYER_REPO_GIT_BRANCH` (main), `CLOUD_INFRA_DIR`, `DEPLOYER_REPO_GIT_TOKEN`.
     /// `Ok(None)` si `DEPLOYER_REPO_GIT_URL` est absent.
     pub fn from_env(env: &dyn Fn(&str) -> Option<String>) -> Result<Option<Self>, String> {
         let Some(url) = env("DEPLOYER_REPO_GIT_URL") else {
             return Ok(None);
         };
         let branch = env("DEPLOYER_REPO_GIT_BRANCH").unwrap_or_else(|| "main".into());
-        let dir = env("DEPLOYER_REPO_SYNC_DIR").ok_or(
-            "DEPLOYER_REPO_SYNC_DIR est requis avec DEPLOYER_REPO_GIT_URL (dossier du clone ; CLOUD_INFRA_DIR doit valoir <dossier>/current)",
+        let dir = env("CLOUD_INFRA_DIR").ok_or(
+            "CLOUD_INFRA_DIR est requis avec DEPLOYER_REPO_GIT_URL (dossier de travail du clone ; le dépôt lu est <dossier>/current)",
         )?;
         let cfg = Self {
             url,
@@ -69,7 +69,7 @@ impl GitCloneConfig {
         Ok(())
     }
 
-    /// Valeur de `CLOUD_INFRA_DIR` qui correspond à cette configuration.
+    /// Dépôt lu : le lien `current` du dossier de travail (`CLOUD_INFRA_DIR`).
     pub fn current(&self) -> PathBuf {
         self.dir.join("current")
     }
@@ -328,18 +328,18 @@ mod tests {
         );
         let ok = [
             ("DEPLOYER_REPO_GIT_URL", "https://github.com/o/r.git"),
-            ("DEPLOYER_REPO_SYNC_DIR", "/data/repo"),
+            ("CLOUD_INFRA_DIR", "/data/repo"),
         ];
         let c = GitCloneConfig::from_env(&env(&ok)).unwrap().unwrap();
         assert_eq!(c.current(), PathBuf::from("/data/repo/current"));
         let creds = [
             ("DEPLOYER_REPO_GIT_URL", "https://u:p@github.com/o/r.git"),
-            ("DEPLOYER_REPO_SYNC_DIR", "/d"),
+            ("CLOUD_INFRA_DIR", "/d"),
         ];
         assert!(GitCloneConfig::from_env(&env(&creds)).is_err());
         let bad = [
             ("DEPLOYER_REPO_GIT_URL", "https://h/r.git"),
-            ("DEPLOYER_REPO_SYNC_DIR", "/d"),
+            ("CLOUD_INFRA_DIR", "/d"),
             ("DEPLOYER_REPO_GIT_BRANCH", "--upload-pack=x"),
         ];
         assert!(GitCloneConfig::from_env(&env(&bad)).is_err());
