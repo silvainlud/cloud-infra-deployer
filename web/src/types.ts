@@ -88,3 +88,17 @@ export interface BackupsView {
   jobs_error?: string;
   sync: { running: boolean; current_id?: string | null; last?: SyncOp | null; history?: SyncOp[] };
 }
+
+export type ConfirmationState = "en_attente" | "confirme" | "infirme";
+export interface ConfirmationElement {
+  id: string; kind: "flux" | "mention"; file: string; line: number; title: string; excerpt: string; detail: string | null;
+  etat: ConfirmationState; decide_par: string | null; decide_le: string | null; proposee: string | null;
+}
+export interface ConfirmationsView {
+  elements: ConfirmationElement[];
+  brouillon: { total: number; confirmes: number; infirmes: number; en_attente: number; a_proposer: number; obsoletes: number };
+  apercu: { fichier: string; decisions: number; diff: string }[];
+  apercu_erreur: string | null;
+  publication: { disponible: boolean; raison: string | null; depot: string; base: string };
+}
+export interface ProposedPr { url: string; numero: number; branche: string }

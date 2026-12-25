@@ -1,4 +1,4 @@
-import type { BackupsView, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
+import type { BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -24,5 +24,8 @@ export const api = {
   backups: () => request<BackupsView>("/api/sauvegardes"),
   syncBackups: (dry_run: boolean, supprimer_orphelins = false) => request<SyncOp>("/api/sauvegardes/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dry_run, supprimer_orphelins }) }),
   syncOp: (id: string) => request<SyncOp>(`/api/sauvegardes/sync/${encodeURIComponent(id)}`),
+  confirmations: () => request<ConfirmationsView>("/api/confirmations"),
+  decide: (id: string, decision: "confirme" | "infirme" | "attente") => request<{ ok: boolean }>("/api/confirmations/decision", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision }) }),
+  proposePr: () => request<ProposedPr>("/api/confirmations/pull-request", { method: "POST" }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
 };

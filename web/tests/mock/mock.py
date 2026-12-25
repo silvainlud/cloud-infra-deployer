@@ -1,7 +1,7 @@
 # API simulée pour les tests de bout en bout : sert web/dist et construit /api/diagram depuis cloud-infra (chemins du poste de dev). Usage : python3 web/tests/mock/mock.py 8765
 import http.server, json, os, sys, yaml, glob, random
 sys.path.insert(0, os.path.dirname(__file__))
-import bmock, rmock
+import bmock, rmock, cmock
 import re
 ENDP='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra/src/'
 def expo(p):
@@ -60,6 +60,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return s.j(bmock.view())
         if s.path.startswith('/api/sauvegardes/sync/'):
             o=bmock.get(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
+        if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
         if s.path.startswith('/api/runs?'): return s.j(rmock.RUNS)
         if s.path.startswith('/api/runs/'):
@@ -70,7 +71,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             return s.j(status)
         if '.' not in s.path.split('/')[-1] and not s.path.startswith('/assets'): s.path='/index.html'
         return super().do_GET()
+def _put(s):
+    if s.path=='/api/confirmations/decision':
+        if os.environ.get('ROLE')=='viewer': return s.j({'code':'role_insuffisant','message':'le rôle opérateur est requis'},403)
+        n=int(s.headers.get('Content-Length') or 0); c,o=cmock.decide(json.loads(s.rfile.read(n) or b'{}')); return s.j(o,c)
+    s.j({'message':'non'},404)
+H.do_PUT=_put
 def _post(s):
+    if s.path=='/api/confirmations/pull-request':
+        c,o=cmock.propose(); return s.j(o,c)
     if s.path=='/api/sauvegardes/sync':
         n=int(s.headers.get('Content-Length') or 0); b=json.loads(s.rfile.read(n) or b'{}')
         o=bmock.start(bool(b.get('dry_run',True)))
