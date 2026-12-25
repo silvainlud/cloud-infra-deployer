@@ -17,9 +17,24 @@ export interface Flow {
   de: string; vers: string; ports: (number | string)[]; via: Via; usage: string;
   a_confirmer: boolean; sans_proxy: boolean; ports_internes: string[];
 }
-export interface CatalogNode { path: string; server: string; has_compose: boolean; all_services: string[] }
+export interface CoolifyLinkEntry { coolify: string; server: string; uuid: string; kind: string; name: string }
+export interface CatalogNode { path: string; server: string; has_compose: boolean; own_services?: string[]; all_services: string[]; link?: CoolifyLinkEntry | null }
 export interface DiagramView {
-  diagram: { serveurs: Record<string, string>; proxy: string; bases: Record<string, string>; externes: Record<string, string>; flux: Flow[] };
+  diagram: { serveurs: Record<string, string>; proxy: string; bases: Record<string, "stockage" | "sans_stockage">; externes: Record<string, string>; flux: Flow[] };
   catalog: { nodes: Record<string, CatalogNode>; revision: string | null };
   findings: Finding[]; findings_run: string | null;
+}
+
+/** État agrégé d'une ressource Coolify (`GET /api/diagram/status`). */
+export type ResourceState = "running" | "stopped" | "degraded" | "unknown";
+export type ResourceHealth = "healthy" | "unhealthy" | "unknown";
+export interface ResourceStatus {
+  path: string; team: string; uuid: string; kind: "application" | "service" | "database"; name: string;
+  state: ResourceState; health: ResourceHealth; raw_status: string | null; updated_at: string | null; last_online_at: string | null; url: string | null;
+}
+export interface DiagramStatus {
+  generated_at: string;
+  /** Équipes Coolify illisibles (équipe → raison) : leurs stacks restent « état inconnu ». */
+  unreachable: Record<string, string>;
+  resources: ResourceStatus[];
 }

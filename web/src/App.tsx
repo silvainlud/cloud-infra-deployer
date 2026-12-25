@@ -1,5 +1,5 @@
 import { Activity, LogIn, LogOut, Network, Rocket } from "lucide-react";
-import { BrowserRouter, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
 import DiagramPage from "./pages/DiagramPage";
@@ -9,6 +9,7 @@ import Runs from "./pages/Runs";
 import type { Me } from "./types";
 
 function Shell({ me }: { me: Me }) {
+  const wide = useLocation().pathname.startsWith("/diagramme");
   const link = ({ isActive }: { isActive: boolean }) => (isActive ? "menu-active" : "");
   return (
     <div className="min-h-screen bg-base-200">
@@ -27,7 +28,7 @@ function Shell({ me }: { me: Me }) {
           <button className="btn btn-ghost btn-sm" onClick={async () => { await api.logout(); location.href = "/"; }}><LogOut size={16} /> Quitter</button>
         </div>
       </div>
-      <main className="p-6 max-w-7xl mx-auto">
+      <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} />} />
           <Route path="/runs" element={<Runs />} />
