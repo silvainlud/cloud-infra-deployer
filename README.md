@@ -12,7 +12,7 @@ La spécification de référence est `docs/specs/deploiement-github.md` du dép�
 
 ## Utiliser l'action
 
-> **Chemins changés** : toutes les actions sont dans `actions/` (`actions/deployer`, `actions/crons`, `actions/sauvegardes`, `actions/traefik`, `actions/traefik-proxy`). À tagger en version majeure **v2** ; `@v1` désigne encore les anciens chemins.
+> **Chemins changés en v2** : toutes les actions sont dans `actions/` (`actions/deployer`, `actions/crons`, `actions/sauvegardes`, `actions/traefik`, `actions/traefik-proxy`). Les dépôts qui appellent l'ancien chemin (`…/cloud-infra-deployer@v1`, `…/crons@v1`) doivent passer à `…/actions/<nom>@v2`.
 
 ```yaml
 jobs:
@@ -21,7 +21,7 @@ jobs:
     environment: production
     permissions: { id-token: write, deployments: write, contents: read }
     steps:
-      - uses: silvainlud/cloud-infra-deployer/actions/deployer@v1   # épingler un tag ou un SHA, jamais main
+      - uses: silvainlud/cloud-infra-deployer/actions/deployer@v2   # épingler un tag ou un SHA, jamais main
         with:
           ressource: riftbound-api
           valeur: ${{ needs.build.outputs.tag }}
@@ -193,7 +193,7 @@ sauvegardes:
   delai_minutes: 15
 ```
 
-Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/actions/sauvegardes@v1` (`jobs`, `depot`, `appliquer`, `supprimer_orphelins`,
+Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/actions/sauvegardes@v2` (`jobs`, `depot`, `appliquer`, `supprimer_orphelins`,
 `url_proxy`, `audience`) ; le résumé Markdown/JSON est ajouté au résumé du job et déposé en artefact, même en cas d'échec.
 
 ### Jobs `files` (Zerobyte)
@@ -267,7 +267,7 @@ l'accès de Databasus à la passerelle Tailscale, `path_style` sur S3 Infomaniak
 
 ### Décalage de versions action / gateway
 
-L'action envoie le plan produit par SA version du deployer (`@v1`) ; la gateway le décode avec la sienne. Un champ inconnu de la gateway (plan plus récent) est **ignoré avec un avertissement dans les journaux** (`⚠️ champs inconnus ignorés`, liste des champs, version de la gateway) au lieu de refuser toute la synchronisation ; le plan est de toute façon revalidé champ par champ. Une syntaxe invalide, un type inattendu ou un corps de plus de 512 Ko (413) sont refusés avec la cause utile (nom du champ ou position, jamais de valeur) dans la réponse et l'erreur complète dans les journaux. Mettez la gateway à jour **avant** de publier l'action qui envoie de nouveaux champs : un champ ignoré peut changer le comportement (ex. `cron_local`, `projet_id`).
+L'action envoie le plan produit par SA version du deployer (`@v2`) ; la gateway le décode avec la sienne. Un champ inconnu de la gateway (plan plus récent) est **ignoré avec un avertissement dans les journaux** (`⚠️ champs inconnus ignorés`, liste des champs, version de la gateway) au lieu de refuser toute la synchronisation ; le plan est de toute façon revalidé champ par champ. Une syntaxe invalide, un type inattendu ou un corps de plus de 512 Ko (413) sont refusés avec la cause utile (nom du champ ou position, jamais de valeur) dans la réponse et l'erreur complète dans les journaux. Mettez la gateway à jour **avant** de publier l'action qui envoie de nouveaux champs : un champ ignoré peut changer le comportement (ex. `cron_local`, `projet_id`).
 
 ### Hôte des passerelles : IP tailnet, jamais un nom
 
@@ -337,7 +337,7 @@ ressources:
 `properties` et `dotenv` remplacent la ligne de la clé (la dernière occurrence) ou l'ajoutent en fin de fichier ; une valeur Spring `${NOM:défaut}` voit seulement son défaut remplacé (la surcharge par variable d'environnement reste possible) ;
 `yaml` remplace en place un scalaire sur une seule ligne, sinon ré-encode le document avec `yaml.v3` (commentaires et ordre conservés ; lignes vides et espaces avant les commentaires normalisés). Le fichier doit exister, rester dans le dépôt (liens symboliques sortants refusés) et faire 1 Mo au plus.
 
-**Action** (`uses: silvainlud/cloud-infra-deployer/actions/crons@v1`, entrées `fichier`, `ressource`, `appliquer` (défaut `false` = simulation), `supprimer_orphelins`, `pr`, `github_token`, `url_proxy`, `audience`, `delai`, `nom-artefact` ; sorties `id`, `summary-dir`, `urls` (masquée), `modifie`, `pr`) :
+**Action** (`uses: silvainlud/cloud-infra-deployer/actions/crons@v2`, entrées `fichier`, `ressource`, `appliquer` (défaut `false` = simulation), `supprimer_orphelins`, `pr`, `github_token`, `url_proxy`, `audience`, `delai`, `nom-artefact` ; sorties `id`, `summary-dir`, `urls` (masquée), `modifie`, `pr`) :
 validation locale, appel de la gateway, puis, si `appliquer: true`, écriture des destinations dans le workspace et, si `pr: true`, **un seul commit sur la branche `cloud-infra/crons` et une pull request** vers la branche du workflow (jamais de push sur cette branche, jamais depuis un tag ni une pull request ; commit limité aux fichiers de destination, HEAD et workspace intacts pour que le build qui suit les embarque).
 Idempotente : branche non repoussée si identique, PR réutilisée, PR fermée avec un commentaire quand la base est à jour. Une PR ouverte avec `GITHUB_TOKEN` ne lance pas la CI (limite de GitHub) ; fournir un jeton d'App ou un PAT fin via `github_token` pour la lancer. Réglage requis : « Allow GitHub Actions to create and approve pull requests ».
 L'URL de ping est une capacité (connaître l'UUID suffit à pinguer ce check) et entre dans l'historique Git : réservez cette fonction à un dépôt **privé** (avertissement si le dépôt est public). Ordre imposé dans le workflow : `crons`, puis build de l'image, puis déploiement.
@@ -346,10 +346,10 @@ L'URL de ping est une capacité (connaître l'UUID suffit à pinguer ce check) e
 permissions: { id-token: write, deployments: write, contents: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: silvainlud/cloud-infra-deployer/actions/crons@v1
+  - uses: silvainlud/cloud-infra-deployer/actions/crons@v2
     with: { appliquer: true }
   - run: ./build-image.sh                 # embarque les fichiers de destination modifiés
-  - uses: silvainlud/cloud-infra-deployer/actions/deployer@v1
+  - uses: silvainlud/cloud-infra-deployer/actions/deployer@v2
 ```
 
 Sur une pull request, seule la validation locale (`valider-crons`) peut tourner : les refs de PR n'ont pas d'autorisation OIDC. Rien n'a été exécuté contre un vrai Healthchecks : la mise en pause, la reprise par UUID (`POST /api/v3/checks/<uuid>`), `timeout` et la liste des canaux sont ceux de l'API v3 documentée et du faux `internal/fakehc` (à confirmer sur la v5.0.3 en place).
@@ -437,7 +437,7 @@ construit et publie l'image **privée** `ghcr.io/silvainlud/cloud-infra-deployer
 générées (commits depuis la version précédente + notes GitHub catégorisées par `.github/release.yml`), marquée *prerelease* pour un `-rc`.
 
 Une exécution à la fois (`concurrency`), un tag existant est refusé. Dans cloud-infra, mettre dans le compose le tag **exact** publié
-(`ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z`) ; les dépôts appelants utilisent `silvainlud/cloud-infra-deployer/actions/deployer@v1`.
+(`ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z`) ; les dépôts appelants utilisent `silvainlud/cloud-infra-deployer/actions/deployer@v2`.
 
 ## Diagnostic Coolify
 
@@ -475,4 +475,4 @@ variables par cette route avant un premier déploiement : c'est ce que `diagnost
    `url_coolify` reste vide tant que le format du lien n'est pas confirmé.
 2. **Pilote Riftbound API** : dépôt GitHub exact, nom de la variable, environnements, regex de valeur (dans `ressources.yaml`).
 3. **Jeton de lecture ghcr.io** (`read:packages`) pour que Coolify tire l'image privée ; le paquet doit rester privé.
-4. Le **tag `v1`** de l'action et l'environnement GitHub `ci-test` (job `action` de la CI) sont à créer à la publication.
+4. Le **tag `v2`** de l'action et l'environnement GitHub `ci-test` (job `action` de la CI) sont à créer à la publication.
