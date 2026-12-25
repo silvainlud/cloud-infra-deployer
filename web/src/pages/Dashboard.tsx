@@ -53,7 +53,7 @@ export default function Dashboard({ me }: { me: Me }) {
           <table className="table">
             <thead><tr><th>Exécution</th><th>Pipeline</th><th>État</th><th>Début</th><th>Durée</th><th>Résumé</th></tr></thead>
             <tbody>
-              {runs.data?.slice(0, 10).map((r) => (
+              {runs.data?.slice(0, 50).map((r) => (
                 <tr key={r.id} className="hover:bg-base-200">
                   <td><Link className="link link-primary font-mono text-sm" to={`/runs/${r.id}`}>{r.id}</Link></td>
                   <td>{r.pipeline}</td>

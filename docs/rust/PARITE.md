@@ -49,7 +49,7 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   `GET /api/sauvegardes` (jobs de `jobs.yaml`, état Databasus et Zerobyte quand leur API donne la dernière exécution, état et dernier
   ping Healthchecks, orphelins, avertissements ; un outil injoignable donne une entrée `indisponible`), `POST /api/sauvegardes/sync`
   (opérateur, simulation par défaut, 202 / 409) et `GET /api/sauvegardes/sync/{id}`. La synchronisation est un run de la pipeline
-  `sauvegardes-sync` : traces dans Exécutions, rapport persisté en SQLite. Limite : la dernière exécution Databasus/Zerobyte dépend des
+  `sauvegardes-sync` : traces sur l'accueil, rapport persisté en SQLite. Limite : la dernière exécution Databasus/Zerobyte dépend des
   champs `lastBackupTime` / `lastBackupAt` de leur API (non vérifiés contre un vrai serveur) ; sans eux l'état reste « unknown » et seul
   Healthchecks renseigne.
 
@@ -60,7 +60,7 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   - **Inchangés** : `/system/version`, `/workspaces`, `/storages`, `/notifiers`, `/databases`, `/limited-user-checks`, `/limited-users`, pagination (`limit`, `after`), énumérations (chiffrement, déclencheurs de notification, planning, rétention).
   - `TARGET_VERSION` passe à 3.86.0 (l'avertissement « contrat figé » n'apparaît plus sur cette version). Tests : `adapters/tests/databasus_contract.rs` (faux serveur qui refuse l'ancien format comme le vrai), `databasus_http` (formes d'entrée et de sortie). Non vérifié : les codes d'erreur et les règles de validation côté serveur, aucune instance réelle n'ayant été testée.
 - **Format du rapport des exécutions** : `StepReport` (étapes d'un run) gagne `started_at`, `items` et `elements` (type, clé, namespace, action, statut, détail ; la cause d'un échec est dans `detail`). Champs ajoutés, absents des anciens runs ; `/api/runs/{id}` les expose, `/api/sauvegardes` est inchangé (le rapport de synchronisation garde `elements` et `echecs`). L'erreur d'une synchronisation liste maintenant les éléments en échec (« 1 élément(s) en échec : base immich (namespace media) : cause »).
-- **Étapes publiées par pipeline** (page Exécutions, détail d'un run : étapes dépliables, statut, durée, nombre d'éléments, éléments avec cause) :
+- **Étapes publiées par pipeline** (détail d'un run, depuis l'accueil : étapes dépliables, statut, durée, nombre d'éléments, éléments avec cause) :
   - `sauvegardes-sync` : Lecture de jobs.yaml et des stacks · Contrôle de la configuration des outils (noms de variables manquantes seulement) · Connexion à Databasus · Version de Databasus · Lecture des espaces de travail Databasus · puis, par namespace, `Healthchecks · <ns>` et `Databasus · <ns>` (un élément par espace, stockage, notifier, base, planning, check) · `Zerobyte (fichiers)` · Bilan de la synchronisation (échecs et orphelins nommés) · `Fin de la synchronisation` si l'erreur n'est pas déjà un élément (délai global, configuration).
   - `verification-coherence` : Lecture du dépôt · Lecture de Coolify (un élément par équipe) · Vérification : diagramme réseau · liaisons Coolify des stacks · ressources Coolify · autres règles (un élément par constat).
   - `deploiement` (proxy `/v1/deploiements`) : Déclenchement (demande, dépôt, valeur et ancienne valeur, variable) · Déploiement Coolify · Vérification de la santé · Rollback si présent.

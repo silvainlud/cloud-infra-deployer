@@ -1,4 +1,4 @@
-import { Activity, DatabaseBackup, ListChecks, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
+import { DatabaseBackup, ListChecks, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
@@ -8,7 +8,6 @@ import { CronsPage, TraefikPage } from "./pages/Operations";
 import Confirmations from "./pages/Confirmations";
 import Dashboard from "./pages/Dashboard";
 import RunDetail from "./pages/RunDetail";
-import Runs from "./pages/Runs";
 import { type ThemeChoice, useTheme } from "./theme";
 import type { Me } from "./types";
 
@@ -41,7 +40,6 @@ function Shell({ me }: { me: Me }) {
           <span className="text-lg font-semibold flex items-center gap-2"><Rocket size={20} /> Deployer</span>
           <ul className="menu menu-horizontal gap-1">
             <li><NavLink to="/" end className={link}><Rocket size={16} /> Pipelines</NavLink></li>
-            <li><NavLink to="/runs" className={link}><Activity size={16} /> Exécutions</NavLink></li>
             <li><NavLink to="/sauvegardes" className={link}><DatabaseBackup size={16} /> Sauvegardes</NavLink></li>
             <li><NavLink to="/traefik" className={link}><Waypoints size={16} /> Traefik</NavLink></li>
             <li><NavLink to="/crons" className={link}><Timer size={16} /> Crons</NavLink></li>
@@ -59,7 +57,6 @@ function Shell({ me }: { me: Me }) {
       <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} />} />
-          <Route path="/runs" element={<Runs />} />
           <Route path="/runs/:id" element={<RunDetail />} />
           <Route path="/sauvegardes" element={<Backups me={me} />} />
           <Route path="/traefik" element={<TraefikPage />} />

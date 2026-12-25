@@ -68,7 +68,7 @@ Coolify, le domaine et le conteneur `deploy-gateway` de l'ancienne stack. Les mo
    - [ ] **Déploiement de test** : `actions/deployer` sur **une ressource sans risque**, rollback activé ; Deployment GitHub, idempotence (même `cle_idempotence`, même résultat).
    - [ ] **Sauvegardes** : `actions/sauvegardes` en simulation via le proxy, rapport identique à celui du Go.
    - [ ] **Traefik** : `actions/traefik` en simulation (lecture seule) ; **crons** : validation (pull request) puis synchronisation sur un dépôt de test.
-   - [ ] Base partagée : le déploiement de test apparaît dans l'onglet Exécutions de l'interface ; un redémarrage de l'interface ne marque pas en échec le déploiement en cours du proxy.
+   - [ ] Base partagée : le déploiement de test apparaît dans les dernières exécutions de l'accueil ; un redémarrage de l'interface ne marque pas en échec le déploiement en cours du proxy.
    - [ ] Redémarrage du conteneur : l'état d'idempotence est conservé (SQLite) ; aucun secret dans `docker logs`.
 4. Surveiller 24 h : déploiements réels, `/healthz`, journaux, sauvegarde du volume.
 5. `release.yml` redéploie encore la ressource `deploy-gateway` avec l'image Go : dans une release **dédiée** (jamais en même temps que la bascule),

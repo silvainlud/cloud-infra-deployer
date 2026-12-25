@@ -28,7 +28,7 @@ await p2.emulateMedia({colorScheme:'light'});
 await p2.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
 chk('thème dark posé dès domcontentloaded',await th(p2)==='dark');
 await p2.waitForTimeout(1500);await p2.screenshot({path:C+'17-sombre-pipelines.png'});
-await p2.goto('http://127.0.0.1:8765/runs');await p2.waitForTimeout(1200);await p2.screenshot({path:C+'17-sombre-executions.png'});
+await p2.goto('http://127.0.0.1:8765/');await p2.waitForTimeout(1200);await p2.screenshot({path:C+'17-sombre-executions.png'});
 // niveaux conteneurs en sombre
 await p.click('[data-theme-choice="dark"]');await p.getByRole('button',{name:'Conteneurs',exact:true}).click();await p.waitForTimeout(2000);
 await p.screenshot({path:C+'17-sombre-conteneurs.png'});
