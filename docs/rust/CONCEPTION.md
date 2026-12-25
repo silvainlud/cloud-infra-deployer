@@ -184,7 +184,7 @@ soumettent tous cette tâche au répartiteur, donc chaque synchronisation a son 
 Seul le premier clone, au démarrage (avant la base), appelle l'adaptateur directement. L'adaptateur `GitCloneSync` (`adapters/src/git_clone_sync.rs`) fait un `git fetch --depth 1` en lecture seule dans un dépôt nu, extrait la
 révision dans `worktrees/<sha>` et bascule le lien relatif `current` par `rename` (atomique) ; au plus une synchronisation à la fois, deux worktrees conservés. Déclencheurs : démarrage,
 bouton, `POST /api/depot/webhook` (signature HMAC-SHA256 de GitHub, 202 immédiat, seule route sans session), minuteur de secours lent (15 min). Le jeton part dans un en-tête via
-l'environnement du processus git et est masqué dans toute erreur. L'ancien relais HTTP (`DEPLOY_GITSYNC_URL`) reste accepté tant que la synchronisation intégrée n'est pas configurée.
+l'environnement du processus git et est masqué dans toute erreur. Le bouton « Synchroniser maintenant » appelle `POST /api/tasks` (`depot-synchronisation`). L'âge affiché est celui de la dernière synchronisation réussie (`age_source: synchronisation`), à défaut la date du commit lu. L'ancien relais HTTP (`DEPLOY_GITSYNC_URL`) a été supprimé.
 Variables : `docs/rust/BASCULE.md`.
 
 ## Configuration

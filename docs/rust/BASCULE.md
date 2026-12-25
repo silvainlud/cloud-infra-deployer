@@ -50,13 +50,12 @@ change). Variables :
 | `DEPLOYER_REPO_GIT_TOKEN` | (absent) | jeton `Contents: read` sur ce seul dépôt (`CLOUD_INFRA_READ_TOKEN`) ; envoyé dans un en-tête par l'environnement du processus git, jamais dans une adresse ni un journal |
 | `DEPLOYER_REPO_SYNC_INTERVAL` | `15m` | minuteur de secours si le webhook est manqué (`0` le coupe) |
 | `DEPLOYER_REPO_WEBHOOK_SECRET` | (absent : webhook refusé) | active `POST /api/depot/webhook` (webhook GitHub `push`, signature `X-Hub-Signature-256`) |
-| `DEPLOY_GITSYNC_URL` | (absent) | ancien mode : webhook d'un relais qui signale un sidecar git-sync ; ignoré dès que `DEPLOYER_REPO_GIT_URL` est défini |
 
-**Remplacement du sidecar `git-sync`.** La synchronisation se déclenche à la demande : bouton « Synchroniser maintenant » (opérateur), webhook GitHub `push`
+**Remplacement du sidecar `git-sync`.** La synchronisation se déclenche à la demande : bouton « Synchroniser maintenant » (opérateur, soumet la tâche `depot-synchronisation` par `POST /api/tasks` puis ouvre son exécution), webhook GitHub `push`
 (Settings → Webhooks, charge utile `application/json`, secret = `DEPLOYER_REPO_WEBHOOK_SECRET`, adresse publique de `/api/depot/webhook`, la seule route sans session : elle
 exige la signature et répond 202 sans attendre), minuteur lent de secours, et au démarrage. Le sidecar interrogeait toutes les 2 minutes pour rien et git-sync v4 n'a pas de webhook
 entrant. Chaque révision est extraite dans `worktrees/<sha>` puis le lien `current` est basculé de façon atomique (les deux derniers worktrees sont conservés pour les lectures en cours) ;
-un échec (réseau, jeton) laisse le clone courant intact et la fraîcheur affiche le bandeau « Données périmées » au-delà de `DEPLOYER_REPO_MAX_AGE`. L'image contient `git`.
+un échec (réseau, jeton) laisse le clone courant intact et la fraîcheur (`age_secondes`) se compte depuis la **dernière synchronisation réussie**, même sans nouveau commit (et non depuis la date du dernier commit) : le bandeau « Données périmées » apparaît au-delà de `DEPLOYER_REPO_MAX_AGE` sans synchronisation réussie. `DEPLOY_GITSYNC_URL` (ancien relais) n'existe plus. L'image contient `git`.
 Migration : retirer `deployer-ui-git-sync` du compose, monter un volume sur `/data/repo`, définir `CLOUD_INFRA_DIR=/data/repo` et les variables ci-dessus.
 sans `git`, c'est la date de dernière mise à jour du clone, signalée comme telle.
 

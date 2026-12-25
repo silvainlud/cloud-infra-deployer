@@ -1,5 +1,6 @@
 import { GitCommitHorizontal, RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useAsync } from "../hooks";
 import type { Me } from "../types";
@@ -20,6 +21,7 @@ export function useDepot() {
 export function DepotChip({ me, depot }: { me: Me; depot: ReturnType<typeof useDepot> }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string>();
+  const nav = useNavigate();
   const d = depot.data;
   if (!d) return null;
   const r = d.revision;
@@ -27,11 +29,11 @@ export function DepotChip({ me, depot }: { me: Me; depot: ReturnType<typeof useD
   const why = me.role !== "operator" ? "Rôle opérateur requis" : d.synchro.raison ?? "";
   const run = async () => {
     setBusy(true); setMsg(undefined);
-    try { await api.syncDepot(); setMsg("Synchronisation demandée"); setTimeout(depot.reload, 4000); }
+    try { const { id } = await api.submitTask("depot-synchronisation", {}); depot.reload(); nav(`/runs/${id}`); }
     catch (e) { setMsg((e as Error).message); }
     finally { setBusy(false); }
   };
-  const tip = r ? [r.sujet, r.date ? new Date(r.date).toLocaleString("fr-FR") + (r.date_source === "fichier" ? " (dernière mise à jour du clone)" : "") : null, r.cible ? `worktree ${r.cible}` : null].filter(Boolean).join(" · ") : "Révision du clone inconnue";
+  const tip = r ? [r.sujet, r.date ? "commit du " + new Date(r.date).toLocaleString("fr-FR") + (r.date_source === "fichier" ? " (dernière mise à jour du clone)" : "") : null, d.derniere_synchro ? "dernière synchronisation le " + new Date(d.derniere_synchro).toLocaleString("fr-FR") : null, r.cible ? `worktree ${r.cible}` : null].filter(Boolean).join(" · ") : "Révision du clone inconnue";
   return (
     <span className="inline-flex items-center gap-1 text-xs" data-testid="depot">
       <span className="tooltip tooltip-bottom tooltip-left inline-flex items-center gap-1" data-tip={tip} title={tip}>
@@ -55,7 +57,9 @@ export function DepotBandeau({ depot }: { depot: ReturnType<typeof useDepot> }) 
   return (
     <div role="alert" className="alert alert-warning rounded-none py-2 text-sm" data-testid="depot-perime">
       <TriangleAlert size={16} />
-      <span>Données périmées : le clone de cloud-infra lu par le service a été mis à jour {ageText(d.age_secondes)} (seuil {Math.round(d.seuil_secondes / 60)} min). Les écrans reflètent cette révision, pas forcément la branche principale.</span>
+      <span>Données périmées : {d.age_source === "synchronisation"
+        ? <>la dernière synchronisation du clone de cloud-infra lu par le service a eu lieu {ageText(d.age_secondes)}</>
+        : <>le clone de cloud-infra lu par le service n'a pas été synchronisé depuis ce démarrage (dernier commit lu {ageText(d.age_secondes)})</>} (seuil {Math.round(d.seuil_secondes / 60)} min). Les écrans reflètent la dernière révision récupérée, pas forcément la branche principale ; « Synchroniser maintenant » la met à jour.</span>
     </div>
   );
 }

@@ -338,9 +338,8 @@ async fn depot_freshness_is_readable_and_the_immediate_sync_is_guarded() {
     assert!(v["synchro"]["raison"]
         .as_str()
         .unwrap()
-        .contains("DEPLOY_GITSYNC_URL"));
-    // synchroniser : en-tête CSRF, rôle opérateur, puis webhook absent → 409 expliqué.
-    let sync = "/api/depot/synchroniser";
+        .contains("DEPLOYER_REPO_GIT_URL"));
+    // La synchronisation est la tâche `depot-synchronisation` : CSRF, rôle opérateur, puis refus expliqué dans le résultat.
     assert_eq!(
         call(&app, "POST", sync, Some(&op), false).await.0,
         StatusCode::BAD_REQUEST

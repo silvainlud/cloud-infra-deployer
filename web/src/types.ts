@@ -114,7 +114,8 @@ export interface ProposedPr { url: string; numero: number; branche: string }
 
 export interface DepotRevision { sha: string; court: string; sujet: string | null; date: string | null; date_source: "commit" | "fichier"; cible: string | null }
 export interface DepotState {
-  revision: DepotRevision | null; age_secondes: number | null; seuil_secondes: number; perime: boolean;
+  revision: DepotRevision | null; age_secondes: number | null; age_source: "synchronisation" | "commit" | "fichier" | null; derniere_synchro: string | null;
+  seuil_secondes: number; perime: boolean;
   synchro: { disponible: boolean; raison: string | null; cible: string | null };
 }
 

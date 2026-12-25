@@ -2704,28 +2704,6 @@
         }
       }
     },
-    "/api/depot/synchroniser": {
-      "post": {
-        "summary": "Demande une synchronisation immédiate du clone (webhook DEPLOY_GITSYNC_URL ; rôle opérateur ; en-tête X-Requested-With: deployer). Journalisée sans l'adresse complète",
-        "responses": {
-          "200": {
-            "description": "Synchronisation demandée"
-          },
-          "400": {
-            "description": "En-tête manquant"
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "description": "Rôle opérateur requis"
-          },
-          "409": {
-            "description": "Webhook non configuré ou refus de la cible"
-          }
-        }
-      }
-    },
     "/api/depot/webhook": {
       "post": {
         "summary": "Webhook GitHub push : déclenche la synchronisation du clone en arrière-plan. Sans session : signature HMAC-SHA256 du corps dans X-Hub-Signature-256 (secret DEPLOYER_REPO_WEBHOOK_SECRET) ; ping accepté, autres événements ignorés",

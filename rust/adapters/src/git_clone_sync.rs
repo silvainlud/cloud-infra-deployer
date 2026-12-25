@@ -79,6 +79,8 @@ pub struct GitCloneSync {
     cfg: GitCloneConfig,
     /// Une seule synchronisation à la fois : les demandes simultanées s'enchaînent (la seconde ne fait que constater).
     lock: Mutex<()>,
+    /// Fin de la dernière synchronisation réussie : c'est elle, pas la date du commit, qui dit si le clone est frais.
+    last_ok: std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>,
 }
 
 impl GitCloneSync {
@@ -86,6 +88,7 @@ impl GitCloneSync {
         Self {
             cfg,
             lock: Mutex::new(()),
+            last_ok: std::sync::Mutex::new(None),
         }
     }
 
@@ -255,6 +258,24 @@ fn base64_basic(token: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"))
 }
 
+/// Aucune synchronisation configurée (`DEPLOYER_REPO_GIT_URL` absent) : le clone lu est géré à la main ou lu en direct.
+pub struct NoSync;
+
+#[async_trait]
+impl RepoSync for NoSync {
+    fn unavailable(&self) -> Option<String> {
+        Some("DEPLOYER_REPO_GIT_URL n'est pas défini : aucune synchronisation du dépôt n'est configurée".into())
+    }
+
+    fn target(&self) -> Option<String> {
+        None
+    }
+
+    async fn trigger(&self) -> Result<SyncOutcome, String> {
+        Err(self.unavailable().unwrap_or_default())
+    }
+}
+
 #[async_trait]
 impl RepoSync for GitCloneSync {
     fn unavailable(&self) -> Option<String> {
@@ -269,7 +290,13 @@ impl RepoSync for GitCloneSync {
     }
 
     async fn trigger(&self) -> Result<SyncOutcome, String> {
-        self.run().await
+        let out = self.run().await?;
+        *self.last_ok.lock().unwrap() = Some(chrono::Utc::now());
+        Ok(out)
+    }
+
+    fn last_success(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        *self.last_ok.lock().unwrap()
     }
 }
 

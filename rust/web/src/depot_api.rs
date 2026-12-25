@@ -23,8 +23,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/depot/webhook", post(webhook))
 }
 
-/// Mode de synchronisation choisi par l'environnement : `git fetch` intégré (`DEPLOYER_REPO_GIT_URL`, recommandé), sinon webhook
-/// d'un relais externe (`DEPLOY_GITSYNC_URL`, ancien sidecar), sinon aucune. Le second résultat est le dépôt à lire (`<CLOUD_INFRA_DIR>/current`).
+/// Mode de synchronisation choisi par l'environnement : `git fetch` intégré (`DEPLOYER_REPO_GIT_URL`), sinon aucune. Le second résultat est le dépôt à lire (`<CLOUD_INFRA_DIR>/current`).
 pub fn build_sync(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(Arc<dyn RepoSync>, Option<std::path::PathBuf>), String> {
@@ -35,12 +34,7 @@ pub fn build_sync(
             Some(current),
         ));
     }
-    Ok((
-        Arc::new(deployer_adapters::HttpGitSync::new(
-            env("DEPLOY_GITSYNC_URL").as_deref(),
-        )),
-        None,
-    ))
+    Ok((Arc::new(deployer_adapters::NoSync), None))
 }
 
 /// Variables : `DEPLOYER_REPO_MAX_AGE` (défaut 15m), `DEPLOYER_REPO_WEBHOOK_SECRET` (active `/api/depot/webhook`) et celles de [`build_sync`].

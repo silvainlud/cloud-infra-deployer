@@ -20,7 +20,7 @@ pub trait InfraRepo: Send + Sync {
     }
 }
 
-/// Synchronise le clone lu avec le dépôt distant (git fetch en lecture seule, ou webhook d'un relais). Aucun secret ne sort de l'adaptateur.
+/// Synchronise le clone lu avec le dépôt distant (git fetch en lecture seule). Aucun secret ne sort de l'adaptateur.
 #[async_trait]
 pub trait RepoSync: Send + Sync {
     /// `Some(raison)` quand le déclenchement n'est pas configuré.
@@ -28,6 +28,10 @@ pub trait RepoSync: Send + Sync {
     /// Origine (schéma, hôte, port) de la cible, sans chemin ni paramètre : affichable et journalisable.
     fn target(&self) -> Option<String>;
     async fn trigger(&self) -> Result<crate::depot::SyncOutcome, String>;
+    /// Instant de la dernière synchronisation réussie dans ce processus (même sans nouveau commit) ; `None` si aucune n'a eu lieu.
+    fn last_success(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        None
+    }
 }
 
 /// Lecture seule de l'API Coolify, par équipe (nom du couple `COOLIFY_<NOM>_*`).

@@ -31,7 +31,6 @@ export const api = {
   decide: (id: string, decision: "confirme" | "infirme" | "attente") => request<{ ok: boolean }>("/api/confirmations/decision", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision }) }),
   proposePr: () => request<ProposedPr>("/api/confirmations/pull-request", { method: "POST" }),
   depot: () => request<DepotState>("/api/depot"),
-  syncDepot: () => request<{ ok: boolean }>("/api/depot/synchroniser", { method: "POST" }),
   conformite: () => request<ConformiteTracking>("/api/conformite"),
   conformiteCoolify: () => request<LiensView>("/api/conformite/coolify"),
   conformiteBrouillon: (stack: string, action: "ajouter" | "retirer") => request<{ ok: boolean }>("/api/conformite/coolify/brouillon", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stack, action }) }),

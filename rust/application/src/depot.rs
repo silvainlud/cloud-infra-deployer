@@ -35,7 +35,13 @@ pub const DEFAULT_MAX_AGE_SECS: i64 = 15 * 60;
 #[derive(Debug, Clone, Serialize)]
 pub struct DepotState {
     pub revision: Option<RepoRevision>,
+    /// Âge de la fraîcheur : temps écoulé depuis la dernière synchronisation réussie du clone (`age_source` = `synchronisation`) ;
+    /// à défaut (aucune synchronisation dans ce processus), depuis la date du commit lu (`commit`) ou du fichier HEAD (`fichier`).
     pub age_secondes: Option<i64>,
+    /// `synchronisation`, `commit` ou `fichier` : d'où vient `age_secondes`.
+    pub age_source: Option<String>,
+    /// Dernière synchronisation réussie, même sans nouveau commit.
+    pub derniere_synchro: Option<DateTime<Utc>>,
     pub seuil_secondes: i64,
     /// Clone plus vieux que le seuil : les données affichées peuvent être périmées.
     pub perime: bool,
@@ -103,13 +109,19 @@ impl DepotService {
 
     pub async fn state(&self, now: DateTime<Utc>) -> Result<DepotState, AppError> {
         let revision = self.repo.revision().await?;
-        let age = revision
-            .as_ref()
-            .and_then(|r| r.date)
-            .map(|d| (now - d).num_seconds().max(0));
+        // La fraîcheur est l'heure de la dernière synchronisation réussie : un dépôt sans commit récent n'est pas périmé pour autant.
+        let last = self.sync.last_success();
+        let (reference, source) = match (last, revision.as_ref()) {
+            (Some(t), _) => (Some(t), Some("synchronisation".to_string())),
+            (None, Some(r)) => (r.date, r.date.map(|_| r.date_source.clone())),
+            (None, None) => (None, None),
+        };
+        let age = reference.map(|d| (now - d).num_seconds().max(0));
         Ok(DepotState {
             perime: age.is_some_and(|a| a > self.max_age.num_seconds()),
             age_secondes: age,
+            age_source: source,
+            derniere_synchro: last,
             seuil_secondes: self.max_age.num_seconds(),
             revision,
             synchro: SyncState {
@@ -148,9 +160,12 @@ mod tests {
             Ok(self.0.clone())
         }
     }
-    struct Sync(Option<String>);
+    struct Sync(Option<String>, Option<DateTime<Utc>>);
     #[async_trait]
     impl RepoSync for Sync {
+        fn last_success(&self) -> Option<DateTime<Utc>> {
+            self.1
+        }
         fn unavailable(&self) -> Option<String> {
             self.0.clone()
         }
@@ -189,7 +204,7 @@ mod tests {
         let svc = |d| {
             DepotService::new(
                 Arc::new(Repo(Some(rev(Some(d))))),
-                Arc::new(Sync(Some("pas configuré".into()))),
+                Arc::new(Sync(Some("pas configuré".into()), None)),
                 Duration::minutes(15),
             )
         };
@@ -205,11 +220,35 @@ mod tests {
     async fn an_unknown_revision_is_never_reported_stale() {
         let svc = DepotService::new(
             Arc::new(Repo(None)),
-            Arc::new(Sync(None)),
+            Arc::new(Sync(None, None)),
             Duration::minutes(15),
         );
         let s = svc.state(Utc::now()).await.unwrap();
         assert!(s.revision.is_none() && !s.perime);
         assert!(svc.sync_now().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn freshness_follows_the_last_sync_not_the_commit_date() {
+        let now = Utc::now();
+        let svc = DepotService::new(
+            Arc::new(Repo(Some(rev(Some(now - Duration::hours(5)))))),
+            Arc::new(Sync(None, Some(now - Duration::minutes(2)))),
+            Duration::minutes(15),
+        );
+        let s = svc.state(now).await.unwrap();
+        assert!(!s.perime, "un vieux commit n'est pas un clone périmé");
+        assert_eq!(s.age_secondes, Some(120));
+        assert_eq!(s.age_source.as_deref(), Some("synchronisation"));
+        assert_eq!(s.derniere_synchro, Some(now - Duration::minutes(2)));
+        let old = DepotService::new(
+            Arc::new(Repo(Some(rev(Some(now))))),
+            Arc::new(Sync(None, Some(now - Duration::minutes(40)))),
+            Duration::minutes(15),
+        );
+        assert!(
+            old.state(now).await.unwrap().perime,
+            "synchro trop ancienne"
+        );
     }
 }
