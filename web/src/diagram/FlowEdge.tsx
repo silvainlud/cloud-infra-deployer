@@ -18,10 +18,13 @@ export function FlowEdge(props: EdgeProps) {
     const [p, x, y] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 });
     path = p; lx = x + (data?.labelShift?.dx ?? 0); ly = y + (data?.labelShift?.dy ?? 0);
   }
+  const showAll = !data?.route || data.full || !data.runs;
+  const markerEnd = showAll || data?.arrowEnd ? props.markerEnd : undefined;
+  const markerStart = showAll || data?.arrowStart ? props.markerStart : undefined;
   const color = String(props.style?.stroke ?? "#888");
   return (
     <>
-      <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} markerStart={props.markerStart} style={props.style} interactionWidth={props.interactionWidth}
+      <BaseEdge id={props.id} path={path} markerEnd={markerEnd} markerStart={markerStart} style={props.style} interactionWidth={props.interactionWidth}
         label={props.label} labelX={lx} labelY={ly} labelStyle={props.labelStyle} labelShowBg={props.labelShowBg}
         labelBgStyle={props.labelBgStyle} labelBgPadding={props.labelBgPadding} labelBgBorderRadius={props.labelBgBorderRadius} />
       {data?.trunk && (

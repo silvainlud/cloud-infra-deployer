@@ -22,7 +22,7 @@ export interface LayoutOpts {
   bundle?: boolean;
 }
 export type EdgeRole = "direct" | "proxy-in" | "proxy-out";
-export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; runs?: Pt[][]; labelPos?: Pt; trunk?: { text: string; pos: Pt; n: number } }
+export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; runs?: Pt[][]; arrowEnd?: boolean; arrowStart?: boolean; labelPos?: Pt; trunk?: { text: string; pos: Pt; n: number } }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect> }
 
@@ -347,6 +347,25 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
   for (const e of edges) if (routes.has(e.id)) (e.data as EdgeData).route = routes.get(e.id);
   const runs = dedupeRuns(edges.filter((e) => routes.has(e.id)).map((e) => ({ id: e.id, pts: routes.get(e.id)!, groups: requests.find((q) => q.id === e.id)?.groups ?? [] })));
   for (const e of edges) if (runs.has(e.id)) (e.data as EdgeData).runs = runs.get(e.id);
+  // Pointes de flèche : une seule par point d'arrivée, et seulement si le dernier tronçon dessiné atteint vraiment la cible
+  // (sinon la flèche serait au milieu d'un tracé fusionné). Idem au départ pour les liens bidirectionnels.
+  const claimed: Pt[] = [];
+  const fallbackTargets = new Set<string>();
+  const isClaimed = (q: Pt) => claimed.some((c) => Math.abs(c.x - q.x) < 3 && Math.abs(c.y - q.y) < 3);
+  const near = (a: Pt, b: Pt) => Math.abs(a.x - b.x) < 0.75 && Math.abs(a.y - b.y) < 0.75;
+  for (const e of edges) {
+    const d = e.data as EdgeData, route = d.route, rs = d.runs;
+    if (!route || !rs?.length) {
+      // Sans tracé calculé : une seule flèche par poignée d'arrivée.
+      const k = `${e.target}|${e.targetHandle}`;
+      d.arrowEnd = !fallbackTargets.has(k); fallbackTargets.add(k); d.arrowStart = true; continue;
+    }
+    const end = route[route.length - 1], start = route[0], lastRun = rs[rs.length - 1], firstRun = rs[0];
+    d.arrowEnd = near(lastRun[lastRun.length - 1], end) && !isClaimed(end);
+    if (d.arrowEnd) claimed.push(end);
+    d.arrowStart = near(firstRun[0], start) && !isClaimed(start);
+    if (d.arrowStart && e.markerStart) claimed.push(start);
+  }
   // Tronc d'un faisceau : une pastille unique (« 443 » ou « n services ») sur la première partie commune.
   const bySource = new Map<string, Edge[]>();
   if (opts.bundle !== false) for (const e of edges) { const k = `${e.source}|${e.sourceHandle}|${(e.data as EdgeData).via}`; (bySource.get(k) ?? bySource.set(k, []).get(k)!).push(e); }
