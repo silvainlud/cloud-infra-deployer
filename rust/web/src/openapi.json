@@ -2620,6 +2620,51 @@
           }
         }
       }
+    },
+    "/api/depot": {
+      "get": {
+        "summary": "Fraîcheur du clone cloud-infra lu : révision (SHA, sujet, date, cible du lien current), âge, indicateur « périmé » selon DEPLOYER_REPO_MAX_AGE (15m par défaut) et disponibilité de la synchronisation immédiate (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "État du dépôt lu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Non configuré"
+          }
+        }
+      }
+    },
+    "/api/depot/synchroniser": {
+      "post": {
+        "summary": "Demande une synchronisation immédiate du clone (webhook DEPLOY_GITSYNC_URL ; rôle opérateur ; en-tête X-Requested-With: deployer). Journalisée sans l'adresse complète",
+        "responses": {
+          "200": {
+            "description": "Synchronisation demandée"
+          },
+          "400": {
+            "description": "En-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "409": {
+            "description": "Webhook non configuré ou refus de la cible"
+          }
+        }
+      }
     }
   }
 }

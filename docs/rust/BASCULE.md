@@ -33,6 +33,19 @@ Keycloak. Les deux partagent **la même base SQLite** (`/app-data/deployer`, lec
 `DEPLOYER_AUTH_DEV` ne doit **jamais** être défini en production. Cloud-infra arrive sur project par `git-sync` (toujours à jour, indépendant des
 déploiements Coolify) ; repli : « Preserve Repository » avec montage `../../..:/cloud-infra:ro` et `CLOUD_INFRA_DIR=/cloud-infra`.
 
+**Fraîcheur du clone lu** (en-tête de l'interface : SHA court, âge, infobulle avec sujet, date et worktree). Le service relit le dépôt à chaque requête (le lien
+`current` de git-sync est résolu à chaque lecture, aucun cache ne survit à une bascule ; le seul cache, celui de l'état Coolify du diagramme, est invalidé dès que le SHA
+change). Variables :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `DEPLOYER_REPO_MAX_AGE` | `15m` | au-delà, bandeau « Données périmées » (secondes, ou `90s`, `15m`, `2h`) |
+| `DEPLOY_GITSYNC_URL` | (absent : bouton désactivé, raison en infobulle) | adresse HTTP interne appelée en POST par « Synchroniser maintenant » (opérateur, CSRF, journalisé sans l'adresse : elle peut porter un jeton) |
+
+git-sync v4 n'a pas de webhook entrant (la synchro immédiate passe par `kill -HUP 1`, voir `ui/compose.yaml`) : `DEPLOY_GITSYNC_URL` doit pointer vers un relais interne qui envoie
+ce signal. Sans relais, laisser la variable vide : la synchro reste automatique toutes les 2 minutes. La date affichée est celle du commit (binaire `git` présent dans l'image) ;
+sans `git`, c'est la date de dernière mise à jour du clone, signalée comme telle.
+
 ## Ordre des opérations
 
 1. Publier les images `-rs` (prérequis 3). 2. Créer la ressource Coolify `deployer/ui` et valider l'interface (§1). 3. Basculer `deployer/api` (§2). 4. Surveiller (§2, étape 4).

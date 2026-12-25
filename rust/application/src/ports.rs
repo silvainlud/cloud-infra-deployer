@@ -10,6 +10,20 @@ use deployer_domain::{Catalog, CoolifyInventory, NetworkDiagram, Run};
 pub trait InfraRepo: Send + Sync {
     async fn catalog(&self) -> Result<Catalog, AppError>;
     async fn diagram(&self) -> Result<NetworkDiagram, AppError>;
+    /// Révision du clone lu à l'instant de l'appel (le lien `current` de git-sync est résolu à chaque appel). `None` si inconnue.
+    async fn revision(&self) -> Result<Option<crate::depot::RepoRevision>, AppError> {
+        Ok(None)
+    }
+}
+
+/// Déclenche une synchronisation immédiate du clone lu (webhook interne de git-sync). Aucun secret ne sort de l'adaptateur.
+#[async_trait]
+pub trait RepoSync: Send + Sync {
+    /// `Some(raison)` quand le déclenchement n'est pas configuré.
+    fn unavailable(&self) -> Option<String>;
+    /// Origine (schéma, hôte, port) de la cible, sans chemin ni paramètre : affichable et journalisable.
+    fn target(&self) -> Option<String>;
+    async fn trigger(&self) -> Result<(), String>;
 }
 
 /// Lecture seule de l'API Coolify, par équipe (nom du couple `COOLIFY_<NOM>_*`).

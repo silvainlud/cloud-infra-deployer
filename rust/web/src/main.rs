@@ -193,6 +193,7 @@ async fn start_gateway(
         repo_root: None,
         confirmations: None,
         links: None,
+        depot: None,
     };
     Ok((
         listener,
@@ -359,7 +360,7 @@ async fn serve() {
         ));
     }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
-    let queries = QueryService::new(repo, runs.clone());
+    let queries = QueryService::new(repo.clone(), runs.clone());
 
     let auth = match &cfg.oidc {
         Some(o) => AuthMode::Oidc(Arc::new(OidcClient::new(o.clone()))),
@@ -435,6 +436,10 @@ async fn serve() {
         db.clone(),
         &process_env,
     ));
+    state.operations.depot = Some(
+        deployer_web::depot_api::build_service(repo.clone(), &process_env)
+            .unwrap_or_else(|e| fail(&e)),
+    );
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
         .expect("écoute");

@@ -34,6 +34,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/confirmations"),
     ("PUT", "/api/confirmations/decision"),
     ("POST", "/api/confirmations/pull-request"),
+    ("GET", "/api/depot"),
+    ("POST", "/api/depot/synchroniser"),
 ];
 
 /// Gestionnaires du proxy de déploiement vus par l'interface (lecture seule) ; vides si le volet n'est pas configuré.
@@ -51,6 +53,8 @@ pub struct OperationViews {
     pub confirmations: Option<Arc<deployer_application::confirmations::ConfirmationService>>,
     /// Liens vers les ressources (outils, Coolify, dépôt) ajoutés aux éléments des rapports d'exécution.
     pub links: Option<Arc<crate::run_links::RunLinks>>,
+    /// Fraîcheur du clone cloud-infra lu (révision, âge, synchronisation immédiate).
+    pub depot: Option<Arc<deployer_application::depot::DepotService>>,
 }
 
 pub struct AppState {
@@ -155,7 +159,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sauvegardes", get(backups_view))
         .route("/api/sauvegardes/sync", post(backups_sync))
         .route("/api/sauvegardes/sync/{id}", get(backups_sync_get))
-        .merge(crate::confirmations_api::routes());
+        .merge(crate::confirmations_api::routes())
+        .merge(crate::depot_api::routes());
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {
         app = app.merge(crate::docs::routes());

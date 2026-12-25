@@ -4,6 +4,7 @@ pub mod backups;
 pub mod confirmations;
 pub mod crons;
 pub mod deploy;
+pub mod depot;
 pub mod error;
 pub mod operations;
 pub mod pipelines;
@@ -16,6 +17,6 @@ pub use error::AppError;
 pub use pipelines::{
     ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext, StepOutcome, StepTimer,
 };
-pub use ports::{Clock, CoolifyReader, InfraRepo, RunStore, SystemClock};
+pub use ports::{Clock, CoolifyReader, InfraRepo, RepoSync, RunStore, SystemClock};
 pub use runs::RunService;
 pub use views::{DiagramView, QueryService};

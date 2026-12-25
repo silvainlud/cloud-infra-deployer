@@ -193,7 +193,7 @@ pub fn map_status_with(
 pub struct StatusService {
     repo: Arc<dyn InfraRepo>,
     coolify: Arc<HttpCoolify>,
-    cache: Mutex<Option<(Instant, DiagramStatus)>>,
+    cache: Mutex<Option<(Instant, Option<String>, DiagramStatus)>>,
     endpoints_root: Option<std::path::PathBuf>,
 }
 
@@ -217,8 +217,10 @@ impl StatusService {
     pub async fn status(&self) -> Result<DiagramStatus, deployer_application::AppError> {
         // Le verrou reste tenu pendant la lecture : des requêtes simultanées n'interrogent Coolify qu'une fois.
         let mut cache = self.cache.lock().await;
-        if let Some((at, s)) = cache.as_ref() {
-            if at.elapsed() < CACHE_TTL {
+        // Le cache est invalidé dès que le clone lu change de révision (bascule du lien `current` de git-sync).
+        let sha = self.repo.revision().await?.map(|r| r.sha);
+        if let Some((at, cached_sha, s)) = cache.as_ref() {
+            if at.elapsed() < CACHE_TTL && *cached_sha == sha {
                 return Ok(s.clone());
             }
         }
@@ -238,7 +240,7 @@ impl StatusService {
             chrono::Utc::now().to_rfc3339(),
             self.endpoints_root.as_deref(),
         );
-        *cache = Some((Instant::now(), status.clone()));
+        *cache = Some((Instant::now(), sha, status.clone()));
         Ok(status)
     }
 }

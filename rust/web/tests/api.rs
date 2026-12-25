@@ -60,12 +60,13 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         identity: who("v"),
         role: Some(Role::Viewer),
     });
+    let depot = deployer_web::depot_api::build_service(repo.clone(), &|_| None).unwrap();
     let state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),
             Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
         )),
-        queries: QueryService::new(repo, runs.clone()),
+        queries: QueryService::new(repo.clone(), runs.clone()),
         runs,
         auth: AuthMode::Dev(who("dev")),
         policy: Policy::default(),
@@ -75,6 +76,7 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         web_dist: "/nonexistent".into(),
         operations: deployer_web::routes::OperationViews {
             links: Some(Arc::new(deployer_web::run_links::RunLinks::default())),
+            depot: Some(depot),
             ..Default::default()
         },
     };
@@ -275,4 +277,39 @@ async fn traefik_and_crons_views_need_a_session_and_are_inactive_by_default() {
         );
         assert_eq!(v["operations"].as_array().map(Vec::len), Some(0));
     }
+}
+
+#[tokio::test]
+async fn depot_freshness_is_readable_and_the_immediate_sync_is_guarded() {
+    let d = repo_fixture();
+    let git = d.path().join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join("HEAD"), format!("{}\n", "c".repeat(40))).unwrap();
+    let (app, op, viewer) = app(d.path());
+    assert_eq!(
+        call(&app, "GET", "/api/depot", None, false).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (st, v) = call(&app, "GET", "/api/depot", Some(&viewer), false).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["revision"]["court"], "ccccccc");
+    assert_eq!(v["perime"], false);
+    assert_eq!(v["synchro"]["disponible"], false);
+    assert!(v["synchro"]["raison"]
+        .as_str()
+        .unwrap()
+        .contains("DEPLOY_GITSYNC_URL"));
+    // synchroniser : en-tête CSRF, rôle opérateur, puis webhook absent → 409 expliqué.
+    let sync = "/api/depot/synchroniser";
+    assert_eq!(
+        call(&app, "POST", sync, Some(&op), false).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        call(&app, "POST", sync, Some(&viewer), true).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (st, v) = call(&app, "POST", sync, Some(&op), true).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(v["code"], "synchronisation_impossible");
 }

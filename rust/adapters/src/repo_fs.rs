@@ -136,23 +136,9 @@ fn build_catalog(src: &Path) -> Result<Catalog, AppError> {
     })
 }
 
-/// Révision du dépôt, lue dans `.git` sans lancer git (None si indisponible).
+/// Révision courte du dépôt, lue dans `.git` (dossier ou worktree) sans lancer git ; `None` si indisponible.
 fn revision(root: &Path) -> Option<String> {
-    let head = std::fs::read_to_string(root.join(".git/HEAD")).ok()?;
-    let head = head.trim();
-    let sha = match head.strip_prefix("ref: ") {
-        Some(r) => std::fs::read_to_string(root.join(".git").join(r))
-            .ok()
-            .or_else(|| {
-                let packed = std::fs::read_to_string(root.join(".git/packed-refs")).ok()?;
-                packed
-                    .lines()
-                    .find(|l| l.ends_with(r))
-                    .map(|l| l.split(' ').next().unwrap_or("").to_string())
-            })?,
-        None => head.to_string(),
-    };
-    Some(sha.trim().chars().take(12).collect())
+    crate::repo_revision::read_revision(root).map(|r| r.sha.chars().take(12).collect())
 }
 
 #[async_trait]
@@ -166,6 +152,15 @@ impl InfraRepo for FsInfraRepo {
         })
         .await
         .map_err(|e| AppError::Other(e.to_string()))?
+    }
+
+    async fn revision(
+        &self,
+    ) -> Result<Option<deployer_application::depot::RepoRevision>, AppError> {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || crate::repo_revision::read_revision(&root))
+            .await
+            .map_err(|e| AppError::Other(e.to_string()))
     }
 
     async fn diagram(&self) -> Result<NetworkDiagram, AppError> {
@@ -231,5 +226,50 @@ mod tests {
         assert!(c.nodes["project/keycloak"].all_services.contains("pgdog"));
         assert!(!c.nodes.contains_key("project/vide"));
         assert_eq!(repo.diagram().await.unwrap().serveurs.len(), 1);
+    }
+
+    /// Le lien `current` de git-sync change de cible : aucune lecture ne doit voir l'ancien contenu (rien n'est mis en cache).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn switching_the_current_link_is_seen_by_the_next_read() {
+        let d = tempfile::tempdir().unwrap();
+        let (v1, v2) = (d.path().join("v1"), d.path().join("v2"));
+        write(&v1, "src/data2/a/compose.yaml", "services:\n  un: {}\n");
+        write(&v2, "src/data2/a/compose.yaml", "services:\n  deux: {}\n");
+        for v in [&v1, &v2] {
+            write(
+                v,
+                ".git/HEAD",
+                &format!(
+                    "{}\n",
+                    if v == &v1 {
+                        "1".repeat(40)
+                    } else {
+                        "2".repeat(40)
+                    }
+                ),
+            );
+        }
+        let current = d.path().join("current");
+        std::os::unix::fs::symlink(&v1, &current).unwrap();
+        let repo = FsInfraRepo::new(&current);
+        let services = |c: &Catalog| c.nodes["data2/a"].own_services.iter().next().cloned();
+        let c1 = repo.catalog().await.unwrap();
+        assert_eq!(services(&c1).as_deref(), Some("un"));
+        assert_eq!(
+            repo.revision().await.unwrap().unwrap().cible.as_deref(),
+            Some("v1")
+        );
+        // bascule atomique, comme git-sync : nouveau lien renommé sur `current`
+        let tmp = d.path().join("current.tmp");
+        std::os::unix::fs::symlink(&v2, &tmp).unwrap();
+        std::fs::rename(&tmp, &current).unwrap();
+        let c2 = repo.catalog().await.unwrap();
+        assert_eq!(services(&c2).as_deref(), Some("deux"));
+        assert_eq!(c2.revision.as_deref(), Some(&"2".repeat(12)[..]));
+        assert_eq!(
+            repo.revision().await.unwrap().unwrap().cible.as_deref(),
+            Some("v2")
+        );
     }
 }
