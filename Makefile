@@ -65,7 +65,10 @@ SYNC := 1
 endif
 endif
 ifdef SYNC
-_LOCAL_ENV :=
+# En mode synchro, CLOUD_INFRA_DIR est le dossier de travail défini par .env.local : on l'impose, car une variable déjà exportée par le shell
+# (ex. CLOUD_INFRA_DIR=/cloud-infra du devcontainer) l'emporterait sur .env.local et ferait lire un autre dépôt.
+_ENVLOCAL_DIR := $(shell sed -n 's/^[[:space:]]*CLOUD_INFRA_DIR=//p' .env.local 2>/dev/null | tail -n 1)
+_LOCAL_ENV := $(if $(_ENVLOCAL_DIR),CLOUD_INFRA_DIR='$(_ENVLOCAL_DIR)')
 else
 _LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN= \
 	DEPLOY_RESSOURCES_FILE='$(_RESSOURCES)' DEPLOY_TRAEFIK_FILE='$(_TRAEFIK)'
