@@ -1,0 +1,74 @@
+//! Configuration par variables d'environnement.
+
+use deployer_adapters::oidc::OidcConfig;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub listen: String,
+    pub infra_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub web_dist: PathBuf,
+    pub oidc: Option<OidcConfig>,
+    /// Mode développement : aucune authentification, identité fixe opérateur. Refusé sans `DEPLOYER_AUTH_DEV=1` explicite.
+    pub auth_dev: bool,
+    pub viewer_groups: Vec<String>,
+    pub operator_groups: Vec<String>,
+    pub secure_cookies: bool,
+    pub version: String,
+}
+
+fn list(name: &str, default: &str) -> Vec<String> {
+    std::env::var(name)
+        .unwrap_or_else(|_| default.to_string())
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, String> {
+        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let auth_dev = get("DEPLOYER_AUTH_DEV").as_deref() == Some("1");
+        let oidc = match (
+            get("OIDC_ISSUER"),
+            get("OIDC_CLIENT_ID"),
+            get("OIDC_REDIRECT_URL"),
+        ) {
+            (Some(issuer), Some(client_id), Some(redirect_url)) => Some(OidcConfig {
+                issuer,
+                client_id,
+                client_secret: get("OIDC_CLIENT_SECRET"),
+                redirect_url,
+                groups_claim: get("OIDC_GROUPS_CLAIM").unwrap_or_else(|| "groups".into()),
+            }),
+            _ => None,
+        };
+        if oidc.is_none() && !auth_dev {
+            return Err("authentification requise : définir OIDC_ISSUER, OIDC_CLIENT_ID et OIDC_REDIRECT_URL (ou DEPLOYER_AUTH_DEV=1 en local uniquement)".into());
+        }
+        let secure_cookies = oidc
+            .as_ref()
+            .map(|o| o.redirect_url.starts_with("https://"))
+            .unwrap_or(false);
+        Ok(Self {
+            listen: get("DEPLOYER_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into()),
+            infra_dir: get("CLOUD_INFRA_DIR")
+                .unwrap_or_else(|| "/cloud-infra".into())
+                .into(),
+            data_dir: get("DEPLOYER_DATA_DIR")
+                .unwrap_or_else(|| "/data".into())
+                .into(),
+            web_dist: get("DEPLOYER_WEB_DIST")
+                .unwrap_or_else(|| "/app/web".into())
+                .into(),
+            oidc,
+            auth_dev,
+            viewer_groups: list("DEPLOYER_VIEWER_GROUPS", "deployer-viewers"),
+            operator_groups: list("DEPLOYER_OPERATOR_GROUPS", "deployer-admins"),
+            secure_cookies,
+            version: get("DEPLOYER_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        })
+    }
+}

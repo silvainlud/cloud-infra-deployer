@@ -1,0 +1,319 @@
+use crate::auth::{cookie_value, AuthMode, Session, Sessions, COOKIE};
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use deployer_application::{AppError, QueryService, RunService};
+use deployer_domain::{Action, Policy, Trigger};
+use serde::Deserialize;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tower_http::services::{ServeDir, ServeFile};
+
+pub struct AppState {
+    pub runs: Arc<RunService>,
+    pub queries: QueryService,
+    pub auth: AuthMode,
+    pub policy: Policy,
+    pub sessions: Sessions,
+    pub secure_cookies: bool,
+    pub version: String,
+    pub web_dist: PathBuf,
+}
+
+type Shared = Arc<AppState>;
+
+struct ApiError(StatusCode, &'static str, String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"code": self.1, "message": self.2}))).into_response()
+    }
+}
+
+impl From<AppError> for ApiError {
+    fn from(e: AppError) -> Self {
+        match e {
+            AppError::NotFound(m) => ApiError(StatusCode::NOT_FOUND, "introuvable", m),
+            AppError::Conflict(m) => ApiError(StatusCode::CONFLICT, "conflit", m),
+            other => {
+                tracing::error!(error = %other, "erreur interne");
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "erreur_interne",
+                    "erreur interne (voir les journaux)".into(),
+                )
+            }
+        }
+    }
+}
+
+/// Session authentifiée disposant d'un rôle (sinon 401 / 403).
+struct Authed(Session);
+
+impl FromRequestParts<Shared> for Authed {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, st: &Shared) -> Result<Self, ApiError> {
+        let id = cookie_value(
+            parts
+                .headers
+                .get(header::COOKIE)
+                .and_then(|v| v.to_str().ok()),
+            COOKIE,
+        );
+        let s = id.and_then(|i| st.sessions.get(&i)).ok_or(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "non_authentifie",
+            "connexion requise".into(),
+        ))?;
+        if s.role.is_none() {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "aucun_role",
+                "votre compte n'appartient à aucun groupe autorisé".into(),
+            ));
+        }
+        Ok(Authed(s))
+    }
+}
+
+fn session_cookie(value: &str, max_age: u32, secure: bool) -> HeaderValue {
+    let secure = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+    ))
+    .unwrap()
+}
+
+pub fn router(state: AppState) -> Router {
+    let index = state.web_dist.join("index.html");
+    let statics = ServeDir::new(&state.web_dist).fallback(ServeFile::new(index));
+    let st: Shared = Arc::new(state);
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/auth/login", get(login))
+        .route("/auth/callback", get(callback))
+        .route("/auth/logout", post(logout))
+        .route("/api/me", get(me))
+        .route("/api/pipelines", get(pipelines))
+        .route("/api/pipelines/{id}/runs", post(launch))
+        .route("/api/runs", get(list_runs))
+        .route("/api/runs/{id}", get(get_run))
+        .route("/api/diagram", get(diagram))
+        .fallback_service(statics)
+        .with_state(st)
+}
+
+async fn healthz(State(st): State<Shared>) -> Json<serde_json::Value> {
+    Json(json!({"statut": "ok", "version": st.version}))
+}
+
+async fn login(State(st): State<Shared>) -> Response {
+    match &st.auth {
+        AuthMode::Dev(identity) => {
+            let role = st
+                .policy
+                .role_for(identity)
+                .or(Some(deployer_domain::Role::Operator));
+            let id = st.sessions.create(Session {
+                identity: identity.clone(),
+                role,
+            });
+            let mut h = HeaderMap::new();
+            h.insert(header::SET_COOKIE, session_cookie(&id, 8 * 3600, false));
+            (h, Redirect::to("/")).into_response()
+        }
+        AuthMode::Oidc(c) => match c.begin().await {
+            Ok((url, pending)) => {
+                st.sessions.remember_login(pending);
+                Redirect::to(&url).into_response()
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "début de connexion OIDC impossible");
+                ApiError(
+                    StatusCode::BAD_GATEWAY,
+                    "oidc_indisponible",
+                    "fournisseur d'identité injoignable".into(),
+                )
+                .into_response()
+            }
+        },
+    }
+}
+
+#[derive(Deserialize)]
+struct CallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+async fn callback(State(st): State<Shared>, Query(q): Query<CallbackQuery>) -> Response {
+    let AuthMode::Oidc(client) = &st.auth else {
+        return Redirect::to("/").into_response();
+    };
+    if let Some(e) = q.error {
+        tracing::warn!(error = %e, "connexion refusée par le fournisseur");
+        return ApiError(
+            StatusCode::FORBIDDEN,
+            "connexion_refusee",
+            "connexion refusée".into(),
+        )
+        .into_response();
+    }
+    let (Some(code), Some(state)) = (q.code, q.state) else {
+        return ApiError(
+            StatusCode::BAD_REQUEST,
+            "requete_invalide",
+            "code ou état manquant".into(),
+        )
+        .into_response();
+    };
+    let Some(pending) = st.sessions.take_login(&state) else {
+        return ApiError(
+            StatusCode::BAD_REQUEST,
+            "etat_inconnu",
+            "connexion expirée ou déjà utilisée : recommencez".into(),
+        )
+        .into_response();
+    };
+    match client.complete(&code, &pending).await {
+        Ok(identity) => {
+            let role = st.policy.role_for(&identity);
+            tracing::info!(sujet = %identity.subject, role = ?role, "connexion");
+            let id = st.sessions.create(Session { identity, role });
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::SET_COOKIE,
+                session_cookie(&id, 8 * 3600, st.secure_cookies),
+            );
+            (h, Redirect::to("/")).into_response()
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "connexion OIDC refusée");
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "jeton_invalide",
+                "connexion refusée".into(),
+            )
+            .into_response()
+        }
+    }
+}
+
+fn require_header(h: &HeaderMap) -> Result<(), ApiError> {
+    // En-tête personnalisé : un formulaire d'un autre site ne peut pas l'envoyer (protection CSRF en plus de SameSite=Lax).
+    match h.get("x-requested-with").and_then(|v| v.to_str().ok()) {
+        Some("deployer") => Ok(()),
+        _ => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "en_tete_manquant",
+            "en-tête X-Requested-With: deployer requis".into(),
+        )),
+    }
+}
+
+async fn logout(State(st): State<Shared>, headers: HeaderMap) -> Result<Response, ApiError> {
+    require_header(&headers)?;
+    if let Some(id) = cookie_value(
+        headers.get(header::COOKIE).and_then(|v| v.to_str().ok()),
+        COOKIE,
+    ) {
+        st.sessions.destroy(&id);
+    }
+    let mut h = HeaderMap::new();
+    h.insert(header::SET_COOKIE, session_cookie("", 0, st.secure_cookies));
+    Ok((h, Json(json!({"ok": true}))).into_response())
+}
+
+async fn me(State(st): State<Shared>, parts: Parts) -> Response {
+    let id = cookie_value(
+        parts
+            .headers
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok()),
+        COOKIE,
+    );
+    match id.and_then(|i| st.sessions.get(&i)) {
+        Some(s) => Json(json!({"identity": s.identity, "role": s.role})).into_response(),
+        None => ApiError(
+            StatusCode::UNAUTHORIZED,
+            "non_authentifie",
+            "connexion requise".into(),
+        )
+        .into_response(),
+    }
+}
+
+async fn pipelines(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
+    Json(json!(st.runs.pipelines()))
+}
+
+async fn launch(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_header(&headers)?;
+    if !s.role.is_some_and(|r| r.allows(Action::LaunchPipeline)) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "role_insuffisant",
+            "le rôle opérateur est requis pour lancer une pipeline".into(),
+        ));
+    }
+    let actor = if s.identity.name.is_empty() {
+        s.identity.subject.clone()
+    } else {
+        s.identity.name.clone()
+    };
+    tracing::info!(pipeline = %id, acteur = %actor, "lancement manuel");
+    let run_id = st.runs.launch(
+        &id,
+        Trigger {
+            kind: "manual".into(),
+            actor,
+        },
+    )?;
+    Ok((StatusCode::ACCEPTED, Json(json!({"id": run_id}))).into_response())
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    limit: Option<usize>,
+}
+
+async fn list_runs(
+    State(st): State<Shared>,
+    _a: Authed,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let runs = st.runs.list(q.limit.unwrap_or(50).min(200)).await?;
+    // Liste : sans les traces détaillées, pour rester légère.
+    let light: Vec<_> = runs
+        .into_iter()
+        .map(|r| {
+            json!({"id": r.id, "pipeline": r.pipeline, "trigger": r.trigger, "status": r.status, "started_at": r.started_at,
+                   "finished_at": r.finished_at, "summary": r.report.as_ref().map(|x| x.summary.clone())})
+        })
+        .collect();
+    Ok(Json(json!(light)))
+}
+
+async fn get_run(
+    State(st): State<Shared>,
+    _a: Authed,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(st.runs.get(&id).await?)))
+}
+
+async fn diagram(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(st.queries.diagram().await?)))
+}
