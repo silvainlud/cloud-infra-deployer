@@ -25,6 +25,80 @@ struct Item {
     name: String,
     #[serde(default)]
     status: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
+    #[serde(default)]
+    last_online_at: Option<String>,
+    #[serde(default)]
+    environment_id: Option<i64>,
+}
+
+/// Ressource Coolify avec de quoi afficher son état et son lien dans l'interface web (lecture seule).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusItem {
+    pub team: String,
+    pub uuid: String,
+    pub name: String,
+    pub kind: CoolifyKind,
+    /// Statut brut Coolify (`running:healthy`…).
+    pub status: Option<String>,
+    pub updated_at: Option<String>,
+    pub last_online_at: Option<String>,
+    /// Page de la ressource dans l'interface Coolify (meilleur effort : repli sur la page du projet ou de l'instance).
+    pub url: Option<String>,
+}
+
+/// Lecture groupée de plusieurs équipes Coolify : les équipes illisibles n'empêchent pas les autres.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusSnapshot {
+    pub items: Vec<StatusItem>,
+    /// Équipe → raison (réseau, HTTP 403, équipe non configurée…).
+    pub unreachable: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct ProjectRef {
+    uuid: String,
+}
+
+#[derive(Deserialize)]
+struct EnvRef {
+    id: i64,
+    #[serde(default)]
+    uuid: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProjectDetail {
+    uuid: String,
+    #[serde(default)]
+    environments: Vec<EnvRef>,
+}
+
+/// Segment d'URL de l'interface Coolify pour chaque type de ressource.
+fn kind_segment(kind: CoolifyKind) -> &'static str {
+    match kind {
+        CoolifyKind::Application => "application",
+        CoolifyKind::Service => "service",
+        CoolifyKind::Database => "database",
+    }
+}
+
+/// `…/project/<projet>/environment/<env>/<type>/<uuid>`, ou un repli quand la correspondance manque.
+pub fn resource_url(
+    base: &str,
+    kind: CoolifyKind,
+    uuid: &str,
+    env: Option<&(String, Option<String>)>,
+) -> String {
+    match env {
+        Some((project, Some(env_uuid))) => format!(
+            "{base}/project/{project}/environment/{env_uuid}/{}/{uuid}",
+            kind_segment(kind)
+        ),
+        Some((project, None)) => format!("{base}/project/{project}"),
+        None => base.to_string(),
+    }
 }
 
 /// Même normalisation que le deployer Go : tolère `/`, `/api` et `/api/v1` en fin d'URL.
@@ -69,12 +143,11 @@ impl HttpCoolify {
         Self::new(teams)
     }
 
-    async fn list(
+    async fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         a: &TeamAccess,
         path: &str,
-        kind: CoolifyKind,
-    ) -> Result<Vec<CoolifyResource>, String> {
+    ) -> Result<T, String> {
         let resp = self
             .http
             .get(format!("{}{}", a.base, path))
@@ -92,10 +165,18 @@ impl HttpCoolify {
             };
             return Err(format!("GET {path} : HTTP {}{hint}", code.as_u16()));
         }
-        let items: Vec<Item> = resp
-            .json()
+        resp.json()
             .await
-            .map_err(|_| format!("GET {path} : réponse illisible"))?;
+            .map_err(|_| format!("GET {path} : réponse illisible"))
+    }
+
+    async fn list(
+        &self,
+        a: &TeamAccess,
+        path: &str,
+        kind: CoolifyKind,
+    ) -> Result<Vec<CoolifyResource>, String> {
+        let items: Vec<Item> = self.get_json(a, path).await?;
         Ok(items
             .into_iter()
             .map(|i| CoolifyResource {
@@ -105,6 +186,73 @@ impl HttpCoolify {
                 status: i.status,
             })
             .collect())
+    }
+
+    /// `environment_id` → (uuid du projet, uuid de l'environnement), pour fabriquer les liens. Échec = pas de lien précis.
+    async fn environments(&self, a: &TeamAccess) -> BTreeMap<i64, (String, Option<String>)> {
+        let mut out = BTreeMap::new();
+        let Ok(projects) = self.get_json::<Vec<ProjectRef>>(a, "/api/v1/projects").await else {
+            return out;
+        };
+        for p in projects {
+            if let Ok(d) = self
+                .get_json::<ProjectDetail>(a, &format!("/api/v1/projects/{}", p.uuid))
+                .await
+            {
+                for e in d.environments {
+                    out.insert(e.id, (d.uuid.clone(), e.uuid));
+                }
+            }
+        }
+        out
+    }
+
+    /// État de toutes les ressources des équipes demandées (applications, services, bases), en lecture seule.
+    pub async fn snapshot(&self, teams: &[String]) -> StatusSnapshot {
+        let mut snap = StatusSnapshot::default();
+        for t in teams {
+            let Some(access) = self.teams.get(t) else {
+                snap.unreachable.insert(
+                    t.clone(),
+                    "équipe non configurée (variables COOLIFY_<NOM>_URL / _TOKEN)".into(),
+                );
+                continue;
+            };
+            let mut found = vec![];
+            let mut err = None;
+            for (path, kind) in [
+                ("/api/v1/applications", CoolifyKind::Application),
+                ("/api/v1/services", CoolifyKind::Service),
+                ("/api/v1/databases", CoolifyKind::Database),
+            ] {
+                match self.get_json::<Vec<Item>>(access, path).await {
+                    Ok(v) => found.extend(v.into_iter().map(|i| (kind, i))),
+                    Err(e) => {
+                        err = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = err {
+                snap.unreachable.insert(t.clone(), e);
+                continue;
+            }
+            let envs = self.environments(access).await;
+            for (kind, i) in found {
+                let env = i.environment_id.and_then(|id| envs.get(&id));
+                snap.items.push(StatusItem {
+                    team: t.clone(),
+                    url: Some(resource_url(&access.base, kind, &i.uuid, env)),
+                    uuid: i.uuid,
+                    name: i.name,
+                    kind,
+                    status: i.status,
+                    updated_at: i.updated_at,
+                    last_online_at: i.last_online_at,
+                });
+            }
+        }
+        snap
     }
 }
 
@@ -147,6 +295,32 @@ impl CoolifyReader for HttpCoolify {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_resource_links_with_fallbacks() {
+        let env = ("p1".to_string(), Some("e1".to_string()));
+        assert_eq!(
+            resource_url("https://c", CoolifyKind::Service, "u", Some(&env)),
+            "https://c/project/p1/environment/e1/service/u"
+        );
+        let no_env_uuid = ("p1".to_string(), None);
+        assert_eq!(
+            resource_url("https://c", CoolifyKind::Application, "u", Some(&no_env_uuid)),
+            "https://c/project/p1"
+        );
+        assert_eq!(
+            resource_url("https://c", CoolifyKind::Database, "u", None),
+            "https://c"
+        );
+    }
+
+    #[tokio::test]
+    async fn unconfigured_team_is_reported_unreachable() {
+        let c = HttpCoolify::new(BTreeMap::new());
+        let snap = c.snapshot(&["data2".to_string()]).await;
+        assert!(snap.items.is_empty());
+        assert!(snap.unreachable["data2"].contains("non configurée"));
+    }
 
     #[test]
     fn normalizes_base_url() {

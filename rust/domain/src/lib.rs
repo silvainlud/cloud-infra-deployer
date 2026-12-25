@@ -2,6 +2,7 @@
 //!
 //! Rien ici ne dépend d'un framework web, d'un client HTTP ni du système de fichiers.
 
+pub mod backups;
 pub mod consistency;
 pub mod deploy;
 pub mod diagram;
