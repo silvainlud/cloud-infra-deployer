@@ -1,12 +1,13 @@
 import type { Rect } from "./layout";
 
 export interface Pt { x: number; y: number }
-export interface RouteRequest { id: string; a: Rect; b: Rect; sh: string; th: string; ignore: Set<string> }
+export interface RouteRequest { id: string; a: Rect; b: Rect; sh: string; th: string; ignore: Set<string>; so?: number; to?: number }
 
-const CELL = 10, MARGIN = 6, STUB = 14, BEND = 10;
+const CELL = 10, MARGIN = 6, STUB = 14, BEND = 10, LANE = 30;
 const DIRS: Pt[] = [{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 }, { x: 0, y: -1 }];
 const outward = (h: string) => (h.endsWith("r") ? 0 : h.endsWith("b") ? 1 : h.endsWith("l") ? 2 : 3);
-const handlePoint = (r: Rect, h: string): Pt => (h.endsWith("r") ? { x: r.x + r.w, y: r.y + r.h / 2 } : h.endsWith("l") ? { x: r.x, y: r.y + r.h / 2 } : h.endsWith("t") ? { x: r.x + r.w / 2, y: r.y } : { x: r.x + r.w / 2, y: r.y + r.h });
+/** Point d'attache sur un côté ; `off` le décale le long du côté pour que les liens d'un même côté ne partagent pas leur départ. */
+const handlePoint = (r: Rect, h: string, off = 0): Pt => (h.endsWith("r") ? { x: r.x + r.w, y: r.y + r.h / 2 + off } : h.endsWith("l") ? { x: r.x, y: r.y + r.h / 2 + off } : h.endsWith("t") ? { x: r.x + r.w / 2 + off, y: r.y } : { x: r.x + r.w / 2 + off, y: r.y + r.h });
 
 /** Petit tas binaire (priorité = coût estimé). */
 class Heap {
@@ -47,6 +48,8 @@ export function routeEdges(reqs: RouteRequest[], obstacles: { id: string; rect: 
   };
   const paint = (r: Rect, d: number) => { const c = cellsOf(r); for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) cover[y * W + x] += d; };
   for (const o of obstacles) paint(o.rect, 1);
+  // Couloirs déjà empruntés par un lien précédent (horizontal / vertical) : on évite de s'y superposer.
+  const used = new Uint8Array(W * H * 2);
   const byId = new Map(obstacles.map((o) => [o.id, o.rect]));
   const cx = (c: number) => ox + (c % W) * CELL + CELL / 2, cy = (c: number) => oy + Math.floor(c / W) * CELL + CELL / 2;
   const cellAt = (p: Pt) => Math.min(H - 1, Math.max(0, Math.floor((p.y - oy) / CELL))) * W + Math.min(W - 1, Math.max(0, Math.floor((p.x - ox) / CELL)));
@@ -54,7 +57,7 @@ export function routeEdges(reqs: RouteRequest[], obstacles: { id: string; rect: 
   for (const q of reqs) {
     const ign = [...q.ignore].map((id) => byId.get(id)).filter(Boolean) as Rect[];
     ign.forEach((r) => paint(r, -1));
-    const hs = handlePoint(q.a, q.sh), ht = handlePoint(q.b, q.th);
+    const hs = handlePoint(q.a, q.sh, q.so ?? 0), ht = handlePoint(q.b, q.th, q.to ?? 0);
     const ds = outward(q.sh), dt = outward(q.th);
     const s = { x: hs.x + DIRS[ds].x * STUB, y: hs.y + DIRS[ds].y * STUB }, g = { x: ht.x + DIRS[dt].x * STUB, y: ht.y + DIRS[dt].y * STUB };
     const sc = cellAt(s), gc = cellAt(g);
@@ -76,7 +79,7 @@ export function routeEdges(reqs: RouteRequest[], obstacles: { id: string; rect: 
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const nc = ny * W + nx;
         if (cover[nc] > 0 && nc !== gc) continue;
-        const cost = gs[st] + 1 + (nd === d ? 0 : BEND);
+        const cost = gs[st] + 1 + (nd === d ? 0 : BEND) + LANE * used[nc * 2 + (nd & 1)];
         const ns = nc * 4 + nd;
         if (cost < gs[ns]) { gs[ns] = cost; from[ns] = st; heap.push(cost + hh(nc), ns); }
       }
@@ -89,6 +92,7 @@ export function routeEdges(reqs: RouteRequest[], obstacles: { id: string; rect: 
     for (let st = goal; st >= 0; st = from[st]) cells.push({ x: cx(st >> 2), y: cy(st >> 2) });
     cells.reverse();
     const corners = cells.filter((p, i) => i === 0 || i === cells.length - 1 || (cells[i - 1].x - p.x) * (p.y - cells[i + 1].y) !== (cells[i - 1].y - p.y) * (p.x - cells[i + 1].x));
+    for (let i = 1; i < cells.length; i++) { const horizontal = cells[i].y === cells[i - 1].y; const c = cellAt(cells[i]); const k = c * 2 + (horizontal ? 0 : 1); if (used[k] < 200) used[k] += 1; }
     const raw: Pt[] = [hs, s, ...corners, g, ht];
     const pts: Pt[] = [raw[0]];
     for (let i = 1; i < raw.length; i++) {

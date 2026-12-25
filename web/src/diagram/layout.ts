@@ -1,7 +1,7 @@
 import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { Via } from "../types";
-import { labelAnchor, type Pt, routeEdges } from "./route";
+import { labelAnchor, type Pt, type RouteRequest, routeEdges } from "./route";
 import { type Endpoint, type Level, type Model, type ResolvedFlow, type StackM, VIA_COLOR } from "./model";
 
 export const SIZE = {
@@ -173,10 +173,10 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       const items: Item[] = stacks.map((s) => ({ id: s.id, ...stackSize.get(s.id)! }));
       if (!items.length) continue;
       const pairs = edgePairs.map(([a, b]) => [ownerOf(a), ownerOf(b)] as [string, string]);
-      const blk = layoutBlock(items, pairs, { nodesep: 52, ranksep: 90, cols: 4 });
+      const blk = layoutBlock(items, pairs, { nodesep: 64, ranksep: 110, cols: 4 });
       // Marge supplémentaire côté Traefik (gauche) et hôte (droite) : ils débordent à moitié sur la bordure.
-      const padL = ZONE_PAD + (usedTraefik.has(zid) ? SIZE.traefik.w / 2 + 16 : 0);
-      const padR = ZONE_PAD + (usedIds.has(`host:${zid}`) ? SIZE.host.w / 2 + 16 : 0);
+      const padL = ZONE_PAD + (usedTraefik.has(zid) ? SIZE.traefik.w / 2 + 96 : 0);
+      const padR = ZONE_PAD + (usedIds.has(`host:${zid}`) ? SIZE.host.w / 2 + 96 : 0);
       const zw = blk.w + padL + padR, zh = blk.h + ZONE_PAD + ZONE_HEAD;
       const host = model.servers.find((s) => s.id === zid)?.host ?? "";
       nodes.push({
@@ -307,8 +307,31 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
     if (!a || !b) return [];
     const ignore = new Set<string>();
     for (const id of [e.source, e.target]) { const c = model.containers.get(id); if (c) ignore.add(`overlay:${c.stack}`); }
-    return [{ id: e.id, a, b, sh: e.sourceHandle ?? "s-r", th: e.targetHandle ?? "t-l", ignore }];
+    return [{ id: e.id, a, b, sh: e.sourceHandle ?? "s-r", th: e.targetHandle ?? "t-l", ignore } as RouteRequest];
   });
+  // Plusieurs liens sur un même côté d'une carte : points d'attache répartis, dans l'ordre de leur autre extrémité (moins de croisements).
+  const sides = new Map<string, { req: (typeof requests)[number]; end: "s" | "t"; key: number }[]>();
+  for (const q of requests) {
+    for (const end of ["s", "t"] as const) {
+      const me = end === "s" ? q.a : q.b, other = end === "s" ? q.b : q.a, h = end === "s" ? q.sh : q.th;
+      const id = end === "s" ? edges.find((e) => e.id === q.id)!.source : edges.find((e) => e.id === q.id)!.target;
+      const vertical = h.endsWith("r") || h.endsWith("l");
+      const key = vertical ? other.y + other.h / 2 : other.x + other.w / 2;
+      const k = `${id}|${h.slice(-1)}`;
+      (sides.get(k) ?? sides.set(k, []).get(k)!).push({ req: q, end, key });
+      void me;
+    }
+  }
+  for (const list of sides.values()) {
+    list.sort((a, b) => a.key - b.key);
+    list.forEach((it, i) => {
+      const h = it.end === "s" ? it.req.sh : it.req.th, r = it.end === "s" ? it.req.a : it.req.b;
+      const span = (h.endsWith("r") || h.endsWith("l") ? r.h : r.w) - 16;
+      const step = Math.min(10, list.length > 1 ? span / (list.length - 1) : 0);
+      const off = (i - (list.length - 1) / 2) * step;
+      if (it.end === "s") it.req.so = off; else it.req.to = off;
+    });
+  }
   const routes = routeEdges(requests, obstacles);
   for (const e of edges) if (routes.has(e.id)) (e.data as EdgeData).route = routes.get(e.id);
   spreadLabels(edges, rects);
