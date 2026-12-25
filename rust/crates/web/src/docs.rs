@@ -7,13 +7,13 @@ use axum::Router;
 
 const SPEC: &str = include_str!("openapi.json");
 
-const PAGE: &str = r##"<!doctype html>
+const PAGE: &str = r###"<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><title>deployer — API</title>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head>
 <body><div id="ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
 <script>SwaggerUIBundle({url: "/api/openapi.json", dom_id: "#ui", withCredentials: true});</script>
-</body></html>"#;
+</body></html>"###;
 
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
