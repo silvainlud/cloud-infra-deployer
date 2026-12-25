@@ -111,6 +111,7 @@ pub async fn start(
             );
         }
     };
+    warn_unknown_fields(&bytes);
     let Some(plan) = req.plan.as_ref().filter(|p| !p.resource.is_empty()) else {
         audit(&st, &m, &cl, "crons", "refus", 400, "plan absent", vec![]);
         return error(
@@ -235,4 +236,53 @@ pub async fn read(
         return error(StatusCode::FORBIDDEN, "non_autorise", "non autorisé");
     }
     Json(op).into_response()
+}
+
+/// Champs inconnus ignorés : action et gateway ne sont pas de la même version (le plan est de toute façon revalidé).
+fn warn_unknown_fields(bytes: &[u8]) {
+    const TOP: &[&str] = &["commit", "dry_run", "supprimer_orphelins", "plan"];
+    const PLAN: &[&str] = &["version", "ressource", "purge_complete", "crons", "sha256"];
+    const CRON: &[&str] = &[
+        "cle",
+        "slug",
+        "nom",
+        "description",
+        "cron",
+        "fuseau",
+        "periode_s",
+        "grace_s",
+        "adopter",
+        "canaux",
+        "tags",
+        "actif",
+    ];
+    let Ok(serde_json::Value::Object(top)) = serde_json::from_slice(bytes) else {
+        return;
+    };
+    let mut unknown: Vec<String> = top
+        .keys()
+        .filter(|k| !TOP.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    if let Some(serde_json::Value::Object(plan)) = top.get("plan") {
+        unknown.extend(
+            plan.keys()
+                .filter(|k| !PLAN.contains(&k.as_str()))
+                .map(|k| format!("plan.{k}")),
+        );
+        if let Some(serde_json::Value::Array(crons)) = plan.get("crons") {
+            for c in crons.iter().filter_map(|c| c.as_object()) {
+                unknown.extend(
+                    c.keys()
+                        .filter(|k| !CRON.contains(&k.as_str()))
+                        .map(|k| format!("plan.crons[].{k}")),
+                );
+            }
+        }
+    }
+    unknown.sort();
+    unknown.dedup();
+    if !unknown.is_empty() {
+        tracing::warn!(champs = %unknown.join(", "), "⚠️ champs inconnus ignorés dans le plan des crons : versions action/gateway différentes ?");
+    }
 }

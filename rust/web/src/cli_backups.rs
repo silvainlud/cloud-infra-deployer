@@ -306,32 +306,55 @@ async fn diagnose_resources(
                         all = false;
                         answered = kind.into();
                     }
-                    Ok(Some(v)) if is_masked(&v.value) => {
-                        let _ = writeln!(out, "  ⚠️ {kind} : variable {name} présente mais valeur vide ou masquée (jeton sans read:sensitive ?)");
-                        all = false;
-                        answered = kind.into();
-                    }
-                    Ok(Some(v)) if is_shared_reference(&v.value) => {
-                        let _ = writeln!(out, "  ⚠️ {kind} : variable {name} : la valeur ressemble à une référence non résolue ({{{{...}}}} ou ${{...}}) : à remplacer par la valeur réelle");
-                        all = false;
-                        answered = kind.into();
-                    }
                     Ok(Some(v)) => {
+                        let mut value = v.value.clone();
                         let nature = if v.reference && v.source == "real_value" {
-                            "référence partagée résolue par Coolify (real_value)"
+                            "référence partagée résolue par Coolify (real_value)".to_string()
                         } else if v.reference {
-                            "référence partagée (à résoudre)"
+                            match deployer_application::backups::variables::resolve_references(
+                                &**c, r, &v.value,
+                            )
+                            .await
+                            {
+                                Ok((nv, scopes)) => {
+                                    value = nv;
+                                    format!(
+                                        "référence partagée résolue (portée {})",
+                                        scopes.join(", ")
+                                    )
+                                }
+                                Err(e) => format!("référence NON résolue : {e}"),
+                            }
                         } else {
-                            "littérale"
+                            "littérale".to_string()
                         };
-                        let _ = writeln!(
-                            out,
-                            "  ✅ {kind} : variable {name} lisible (valeur non affichée) ({nature}, source {}, longueur {}, caractères spéciaux : {}{})",
+                        let meta = format!(
+                            " ({nature}, source {}, longueur {}, caractères spéciaux : {}{})",
                             v.source,
-                            v.value.chars().count(),
-                            if has_special_chars(&v.value) { "oui" } else { "non" },
-                            if v.unquoted { ", guillemets englobants retirés" } else { "" }
+                            value.chars().count(),
+                            if has_special_chars(&value) {
+                                "oui"
+                            } else {
+                                "non"
+                            },
+                            if v.unquoted {
+                                ", guillemets englobants retirés"
+                            } else {
+                                ""
+                            }
                         );
+                        if is_masked(&value) {
+                            let _ = writeln!(out, "  ⚠️ {kind} : variable {name} présente mais valeur vide ou masquée (jeton sans read:sensitive ?)");
+                            all = false;
+                        } else if is_shared_reference(&value) {
+                            let _ = writeln!(out, "  ⚠️ {kind} : variable {name} : la valeur ressemble à une référence non résolue ({{{{...}}}} ou ${{...}}){meta} : à remplacer par la valeur réelle");
+                            all = false;
+                        } else {
+                            let _ = writeln!(
+                                out,
+                                "  ✅ {kind} : variable {name} lisible (valeur non affichée){meta}"
+                            );
+                        }
                         answered = kind.into();
                     }
                 }

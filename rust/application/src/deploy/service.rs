@@ -288,6 +288,7 @@ impl DeploymentService {
         let Some(d) = demand.filter(|d| {
             !d.ressource.is_empty() && d.valeur.is_some() && valid_key(&d.cle_idempotence)
         }) else {
+            tracing::error!(chemin = %m.path, raison = %body_refusal(body), "❌ corps de requête refusé");
             self.audit(
                 m,
                 Some(&cl),
@@ -981,4 +982,39 @@ fn initial_json(rec: &Record) -> String {
         url_coolify: "",
     };
     serde_json::to_string(&v).unwrap_or_default() + "\n"
+}
+
+/// Vraie raison du refus d'un corps (champ inconnu, type, syntaxe, taille, champ manquant), sans jamais citer une valeur.
+fn body_refusal(body: Option<&[u8]>) -> String {
+    let Some(b) = body else {
+        return "corps illisible".into();
+    };
+    if b.len() > MAX_BODY {
+        return format!("corps trop volumineux (limite {MAX_BODY} octets)");
+    }
+    match serde_json::from_slice::<Demand>(b) {
+        Err(e) => {
+            use serde_json::error::Category;
+            let msg = e.to_string();
+            match e.classify() {
+                Category::Syntax | Category::Eof => {
+                    format!(
+                        "syntaxe invalide à la ligne {}, colonne {}",
+                        e.line(),
+                        e.column()
+                    )
+                }
+                // « unknown field `x` » et « missing field `x` » ne citent que des noms de champs
+                _ if msg.starts_with("unknown field") || msg.starts_with("missing field") => {
+                    msg.split(" at line").next().unwrap_or("").to_string()
+                }
+                _ => format!(
+                    "type de champ inattendu à la ligne {}, colonne {}",
+                    e.line(),
+                    e.column()
+                ),
+            }
+        }
+        Ok(_) => "champ obligatoire absent ou vide (ressource, valeur, cle_idempotence)".into(),
+    }
 }

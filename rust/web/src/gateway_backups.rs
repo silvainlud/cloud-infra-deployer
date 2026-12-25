@@ -57,6 +57,17 @@ async fn authorize(
         audit(st, m, &cl, "refus", 403, &d.0, vec![]);
         return Err(error(StatusCode::FORBIDDEN, "non_autorise", "non autorisé"));
     }
+    if let Err(retry) = st.service.rate_limit(&cl.repository, "sauvegardes") {
+        audit(st, m, &cl, "refus", 429, "limite de débit", vec![]);
+        let mut r = error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "trop_de_requetes",
+            "limite de débit atteinte",
+        );
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(retry));
+        return Err(r);
+    }
     Ok(cl)
 }
 
