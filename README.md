@@ -208,7 +208,7 @@ Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/actions/sauve
 - Le cron est lu par Zerobyte dans le fuseau de son conteneur (`TZ`) : **pas de conversion UTC** (erreur si `TZ` ≠ `defauts.fuseau`). Les `tags` de l'API ne sont pas conservés par Zerobyte 0.47.1.
 - **Un bucket par outil** : `stockages.<nom>.buckets: { database, files }` (Zerobyte n'a pas de préfixe S3 et occupe la racine du sien) ; identiques, absents ou `A_FOURNIR`/`A_CONFIRMER` = erreur, aucun dépôt Zerobyte créé sans `files`, ni dans le bucket d'un stockage Databasus. Ancien `bucket` à plat refusé. Clés S3 communes aux deux buckets (`S3_<STOCKAGE>_ACCESS_KEY` / `_SECRET_KEY`). Dépôt restic déjà initialisé dans le bucket : `ZEROBYTE_ADOPTER_DEPOT_EXISTANT` (défaut false, même mot de passe exigé), jamais de suppression.
 - Avertissements : copie à chaud d'un répertoire de base (`a_chaud`), agent absent (`project/backups-agent`), sidecar d'instantané absent (`avant:` refusé ; `actif: false` en attendant).
-- `sauvegardes.zerobyte_url` de `ressources.yaml` (jamais dans la requête) ; secrets `ZEROBYTE_API_KEY` et `RESTIC_<STOCKAGE>_PASSWORD` (à conserver aussi hors machine) ; faux serveur de test : `internal/fakezerobyte`. Rien n'a été exécuté contre un vrai Zerobyte : voir « Points à tester en conditions réelles » dans `docs/specs/sauvegardes.md`.
+- `sauvegardes.zerobyte_url` de `ressources.yaml` (jamais dans la requête) ; secrets `ZEROBYTE_API_KEY` et `RESTIC_<STOCKAGE>_PASSWORD` (à conserver aussi hors machine) ; faux serveur de test : `legacy-go/internal/fakezerobyte`. Rien n'a été exécuté contre un vrai Zerobyte : voir « Points à tester en conditions réelles » dans `docs/specs/sauvegardes.md`.
 
 ### Secrets (variables d'environnement de la gateway uniquement)
 
@@ -333,7 +333,7 @@ ressources:
 | `valider-crons <crons.yaml> --racine <dépôt> [--ressource alias] [--maximum n] [--plan plan.json]` | schéma strict, fuseaux, chemins, fichiers de destination existants et confinés au dépôt ; écrit le plan (sans secret). Utilisable seule dans la CI du dépôt applicatif |
 | `ecrire-crons <crons.yaml> --racine <dépôt> --reponse <reponse.json> [--sortie sortie.json]` | écrit l'URL (ou l'UUID) de ping de la réponse de la gateway dans les fichiers de destination ; n'affiche jamais une valeur |
 
-**Destinations** : fichiers du dépôt (5 au plus), au format `properties` (Spring), `dotenv` ou `yaml`, avec un chemin par cron (`app.job.prices.healthcheck-uuid`, `HC_PRICES`, `a.b[0].c`). L'édition (`internal/editeur`) est minimale et idempotente :
+**Destinations** : fichiers du dépôt (5 au plus), au format `properties` (Spring), `dotenv` ou `yaml`, avec un chemin par cron (`app.job.prices.healthcheck-uuid`, `HC_PRICES`, `a.b[0].c`). L'édition (`legacy-go/internal/editeur`) est minimale et idempotente :
 `properties` et `dotenv` remplacent la ligne de la clé (la dernière occurrence) ou l'ajoutent en fin de fichier ; une valeur Spring `${NOM:défaut}` voit seulement son défaut remplacé (la surcharge par variable d'environnement reste possible) ;
 `yaml` remplace en place un scalaire sur une seule ligne, sinon ré-encode le document avec `yaml.v3` (commentaires et ordre conservés ; lignes vides et espaces avant les commentaires normalisés). Le fichier doit exister, rester dans le dépôt (liens symboliques sortants refusés) et faire 1 Mo au plus.
 
@@ -352,7 +352,7 @@ steps:
   - uses: silvainlud/cloud-infra-deployer/actions/deployer@v2
 ```
 
-Sur une pull request, seule la validation locale (`valider-crons`) peut tourner : les refs de PR n'ont pas d'autorisation OIDC. Rien n'a été exécuté contre un vrai Healthchecks : la mise en pause, la reprise par UUID (`POST /api/v3/checks/<uuid>`), `timeout` et la liste des canaux sont ceux de l'API v3 documentée et du faux `internal/fakehc` (à confirmer sur la v5.0.3 en place).
+Sur une pull request, seule la validation locale (`valider-crons`) peut tourner : les refs de PR n'ont pas d'autorisation OIDC. Rien n'a été exécuté contre un vrai Healthchecks : la mise en pause, la reprise par UUID (`POST /api/v3/checks/<uuid>`), `timeout` et la liste des canaux sont ceux de l'API v3 documentée et du faux `legacy-go/internal/fakehc` (à confirmer sur la v5.0.3 en place).
 
 ## Où voir les erreurs
 
@@ -370,7 +370,7 @@ Sans Coolify ni GitHub : un faux Coolify et un faux émetteur OIDC fournissent t
 
 ```bash
 # Valider un fichier d'autorisation
-go run ./cmd/deploy-gateway valider internal/config/testdata/cloud-infra-pilote.yaml
+(cd legacy-go && go run ./cmd/deploy-gateway valider internal/config/testdata/cloud-infra-pilote.yaml)
 ```
 
 ```bash
@@ -386,7 +386,7 @@ make run
 ```bash
 # Terminal 3 : essais
 curl -s localhost:8080/healthz
-DEPLOY_LISTEN=127.0.0.1:8080 go run ./cmd/deploy-gateway sante && echo ok
+DEPLOY_LISTEN=127.0.0.1:8080 go run -C legacy-go ./cmd/deploy-gateway sante && echo ok
 J=$(cat /tmp/deploy-dev.jeton)
 curl -s -XPOST localhost:8080/v1/deployments -H "Authorization: Bearer $J" \
   -d '{"ressource":"riftbound-api","valeur":"1.4.2","cle_idempotence":"essai-1"}'
@@ -406,7 +406,7 @@ make legacy-test    # go vet, go test, bats, shellcheck
 tests/lancer.sh     # bats seul (Docker si bats n'est pas installé)
 ```
 
-Un dev container est fourni (`.devcontainer/`). Le faux Coolify (`internal/fakecoolify`) et le faux proxy/GitHub
+Un dev container est fourni (`.devcontainer/`). Le faux Coolify (`legacy-go/internal/fakecoolify`) et le faux proxy/GitHub
 (`tests/fake_server.py`) rejouent succès, échec, délai et 5xx.
 
 Le workflow `ci.yml` exécute les tests, construit l'image (sans la publier) et exécute l'action contre un faux proxy.

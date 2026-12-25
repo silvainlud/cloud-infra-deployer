@@ -7,19 +7,19 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
 
 | Fonctionnalité Go | Équivalent Rust | Tests |
 |---|---|---|
-| `internal/config` (ressources.yaml strict) | `domain::deploy::resources`, `backups_config` | tests unitaires du domaine (porté) |
-| `internal/authz` (claims, liste blanche, crons) | `domain::deploy::authz` | `authz::tests`, `web/tests/gateway.rs` |
-| `internal/oidc` (JWKS, jetons) | `adapters::github_oidc`, `oidc` | `github_oidc::tests` (porté) |
-| `internal/server` : `/v1/deployments` (+ rollback, idempotence, débit) | `application::deploy::service`, `web::gateway` | `application/tests/deployments.rs`, `web/tests/gateway.rs` (porté) |
-| `internal/coolify` | `adapters::coolify_deployer` | `coolify_deployer::tests` |
-| `internal/sauvegardes` + `syncsauv` + `databasus` + `zerobyte` + `healthchecks` | `domain::backups`, `application::backups`, `adapters::{databasus_http,zerobyte_http,healthchecks_http}` | `backups_resolution`, `backups_sync`, `backups_zerobyte` (portés) |
+| `legacy-go/internal/config` (ressources.yaml strict) | `domain::deploy::resources`, `backups_config` | tests unitaires du domaine (porté) |
+| `legacy-go/internal/authz` (claims, liste blanche, crons) | `domain::deploy::authz` | `authz::tests`, `web/tests/gateway.rs` |
+| `legacy-go/internal/oidc` (JWKS, jetons) | `adapters::github_oidc`, `oidc` | `github_oidc::tests` (porté) |
+| `legacy-go/internal/server` : `/v1/deployments` (+ rollback, idempotence, débit) | `application::deploy::service`, `web::gateway` | `application/tests/deployments.rs`, `web/tests/gateway.rs` (porté) |
+| `legacy-go/internal/coolify` | `adapters::coolify_deployer` | `coolify_deployer::tests` |
+| `legacy-go/internal/sauvegardes` + `syncsauv` + `databasus` + `zerobyte` + `healthchecks` | `domain::backups`, `application::backups`, `adapters::{databasus_http,zerobyte_http,healthchecks_http}` | `backups_resolution`, `backups_sync`, `backups_zerobyte` (portés) |
 | `/v1/sauvegardes/*` | `web::gateway_backups` (+ limitation de débit `sauvegardes`) | `web/tests/gateway_backups.rs` |
-| `internal/traefik` + `writer` + `cmd/traefik-writer` | `domain::traefik`, `adapters::writer_fs`, crate `traefik-writer` | 13 domaine, 8 `writer_fs`, 2 binaire |
+| `legacy-go/internal/traefik` + `writer` + `legacy-go/cmd/traefik-writer` | `domain::traefik`, `adapters::writer_fs`, crate `traefik-writer` | 13 domaine, 8 `writer_fs`, 2 binaire |
 | Synchronisation Traefik (services Coolify éphémères, verrou, proxy avec retour arrière) | `application::traefik`, `adapters::coolify_services`, `fake_traefik` | `adapters/tests/traefik_manager.rs` (19, portés) |
 | `/v1/traefik/*` | `web::gateway_traefik` | `web/tests/gateway_traefik.rs` (8) |
-| `internal/crons` (schéma, validation, plan, cibles) | `domain::crons` | `domain/src/crons/**` (19, portés de `crons_test.go`) |
-| `internal/editeur` (properties, dotenv, yaml) | `domain::crons::editor`, `adapters::crons_fs` | goldens du Go comparés octet par octet, idempotence, refus, confinement |
-| `internal/synccrons` | `application::crons` | `sync/tests.rs` (11, portés), `manager.rs` (reprise après redémarrage) |
+| `legacy-go/internal/crons` (schéma, validation, plan, cibles) | `domain::crons` | `domain/src/crons/**` (19, portés de `crons_test.go`) |
+| `legacy-go/internal/editeur` (properties, dotenv, yaml) | `domain::crons::editor`, `adapters::crons_fs` | goldens du Go comparés octet par octet, idempotence, refus, confinement |
+| `legacy-go/internal/synccrons` | `application::crons` | `sync/tests.rs` (11, portés), `manager.rs` (reprise après redémarrage) |
 | `/v1/crons/*` | `web::gateway_crons` | `web/tests/gateway_crons.rs` (6, portés de `server/crons_test.go`) |
 | `valider`, `diagnostic` | `web::cli` | tests de `cli.rs` |
 | `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes` | `web::cli_backups` (références `{{team.X}}` résolues au diagnostic) | tests de `cli_backups.rs` |
@@ -39,7 +39,7 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   doubles ; l'image Docker n'a pas été construite dans cette session (elle l'est par la CI).
 - **Release** : `release.yml` publie toujours l'image Go ; l'image Rust (`deploy/Dockerfile`) et le writer Rust ne sont construits
   que par `ci.yml`. À basculer au moment de supprimer le Go.
-- **`cmd/dev`** (faux Coolify et faux OIDC pour essayer le proxy) : non porté ; remplacé par `DEPLOYER_AUTH_DEV=1` et `.env.local`.
+- **`legacy-go/cmd/dev`** (faux Coolify et faux OIDC pour essayer le proxy) : non porté ; remplacé par `DEPLOYER_AUTH_DEV=1` et `.env.local`.
 - **`EtatService`** (Go, Traefik) : non repris, il n'est utilisé par aucune route.
 - **Limitation de débit** : clés propres à chaque volet (`sauvegardes`, `traefik`, `traefik-proxy`, `crons:<alias>`) ; le Go
   partageait d'autres clés par ressource.

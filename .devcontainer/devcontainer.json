@@ -5,6 +5,7 @@
     "ghcr.io/devcontainers/features/rust:1": { "profile": "default", "components": "clippy,rustfmt" },
     "ghcr.io/devcontainers/features/node:1": { "version": "22" }
   },
+  "runArgs": ["--dns=100.100.100.100", "--dns=192.168.1.1"],
   "containerEnv": {
     "DEPLOYER_AUTH_DEV": "1",
     "DEPLOYER_LISTEN": "0.0.0.0:8080",
@@ -21,7 +22,7 @@
     "8080": { "label": "deployer (API, Swagger : /api/docs)" },
     "5173": { "label": "interface web (vite)" }
   },
-  "postCreateCommand": "sudo rm -f /etc/apt/sources.list.d/yarn.list && sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3 && go mod download && cd web && npm ci",
+  "postCreateCommand": "sudo rm -f /etc/apt/sources.list.d/yarn.list && sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3 && (cd legacy-go && go mod download) && cd web && npm ci",
   "customizations": {
     "vscode": {
       "extensions": [

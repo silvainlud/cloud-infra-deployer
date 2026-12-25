@@ -36,7 +36,7 @@ proxy:
 
 const TESTDATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../internal/traefik/testdata"
+    "/../../legacy-go/internal/traefik/testdata"
 );
 
 fn testdata(name: &str) -> String {

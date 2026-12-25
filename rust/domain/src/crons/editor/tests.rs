@@ -14,7 +14,7 @@ fn w(path: &str, value: &str) -> Write {
 
 fn golden(name: &str) -> String {
     std::fs::read_to_string(format!(
-        "{}/../../internal/editeur/testdata/{name}.golden",
+        "{}/../../legacy-go/internal/editeur/testdata/{name}.golden",
         env!("CARGO_MANIFEST_DIR")
     ))
     .unwrap()

@@ -41,12 +41,12 @@ runs:
   steps:
     - uses: actions/setup-go@v5
       with:
-        go-version-file: ${{ github.action_path }}/../../go.mod
+        go-version-file: ${{ github.action_path }}/../../legacy-go/go.mod
         cache: false
     - id: plan
       name: 🔎 Valider jobs.yaml et résoudre le plan
       shell: bash
-      working-directory: ${{ github.action_path }}/../..
+      working-directory: ${{ github.action_path }}/../../legacy-go
       env:
         JOBS: ${{ inputs.jobs }}
         DEPOT: ${{ inputs.depot }}

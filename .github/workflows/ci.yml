@@ -11,10 +11,13 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: legacy-go
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
+        with: { go-version-file: legacy-go/go.mod }
       - run: go vet ./...
       - run: go test ./...
 
@@ -60,8 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t cloud-infra-deployer:ci .
-      - run: docker build -f Dockerfile.writer -t traefik-writer:ci .
+      - run: docker build -f legacy-go/Dockerfile -t cloud-infra-deployer:ci legacy-go
+      - run: docker build -f legacy-go/Dockerfile.writer -t traefik-writer:ci legacy-go
       # Nouvelle image (Rust + interface web) et son writer : construites et testées ici, pas encore publiées par release.yml.
       - run: docker build -f deploy/Dockerfile -t cloud-infra-deployer-rust:ci .
       - run: docker build -f deploy/Dockerfile.writer -t traefik-writer-rust:ci .

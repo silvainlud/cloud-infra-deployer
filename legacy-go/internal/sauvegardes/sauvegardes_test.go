@@ -389,7 +389,7 @@ func TestLienCoolify(t *testing.T) {
 }
 
 func TestExempleDeLienCoolify(t *testing.T) {
-	l, err := lireFichierLien("../../docs/exemples/coolify-lien.yaml")
+	l, err := lireFichierLien("../../../docs/exemples/coolify-lien.yaml")
 	if err != nil || len(l.Ressources) != 2 {
 		t.Fatalf("%+v %v", l, err)
 	}
