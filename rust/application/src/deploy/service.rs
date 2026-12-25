@@ -984,6 +984,8 @@ pub const MANUAL_REPOSITORY: &str = "interface";
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ApplicationView {
     pub alias: String,
+    /// Identifiant de la ressource Coolify (relie l'application à sa stack du diagramme, qui porte le même `.coolify.yaml`).
+    pub uuid: String,
     /// Nom du serveur déclaré dans `serveurs`.
     pub serveur: String,
     /// Nom de la paire Coolify (`COOLIFY_<NOM>_URL`), pour construire le lien vers Coolify.
@@ -1039,6 +1041,7 @@ impl DeploymentService {
                 };
                 ApplicationView {
                     alias: alias.clone(),
+                    uuid: res.uuid.clone(),
                     serveur: res.server.clone(),
                     coolify: self
                         .p

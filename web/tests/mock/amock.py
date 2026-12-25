@@ -3,10 +3,10 @@ import http.server, json, os, sys
 DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
 SC=sys.argv[2] if len(sys.argv)>2 else 'operateur'
 APPS=[
- {'alias':'api-prod','serveur':'project','coolify':'PROJECT','variable':'IMAGE_TAG','motif':'^[0-9]+\\.[0-9]+\\.[0-9]+$','rollback':True,
+ {'alias':'api-prod','uuid':'aaaaaaaa','serveur':'project','coolify':'PROJECT','variable':'IMAGE_TAG','motif':'^[0-9]+\\.[0-9]+\\.[0-9]+$','rollback':True,
   'depots':[{'nom':'silvainlud/api','url':'https://github.com/silvainlud/api'}],'coolify_url':'https://coolify.example.eu','valeur_courante':'1.4.1',
   'dernier':{'id':'run-20260101-000001-000','statut':'succeeded','valeur':'1.4.1','acteur':'Ludwig','debut':'2026-01-01T10:00:00Z','fin':'2026-01-01T10:03:00Z','resume':'api-prod déployée en 1.4.1'}},
- {'alias':'web-prod','serveur':'data2','coolify':'DATA2','variable':'IMAGE_TAG','motif':'^v[0-9]+$','rollback':False,
+ {'alias':'web-prod','uuid':'bbbbbbbb','serveur':'data2','coolify':'DATA2','variable':'IMAGE_TAG','motif':'^v[0-9]+$','rollback':False,
   'depots':[{'nom':'silvainlud/web','url':'https://github.com/silvainlud/web'}],'coolify_url':None,'valeur_courante':None,'erreur':'Coolify a répondu HTTP 401','dernier':None},
 ]
 DEPOT={'revision':{'sha':'e54139c0a1b2c3d4e5f60718293a4b5c6d7e8f90','court':'e54139c','sujet':'feat','date':'2026-01-01T00:00:00+00:00','date_source':'commit','cible':'6f1c2a'},
@@ -28,6 +28,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path=='/api/applications':
             if SC=='inactif': return s.j({'actif':False,'peut_deployer':False,'applications':[]})
             return s.j({'actif':True,'peut_deployer':SC!='lecteur','applications':APPS})
+        if s.path=='/api/diagram': return s.j({'diagram':{'serveurs':{},'proxy':'','bases':{},'externes':{},'flux':[]},'catalog':{'nodes':{},'revision':None},'findings':[],'findings_run':None})
+        if s.path=='/api/diagram/status': return s.j({'generated_at':'2026-01-01T00:00:00Z','unreachable':{},'resources':[{'path':'project/api','team':'PROJECT','uuid':'aaaaaaaa','kind':'application','name':'api','state':'running','health':'healthy','raw_status':'running:healthy','updated_at':None,'last_online_at':None,'url':None,'domains':['https://api.example.eu'],'exposures':[{'url':'https://api.example.eu','port':None,'service':None,'source':'coolify'}],'middlewares':[]}]})
         if s.path=='/api/depot': return s.j(DEPOT)
         if s.path.startswith('/api/runs/'): return s.j({'id':s.path.split('/')[-1],'pipeline':'deploiement-application','trigger':{'kind':'manual','actor':'Dev'},'status':'running','started_at':'2026-01-02T00:00:00Z','finished_at':None,'events':[],'report':None,'params':{'ressource':'api-prod','valeur':'1.5.0'}})
         if s.path=='/_calls': return s.j(CALLS)

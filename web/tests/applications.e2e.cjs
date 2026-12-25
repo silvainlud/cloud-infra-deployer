@@ -19,7 +19,10 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('deux applications', (await p.locator('[data-testid^="app-"]').count()) === 2);
   chk('version actuelle lue', (await p.getByTestId('app-api-prod').getByTestId('valeur-courante').innerText()) === '1.4.1');
   chk('lecture Coolify en échec signalée', /HTTP 401/.test(await p.getByTestId('app-web-prod').innerText()));
-  chk('lien vers l\'exécution précédente', (await p.getByTestId('app-api-prod').getByRole('link', { name: "Voir l'exécution" }).getAttribute('href')) === '/runs/run-20260101-000001-000');
+  chk('lien vers l\'exécution précédente', (await p.getByTestId('app-api-prod').getByRole('link', { name: 'exécution' }).getAttribute('href')) === '/runs/run-20260101-000001-000');
+  chk('état Coolify repris du diagramme', (await p.getByTestId('app-api-prod').getByTestId('etat').getAttribute('data-state')) === 'running');
+  chk('lien vers la stack du diagramme', (await p.getByTestId('app-api-prod').getByTestId('lien-diagramme').getAttribute('href')) === '/diagramme?focus=project%2Fapi');
+  chk('application sans stack reliée : pas de lien diagramme', (await p.getByTestId('app-web-prod').getByTestId('lien-diagramme').count()) === 0);
   const btn = p.getByTestId('changer-api-prod');
   if (SC === 'lecteur') {
     chk('bouton désactivé pour un lecteur', await btn.isDisabled());

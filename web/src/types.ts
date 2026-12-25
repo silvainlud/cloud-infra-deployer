@@ -7,7 +7,7 @@ export interface PipelineInput { name: string; kind: string; required: boolean; 
 export interface Pipeline { id: string; title: string; description: string; launchable: boolean; read_only: boolean; inputs?: PipelineInput[] }
 /** Application déployable (ressource de ressources.yaml) et dernier changement de version lancé depuis l'interface. */
 export interface Application {
-  alias: string; serveur: string; coolify: string; variable: string; motif: string; rollback: boolean;
+  alias: string; uuid: string; serveur: string; coolify: string; variable: string; motif: string; rollback: boolean;
   depots: { nom: string; url: string }[]; url_sante?: string; coolify_url: string | null;
   valeur_courante: string | null; erreur?: string;
   dernier: { id: string; statut: RunStatus; valeur: string | null; acteur: string; debut: string; fin: string | null; resume: string | null } | null;
