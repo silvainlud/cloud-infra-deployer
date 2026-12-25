@@ -1,0 +1,235 @@
+//! Lecture seule d'un dépôt cloud-infra monté sur disque. N'écrit jamais.
+
+use async_trait::async_trait;
+use deployer_application::{AppError, InfraRepo};
+use deployer_domain::{Catalog, CoolifyLink, NetworkDiagram, Node};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+pub struct FsInfraRepo {
+    root: PathBuf,
+}
+
+impl FsInfraRepo {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+}
+
+fn io(e: std::io::Error, p: &Path) -> AppError {
+    AppError::Repo(format!("{} : {e}", p.display()))
+}
+
+/// Noms de services d'un compose ; les `include:` sont suivis dans le sous-arbre par le parcours de dossiers.
+fn compose_services(text: &str) -> Result<BTreeSet<String>, String> {
+    let v: serde_yaml::Value = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+    Ok(v.get("services")
+        .and_then(|s| s.as_mapping())
+        .map(|m| {
+            m.keys()
+                .filter_map(|k| k.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+#[derive(Default)]
+struct Raw {
+    own: BTreeSet<String>,
+    has_compose: bool,
+    link: Option<(String, CoolifyLink)>, // (dossier du lien, contenu)
+}
+
+fn walk(dir: &Path, rel: &str, out: &mut BTreeMap<String, Raw>) -> Result<(), AppError> {
+    let mut raw = Raw::default();
+    for name in ["compose.yaml", "compose.yml", "docker-compose.yaml"] {
+        let p = dir.join(name);
+        if p.is_file() {
+            let text = std::fs::read_to_string(&p).map_err(|e| io(e, &p))?;
+            raw.own = compose_services(&text).map_err(|e| {
+                AppError::Repo(format!("{} : compose illisible : {e}", p.display()))
+            })?;
+            raw.has_compose = true;
+            break;
+        }
+    }
+    let link = dir.join(".coolify.yaml");
+    if link.is_file() {
+        let text = std::fs::read_to_string(&link).map_err(|e| io(e, &link))?;
+        raw.link = Some((
+            rel.to_string(),
+            CoolifyLink::from_yaml(&text)
+                .map_err(|e| AppError::Repo(format!("{} : {e}", link.display())))?,
+        ));
+    }
+    out.insert(rel.to_string(), raw);
+    let mut subs: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| io(e, dir))?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    subs.sort_by_key(|e| e.file_name());
+    for e in subs {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "config" || name == "node_modules" {
+            continue;
+        }
+        walk(&e.path(), &format!("{rel}/{name}"), out)?;
+    }
+    Ok(())
+}
+
+fn build_catalog(src: &Path) -> Result<Catalog, AppError> {
+    let mut raws = BTreeMap::new();
+    let mut servers: Vec<_> = std::fs::read_dir(src)
+        .map_err(|e| io(e, src))?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    servers.sort_by_key(|e| e.file_name());
+    for s in servers {
+        let name = s.file_name().to_string_lossy().to_string();
+        if !name.starts_with('.') {
+            walk(&s.path(), &name, &mut raws)?;
+        }
+    }
+    let mut nodes = BTreeMap::new();
+    for (path, raw) in &raws {
+        let prefix = format!("{path}/");
+        let all: BTreeSet<String> = raws
+            .iter()
+            .filter(|(p, _)| *p == path || p.starts_with(&prefix))
+            .flat_map(|(_, r)| r.own.iter().cloned())
+            .collect();
+        let has_any = raws
+            .iter()
+            .any(|(p, r)| (p == path || p.starts_with(&prefix)) && r.has_compose);
+        if !has_any {
+            continue;
+        }
+        let server = path.split('/').next().unwrap_or_default().to_string();
+        // Lien : fichier du dossier lui-même ou du dossier parent.
+        let link = raw
+            .link
+            .as_ref()
+            .and_then(|(d, l)| l.entry_for(d, path))
+            .or_else(|| {
+                let parent = path.rsplit_once('/')?.0;
+                let (d, l) = raws.get(parent)?.link.as_ref()?;
+                l.entry_for(d, path)
+            });
+        nodes.insert(
+            path.clone(),
+            Node {
+                path: path.clone(),
+                server,
+                has_compose: raw.has_compose,
+                own_services: raw.own.clone(),
+                all_services: all,
+                link,
+            },
+        );
+    }
+    Ok(Catalog {
+        nodes,
+        revision: None,
+    })
+}
+
+/// Révision du dépôt, lue dans `.git` sans lancer git (None si indisponible).
+fn revision(root: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(root.join(".git/HEAD")).ok()?;
+    let head = head.trim();
+    let sha = match head.strip_prefix("ref: ") {
+        Some(r) => std::fs::read_to_string(root.join(".git").join(r))
+            .ok()
+            .or_else(|| {
+                let packed = std::fs::read_to_string(root.join(".git/packed-refs")).ok()?;
+                packed
+                    .lines()
+                    .find(|l| l.ends_with(r))
+                    .map(|l| l.split(' ').next().unwrap_or("").to_string())
+            })?,
+        None => head.to_string(),
+    };
+    Some(sha.trim().chars().take(12).collect())
+}
+
+#[async_trait]
+impl InfraRepo for FsInfraRepo {
+    async fn catalog(&self) -> Result<Catalog, AppError> {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut c = build_catalog(&root.join("src"))?;
+            c.revision = revision(&root);
+            Ok(c)
+        })
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))?
+    }
+
+    async fn diagram(&self) -> Result<NetworkDiagram, AppError> {
+        let p = self.root.join("diagrammes/reseau.yaml");
+        let text = tokio::fs::read_to_string(&p).await.map_err(|e| io(e, &p))?;
+        NetworkDiagram::from_yaml(&text).map_err(AppError::Repo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, rel: &str, text: &str) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn builds_catalog_with_families_and_links() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(
+            r,
+            "src/data2/immich/compose.yaml",
+            "services:\n  immich-server: {}\n  redis: {}\n",
+        );
+        write(
+            r,
+            "src/data2/immich/.coolify.yaml",
+            "serveur: data2\ncoolify: data2\nressources:\n  .: {uuid: u-immich-1, type: service}\n",
+        );
+        write(
+            r,
+            "src/project/keycloak/database/compose.yaml",
+            "services:\n  postgres: {}\n  pgdog: {}\n",
+        );
+        write(
+            r,
+            "src/project/keycloak/keycloak/compose.yaml",
+            "services:\n  keycloak: {}\n",
+        );
+        write(
+            r,
+            "src/project/keycloak/.coolify.yaml",
+            "serveur: project\ncoolify: project\nressources:\n  database: {uuid: u-db-0001, type: service}\n  keycloak: {uuid: u-kc-0001, type: service}\n",
+        );
+        write(r, "src/project/vide/README.md", "rien");
+        write(r, "diagrammes/reseau.yaml", "serveurs: {data2: d}\n");
+        let repo = FsInfraRepo::new(r);
+        let c = repo.catalog().await.unwrap();
+        assert!(c.nodes["data2/immich"].link.as_ref().unwrap().uuid == "u-immich-1");
+        assert_eq!(
+            c.nodes["project/keycloak/database"]
+                .link
+                .as_ref()
+                .unwrap()
+                .uuid,
+            "u-db-0001"
+        );
+        assert!(!c.nodes["project/keycloak"].has_compose);
+        assert!(c.nodes["project/keycloak"].all_services.contains("pgdog"));
+        assert!(!c.nodes.contains_key("project/vide"));
+        assert_eq!(repo.diagram().await.unwrap().serveurs.len(), 1);
+    }
+}
