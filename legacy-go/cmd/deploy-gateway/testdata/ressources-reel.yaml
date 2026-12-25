@@ -1,4 +1,4 @@
-# Fichier d'autorisation du proxy deploy-gateway (src/project/deploy-gateway).
+# Fichier d'autorisation du proxy deploy-gateway (src/project/deployer/api, ex-deploy-gateway).
 # Format : config/schema.json ; spécification : docs/specs/deploiement-github.md (§4).
 # Lu directement par le proxy (monté en lecture seule) : un commit sur main qui modifie la stack
 # redéploie la stack. Aucun secret ici : uniquement des noms et des motifs.
@@ -72,7 +72,7 @@ ressources:
   # Pas de rollback : l'ancienne valeur serait appliquée par la gateway défaillante ; le contrôle de santé de l'action lit /healthz.
   deploy-gateway:
     serveur: project
-    # À REMPLACER : uuid de la ressource Coolify src/project/deploy-gateway (Coolify > ressource > URL).
+    # À REMPLACER : uuid de la ressource Coolify src/project/deployer/api (Coolify > ressource > URL).
     uuid: o7vyqephpfmxoacozkntvoph
     depots: [silvainlud/cloud-infra-deployer]
     environnements: [production]

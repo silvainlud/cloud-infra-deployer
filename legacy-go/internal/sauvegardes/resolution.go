@@ -928,7 +928,7 @@ func lireServe(chemin string) map[int]string {
 func controlerVariablesGateway(f *Fichier, o Options, r *Resultat, env func(string) (string, bool)) {
 	d := f.Deployer
 	if d.Stack == "" {
-		d.Stack = "project/deploy-gateway"
+		d.Stack = "project/deployer/api"
 	}
 	if d.Service == "" {
 		d.Service = "deploy-gateway"

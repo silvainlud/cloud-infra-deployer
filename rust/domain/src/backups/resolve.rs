@@ -1128,7 +1128,7 @@ fn deployer_service(
 ) -> Option<(String, String, Service)> {
     let mut dep = f.deployer.clone();
     if dep.stack.is_empty() {
-        dep.stack = "project/deploy-gateway".into();
+        dep.stack = "project/deployer/api".into();
     }
     if dep.service.is_empty() {
         dep.service = "deploy-gateway".into();

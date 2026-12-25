@@ -1,4 +1,4 @@
-# Fichier d'autorisation du proxy deploy-gateway (src/project/deploy-gateway).
+# Fichier d'autorisation du proxy deploy-gateway (src/project/deployer/api, ex-deploy-gateway).
 # Format : deploy/schema.json ; spécification : docs/specs/deploiement-github.md (§4).
 # Lu directement par le proxy (monté en lecture seule) : un commit sur main qui modifie deploy/**
 # redéploie la stack. Aucun secret ici : uniquement des noms et des motifs.

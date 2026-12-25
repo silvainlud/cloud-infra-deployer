@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// Variables d'environnement de la synchronisation Traefik (noms) et exemple de `.env.local` (valeurs fictives).
-pub const EXAMPLE_ENV: &str = "DEPLOY_TRAEFIK_FILE=../cloud-infra/src/project/deploy-gateway/config/traefik.yaml\nDEPLOY_TRAEFIK_COOLIFY=INFRA\nCOOLIFY_INFRA_URL=https://coolify.example.org\nCOOLIFY_INFRA_TOKEN=<jeton Coolify de l'équipe qui voit les deux serveurs>";
+pub const EXAMPLE_ENV: &str = "DEPLOY_TRAEFIK_FILE=../cloud-infra/src/project/deployer/api/config/traefik.yaml\nDEPLOY_TRAEFIK_COOLIFY=INFRA\nCOOLIFY_INFRA_URL=https://coolify.example.org\nCOOLIFY_INFRA_TOKEN=<jeton Coolify de l'équipe qui voit les deux serveurs>";
 
 fn present(env: &dyn Fn(&str) -> Option<String>, k: &str) -> bool {
     env(k).is_some_and(|v| !v.trim().is_empty())
@@ -94,7 +94,14 @@ pub fn depot(root: &Path) -> Value {
         .into_iter()
         .flatten()
         .flatten()
-        .map(|e| e.path().join("deploy-gateway/config/traefik.yaml"))
+        .flat_map(|e| {
+            // `deployer/api` (stack mère deployer) ; `deploy-gateway` : ancien emplacement, encore lu si le dépôt n'est pas migré.
+            [
+                "deployer/api/config/traefik.yaml",
+                "deploy-gateway/config/traefik.yaml",
+            ]
+            .map(|rel| e.path().join(rel))
+        })
         .find(|p| p.is_file());
     let sync = proxy.and_then(|p| {
         let y: serde_yaml::Value = serde_yaml::from_str(&std::fs::read_to_string(&p).ok()?).ok()?;
@@ -122,7 +129,7 @@ mod tests {
         let hub = d.path().join("src/project/hub");
         std::fs::create_dir_all(&hub).unwrap();
         std::fs::write(hub.join("endpoint.md"), "# Endpoint\n\n## Domaine à saisir\n\n| Service | Domaine (avec port interne) | Port interne |\n|---|---|---|\n| hub | `https://hub.example.test:3000` | 3000 |\n").unwrap();
-        let gw = d.path().join("src/project/deploy-gateway/config");
+        let gw = d.path().join("src/project/deployer/api/config");
         std::fs::create_dir_all(&gw).unwrap();
         std::fs::write(gw.join("traefik.yaml"), "version: 1\ncibles:\n  project: { serveur: \"x\" }\n  data2: { serveur: \"y\" }\ndepots: [org/repo]\nrefs: [refs/heads/main]\nenvironnements: [infra-traefik]\nworkflows: [\".github/workflows/a.yml@refs/heads/main\"]\nhistorique: 10\n").unwrap();
         d
@@ -166,10 +173,7 @@ mod tests {
         let s = &v["synchronisation"];
         assert_eq!(s["cibles"], json!(["data2", "project"]));
         assert_eq!(s["depots"], json!(["org/repo"]));
-        assert_eq!(
-            s["fichier"],
-            "src/project/deploy-gateway/config/traefik.yaml"
-        );
+        assert_eq!(s["fichier"], "src/project/deployer/api/config/traefik.yaml");
     }
 
     #[test]

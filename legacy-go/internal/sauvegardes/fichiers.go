@@ -523,7 +523,7 @@ func controlerVariablesFichiers(f *Fichier, o Options, r *Resultat, plan *Plan) 
 	}
 	d := f.Deployer
 	if d.Stack == "" {
-		d.Stack = "project/deploy-gateway"
+		d.Stack = "project/deployer/api"
 	}
 	if d.Service == "" {
 		d.Service = "deploy-gateway"

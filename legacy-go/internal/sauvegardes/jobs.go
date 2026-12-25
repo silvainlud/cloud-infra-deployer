@@ -275,7 +275,7 @@ type Fichier struct {
 	Namespaces   map[string]Namespace `yaml:"namespaces"`
 	Databasus    Outil                `yaml:"databasus"`
 	Healthchecks Outil                `yaml:"healthchecks"`
-	// Deployer : service de la gateway dont l'environnement doit déclarer les variables secrètes (défaut : project/deploy-gateway, service deploy-gateway).
+	// Deployer : service de la gateway dont l'environnement doit déclarer les variables secrètes (défaut : project/deployer/api, service deploy-gateway).
 	Deployer Outil `yaml:"deployer"`
 	// Zerobyte : service de l'instance Zerobyte (jobs `files`). L'URL de l'API est déduite de endpoint.md de la stack.
 	Zerobyte    Outil                  `yaml:"zerobyte"`
