@@ -2,6 +2,7 @@ import { LogIn, Rocket } from "lucide-react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useOutletContext } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
+import Applications from "./pages/Applications";
 import Backups from "./pages/Backups";
 import DiagramPage from "./pages/DiagramPage";
 import { CronsPage, TraefikPage } from "./pages/Operations";
@@ -31,6 +32,7 @@ function Shell({ me }: { me: Me }) {
         <Routes>
           <Route path="/" element={<Dashboard me={me} />} />
           <Route path="/runs/:id" element={<RunDetail />} />
+          <Route path="/applications" element={<Applications me={me} />} />
           <Route path="/sauvegardes" element={<Backups me={me} />} />
           <Route path="/traefik" element={<TraefikPage />} />
           <Route path="/crons" element={<CronsPage />} />

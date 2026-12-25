@@ -26,9 +26,10 @@ export default function Dashboard({ me }: { me: Me }) {
     <div className="space-y-8">
       <section>
         <h1 className="text-2xl font-semibold mb-4">Pipelines</h1>
+        {/* Les pipelines à entrées obligatoires (ex. déploiement d'une application) se lancent depuis leur page dédiée. */}
         {error && <div role="alert" className="alert alert-error mb-4">{error}</div>}
         <div className="grid gap-4 md:grid-cols-2">
-          {pipelines.data?.map((p) => (
+          {pipelines.data?.filter((p) => !p.inputs?.some((i) => i.required)).map((p) => (
             <div key={p.id} className="card bg-base-100 border border-base-300">
               <div className="card-body">
                 <h2 className="card-title">{p.title}{p.read_only && <span className="badge badge-outline badge-sm">lecture seule</span>}</h2>

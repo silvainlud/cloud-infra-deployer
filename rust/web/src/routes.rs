@@ -32,6 +32,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/diagram/status"),
     ("GET", "/api/traefik"),
     ("GET", "/api/crons"),
+    ("GET", "/api/applications"),
     ("GET", "/api/sauvegardes"),
     ("POST", "/api/sauvegardes/sync"),
     ("GET", "/api/sauvegardes/sync/{id}"),
@@ -66,6 +67,8 @@ pub struct OperationViews {
     pub depot: Option<Arc<deployer_application::depot::DepotService>>,
     /// Menu « Conformité » : suivi commun, pull request unique, liaisons `.coolify.yaml`.
     pub compliance: Option<Arc<crate::compliance_api::Compliance>>,
+    /// Service de déploiement (`ressources.yaml`) : page Applications ; absent sans `DEPLOY_RESSOURCES_FILE`.
+    pub deployments: Option<Arc<deployer_application::deploy::DeploymentService>>,
 }
 
 pub struct AppState {
@@ -164,6 +167,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/diagram/status", get(diagram_status))
         .route("/api/traefik", get(traefik_view))
         .route("/api/crons", get(crons_view))
+        .route("/api/applications", get(applications_view))
         .route("/api/sauvegardes", get(backups_view))
         .route("/api/sauvegardes/sync", post(backups_sync))
         .route("/api/sauvegardes/sync/{id}", get(backups_sync_get))
@@ -418,6 +422,51 @@ async fn crons_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Va
         }),
         (None, None) => json!({"actif": false, "operations": []}),
     })
+}
+
+/// Applications déployables (ressources de `ressources.yaml`) : valeur courante lue dans Coolify, lien Coolify, dépôts, dernier
+/// déploiement lancé depuis l'interface. Le changement de version est la tâche `deploiement-application` (`POST /api/tasks`).
+async fn applications_view(State(st): State<Shared>, Authed(s): Authed) -> Json<serde_json::Value> {
+    use deployer_application::deploy::DEPLOY_APPLICATION;
+    let Some(svc) = &st.operations.deployments else {
+        return Json(json!({"actif": false, "peut_deployer": false, "applications": []}));
+    };
+    let apps = svc.applications().await;
+    let runs = st.runs.list(200).await.unwrap_or_default();
+    let applications: Vec<serde_json::Value> = apps
+        .into_iter()
+        .map(|a| {
+            let last = runs.iter().find(|r| {
+                r.pipeline == DEPLOY_APPLICATION
+                    && r.params.get("ressource").and_then(|v| v.as_str()) == Some(a.alias.as_str())
+            });
+            let coolify_url = st
+                .operations
+                .links
+                .as_ref()
+                .and_then(|l| l.coolify.iter().find(|(t, _)| *t == a.coolify))
+                .map(|(_, u)| u.clone());
+            let depots: Vec<_> = a
+                .depots
+                .iter()
+                .map(|d| json!({"nom": d, "url": format!("https://github.com/{d}")}))
+                .collect();
+            let mut v = json!(a);
+            v["depots"] = json!(depots);
+            v["coolify_url"] = json!(coolify_url);
+            v["dernier"] = json!(last.map(|r| json!({
+                "id": r.id, "statut": r.status, "valeur": r.params.get("valeur"),
+                "acteur": r.trigger.actor, "debut": r.started_at, "fin": r.finished_at,
+                "resume": r.report.as_ref().map(|x| x.summary.clone()),
+            })));
+            v
+        })
+        .collect();
+    Json(json!({
+        "actif": true,
+        "peut_deployer": s.role.is_some_and(|r| r.allows(Action::LaunchPipeline)),
+        "applications": applications,
+    }))
 }
 
 fn backups_off() -> ApiError {

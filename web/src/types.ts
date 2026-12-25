@@ -3,7 +3,16 @@ export type RunStatus = "running" | "succeeded" | "failed";
 export interface Finding { code: string; severity: Severity; subject: string; message: string }
 export interface Identity { subject: string; name: string; email: string | null; picture?: string | null; groups: string[] }
 export interface Me { identity: Identity; role: "viewer" | "operator" | null }
-export interface Pipeline { id: string; title: string; description: string; launchable: boolean; read_only: boolean }
+export interface PipelineInput { name: string; kind: string; required: boolean; description: string }
+export interface Pipeline { id: string; title: string; description: string; launchable: boolean; read_only: boolean; inputs?: PipelineInput[] }
+/** Application déployable (ressource de ressources.yaml) et dernier changement de version lancé depuis l'interface. */
+export interface Application {
+  alias: string; serveur: string; coolify: string; variable: string; motif: string; rollback: boolean;
+  depots: { nom: string; url: string }[]; url_sante?: string; coolify_url: string | null;
+  valeur_courante: string | null; erreur?: string;
+  dernier: { id: string; statut: RunStatus; valeur: string | null; acteur: string; debut: string; fin: string | null; resume: string | null } | null;
+}
+export interface ApplicationsView { actif: boolean; peut_deployer: boolean; applications: Application[] }
 export interface RunSummary {
   id: string; pipeline: string; trigger: { kind: string; actor: string }; status: RunStatus;
   started_at: string; finished_at: string | null; summary: string | null;

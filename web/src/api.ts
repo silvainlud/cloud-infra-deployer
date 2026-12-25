@@ -1,4 +1,4 @@
-import type { ConformiteTracking, LiensView, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
+import type { ApplicationsView, ConformiteTracking, LiensView, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -19,6 +19,9 @@ export const api = {
   runs: () => request<RunSummary[]>("/api/runs?limit=100"),
   run: (id: string) => request<Run>(`/api/runs/${encodeURIComponent(id)}`),
   launch: (id: string) => request<{ id: string }>(`/api/pipelines/${encodeURIComponent(id)}/runs`, { method: "POST" }),
+  applications: () => request<ApplicationsView>("/api/applications"),
+  /** Point d'entrée unique des exécutions : renvoie l'identifiant de la tâche (202). */
+  submitTask: (pipeline: string, params: Record<string, unknown>) => request<{ id: string }>("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) }),
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
   backups: () => request<BackupsView>("/api/sauvegardes"),

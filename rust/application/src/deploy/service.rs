@@ -215,8 +215,12 @@ impl DeploymentService {
         self.p.state_store.save(&st.to_json());
     }
 
-    /// Publie le déploiement comme run de l'historique.
+    /// Publie le déploiement comme run de l'historique. Un déploiement demandé depuis l'interface est déjà une tâche
+    /// (la pipeline `deploiement-application`) : il n'a pas de seconde ligne dans l'historique.
     async fn publish(&self, rec: &Record) {
+        if rec.repository == MANUAL_REPOSITORY {
+            return;
+        }
         if let Err(e) = self.p.runs.save(&rec.to_run()).await {
             tracing::warn!(error = %e, id = %rec.id, "historique des runs : enregistrement impossible");
         }
@@ -970,6 +974,202 @@ impl DeploymentService {
             replay: false,
             json,
         })
+    }
+}
+
+/// Dépôt inscrit sur les déploiements demandés depuis l'interface (jamais un nom de dépôt GitHub valide : pas de `/`).
+pub const MANUAL_REPOSITORY: &str = "interface";
+
+/// Une application déployable (ressource de `ressources.yaml`) et sa valeur courante lue dans Coolify.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ApplicationView {
+    pub alias: String,
+    /// Nom du serveur déclaré dans `serveurs`.
+    pub serveur: String,
+    /// Nom de la paire Coolify (`COOLIFY_<NOM>_URL`), pour construire le lien vers Coolify.
+    pub coolify: String,
+    /// Variable écrite dans Coolify pour changer de version (tag de l'image).
+    pub variable: String,
+    /// Regex ancrée que la nouvelle valeur doit respecter.
+    pub motif: String,
+    pub rollback: bool,
+    pub depots: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url_sante: String,
+    /// Valeur courante de la variable ; `None` si absente ou illisible (voir `erreur`).
+    pub valeur_courante: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub erreur: Option<String>,
+}
+
+impl DeploymentService {
+    /// Applications déployables avec leur valeur courante, lue dans Coolify en parallèle (une lecture qui échoue donne `erreur`).
+    pub async fn applications(&self) -> Vec<ApplicationView> {
+        let mut set = tokio::task::JoinSet::new();
+        for (alias, res) in &self.p.config.resources {
+            let (client, uuid, var) = (
+                self.coolify_for(res),
+                res.uuid.clone(),
+                res.variable.name.clone(),
+            );
+            let alias = alias.clone();
+            set.spawn(async move {
+                let r = tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    client.get_env(&uuid, &var),
+                )
+                .await;
+                (alias, r)
+            });
+        }
+        let mut read = HashMap::new();
+        while let Some(Ok((alias, r))) = set.join_next().await {
+            read.insert(alias, r);
+        }
+        self.p
+            .config
+            .resources
+            .iter()
+            .map(|(alias, res)| {
+                let (valeur_courante, erreur) = match read.remove(alias) {
+                    Some(Ok(Ok(v))) => (v, None),
+                    Some(Ok(Err(e))) => (None, Some(format!("{}{}", e.summary(), e.hint()))),
+                    Some(Err(_)) => (None, Some("délai dépassé en appelant Coolify".to_string())),
+                    None => (None, Some("lecture interrompue".to_string())),
+                };
+                ApplicationView {
+                    alias: alias.clone(),
+                    serveur: res.server.clone(),
+                    coolify: self
+                        .p
+                        .config
+                        .servers
+                        .get(&res.server)
+                        .map(|s| s.coolify.clone())
+                        .unwrap_or_default(),
+                    variable: res.variable.name.clone(),
+                    motif: res.variable.value_pattern.clone(),
+                    rollback: res.variable.rollback,
+                    depots: res.repositories.clone(),
+                    url_sante: res.health_url.clone(),
+                    valeur_courante,
+                    erreur,
+                }
+            })
+            .collect()
+    }
+
+    /// Contrôle d'une demande venue de l'interface, sans effet : ressource connue et valeur conforme au motif.
+    pub fn check_manual(&self, alias: &str, value: &str) -> Result<(), String> {
+        let Some(res) = self.p.config.resources.get(alias) else {
+            return Err(format!("ressource inconnue : {alias}"));
+        };
+        if !res.variable.accepts(value) {
+            return Err(format!(
+                "la valeur ne respecte pas le motif de {} : {}",
+                res.variable.name, res.variable.value_pattern
+            ));
+        }
+        Ok(())
+    }
+
+    /// Déploie `value` sur la ressource pour le compte d'un opérateur de l'interface : un seul déploiement actif par ressource,
+    /// variable écrite puis déploiement Coolify déclenché. Renvoie l'identifiant du déploiement, à suivre avec [`Self::follow`].
+    pub async fn start_manual(
+        &self,
+        alias: &str,
+        value: &str,
+        actor: &str,
+    ) -> Result<String, DeployError> {
+        let Some(res) = self.p.config.resources.get(alias) else {
+            return Err(DeployError::NotFound);
+        };
+        if !res.variable.accepts(value) {
+            return Err(DeployError::ValueRejected(
+                "valeur non conforme à la variable déclarée".into(),
+            ));
+        }
+        let now = self.p.clock.now();
+        let id = new_id();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.purge(now);
+            if st.active(alias, now, res).is_some() {
+                return Err(DeployError::Conflict(
+                    "un déploiement est déjà en cours sur cette ressource".into(),
+                ));
+            }
+            let mut rec = Record {
+                id: id.clone(),
+                alias: alias.into(),
+                repository: MANUAL_REPOSITORY.into(),
+                git_ref: String::new(),
+                environment: String::new(),
+                actor: actor.into(),
+                value: value.into(),
+                previous_value: String::new(),
+                previous_known: false,
+                key_hash: String::new(),
+                body_hash: String::new(),
+                response: String::new(),
+                deploy_uuid: String::new(),
+                status: DeployStatus::Pending,
+                health: String::new(),
+                coolify_state: String::new(),
+                commit: String::new(),
+                error: String::new(),
+                started_at: now,
+                coolify_finished_at: None,
+                finished_at: None,
+                rollback_of: String::new(),
+                rollback_id: String::new(),
+                events: vec![],
+            };
+            rec.trace(
+                now,
+                Level::Info,
+                "Demande",
+                format!(
+                    "déploiement de {alias} ({} = {value}) demandé par {actor} depuis l'interface",
+                    res.variable.name
+                ),
+            );
+            st.add(rec);
+            self.persist(&st);
+        }
+        if let Err(err) = self.launch(&id, res, value).await {
+            self.fail_launch(&id);
+            self.incident(&id, "lancement du déploiement", alias, &err);
+            return Err(DeployError::CoolifyUnavailable(format!(
+                "{}{}",
+                err.summary(),
+                err.hint()
+            )));
+        }
+        let st = self.state.lock().unwrap();
+        self.persist(&st);
+        Ok(id)
+    }
+
+    /// Enregistrement d'un déploiement conservé (24 h).
+    pub fn record(&self, id: &str) -> Option<Record> {
+        self.state.lock().unwrap().get(id).cloned()
+    }
+
+    /// Interroge Coolify et met à jour le déploiement (idempotent une fois terminé).
+    pub async fn follow(&self, id: &str) -> Result<Record, CoolifyError> {
+        let alias = self
+            .state
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|r| r.alias.clone())
+            .ok_or_else(|| CoolifyError::Other("enregistrement disparu".into()))?;
+        let res =
+            self.p.config.resources.get(&alias).ok_or_else(|| {
+                CoolifyError::Other("ressource retirée de la configuration".into())
+            })?;
+        self.refresh(id, res).await
     }
 }
 

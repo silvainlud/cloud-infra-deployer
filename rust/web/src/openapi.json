@@ -2451,6 +2451,27 @@
         }
       }
     },
+    "/api/applications": {
+      "get": {
+        "summary": "Applications déployables (ressources.yaml) : valeur courante, liens, dernier déploiement lancé depuis l'interface",
+        "description": "Changer la version = tâche `deploiement-application` (`POST /api/tasks`, entrées `ressource` et `valeur`, rôle opérateur).",
+        "responses": {
+          "200": {
+            "description": "`actif: false` sans DEPLOY_RESSOURCES_FILE ; sinon `applications` (alias, variable, motif, valeur_courante ou erreur, depots, coolify_url, dernier) et `peut_deployer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
     "/api/sauvegardes": {
       "get": {
         "summary": "État des sauvegardes : jobs de jobs.yaml, état Healthchecks, joignabilité des outils, synchronisations",

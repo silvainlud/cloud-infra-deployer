@@ -1,4 +1,4 @@
-import { DatabaseBackup, FileCheck2, LogOut, Menu, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
+import { DatabaseBackup, FileCheck2, LogOut, Menu, Monitor, Moon, Network, Package, Rocket, Sun, Timer, Waypoints } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { api } from "../api";
@@ -6,9 +6,10 @@ import { type ThemeChoice, useTheme } from "../theme";
 import type { Me } from "../types";
 import { DepotChip, useDepot } from "./DepotFraicheur";
 
-/** Entrées de navigation. L'emplacement « Applications » (images déployables) viendra après Pipelines. */
+/** Entrées de navigation. */
 const NAV: { to: string; label: string; icon: typeof Rocket; end?: boolean }[] = [
   { to: "/", label: "Pipelines", icon: Rocket, end: true },
+  { to: "/applications", label: "Applications", icon: Package },
   { to: "/sauvegardes", label: "Sauvegardes", icon: DatabaseBackup },
   { to: "/traefik", label: "Traefik", icon: Waypoints },
   { to: "/crons", label: "Crons", icon: Timer },

@@ -41,6 +41,12 @@ registre de `main.rs`. Les pipelines actuelles :
 | `depot-synchronisation` | met à jour le clone cloud-infra lu (`DepotService::sync_now`) | aucune |
 | `confirmations-pull-request` | pull request des décisions « à confirmer » | aucune |
 | `conformite-pull-request` | pull request unique du menu Conformité | aucune |
+| `deploiement-application` | change la version d'une application de `ressources.yaml` (écrit la variable dans Coolify, déclenche le déploiement, suit la santé) ; page Applications | `ressource`, `valeur` (obligatoires, `valeur` contrôlée par le motif de la variable) |
+
+Page **Applications** : un changement de version est la tâche `deploiement-application` (entrées contrôlées avant la ligne : alias connu, valeur conforme au motif).
+Elle réutilise le `DeploymentService` du proxy : même verrou par ressource (un déploiement actif à la fois, GitHub ou interface), même suivi Coolify et même critère de
+santé ; le déploiement n'a pas de seconde ligne d'historique (ses traces sont recopiées dans la tâche). Le répartiteur n'exécute qu'une tâche de cette pipeline à la fois.
+Le service de déploiement est donc construit avant le répartiteur (`main.rs`), le routeur `/v1/*` n'étant servi qu'ensuite.
 
 Les opérations du proxy GitHub (`/v1/deployments`, `/v1/traefik`, `/v1/crons`, `/v1/sauvegardes`) laissent aussi une exécution dans la même liste (`deploiement`,
 `traefik-<type>`, `crons-synchronisation`, `sauvegardes-synchronisation` ; déclencheur `github`) : `RunMirroredOperations` décore `OperationStore` et reflète
@@ -56,6 +62,7 @@ chaque changement d'état. Le détail reste dans les vues dédiées ; les contra
 | `GET /api/tasks` | viewer | liste (`limit`, `pipeline`, `statut`), sans les traces |
 | `GET /api/tasks/{id}` | viewer | exécution complète : entrées, traces (info, avertissements, erreurs), étapes (le workflow), rapport, constats |
 | `GET /api/tasks/{id}/result` | viewer | **202** tant qu'elle tourne, **200** une fois finie (réussie ou échouée : champ `statut`) avec `resume`, `resultat`, `constats` |
+| `GET /api/applications` | viewer | applications déployables (`ressources.yaml`) : version courante lue dans Coolify, dépôts, lien Coolify, dernier changement lancé depuis l'interface ; vide (`actif: false`) sans `DEPLOY_RESSOURCES_FILE` |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
 
 Routes historiques conservées pour le front existant, sur le même modèle : `POST /api/pipelines/{id}/runs` (soumission sans entrées), `GET /api/runs`,
