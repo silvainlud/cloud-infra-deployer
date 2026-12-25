@@ -31,14 +31,19 @@ export function indexStatus(status: DiagramStatus | undefined): Map<string, Stac
   return out;
 }
 
-/** Domaines d'exposition d'une stack, dédoublonnés (hôte seul, port conservé à part). */
-export function domainsOf(st: StackStatus | undefined): { url: string; host: string; port: string | null }[] {
-  const seen = new Set<string>(), out: { url: string; host: string; port: string | null }[] = [];
-  for (const r of st?.resources ?? []) for (const d of r.domains ?? []) {
-    if (seen.has(d)) continue;
-    seen.add(d);
-    const url = /^https?:\/\//.test(d) ? d : `https://${d}`;
-    try { const u = new URL(url); out.push({ url, host: u.hostname, port: u.port || null }); } catch { out.push({ url, host: d, port: null }); }
+export interface Domain { url: string; host: string; path: string; port: string | null; source: "coolify" | "endpoint.md" }
+
+/** Domaines d'exposition d'une stack, dédoublonnés (Coolify, sinon `endpoint.md`). */
+export function domainsOf(st: StackStatus | undefined): Domain[] {
+  const seen = new Set<string>(), out: Domain[] = [];
+  for (const r of st?.resources ?? []) for (const e of r.exposures ?? []) {
+    const url = /^https?:\/\//.test(e.url) ? e.url : `https://${e.url}`;
+    const key = url + (e.port ?? "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try { const u = new URL(url); out.push({ url, host: u.hostname, path: u.pathname === "/" ? "" : u.pathname, port: e.port, source: e.source }); } catch { out.push({ url, host: e.url, path: "", port: e.port, source: e.source }); }
   }
   return out;
 }
+
+export const middlewaresOf = (st: StackStatus | undefined) => [...new Set((st?.resources ?? []).flatMap((r) => r.middlewares ?? []))];

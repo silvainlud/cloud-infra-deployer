@@ -33,6 +33,10 @@ export interface ResourceStatus {
   state: ResourceState; health: ResourceHealth; raw_status: string | null; updated_at: string | null; last_online_at: string | null; url: string | null;
   /** Domaines d'exposition (`fqdn` Coolify) ; vides si Coolify n'en renvoie pas. */
   domains: string[];
+  /** Domaines fusionnés : Coolify en priorité, sinon `endpoint.md`. */
+  exposures: { url: string; port: string | null; source: "coolify" | "endpoint.md" }[];
+  /** Middlewares Traefik documentés dans `endpoint.md`. */
+  middlewares: string[];
 }
 export interface DiagramStatus {
   generated_at: string;

@@ -5,7 +5,7 @@ import type { Severity } from "../types";
 import { NodeIcon } from "./icons";
 import { type Endpoint, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
 import { StateDot } from "./nodes";
-import { domainsOf, STATE_STYLE, type StackStatus } from "./status";
+import { domainsOf, middlewaresOf, STATE_STYLE, type StackStatus } from "./status";
 
 /** Identifiant de nœud visible le plus précis pour une extrémité de flux (pour la navigation). */
 export const endpointTarget = (e: Endpoint) => e.container ?? e.stack ?? e.id;
@@ -145,15 +145,21 @@ function Exposure({ stackStatus, exposed, internal, available }: { stackStatus: 
       {domains.map((d) => (
         <a key={d.url} href={d.url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-2 rounded-lg bg-base-200/60 hover:bg-base-200 px-2.5 py-1.5 text-sm" title={d.url}>
           <Globe size={14} className="shrink-0 text-base-content/55" />
-          <span className="truncate flex-1 font-medium">{d.host}</span>
+          <span className="truncate flex-1 font-medium">{d.host}<span className="font-normal text-base-content/55">{d.path}</span></span>
           {d.port && <span className="badge badge-sm badge-ghost font-mono" title="Port interne (Traefik)">:{d.port}</span>}
           <span className={`badge badge-sm ${exposed ? "badge-warning" : "badge-ghost"} badge-soft`}>{exposed ? "public" : "privé"}</span>
           <ExternalLink size={12} className="shrink-0 text-base-content/45" />
         </a>
       ))}
+      {domains.length > 0 && (
+        <p className="text-[11px] text-base-content/50 px-1">
+          Source : {[...new Set(domains.map((d) => d.source))].join(" + ")}
+          {middlewaresOf(stackStatus).length > 0 && <> · middlewares : {middlewaresOf(stackStatus).map((m) => <code key={m} className="mx-0.5 px-1 rounded bg-base-200">{m}</code>)}</>}
+        </p>
+      )}
       {!domains.length && (
         <p className="text-xs text-base-content/60">
-          {exposed ? "Stack exposée, mais aucun domaine n'est renvoyé par Coolify" : "Aucun domaine déclaré"}{available ? "" : " (Coolify injoignable)"}.
+          {exposed ? "Stack exposée, mais aucun domaine (ni Coolify, ni endpoint.md)" : "Aucun domaine déclaré"}{available ? "" : " (Coolify injoignable)"}.
           {internal.length > 0 && <> Port interne visé : <span className="font-mono">{internal.join(", ")}</span>.</>}
         </p>
       )}
