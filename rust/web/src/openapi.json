@@ -730,6 +730,161 @@
             }
           }
         }
+      },
+      "ConfirmationElement": {
+        "type": "object",
+        "description": "Élément « à confirmer » de cloud-infra (flux en pointillés de reseau.yaml ou mention « à confirmer »), avec l'état de sa décision dans le brouillon",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable tant que le texte concerné ne change pas (dérivé du contenu, pas du numéro de ligne)"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "flux",
+              "mention"
+            ]
+          },
+          "file": {
+            "type": "string",
+            "description": "Chemin relatif à la racine de cloud-infra"
+          },
+          "line": {
+            "type": "integer",
+            "description": "Ligne du marqueur (à partir de 1)"
+          },
+          "title": {
+            "type": "string"
+          },
+          "excerpt": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_attente",
+              "confirme",
+              "infirme"
+            ]
+          },
+          "decide_par": {
+            "type": "string",
+            "nullable": true
+          },
+          "decide_le": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "proposee": {
+            "type": "string",
+            "nullable": true,
+            "description": "Adresse de la pull request qui porte déjà la décision"
+          }
+        }
+      },
+      "ConfirmationsVue": {
+        "type": "object",
+        "properties": {
+          "elements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfirmationElement"
+            }
+          },
+          "brouillon": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "confirmes": {
+                "type": "integer"
+              },
+              "infirmes": {
+                "type": "integer"
+              },
+              "en_attente": {
+                "type": "integer"
+              },
+              "a_proposer": {
+                "type": "integer",
+                "description": "Décisions pas encore proposées"
+              },
+              "obsoletes": {
+                "type": "integer",
+                "description": "Décisions dont l'élément a disparu du dépôt (ignorées)"
+              }
+            }
+          },
+          "apercu": {
+            "type": "array",
+            "description": "Diff unifié, par fichier, de ce que la pull request changerait",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fichier": {
+                  "type": "string"
+                },
+                "decisions": {
+                  "type": "integer"
+                },
+                "diff": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "apercu_erreur": {
+            "type": "string",
+            "nullable": true
+          },
+          "publication": {
+            "type": "object",
+            "description": "État de la publication ; ne contient jamais le jeton",
+            "properties": {
+              "disponible": {
+                "type": "boolean"
+              },
+              "raison": {
+                "type": "string",
+                "nullable": true
+              },
+              "depot": {
+                "type": "string"
+              },
+              "base": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "ConfirmationDecision": {
+        "type": "object",
+        "required": [
+          "id",
+          "decision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "confirme",
+              "infirme",
+              "attente"
+            ],
+            "description": "`attente` retire la décision du brouillon"
+          }
+        }
       }
     },
     "responses": {
@@ -2364,6 +2519,104 @@
           },
           "404": {
             "description": "Opération inconnue"
+          }
+        }
+      }
+    },
+    "/api/confirmations": {
+      "get": {
+        "summary": "Éléments « à confirmer » de cloud-infra, brouillon des décisions, aperçu du diff et état de la publication (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmationsVue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Onglet non configuré"
+          }
+        }
+      }
+    },
+    "/api/confirmations/decision": {
+      "put": {
+        "summary": "Confirme, infirme ou remet en attente un élément (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite, jamais dans cloud-infra",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmationDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Décision enregistrée"
+          },
+          "400": {
+            "description": "Décision inconnue ou en-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "404": {
+            "description": "Élément absent du dépôt"
+          }
+        }
+      }
+    },
+    "/api/confirmations/pull-request": {
+      "post": {
+        "summary": "Propose les décisions non encore proposées dans une pull request (branche confirmations/…, un commit, jamais de push sur la branche de base). Rôle opérateur ; jeton DEPLOY_GITHUB_TOKEN requis côté serveur",
+        "responses": {
+          "201": {
+            "description": "Pull request créée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "numero": {
+                      "type": "integer"
+                    },
+                    "branche": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "En-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "409": {
+            "description": "Rien à proposer, jeton absent, ou GitHub diverge du dépôt lu (rien n'est créé)"
+          },
+          "502": {
+            "description": "GitHub a refusé ou est injoignable (le brouillon est conservé)"
           }
         }
       }
