@@ -116,6 +116,7 @@ Sous-commandes de l'image `ghcr.io/silvainlud/cloud-infra-deployer:<tag>` (priv�
 | `DEPLOY_COOLIFY_ENVS_PATH` | `/api/v1/applications/{uuid}/envs` | route des variables (à confirmer selon la version de Coolify) |
 | `DEPLOY_SANTE_GRACE` | `30` | secondes après la fin du déploiement Coolify au-delà desquelles `running:starting` / `running:unknown` valent succès (voir ci-dessous) |
 | `DEPLOY_RATE_REPO` / `DEPLOY_RATE_RESSOURCE` | `20` / `10` | requêtes par minute et par dépôt / par ressource |
+| `DEPLOY_GITHUB_TOKEN`, `DEPLOY_GITHUB_REPO`, `DEPLOY_GITHUB_BASE_BRANCH`, `DEPLOY_GITHUB_API_URL` | (jeton absent) / `silvainlud/cloud-infra` / `main` / `https://api.github.com` | onglet Confirmations de l'interface : pull request sur cloud-infra, voir [docs/rust/CONFIRMATIONS.md](docs/rust/CONFIRMATIONS.md) |
 
 ### Pourquoi un jeton est refusé (journal d'audit)
 
