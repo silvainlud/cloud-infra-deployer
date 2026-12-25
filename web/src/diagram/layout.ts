@@ -249,7 +249,8 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
   });
   for (const n of nodes) {
     const r = rects.get(n.id);
-    if (r) n.style = { width: r.w, height: r.h, ...n.style };
+    // Dimensions connues d'avance : les nœuds s'affichent sans attendre la mesure du DOM.
+    if (r) { n.width = r.w; n.height = r.h; n.style = { width: r.w, height: r.h, ...n.style }; }
   }
   return { nodes, edges, rects };
 }
