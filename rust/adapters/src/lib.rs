@@ -3,6 +3,7 @@
 pub mod backup_http;
 pub mod coolify_deployer;
 pub mod coolify_http;
+pub mod databasus_http;
 pub mod deploy_state_fs;
 pub mod github_oidc;
 pub mod healthchecks_http;
@@ -13,6 +14,7 @@ pub mod store_fs;
 
 pub use coolify_deployer::HttpCoolifyDeployer;
 pub use coolify_http::HttpCoolify;
+pub use databasus_http::HttpDatabasus;
 pub use deploy_state_fs::FsDeployStateStore;
 pub use github_oidc::{GithubOidcVerifier, HttpJwks};
 pub use healthchecks_http::{HttpHealthchecks, HttpHealthchecksFactory};

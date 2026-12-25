@@ -310,3 +310,489 @@ mod tests {
         assert!(c.delete(&ck.uuid).await.is_err());
     }
 }
+
+// ---- Databasus ----
+
+use super::databasus::{
+    BackupConfig, Database, DatabasusPort, DbSettings, LimitedAccount, LimitedCheck, Notifier,
+    S3Storage, Storage, Webhook, Workspace,
+};
+
+#[derive(Default)]
+struct DbsState {
+    email: String,
+    password: String,
+    connected: bool,
+    version: String,
+    next: u32,
+    workspaces: Vec<Workspace>,
+    storages: Vec<(String, Storage, S3Storage)>,
+    notifiers: Vec<(String, Notifier)>,
+    /// (espace, base, mot de passe stocké)
+    databases: Vec<(Database, String)>,
+    configs: BTreeMap<String, BackupConfig>,
+    writes: Vec<String>,
+    fail: Option<BackupError>,
+}
+
+/// Faux Databasus : mêmes règles que l'API (secrets jamais relus, mot de passe conservé si omis à la mise à jour).
+#[derive(Clone, Default)]
+pub struct FakeDatabasus {
+    state: Arc<Mutex<DbsState>>,
+}
+
+impl FakeDatabasus {
+    pub fn new(email: &str, password: &str) -> Self {
+        let f = Self::default();
+        {
+            let mut s = f.state.lock().unwrap();
+            s.email = email.into();
+            s.password = password.into();
+            s.version = super::databasus::TARGET_VERSION.into();
+        }
+        f
+    }
+    pub fn set_version(&self, v: &str) {
+        self.state.lock().unwrap().version = v.into();
+    }
+    pub fn writes(&self) -> Vec<String> {
+        self.state.lock().unwrap().writes.clone()
+    }
+    pub fn fail_with(&self, e: Option<BackupError>) {
+        self.state.lock().unwrap().fail = e;
+    }
+    pub fn databases_of(&self, workspace_name: &str) -> Vec<Database> {
+        let s = self.state.lock().unwrap();
+        let Some(ws) = s.workspaces.iter().find(|w| w.name == workspace_name) else {
+            return vec![];
+        };
+        s.databases
+            .iter()
+            .filter(|(d, _)| d.workspace_id == ws.id)
+            .map(|(d, _)| d.clone())
+            .collect()
+    }
+    /// Mot de passe stocké pour une base (assertions de tests uniquement).
+    pub fn stored_password(&self, database_name: &str) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .databases
+            .iter()
+            .find(|(d, _)| d.name == database_name)
+            .map(|(_, p)| p.clone())
+    }
+    /// Clés S3 stockées pour un stockage (assertions de tests uniquement).
+    pub fn stored_s3_keys(&self, storage_name: &str) -> Option<(String, String)> {
+        self.state
+            .lock()
+            .unwrap()
+            .storages
+            .iter()
+            .find(|(_, s, _)| s.name == storage_name)
+            .map(|(_, _, k)| (k.s3_access_key.clone(), k.s3_secret_key.clone()))
+    }
+    pub fn notifiers_of(&self, workspace_name: &str) -> Vec<Notifier> {
+        let s = self.state.lock().unwrap();
+        let Some(ws) = s.workspaces.iter().find(|w| w.name == workspace_name) else {
+            return vec![];
+        };
+        s.notifiers
+            .iter()
+            .filter(|(w, _)| *w == ws.id)
+            .map(|(_, n)| n.clone())
+            .collect()
+    }
+    pub fn storages_of(&self, workspace_name: &str) -> Vec<Storage> {
+        let s = self.state.lock().unwrap();
+        let Some(ws) = s.workspaces.iter().find(|w| w.name == workspace_name) else {
+            return vec![];
+        };
+        s.storages
+            .iter()
+            .filter(|(w, _, _)| *w == ws.id)
+            .map(|(_, st, _)| st.clone())
+            .collect()
+    }
+    pub fn config_of(&self, database_name: &str) -> Option<BackupConfig> {
+        let s = self.state.lock().unwrap();
+        let id = s
+            .databases
+            .iter()
+            .find(|(d, _)| d.name == database_name)?
+            .0
+            .id
+            .clone();
+        s.configs.get(&id).cloned()
+    }
+    /// Pré-remplit un espace (état préexistant d'un test).
+    pub fn seed_workspace(&self, name: &str) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.next += 1;
+        let id = format!("ws-{}", s.next);
+        s.workspaces.push(Workspace {
+            id: id.clone(),
+            name: name.into(),
+        });
+        id
+    }
+    pub fn seed_database(
+        &self,
+        workspace_id: &str,
+        name: &str,
+        settings: DbSettings,
+        notifiers: Vec<String>,
+    ) -> String {
+        let mut s = self.state.lock().unwrap();
+        s.next += 1;
+        let id = format!("db-{}", s.next);
+        let pw = settings.password.clone();
+        let mut st = settings;
+        st.password.clear();
+        s.databases.push((
+            Database {
+                id: id.clone(),
+                name: name.into(),
+                workspace_id: workspace_id.into(),
+                settings: st,
+                notifier_ids: notifiers,
+            },
+            pw,
+        ));
+        id
+    }
+}
+
+fn dbs_err(status: u16, code: &str, detail: &str) -> BackupError {
+    BackupError::Databasus {
+        status,
+        code: code.into(),
+        detail: detail.into(),
+        fields: vec![],
+    }
+}
+
+impl FakeDatabasus {
+    fn with<T>(
+        &self,
+        w: impl FnOnce(&mut DbsState) -> Result<T, BackupError>,
+    ) -> Result<T, BackupError> {
+        let mut s = self.state.lock().unwrap();
+        if let Some(e) = s.fail.clone() {
+            return Err(e);
+        }
+        w(&mut s)
+    }
+    fn authed<T>(
+        &self,
+        w: impl FnOnce(&mut DbsState) -> Result<T, BackupError>,
+    ) -> Result<T, BackupError> {
+        self.with(|s| {
+            if !s.connected {
+                return Err(dbs_err(401, "UNAUTHORIZED", "session requise"));
+            }
+            w(s)
+        })
+    }
+}
+
+fn new_id(s: &mut DbsState, p: &str) -> String {
+    s.next += 1;
+    format!("{p}-{}", s.next)
+}
+
+#[async_trait]
+impl DatabasusPort for FakeDatabasus {
+    async fn connect(&self, email: &str, password: &str) -> Result<(), BackupError> {
+        self.with(|s| {
+            if s.email != email || s.password != password {
+                return Err(dbs_err(
+                    401,
+                    "INVALID_CREDENTIALS",
+                    "identifiants invalides",
+                ));
+            }
+            s.connected = true;
+            Ok(())
+        })
+    }
+    async fn version(&self) -> Result<String, BackupError> {
+        self.with(|s| Ok(s.version.clone()))
+    }
+    async fn list_workspaces(&self) -> Result<Vec<Workspace>, BackupError> {
+        self.authed(|s| Ok(s.workspaces.clone()))
+    }
+    async fn create_workspace(&self, name: &str) -> Result<Workspace, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("workspace {name}"));
+            let w = Workspace {
+                id: new_id(s, "ws"),
+                name: name.into(),
+            };
+            s.workspaces.push(w.clone());
+            Ok(w)
+        })
+    }
+    async fn list_storages(&self, ws: &str) -> Result<Vec<Storage>, BackupError> {
+        self.authed(|s| {
+            Ok(s.storages
+                .iter()
+                .filter(|(w, _, _)| w == ws)
+                .map(|(_, st, _)| st.clone())
+                .collect())
+        })
+    }
+    async fn create_storage(
+        &self,
+        ws: &str,
+        name: &str,
+        cfg: &S3Storage,
+    ) -> Result<Storage, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("storage {name}"));
+            let mut shown = cfg.clone();
+            shown.s3_access_key.clear();
+            shown.s3_secret_key.clear();
+            let st = Storage {
+                id: new_id(s, "st"),
+                name: name.into(),
+                settings: shown,
+            };
+            s.storages.push((ws.into(), st.clone(), cfg.clone()));
+            Ok(st)
+        })
+    }
+    async fn update_storage(
+        &self,
+        id: &str,
+        name: &str,
+        cfg: &S3Storage,
+    ) -> Result<Storage, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("storage-update {name}"));
+            let Some(e) = s.storages.iter_mut().find(|(_, st, _)| st.id == id) else {
+                return Err(dbs_err(404, "NOT_FOUND", "stockage inconnu"));
+            };
+            let mut shown = cfg.clone();
+            shown.s3_access_key.clear();
+            shown.s3_secret_key.clear();
+            e.1 = Storage {
+                id: id.into(),
+                name: name.into(),
+                settings: shown,
+            };
+            e.2 = cfg.clone();
+            Ok(e.1.clone())
+        })
+    }
+    async fn list_notifiers(&self, ws: &str) -> Result<Vec<Notifier>, BackupError> {
+        self.authed(|s| {
+            Ok(s.notifiers
+                .iter()
+                .filter(|(w, _)| w == ws)
+                .map(|(_, n)| n.clone())
+                .collect())
+        })
+    }
+    async fn create_notifier(
+        &self,
+        ws: &str,
+        name: &str,
+        w: &Webhook,
+    ) -> Result<Notifier, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("notifier {name}"));
+            let n = Notifier {
+                id: new_id(s, "nt"),
+                name: name.into(),
+                settings: w.clone(),
+            };
+            s.notifiers.push((ws.into(), n.clone()));
+            Ok(n)
+        })
+    }
+    async fn update_notifier(
+        &self,
+        id: &str,
+        name: &str,
+        w: &Webhook,
+    ) -> Result<Notifier, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("notifier-update {name}"));
+            let Some(e) = s.notifiers.iter_mut().find(|(_, n)| n.id == id) else {
+                return Err(dbs_err(404, "NOT_FOUND", "notifier inconnu"));
+            };
+            e.1 = Notifier {
+                id: id.into(),
+                name: name.into(),
+                settings: w.clone(),
+            };
+            Ok(e.1.clone())
+        })
+    }
+    async fn list_databases(&self, ws: &str) -> Result<Vec<Database>, BackupError> {
+        self.authed(|s| {
+            Ok(s.databases
+                .iter()
+                .filter(|(d, _)| d.workspace_id == ws)
+                .map(|(d, _)| d.clone())
+                .collect())
+        })
+    }
+    async fn check_limited_account(
+        &self,
+        _ws: &str,
+        st: &DbSettings,
+    ) -> Result<LimitedCheck, BackupError> {
+        self.authed(|_| {
+            Ok(LimitedCheck {
+                is_advisable: !st.username.starts_with("limited-"),
+                privileges: vec![],
+            })
+        })
+    }
+    async fn create_limited_account(
+        &self,
+        _ws: &str,
+        _st: &DbSettings,
+    ) -> Result<LimitedAccount, BackupError> {
+        self.authed(|s| {
+            s.writes.push("limited-account".into());
+            let n = new_id(s, "limited");
+            Ok(LimitedAccount {
+                username: n.clone(),
+                password: format!("pw-{n}"),
+            })
+        })
+    }
+    async fn create_database(
+        &self,
+        ws: &str,
+        name: &str,
+        st: &DbSettings,
+        notifiers: &[String],
+    ) -> Result<Database, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("database {name}"));
+            let mut shown = st.clone();
+            let pw = std::mem::take(&mut shown.password);
+            let d = Database {
+                id: new_id(s, "db"),
+                name: name.into(),
+                workspace_id: ws.into(),
+                settings: shown,
+                notifier_ids: notifiers.to_vec(),
+            };
+            s.databases.push((d.clone(), pw));
+            Ok(d)
+        })
+    }
+    async fn update_database(
+        &self,
+        id: &str,
+        name: &str,
+        st: &DbSettings,
+        notifiers: &[String],
+    ) -> Result<Database, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("database-update {name}"));
+            let Some(e) = s.databases.iter_mut().find(|(d, _)| d.id == id) else {
+                return Err(dbs_err(404, "NOT_FOUND", "base inconnue"));
+            };
+            let mut shown = st.clone();
+            if !shown.password.is_empty() {
+                e.1 = std::mem::take(&mut shown.password);
+            }
+            e.0.name = name.into();
+            e.0.settings = shown;
+            e.0.notifier_ids = notifiers.to_vec();
+            Ok(e.0.clone())
+        })
+    }
+    async fn read_backup_config(&self, db: &str) -> Result<BackupConfig, BackupError> {
+        self.authed(|s| Ok(s.configs.get(db).cloned().unwrap_or_default()))
+    }
+    async fn save_backup_config(
+        &self,
+        db: &str,
+        cfg: &BackupConfig,
+    ) -> Result<BackupConfig, BackupError> {
+        self.authed(|s| {
+            s.writes.push(format!("config {db}"));
+            let mut c = cfg.clone();
+            c.database_id.clear();
+            s.configs.insert(db.into(), c.clone());
+            Ok(c)
+        })
+    }
+}
+
+#[cfg(test)]
+mod databasus_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_session_is_required_and_secrets_are_never_read_back() {
+        let f = FakeDatabasus::new("a@b", "mdp");
+        assert!(f.list_workspaces().await.is_err());
+        assert!(f.connect("a@b", "mauvais").await.is_err());
+        f.connect("a@b", "mdp").await.unwrap();
+        let ws = f.create_workspace("Infra").await.unwrap();
+        let s3 = S3Storage {
+            kind: "S3".into(),
+            s3_bucket: "b".into(),
+            s3_access_key: "AK".into(),
+            s3_secret_key: "SK".into(),
+            ..Default::default()
+        };
+        let st = f.create_storage(&ws.id, "s3", &s3).await.unwrap();
+        assert!(st.settings.s3_access_key.is_empty());
+        assert_eq!(f.stored_s3_keys("s3"), Some(("AK".into(), "SK".into())));
+        let db = DbSettings {
+            kind: "POSTGRES_LOGICAL".into(),
+            username: "u".into(),
+            password: "secret".into(),
+            ..Default::default()
+        };
+        let d = f.create_database(&ws.id, "kc", &db, &[]).await.unwrap();
+        assert!(d.settings.password.is_empty());
+        let upd = DbSettings {
+            password: String::new(),
+            host: "h2".into(),
+            ..db.clone()
+        };
+        f.update_database(&d.id, "kc", &upd, &[]).await.unwrap();
+        assert_eq!(
+            f.stored_password("kc").as_deref(),
+            Some("secret"),
+            "mot de passe conservé"
+        );
+    }
+
+    #[tokio::test]
+    async fn limited_accounts_are_recognised() {
+        let f = FakeDatabasus::new("a", "b");
+        f.connect("a", "b").await.unwrap();
+        let admin = DbSettings {
+            username: "postgres".into(),
+            ..Default::default()
+        };
+        assert!(
+            f.check_limited_account("w", &admin)
+                .await
+                .unwrap()
+                .is_advisable
+        );
+        let acc = f.create_limited_account("w", &admin).await.unwrap();
+        let limited = DbSettings {
+            username: acc.username,
+            ..Default::default()
+        };
+        assert!(
+            !f.check_limited_account("w", &limited)
+                .await
+                .unwrap()
+                .is_advisable
+        );
+    }
+}
