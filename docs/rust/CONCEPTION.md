@@ -53,3 +53,11 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 2. Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, pipeline `deploiement`.
 3. Synchronisations sauvegardes (Databasus, Zerobyte, Healthchecks), Traefik, crons.
 4. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
+
+## Développer en local
+
+Dans le devcontainer, `DEPLOYER_AUTH_DEV=1` est déjà défini et le dépôt voisin `../cloud-infra` est monté en lecture seule sur `/cloud-infra` (il doit exister à côté de ce dépôt, sinon le conteneur ne démarre pas).
+
+- API : `cargo run -p deployer-web` depuis `rust/` (écoute sur le port 8080).
+- Front : `npm run dev` dans `web/` (port 5173, proxy vers l'API) ; `npm run build` produit `web/dist`, servi par l'API.
+- Swagger : <http://localhost:8080/api/docs> (mode développement uniquement).
