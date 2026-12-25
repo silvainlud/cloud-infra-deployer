@@ -104,6 +104,7 @@ fn env(with_traefik: bool) -> Env {
         version: "t".into(),
         backups: None,
         traefik: with_traefik.then(|| Arc::new(m)),
+        crons: None,
     });
     Env {
         gw,

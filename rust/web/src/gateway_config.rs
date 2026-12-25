@@ -202,6 +202,23 @@ pub fn build_backups(
 /// Synchronisation Traefik, active si `DEPLOY_TRAEFIK_FILE` est défini. `DEPLOY_TRAEFIK_COOLIFY` désigne la paire
 /// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui porte les deux serveurs). Un `traefik.yaml` invalide
 /// interdit le démarrage.
+/// Volet crons : actif dès qu'une ressource a un bloc `crons` (et que la section `sauvegardes` fournit les URL Healthchecks).
+pub fn build_crons(
+    resources: &ResourcesConfig,
+    env: deployer_application::backups::EnvFn,
+) -> Option<Arc<deployer_application::crons::CronsManager>> {
+    if !resources.resources.values().any(|r| r.crons.is_some()) {
+        return None;
+    }
+    let base = resources.backups.as_ref()?.healthchecks_url.clone();
+    deployer_application::crons::CronsManager::new(
+        resources.clone(),
+        env,
+        Arc::new(deployer_adapters::HttpHealthchecksFactory { base }),
+    )
+    .map(Arc::new)
+}
+
 pub fn build_traefik(
     cfg: &GatewayConfig,
     env: EnvFn,

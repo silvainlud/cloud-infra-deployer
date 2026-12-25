@@ -515,6 +515,221 @@
             }
           }
         }
+      },
+      "CronsDemande": {
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Absent = simulation."
+          },
+          "supprimer_orphelins": {
+            "type": "boolean",
+            "description": "Absent = vrai : le fichier poussé est la source de vérité."
+          },
+          "plan": {
+            "$ref": "#/components/schemas/CronsPlan"
+          }
+        }
+      },
+      "CronsPlan": {
+        "type": "object",
+        "required": [
+          "version",
+          "ressource",
+          "crons",
+          "sha256"
+        ],
+        "description": "Plan produit par `deployer-web valider-crons` ; revalidé en entier par la gateway.",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "ressource": {
+            "type": "string"
+          },
+          "purge_complete": {
+            "type": "boolean"
+          },
+          "crons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "cle": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "nom": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "cron": {
+                  "type": "string"
+                },
+                "fuseau": {
+                  "type": "string"
+                },
+                "periode_s": {
+                  "type": "integer"
+                },
+                "grace_s": {
+                  "type": "integer"
+                },
+                "adopter": {
+                  "type": "string"
+                },
+                "canaux": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "actif": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "sha256": {
+            "type": "string"
+          }
+        }
+      },
+      "CronsAcceptee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "reussi",
+              "echec"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CronsOperation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "etat": {
+            "type": "string",
+            "enum": [
+              "en_cours",
+              "reussi",
+              "echec"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "ressource": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "debut": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fin": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "erreur": {
+            "type": "string"
+          },
+          "rapport": {
+            "type": "object",
+            "properties": {
+              "dry_run": {
+                "type": "boolean"
+              },
+              "ressource": {
+                "type": "string"
+              },
+              "echecs": {
+                "type": "integer"
+              },
+              "avertissements": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "elements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "cron",
+                        "check"
+                      ]
+                    },
+                    "cle": {
+                      "type": "string"
+                    },
+                    "slug": {
+                      "type": "string"
+                    },
+                    "etat": {
+                      "type": "string",
+                      "enum": [
+                        "cree",
+                        "mis_a_jour",
+                        "adopte",
+                        "inchange",
+                        "pause",
+                        "supprime",
+                        "orphelin",
+                        "echec"
+                      ]
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "url_ping": {
+                      "type": "string",
+                      "description": "Seulement en application réelle."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -1830,6 +2045,176 @@
             }
           }
         ]
+      }
+    },
+    "/v1/crons/syncs": {
+      "post": {
+        "summary": "Lance la synchronisation du plan de crons d'une ressource avec Healthchecks (simulation par défaut)",
+        "tags": [
+          "crons"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CronsDemande"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Opération acceptée, exécutée en arrière-plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CronsAcceptee"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "requete_invalide : plan absent, sans ressource ou invalide, ressource sans crons, variable HC_API_KEY_<NS> absente de la gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : dépôt, ref, environnement ou workflow hors du bloc crons de la ressource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : une synchronisation est déjà en cours pour cette ressource (en-tête Retry-After, champ actif)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "corps_trop_volumineux (limite 64 Kio)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes : limite de débit (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : clés du jeton momentanément indisponibles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crons/syncs/{id}": {
+      "get": {
+        "summary": "État et rapport d'une synchronisation de crons, avec les URL de ping (réservé au dépôt qui l'a lancée)",
+        "tags": [
+          "crons"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Opération",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CronsOperation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "introuvable : opération inconnue ou lancée par un autre dépôt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

@@ -114,6 +114,7 @@ fn env() -> Env {
         version: "t".into(),
         backups: Some(backups),
         traefik: None,
+        crons: None,
     });
     Env { gw, journal, hc }
 }

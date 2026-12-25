@@ -24,13 +24,13 @@ use std::sync::Arc;
 /// Options avant ou après l'argument positionnel (jobs.yaml). `bools` : options sans valeur ; `values` : options avec valeur
 /// (`--opt valeur` ou `--opt=valeur`). Une option booléenne accepte `--opt=false`.
 #[derive(Default)]
-struct Args {
-    pos: Vec<String>,
+pub(crate) struct Args {
+    pub(crate) pos: Vec<String>,
     values: BTreeMap<String, String>,
     flags: BTreeMap<String, bool>,
 }
 
-fn parse_args(args: &[String], bools: &[&str], values: &[&str]) -> Result<Args, String> {
+pub(crate) fn parse_args(args: &[String], bools: &[&str], values: &[&str]) -> Result<Args, String> {
     let mut a = Args::default();
     let mut it = args.iter();
     while let Some(x) = it.next() {
@@ -68,10 +68,10 @@ fn parse_args(args: &[String], bools: &[&str], values: &[&str]) -> Result<Args, 
 }
 
 impl Args {
-    fn flag(&self, n: &str, default: bool) -> bool {
+    pub(crate) fn flag(&self, n: &str, default: bool) -> bool {
         self.flags.get(n).copied().unwrap_or(default)
     }
-    fn value(&self, n: &str) -> String {
+    pub(crate) fn value(&self, n: &str) -> String {
         self.values.get(n).cloned().unwrap_or_default()
     }
 }

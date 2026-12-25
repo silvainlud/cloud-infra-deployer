@@ -18,7 +18,7 @@ use deployer_web::{
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: deployer-web [serve] | gateway [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
+const USAGE: &str = "usage: deployer-web [serve] | gateway [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | valider-crons <crons.yaml> [--racine dir] [--ressource alias] [--maximum n] [--plan plan.json] | ecrire-crons <crons.yaml> --reponse reponse.json [--racine dir] [--sortie sortie.json] | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
 
 fn init_logs() {
     tracing_subscriber::fmt()
@@ -81,6 +81,16 @@ async fn main() {
                 fail(&e)
             }
         }
+        Some("valider-crons") => {
+            if let Err(e) = deployer_web::cli_crons::validate_crons(rest, &mut std::io::stdout()) {
+                fail(&e)
+            }
+        }
+        Some("ecrire-crons") => {
+            if let Err(e) = deployer_web::cli_crons::write_crons(rest, &mut std::io::stdout()) {
+                fail(&e)
+            }
+        }
         Some("diagnostic") => {
             if let Err(e) = cli::diagnostic(rest, &process_env, &mut std::io::stdout()).await {
                 fail(&e)
@@ -124,6 +134,11 @@ async fn start_gateway(
     if backups.is_some() {
         tracing::info!("volet sauvegardes actif (/v1/sauvegardes)");
     }
+    let crons =
+        deployer_web::gateway_config::build_crons(&resources, Arc::new(|k: &str| process_env(k)));
+    if crons.is_some() {
+        tracing::info!("synchronisation des crons active (/v1/crons)");
+    }
     let traefik = deployer_web::gateway_config::build_traefik(gcfg, &process_env)?;
     if let Some(t) = &traefik {
         // balayage des services éphémères orphelins d'un arrêt brutal ; un échec ne bloque pas le démarrage
@@ -161,6 +176,7 @@ async fn start_gateway(
             version: version(),
             backups,
             traefik,
+            crons,
         }),
     ))
 }

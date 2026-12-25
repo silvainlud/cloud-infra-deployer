@@ -31,6 +31,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/traefik/etat"),
     ("POST", "/v1/traefik/proxy"),
     ("GET", "/v1/traefik/proxy/{id}"),
+    ("POST", "/v1/crons/syncs"),
+    ("GET", "/v1/crons/syncs/{id}"),
 ];
 
 #[derive(Clone)]
@@ -42,6 +44,8 @@ pub struct GatewayState {
     pub backups: Option<Arc<BackupManager>>,
     /// Synchronisation Traefik (`DEPLOY_TRAEFIK_FILE`) ; absent = routes `/v1/traefik` non montées.
     pub traefik: Option<Arc<TraefikManager>>,
+    /// Synchronisation des crons (`crons` des ressources) ; absent = routes `/v1/crons` non montées.
+    pub crons: Option<Arc<deployer_application::crons::CronsManager>>,
 }
 
 pub fn gateway_router(state: GatewayState) -> Router {
@@ -67,6 +71,12 @@ pub fn gateway_router(state: GatewayState) -> Router {
             .route("/v1/traefik/etat", get(t::state))
             .route("/v1/traefik/proxy", post(t::proxy))
             .route("/v1/traefik/proxy/{id}", get(t::proxy_read));
+    }
+    if state.crons.is_some() {
+        use crate::gateway_crons as c;
+        r = r
+            .route("/v1/crons/syncs", post(c::start))
+            .route("/v1/crons/syncs/{id}", get(c::read));
     }
     r.layer(middleware::from_fn(no_store)).with_state(state)
 }

@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod cli;
 pub mod cli_backups;
+pub mod cli_crons;
 pub mod config;
 pub mod docs;
 pub mod dotenv_local;
@@ -10,6 +11,7 @@ pub mod endpoints;
 pub mod gateway;
 pub mod gateway_backups;
 pub mod gateway_config;
+pub mod gateway_crons;
 pub mod gateway_traefik;
 pub mod routes;
 pub mod status;
