@@ -1,14 +1,22 @@
 import { BaseEdge, type EdgeProps, getSmoothStepPath } from "@xyflow/react";
 import type { EdgeData } from "./layout";
+import { roundedPath } from "./route";
 
-/** Lien orthogonal dont la pastille de port peut glisser le long du tracé pour ne recouvrir aucune autre. */
+/** Lien orthogonal qui contourne les cartes ; la pastille de port glisse le long du tracé pour ne recouvrir aucune autre. */
 export function FlowEdge(props: EdgeProps) {
-  const { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data } = props;
-  const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 });
-  const sh = (data as EdgeData | undefined)?.labelShift ?? { dx: 0, dy: 0 };
+  const { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition } = props;
+  const data = props.data as EdgeData | undefined;
+  let path: string, lx: number, ly: number;
+  if (data?.route && data.labelPos) {
+    path = roundedPath(data.route);
+    lx = data.labelPos.x; ly = data.labelPos.y;
+  } else {
+    const [p, x, y] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8 });
+    path = p; lx = x + (data?.labelShift?.dx ?? 0); ly = y + (data?.labelShift?.dy ?? 0);
+  }
   return (
     <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} markerStart={props.markerStart} style={props.style} interactionWidth={props.interactionWidth}
-      label={props.label} labelX={lx + sh.dx} labelY={ly + sh.dy} labelStyle={props.labelStyle} labelShowBg={props.labelShowBg}
+      label={props.label} labelX={lx} labelY={ly} labelStyle={props.labelStyle} labelShowBg={props.labelShowBg}
       labelBgStyle={props.labelBgStyle} labelBgPadding={props.labelBgPadding} labelBgBorderRadius={props.labelBgBorderRadius} />
   );
 }

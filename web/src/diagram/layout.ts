@@ -1,6 +1,7 @@
 import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { Via } from "../types";
+import { labelAnchor, type Pt, routeEdges } from "./route";
 import { type Endpoint, type Level, type Model, type ResolvedFlow, type StackM, VIA_COLOR } from "./model";
 
 export const SIZE = {
@@ -19,7 +20,7 @@ export interface LayoutOpts {
   proxyAll?: boolean;
 }
 export type EdgeRole = "direct" | "proxy-in" | "proxy-out";
-export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number } }
+export interface EdgeData extends Record<string, unknown> { flows: ResolvedFlow[]; via: Via; uncertain: boolean; role: EdgeRole; labelShift?: { dx: number; dy: number }; route?: Pt[]; labelPos?: Pt }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Layout { nodes: Node[]; edges: Edge[]; rects: Map<string, Rect>; overlays: Map<string, Rect> }
 
@@ -172,7 +173,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       const items: Item[] = stacks.map((s) => ({ id: s.id, ...stackSize.get(s.id)! }));
       if (!items.length) continue;
       const pairs = edgePairs.map(([a, b]) => [ownerOf(a), ownerOf(b)] as [string, string]);
-      const blk = layoutBlock(items, pairs, { nodesep: 24, ranksep: 70, cols: 4 });
+      const blk = layoutBlock(items, pairs, { nodesep: 52, ranksep: 90, cols: 4 });
       // Marge supplémentaire côté Traefik (gauche) et hôte (droite) : ils débordent à moitié sur la bordure.
       const padL = ZONE_PAD + (usedTraefik.has(zid) ? SIZE.traefik.w / 2 + 16 : 0);
       const padR = ZONE_PAD + (usedIds.has(`host:${zid}`) ? SIZE.host.w / 2 + 16 : 0);
@@ -249,7 +250,7 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       for (let dx = -1600; dx <= 1600; dx += 30) for (let dy = -1200; dy <= 1200; dy += 30) {
         const cand = { x: card.x + dx, y: card.y + dy, ...size };
         const d = Math.hypot(cand.x + size.w / 2 - (card.x + card.w / 2), cand.y + size.h / 2 - (card.y + card.h / 2));
-        if (d >= bestD || obstacles.some((o) => hit(cand, o, 14))) continue;
+        if (d >= bestD || obstacles.some((o) => hit(cand, o, 44))) continue;
         best = cand; bestD = d;
       }
       // Aucune place libre : on ancre sur la carte, en recouvrant (les voisins recouverts sont estompés par la page).
@@ -297,6 +298,19 @@ export function buildLayout(model: Model, opts: LayoutOpts): Layout {
       ...(touchesOverlay(e.source) || touchesOverlay(e.target) ? { zIndex: 1100, interactionWidth: 0 } : {}),
     };
   });
+  // Liens orthogonaux qui contournent les cartes (les nœuds ne sont pas déplaçables : les tracés restent valables).
+  const obstacles = [...rects.entries()]
+    .filter(([id]) => !id.startsWith("zone:") && !(inflow && model.stacks.has(id) && isExpanded(id)))
+    .map(([id, rect]) => ({ id, rect }));
+  const requests = edges.flatMap((e) => {
+    const a = rects.get(e.source), b = rects.get(e.target);
+    if (!a || !b) return [];
+    const ignore = new Set<string>();
+    for (const id of [e.source, e.target]) { const c = model.containers.get(id); if (c) ignore.add(`overlay:${c.stack}`); }
+    return [{ id: e.id, a, b, sh: e.sourceHandle ?? "s-r", th: e.targetHandle ?? "t-l", ignore }];
+  });
+  const routes = routeEdges(requests, obstacles);
+  for (const e of edges) if (routes.has(e.id)) (e.data as EdgeData).route = routes.get(e.id);
   spreadLabels(edges, rects);
   for (const n of nodes) {
     const r = rects.get(n.id);
@@ -313,19 +327,27 @@ function spreadLabels(edges: Edge[], rects: Map<string, Rect>) {
   const placed: Rect[] = [];
   for (const e of edges) {
     if (!e.label) continue;
+    const data = e.data as EdgeData;
     const a = rects.get(e.source), b = rects.get(e.target);
     if (!a || !b) continue;
-    const s = handlePoint(a, e.sourceHandle ?? "s-r"), t = handlePoint(b, e.targetHandle ?? "t-l");
-    const w = String(e.label).length * 6.5 + 14, h = 18;
-    const horizontalFirst = (e.sourceHandle ?? "s-r").endsWith("r") || (e.sourceHandle ?? "").endsWith("l");
-    const cx = (s.x + t.x) / 2, cy = (s.y + t.y) / 2;
-    const free = (dx: number, dy: number) => !placed.some((p) => cx + dx - w / 2 < p.x + p.w + 3 && cx + dx + w / 2 + 3 > p.x && cy + dy - h / 2 < p.y + p.h + 3 && cy + dy + h / 2 + 3 > p.y);
-    let shift = { dx: 0, dy: 0 };
-    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
-      const cand = horizontalFirst ? { dx: 0, dy: k * 22 } : { dx: k * (w + 6), dy: 0 };
-      if (free(cand.dx, cand.dy)) { shift = cand; break; }
+    let cx: number, cy: number, axis: "x" | "y";
+    if (data.route) {
+      const an = labelAnchor(data.route);
+      cx = an.x; cy = an.y; axis = an.axis;
+    } else {
+      const s = handlePoint(a, e.sourceHandle ?? "s-r"), t = handlePoint(b, e.targetHandle ?? "t-l");
+      cx = (s.x + t.x) / 2; cy = (s.y + t.y) / 2;
+      axis = (e.sourceHandle ?? "s-r").endsWith("r") || (e.sourceHandle ?? "").endsWith("l") ? "y" : "x";
     }
-    placed.push({ x: cx + shift.dx - w / 2, y: cy + shift.dy - h / 2, w, h });
-    (e.data as EdgeData).labelShift = shift;
+    const w = String(e.label).length * 6.5 + 14, h = 18;
+    const free = (x: number, y: number) => !placed.some((p) => x - w / 2 < p.x + p.w + 3 && x + w / 2 + 3 > p.x && y - h / 2 < p.y + p.h + 3 && y + h / 2 + 3 > p.y);
+    let pos = { x: cx, y: cy };
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
+      const cand = axis === "y" ? { x: cx, y: cy + k * 22 } : { x: cx + k * (w + 6), y: cy };
+      if (free(cand.x, cand.y)) { pos = cand; break; }
+    }
+    placed.push({ x: pos.x - w / 2, y: pos.y - h / 2, w, h });
+    data.labelPos = pos;
+    data.labelShift = { dx: pos.x - cx, dy: pos.y - cy };
   }
 }

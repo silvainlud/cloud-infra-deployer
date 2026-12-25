@@ -225,7 +225,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         <div ref={wrapRef} className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
           <ReactFlow
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}
-            nodesConnectable={false} elementsSelectable={false} zoomOnDoubleClick={false}
+            nodesConnectable={false} nodesDraggable={false} elementsSelectable={false} zoomOnDoubleClick={false}
             onNodeClick={(ev, n) => {
               if (n.type === "zone") return;
               setSelection({ type: "node", id: n.type === "stackGroup" ? (n.data as unknown as { stack: { id: string } }).stack.id : n.id });
