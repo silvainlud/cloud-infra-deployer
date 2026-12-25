@@ -498,6 +498,62 @@
             "description": "Identifiant du déploiement (`deploiement_id` du résultat)"
           }
         }
+      },
+      "PipelineEntree": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "required"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "example": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "Pipeline": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "inputs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Valeur à passer dans `pipeline` de POST /api/tasks."
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "launchable": {
+            "type": "boolean"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Vrai si la pipeline n'écrit rien en dehors de son suivi."
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineEntree"
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -520,6 +576,15 @@
             }
           }
         }
+      },
+      "RoleOperateurRequis": {
+        "description": "Rôle opérateur requis"
+      },
+      "MenuNonConfigure": {
+        "description": "Menu non configuré"
+      },
+      "TacheInconnue": {
+        "description": "Tâche inconnue (ou lancée par un autre dépôt, avec le jeton GitHub)"
       }
     }
   },
@@ -529,471 +594,14 @@
     }
   ],
   "paths": {
-    "/healthz": {
-      "get": {
-        "summary": "Santé (interface et port GitHub)",
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "ok",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/auth/login": {
-      "get": {
-        "summary": "Ouvre une session (identité fixe en mode dev)",
-        "security": [],
-        "responses": {
-          "303": {
-            "description": "Redirection vers /"
-          }
-        }
-      }
-    },
-    "/auth/logout": {
-      "post": {
-        "summary": "Ferme la session",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/XRequestedWith"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "ok"
-          }
-        }
-      }
-    },
-    "/api/me": {
-      "get": {
-        "summary": "Identité et rôle courants",
-        "responses": {
-          "200": {
-            "description": "Identité",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/pipelines": {
-      "get": {
-        "summary": "Pipelines lançables par l'appelant, avec leurs entrées",
-        "responses": {
-          "200": {
-            "description": "Liste",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Libre"
-                  }
-                },
-                "example": [
-                  {
-                    "id": "deploiement",
-                    "title": "Déploiement d'une ressource (workflow GitHub)",
-                    "description": "…",
-                    "launchable": true,
-                    "read_only": false,
-                    "inputs": [
-                      {
-                        "name": "ressource",
-                        "type": "string",
-                        "required": true,
-                        "description": "Alias de la ressource dans ressources.yaml."
-                      },
-                      {
-                        "name": "valeur",
-                        "type": "string",
-                        "required": true,
-                        "description": "Nouvelle valeur de la variable déclarée pour la ressource."
-                      },
-                      {
-                        "name": "cle_idempotence",
-                        "type": "string",
-                        "required": true,
-                        "description": "Clé d'idempotence (1 à 128 caractères)."
-                      },
-                      {
-                        "name": "rollback",
-                        "type": "boolean",
-                        "required": false,
-                        "description": "Mémoriser l'ancienne valeur pour permettre un retour arrière."
-                      }
-                    ]
-                  },
-                  {
-                    "id": "deploiement-retour-arriere",
-                    "title": "Retour arrière d'un déploiement (workflow GitHub)",
-                    "launchable": true,
-                    "read_only": false,
-                    "inputs": [
-                      {
-                        "name": "id",
-                        "type": "string",
-                        "required": true,
-                        "description": "Identifiant du déploiement à annuler."
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "$ref": "#/components/responses/Interdit"
-          }
-        },
-        "description": "Sur l'écouteur de l'interface : les pipelines de l'interface. Sur le port GitHub (jeton OIDC) : les pipelines des workflows (`deploiement`, `deploiement-retour-arriere`, `sauvegardes-synchronisation`, `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy`, `crons-synchronisation`), dans la mesure où le volet est activé.",
-        "security": [
-          {
-            "session": []
-          },
-          {
-            "githubOidc": []
-          }
-        ]
-      }
-    },
-    "/api/diagram": {
-      "get": {
-        "summary": "Diagramme (reseau.yaml) avec les écarts de cohérence",
-        "responses": {
-          "200": {
-            "description": "Diagramme",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/diagram/status": {
-      "get": {
-        "summary": "État Coolify des stacks du diagramme (lecture seule, mis en cache 10 s)",
-        "responses": {
-          "200": {
-            "description": "Une entrée par dossier du dépôt lié à Coolify ; les équipes illisibles sont listées dans `unreachable` et leurs ressources sont en état « unknown »",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/traefik": {
-      "get": {
-        "summary": "Synchronisations Traefik : cibles, verrou global et dernières opérations (lecture seule)",
-        "responses": {
-          "200": {
-            "description": "`actif: false` si DEPLOY_TRAEFIK_FILE n'est pas défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret). Toujours : `configuration` (variables manquantes), `depot` (routes par serveur avec exposition, `synchronisation`, `dynamique` : fichiers Traefik dynamiques parsés, valeurs secrètes masquées), `deploye` (dernière synchronisation réussie par cible, noms de fichiers) et `simulation` (non disponible, avec la raison)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/crons": {
-      "get": {
-        "summary": "Synchronisations de crons : dernières opérations, sans URL de ping (lecture seule)",
-        "responses": {
-          "200": {
-            "description": "`actif: false` si aucune ressource n'a de bloc crons ; sinon les opérations avec leurs rapports",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/applications": {
-      "get": {
-        "summary": "Applications déployables (ressources.yaml) : valeur courante, liens, dernier déploiement lancé depuis l'interface",
-        "description": "Changer la version = tâche `deploiement-application` (`POST /api/tasks`, entrées `ressource` et `valeur`, rôle opérateur).",
-        "responses": {
-          "200": {
-            "description": "`actif: false` sans DEPLOY_RESSOURCES_FILE ; sinon `applications` (alias, variable, motif, valeur_courante ou erreur, depots, coolify_url, dernier) et `peut_deployer`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/sauvegardes": {
-      "get": {
-        "summary": "État des sauvegardes : jobs de jobs.yaml, état Healthchecks, joignabilité des outils, synchronisations",
-        "responses": {
-          "200": {
-            "description": "Un outil injoignable donne un état inconnu, jamais une erreur ; `jobs_error` si jobs.yaml est invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Volet sauvegardes non configuré"
-          }
-        }
-      }
-    },
-    "/api/confirmations": {
-      "get": {
-        "summary": "Éléments « à confirmer » de cloud-infra, brouillon des décisions, aperçu du diff et état de la publication (lecture seule, tout compte autorisé)",
-        "responses": {
-          "200": {
-            "description": "Vue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConfirmationsVue"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Onglet non configuré"
-          }
-        }
-      }
-    },
-    "/api/confirmations/decision": {
-      "put": {
-        "summary": "Confirme, infirme ou remet en attente un élément (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite, jamais dans cloud-infra",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConfirmationDecision"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Décision enregistrée"
-          },
-          "400": {
-            "description": "Décision inconnue ou en-tête manquant"
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "description": "Rôle opérateur requis"
-          },
-          "404": {
-            "description": "Élément absent du dépôt"
-          }
-        }
-      }
-    },
-    "/api/depot": {
-      "get": {
-        "summary": "Fraîcheur du clone cloud-infra lu : révision (SHA, sujet, date, cible du lien current), âge, indicateur « périmé » selon DEPLOYER_REPO_MAX_AGE (15m par défaut) et disponibilité de la synchronisation immédiate (lecture seule, tout compte autorisé)",
-        "responses": {
-          "200": {
-            "description": "État du dépôt lu",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Non configuré"
-          }
-        }
-      }
-    },
-    "/api/depot/webhook": {
-      "post": {
-        "summary": "Webhook GitHub push : déclenche la synchronisation du clone en arrière-plan. Sans session : signature HMAC-SHA256 du corps dans X-Hub-Signature-256 (secret DEPLOYER_REPO_WEBHOOK_SECRET) ; ping accepté, autres événements ignorés",
-        "responses": {
-          "200": {
-            "description": "Ping ou événement ignoré"
-          },
-          "202": {
-            "description": "Synchronisation lancée"
-          },
-          "401": {
-            "description": "Signature absente ou invalide, ou webhook non configuré"
-          }
-        }
-      }
-    },
-    "/api/conformite": {
-      "get": {
-        "summary": "En-tête de suivi commun du menu Conformité : changements en attente par source (confirmations, liaisons .coolify.yaml), aperçu du diff global, état de la publication, dernière pull request et raison éventuelle du blocage (lecture seule, tout compte autorisé)",
-        "responses": {
-          "200": {
-            "description": "Suivi",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Menu non configuré"
-          }
-        }
-      }
-    },
-    "/api/conformite/coolify": {
-      "get": {
-        "summary": "Liaisons .coolify.yaml par stack : état (lié, manquant, incohérent, illisible, non vérifiable), anomalies détaillées contre Coolify (lecture seule), candidats, correction proposée et état du brouillon (lecture seule, tout compte autorisé)",
-        "responses": {
-          "200": {
-            "description": "Vue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Menu non configuré"
-          }
-        }
-      }
-    },
-    "/api/conformite/coolify/brouillon": {
-      "put": {
-        "summary": "Ajoute au brouillon la correction proposée pour une stack, ou la retire (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "stack",
-                  "action"
-                ],
-                "properties": {
-                  "stack": {
-                    "type": "string"
-                  },
-                  "action": {
-                    "enum": [
-                      "ajouter",
-                      "retirer"
-                    ]
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Brouillon modifié"
-          },
-          "400": {
-            "description": "Action inconnue ou en-tête manquant"
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "description": "Rôle opérateur requis"
-          },
-          "404": {
-            "description": "Stack ou brouillon introuvable"
-          },
-          "409": {
-            "description": "Aucune correction à proposer pour cette stack"
-          }
-        }
-      }
-    },
     "/api/tasks": {
       "post": {
-        "summary": "Lance une tâche (point d'entrée unique) : droits, limitation de débit, validation des entrées, ligne d'exécution, réponse 202 ; exécution asynchrone",
+        "tags": [
+          "Tâches"
+        ],
+        "operationId": "lancerTache",
+        "summary": "Lancer une tâche",
+        "description": "Lance une tâche (point d'entrée unique) : droits, limitation de débit, validation des entrées, ligne d'exécution, réponse 202 ; exécution asynchrone.\n\nSession : rôle opérateur et en-tête `X-Requested-With`. Jeton GitHub : revendications vérifiées par pipeline (dépôt, environnement, branche, liste blanche de la ressource ou du volet). Les entrées inconnues sont refusées (422), jamais ignorées. Une tâche de même clé d'exclusion déjà en cours donne 409 `deja_en_cours` (les trois pipelines Traefik partagent un verrou, un déploiement l'a par ressource). Le résultat conserve le corps de l'ancienne opération sous `resultat` (par exemple `etat`, `cibles`, `rapport`).",
         "parameters": [
           {
             "name": "X-Requested-With",
@@ -1147,6 +755,13 @@
                     "pipeline": "conformite-pull-request",
                     "params": {}
                   }
+                },
+                "pr-confirmations": {
+                  "summary": "Pull request des confirmations (interface)",
+                  "value": {
+                    "pipeline": "confirmations-pull-request",
+                    "params": {}
+                  }
                 }
               }
             }
@@ -1228,7 +843,6 @@
             "description": "Corps trop grand (768 Kio au plus)"
           }
         },
-        "description": "Session : rôle opérateur et en-tête `X-Requested-With`. Jeton GitHub : revendications vérifiées par pipeline (dépôt, environnement, branche, liste blanche de la ressource ou du volet). Les entrées inconnues sont refusées (422), jamais ignorées. Une tâche de même clé d'exclusion déjà en cours donne 409 `deja_en_cours` (les trois pipelines Traefik partagent un verrou, un déploiement l'a par ressource). Le résultat conserve le corps de l'ancienne opération sous `resultat` (par exemple `etat`, `cibles`, `rapport`).",
         "security": [
           {
             "session": []
@@ -1239,7 +853,12 @@
         ]
       },
       "get": {
-        "summary": "Dernières tâches (sans traces détaillées)",
+        "tags": [
+          "Tâches"
+        ],
+        "operationId": "rechercherTaches",
+        "summary": "Rechercher des tâches",
+        "description": "Dernières tâches (sans traces détaillées)",
         "parameters": [
           {
             "name": "limit",
@@ -1297,7 +916,12 @@
     },
     "/api/tasks/{id}": {
       "get": {
-        "summary": "Exécution complète : entrées, traces (info, avertissements, erreurs), étapes et rapport, constats",
+        "tags": [
+          "Tâches"
+        ],
+        "operationId": "lireTache",
+        "summary": "Lire une tâche",
+        "description": "Exécution complète : entrées, traces (info, avertissements, erreurs), étapes et rapport, constats.\n\nAvec le jeton GitHub, seules les tâches lancées par le même dépôt se lisent (404 sinon).",
         "parameters": [
           {
             "name": "id",
@@ -1323,7 +947,7 @@
             "$ref": "#/components/responses/NonAuthentifie"
           },
           "404": {
-            "description": "Inconnue"
+            "$ref": "#/components/responses/TacheInconnue"
           }
         },
         "security": [
@@ -1333,13 +957,17 @@
           {
             "githubOidc": []
           }
-        ],
-        "description": "Avec le jeton GitHub, seules les tâches lancées par le même dépôt se lisent (404 sinon)."
+        ]
       }
     },
     "/api/tasks/{id}/result": {
       "get": {
-        "summary": "Résultat d'une tâche : 202 tant qu'elle tourne, 200 une fois finie (réussie ou échouée, voir `statut`)",
+        "tags": [
+          "Tâches"
+        ],
+        "operationId": "lireResultatTache",
+        "summary": "Lire le résultat d'une tâche",
+        "description": "Résultat d'une tâche : 202 tant qu'elle tourne, 200 une fois finie (réussie ou échouée, voir `statut`)",
         "parameters": [
           {
             "name": "id",
@@ -1423,7 +1051,7 @@
             "$ref": "#/components/responses/NonAuthentifie"
           },
           "404": {
-            "description": "Inconnue"
+            "$ref": "#/components/responses/TacheInconnue"
           }
         },
         "security": [
@@ -1435,6 +1063,605 @@
           }
         ]
       }
+    },
+    "/api/pipelines": {
+      "get": {
+        "tags": [
+          "Pipelines"
+        ],
+        "operationId": "listerPipelines",
+        "summary": "Lister les pipelines et leurs entrées",
+        "description": "Pipelines lançables par l'appelant, avec leurs entrées.\n\nSur l'écouteur de l'interface : les pipelines de l'interface. Sur le port GitHub (jeton OIDC) : les pipelines des workflows (`deploiement`, `deploiement-retour-arriere`, `sauvegardes-synchronisation`, `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy`, `crons-synchronisation`), dans la mesure où le volet est activé.",
+        "responses": {
+          "200": {
+            "description": "Liste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Pipeline"
+                  }
+                },
+                "example": [
+                  {
+                    "id": "deploiement",
+                    "title": "Déploiement d'une ressource (workflow GitHub)",
+                    "description": "…",
+                    "launchable": true,
+                    "read_only": false,
+                    "inputs": [
+                      {
+                        "name": "ressource",
+                        "type": "string",
+                        "required": true,
+                        "description": "Alias de la ressource dans ressources.yaml."
+                      },
+                      {
+                        "name": "valeur",
+                        "type": "string",
+                        "required": true,
+                        "description": "Nouvelle valeur de la variable déclarée pour la ressource."
+                      },
+                      {
+                        "name": "cle_idempotence",
+                        "type": "string",
+                        "required": true,
+                        "description": "Clé d'idempotence (1 à 128 caractères)."
+                      },
+                      {
+                        "name": "rollback",
+                        "type": "boolean",
+                        "required": false,
+                        "description": "Mémoriser l'ancienne valeur pour permettre un retour arrière."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "deploiement-retour-arriere",
+                    "title": "Retour arrière d'un déploiement (workflow GitHub)",
+                    "launchable": true,
+                    "read_only": false,
+                    "inputs": [
+                      {
+                        "name": "id",
+                        "type": "string",
+                        "required": true,
+                        "description": "Identifiant du déploiement à annuler."
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "githubOidc": []
+          }
+        ]
+      }
+    },
+    "/api/depot": {
+      "get": {
+        "tags": [
+          "Dépôt cloud-infra"
+        ],
+        "operationId": "lireDepot",
+        "summary": "Fraîcheur du clone cloud-infra",
+        "description": "Fraîcheur du clone cloud-infra lu : révision (SHA, sujet, date, cible du lien current), âge, indicateur « périmé » selon DEPLOYER_REPO_MAX_AGE (15m par défaut) et disponibilité de la synchronisation immédiate (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "État du dépôt lu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Non configuré"
+          }
+        }
+      }
+    },
+    "/api/depot/webhook": {
+      "post": {
+        "tags": [
+          "Dépôt cloud-infra"
+        ],
+        "operationId": "webhookDepot",
+        "summary": "Webhook GitHub (push)",
+        "description": "Webhook GitHub push : déclenche la synchronisation du clone en arrière-plan. Sans session : signature HMAC-SHA256 du corps dans X-Hub-Signature-256 (secret DEPLOYER_REPO_WEBHOOK_SECRET) ; ping accepté, autres événements ignorés.",
+        "responses": {
+          "200": {
+            "description": "Ping ou événement ignoré"
+          },
+          "202": {
+            "description": "Synchronisation lancée"
+          },
+          "401": {
+            "description": "Signature absente ou invalide, ou webhook non configuré"
+          }
+        }
+      }
+    },
+    "/api/diagram": {
+      "get": {
+        "tags": [
+          "Diagramme"
+        ],
+        "operationId": "lireDiagramme",
+        "summary": "Diagramme réseau et écarts de cohérence",
+        "description": "Diagramme (reseau.yaml) avec les écarts de cohérence.",
+        "responses": {
+          "200": {
+            "description": "Diagramme",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/diagram/status": {
+      "get": {
+        "tags": [
+          "Diagramme"
+        ],
+        "operationId": "lireEtatDiagramme",
+        "summary": "État Coolify des stacks du diagramme",
+        "description": "État Coolify des stacks du diagramme (lecture seule, mis en cache 10 s)",
+        "responses": {
+          "200": {
+            "description": "Une entrée par dossier du dépôt lié à Coolify ; les équipes illisibles sont listées dans `unreachable` et leurs ressources sont en état « unknown »",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/applications": {
+      "get": {
+        "tags": [
+          "Applications"
+        ],
+        "operationId": "listerApplications",
+        "summary": "Lister les applications déployables",
+        "description": "Applications déployables (ressources.yaml) : valeur courante, liens, dernier déploiement lancé depuis l'interface.\n\nChanger la version = tâche `deploiement-application` (`POST /api/tasks`, entrées `ressource` et `valeur`, rôle opérateur).",
+        "responses": {
+          "200": {
+            "description": "`actif: false` sans DEPLOY_RESSOURCES_FILE ; sinon `applications` (alias, variable, motif, valeur_courante ou erreur, depots, coolify_url, dernier) et `peut_deployer`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/sauvegardes": {
+      "get": {
+        "tags": [
+          "Sauvegardes"
+        ],
+        "operationId": "lireSauvegardes",
+        "summary": "État des sauvegardes",
+        "description": "État des sauvegardes : jobs de jobs.yaml, état Healthchecks, joignabilité des outils, synchronisations.",
+        "responses": {
+          "200": {
+            "description": "Un outil injoignable donne un état inconnu, jamais une erreur ; `jobs_error` si jobs.yaml est invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Volet sauvegardes non configuré"
+          }
+        }
+      }
+    },
+    "/api/traefik": {
+      "get": {
+        "tags": [
+          "Traefik"
+        ],
+        "operationId": "lireTraefik",
+        "summary": "État des synchronisations Traefik",
+        "description": "Synchronisations Traefik : cibles, verrou global et dernières opérations (lecture seule)",
+        "responses": {
+          "200": {
+            "description": "`actif: false` si DEPLOY_TRAEFIK_FILE n'est pas défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret). Toujours : `configuration` (variables manquantes), `depot` (routes par serveur avec exposition, `synchronisation`, `dynamique` : fichiers Traefik dynamiques parsés, valeurs secrètes masquées), `deploye` (dernière synchronisation réussie par cible, noms de fichiers) et `simulation` (non disponible, avec la raison)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/crons": {
+      "get": {
+        "tags": [
+          "Crons"
+        ],
+        "operationId": "lireCrons",
+        "summary": "État des synchronisations de crons",
+        "description": "Synchronisations de crons : dernières opérations, sans URL de ping (lecture seule)",
+        "responses": {
+          "200": {
+            "description": "`actif: false` si aucune ressource n'a de bloc crons ; sinon les opérations avec leurs rapports",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/conformite": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireConformite",
+        "summary": "En-tête de suivi de la conformité",
+        "description": "En-tête de suivi commun du menu Conformité : changements en attente par source (confirmations, liaisons .coolify.yaml), aperçu du diff global, état de la publication, dernière pull request et raison éventuelle du blocage (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "Suivi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "$ref": "#/components/responses/MenuNonConfigure"
+          }
+        }
+      }
+    },
+    "/api/conformite/coolify": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireLiaisonsCoolify",
+        "summary": "Liaisons .coolify.yaml par stack",
+        "description": "Liaisons .coolify.yaml par stack : état (lié, manquant, incohérent, illisible, non vérifiable), anomalies détaillées contre Coolify (lecture seule), candidats, correction proposée et état du brouillon (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "$ref": "#/components/responses/MenuNonConfigure"
+          }
+        }
+      }
+    },
+    "/api/conformite/coolify/brouillon": {
+      "put": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "modifierBrouillonCoolify",
+        "summary": "Ajouter ou retirer une correction du brouillon",
+        "description": "Ajoute au brouillon la correction proposée pour une stack, ou la retire (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "stack",
+                  "action"
+                ],
+                "properties": {
+                  "stack": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "ajouter",
+                      "retirer"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Brouillon modifié"
+          },
+          "400": {
+            "description": "Action inconnue ou en-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleOperateurRequis"
+          },
+          "404": {
+            "description": "Stack ou brouillon introuvable"
+          },
+          "409": {
+            "description": "Aucune correction à proposer pour cette stack"
+          }
+        }
+      }
+    },
+    "/api/confirmations": {
+      "get": {
+        "tags": [
+          "Confirmations"
+        ],
+        "operationId": "lireConfirmations",
+        "summary": "Éléments à confirmer et brouillon",
+        "description": "Éléments « à confirmer » de cloud-infra, brouillon des décisions, aperçu du diff et état de la publication (lecture seule, tout compte autorisé)",
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmationsVue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Onglet non configuré"
+          }
+        }
+      }
+    },
+    "/api/confirmations/decision": {
+      "put": {
+        "tags": [
+          "Confirmations"
+        ],
+        "operationId": "decider",
+        "summary": "Décider d'un élément (confirmer, infirmer, remettre en attente)",
+        "description": "Confirme, infirme ou remet en attente un élément (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite, jamais dans cloud-infra.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmationDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Décision enregistrée"
+          },
+          "400": {
+            "description": "Décision inconnue ou en-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleOperateurRequis"
+          },
+          "404": {
+            "description": "Élément absent du dépôt"
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "get": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "connexion",
+        "summary": "Ouvrir une session",
+        "description": "Ouvre une session (identité fixe en mode dev)",
+        "security": [],
+        "responses": {
+          "303": {
+            "description": "Redirection vers /"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "deconnexion",
+        "summary": "Fermer la session",
+        "description": "Ferme la session.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
+      }
+    },
+    "/api/me": {
+      "get": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "identite",
+        "summary": "Identité et rôle courants",
+        "responses": {
+          "200": {
+            "description": "Identité",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Santé"
+        ],
+        "operationId": "sante",
+        "summary": "Sonde de santé",
+        "description": "Santé (interface et port GitHub)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          }
+        }
+      }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "Tâches",
+      "description": "Point d'entrée unique de toute exécution. **Lancer** (`POST /api/tasks`), **chercher** (`GET /api/tasks`), **lire** une exécution (`GET /api/tasks/{id}`) puis **récupérer son résultat** (`GET /api/tasks/{id}/result`, 202 tant qu'elle tourne). Les entrées de chaque pipeline sont décrites dans la section « Pipelines »."
+    },
+    {
+      "name": "Pipelines",
+      "description": "Une **pipeline** est le type d'une tâche. `GET /api/pipelines` donne celles que l'appelant peut lancer, avec leurs entrées ; les entrées inconnues sont refusées (422). Deux écouteurs, deux jeux de pipelines : une session ne lance pas une pipeline de workflow, ni l'inverse (403 `non_autorise`).\n\n## Pipelines de l'interface\n\nSession, rôle opérateur et en-tête `X-Requested-With: deployer`.\n\n### `depot-synchronisation` — Synchronisation du dépôt cloud-infra\n\nMet à jour le clone lu par le service (lecture seule côté dépôt). Bouton « Synchroniser maintenant ».\n\nAucune entrée (`params` absent ou `{}`).\n\n### `verification-coherence` — Vérification de cohérence\n\nCompare les stacks du dépôt, le diagramme réseau et les ressources Coolify (lecture seule).\n\nAucune entrée (`params` absent ou `{}`).\n\n### `deploiement-application` — Déploiement d'une application\n\nChange la version d'une application enregistrée (variable de tag dans Coolify), déclenche le déploiement et suit sa santé.\n\n| Entrée | Type | Obligatoire | Rôle |\n|---|---|---|---|\n| `ressource` | string | oui | Alias de l'application dans `ressources.yaml`. |\n| `valeur` | string | oui | Nouvelle valeur de la variable (tag de l'image), conforme au motif de la ressource. |\n\n### `sauvegardes-sync` — Synchronisation des sauvegardes\n\nAligne Databasus, Zerobyte et Healthchecks sur `jobs.yaml`. Simulation par défaut ; l'application demande le rôle opérateur.\n\n| Entrée | Type | Obligatoire | Rôle |\n|---|---|---|---|\n| `apply` | boolean | non | Appliquer les changements (simulation si absent ou faux). |\n| `delete_orphans` | boolean | non | Supprimer les éléments gérés absents de `jobs.yaml`. |\n\n### `confirmations-pull-request` — Pull request des confirmations\n\nPropose les décisions « à confirmer » du brouillon dans une pull request.\n\nAucune entrée (`params` absent ou `{}`).\n\n### `conformite-pull-request` — Pull request de conformité\n\nPropose dans une pull request les changements en attente du menu Conformité.\n\nAucune entrée (`params` absent ou `{}`).\n\n## Pipelines des workflows GitHub\n\nJeton OIDC GitHub Actions (`Authorization: Bearer`) sur le port `DEPLOY_LISTEN`. Entrées : schéma indiqué.\n\n### `deploiement` — Déploiement d'une ressource\n\nChange la variable déclarée d'une ressource et déclenche le déploiement. Réservée aux workflows de la liste blanche de la ressource.\n\nEntrées : schéma `DeploiementDemande`.\n\n### `deploiement-retour-arriere` — Retour arrière d'un déploiement\n\nRétablit l'ancienne valeur mémorisée par un déploiement lancé avec `rollback`.\n\nEntrées : schéma `RetourArriereDemande`.\n\n### `sauvegardes-synchronisation` — Synchronisation des sauvegardes\n\nAligne Databasus, Zerobyte et Healthchecks sur le plan résolu de `jobs.yaml`. Simulation par défaut.\n\nEntrées : schéma `SauvegardesDemande`.\n\n### `traefik-synchronisation` — Synchronisation Traefik\n\nPose les fichiers de configuration dynamique sur les serveurs Coolify, avec sauvegarde préalable. Une opération Traefik à la fois.\n\nEntrées : schéma `TraefikDemande`.\n\n### `traefik-restauration` — Restauration Traefik\n\nRestaure une entrée de l'historique d'une cible Traefik.\n\nEntrées : schéma `TraefikRestauration`.\n\n### `traefik-proxy` — Mise à jour du conteneur Traefik\n\nRemplace le compose du conteneur Traefik, vérifie sa santé et revient en arrière si elle échoue.\n\nEntrées : schéma `TraefikProxyDemande`.\n\n### `crons-synchronisation` — Synchronisation des crons\n\nCrée, met à jour et purge les checks Healthchecks d'une ressource d'après son plan de crons.\n\nEntrées : schéma `CronsDemande`.\n"
+    },
+    {
+      "name": "Dépôt cloud-infra",
+      "description": "Clone de cloud-infra lu par le service : fraîcheur, synchronisation (par la tâche `depot-synchronisation` ou par le webhook GitHub)."
+    },
+    {
+      "name": "Diagramme",
+      "description": "Diagramme réseau (`reseau.yaml`) et état des stacks dans Coolify. Lecture seule."
+    },
+    {
+      "name": "Applications",
+      "description": "Applications déployables déclarées dans `ressources.yaml`. Le changement de version est la tâche `deploiement-application`."
+    },
+    {
+      "name": "Sauvegardes",
+      "description": "État des sauvegardes (Databasus, Zerobyte, Healthchecks). La synchronisation est la tâche `sauvegardes-sync`."
+    },
+    {
+      "name": "Traefik",
+      "description": "État des synchronisations Traefik. Les opérations sont les tâches `traefik-*`."
+    },
+    {
+      "name": "Crons",
+      "description": "État des synchronisations de crons. L'opération est la tâche `crons-synchronisation`."
+    },
+    {
+      "name": "Conformité",
+      "description": "Menu Conformité : suivi commun des changements en attente et liaisons `.coolify.yaml`. La pull request est la tâche `conformite-pull-request`."
+    },
+    {
+      "name": "Confirmations",
+      "description": "Éléments « à confirmer » de cloud-infra et brouillon des décisions. La pull request est la tâche `confirmations-pull-request`."
+    },
+    {
+      "name": "Session et compte",
+      "description": "Connexion à l'interface (cookie `deployer_session`) et identité courante."
+    },
+    {
+      "name": "Santé",
+      "description": "Sonde de vivacité, sans authentification."
+    }
+  ]
 }

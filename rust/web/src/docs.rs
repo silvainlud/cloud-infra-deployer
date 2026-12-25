@@ -12,7 +12,13 @@ const PAGE: &str = r###"<!doctype html>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"></head>
 <body><div id="ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-<script>SwaggerUIBundle({url: "/api/openapi.json", dom_id: "#ui", withCredentials: true});</script>
+<script>SwaggerUIBundle({
+  url: "/api/openapi.json", dom_id: "#ui", withCredentials: true,
+  // Ordre de la spécification (tâches d'abord), sections repliées, filtre et liens directs.
+  tagsSorter: undefined, operationsSorter: undefined,
+  docExpansion: "none", defaultModelsExpandDepth: 0, displayRequestDuration: true,
+  filter: true, deepLinking: true, persistAuthorization: true
+});</script>
 </body></html>"###;
 
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
@@ -33,6 +39,30 @@ mod tests {
     fn la_specification_est_du_json_valide() {
         let v: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
         assert!(v["paths"]["/api/tasks"].is_object());
+    }
+
+    /// Chaque opération a une étiquette déclarée et un identifiant unique ; « Tâches » ouvre la liste.
+    #[test]
+    fn les_operations_sont_etiquetees_et_ordonnees() {
+        let v: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+        let tags: Vec<&str> = v["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(tags[0], "Tâches");
+        let mut ids = BTreeSet::new();
+        for (path, ops) in v["paths"].as_object().unwrap() {
+            for (m, op) in ops.as_object().unwrap() {
+                let etiquettes = op["tags"].as_array().unwrap_or_else(|| panic!("{m} {path} sans tags"));
+                for t in etiquettes {
+                    assert!(tags.contains(&t.as_str().unwrap()), "{m} {path} : étiquette inconnue {t}");
+                }
+                let id = op["operationId"].as_str().unwrap_or_else(|| panic!("{m} {path} sans operationId"));
+                assert!(ids.insert(id.to_string()), "operationId en double : {id}");
+            }
+        }
     }
 
     /// Chaque route des deux routeurs (interface et proxy de déploiement) est documentée, et inversement.
