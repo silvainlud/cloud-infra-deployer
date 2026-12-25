@@ -30,8 +30,28 @@ struct Ctx {
 fn ctx(github: FakePullRequests, with_service: bool) -> Ctx {
     let dir = tempfile::tempdir().unwrap();
     let repo = Arc::new(FsInfraRepo::new(dir.path()));
+    let github = Arc::new(github);
+    let service = with_service.then(|| {
+        Arc::new(ConfirmationService::new(
+            Arc::new(FakeConfigSource::with(&[
+                ("diagrammes/reseau.yaml", FLOWS),
+                ("BACKUPS.md", NOTES),
+            ])),
+            Arc::new(MemDraftStore::default()),
+            github.clone(),
+            Arc::new(SystemClock),
+        ))
+    });
+    let mut pipelines = PipelineRegistry::default();
+    if let Some(service) = &service {
+        pipelines = pipelines.with(Arc::new(
+            deployer_application::task_pipelines::ConfirmationsPrPipeline {
+                service: service.clone(),
+            },
+        ));
+    }
     let runs = RunService::new(
-        PipelineRegistry::default(),
+        pipelines,
         Arc::new(MemRunStore::default()),
         Arc::new(SystemClock),
     );
@@ -50,7 +70,6 @@ fn ctx(github: FakePullRequests, with_service: bool) -> Ctx {
         identity: who("lecteur"),
         role: Some(Role::Viewer),
     });
-    let github = Arc::new(github);
     let mut state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),
@@ -66,17 +85,7 @@ fn ctx(github: FakePullRequests, with_service: bool) -> Ctx {
         web_dist: "/nonexistent".into(),
         operations: Default::default(),
     };
-    if with_service {
-        state.operations.confirmations = Some(Arc::new(ConfirmationService::new(
-            Arc::new(FakeConfigSource::with(&[
-                ("diagrammes/reseau.yaml", FLOWS),
-                ("BACKUPS.md", NOTES),
-            ])),
-            Arc::new(MemDraftStore::default()),
-            github.clone(),
-            Arc::new(SystemClock),
-        )));
-    }
+    state.operations.confirmations = service;
     Ctx {
         app: router(state),
         op,

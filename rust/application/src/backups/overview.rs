@@ -14,7 +14,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
 use deployer_domain::backups::env as envv;
 use deployer_domain::backups::{Plan, Retention, MANAGED_PREFIX};
-use deployer_domain::{PipelineSpec, Report as RunReport, StepElement, StepStatus, Trigger};
+use deployer_domain::{
+    InputSpec, PipelineSpec, Report as RunReport, StepElement, StepStatus, Trigger,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -426,7 +428,7 @@ impl BackupsUi {
         }
         let value = serde_json::to_value(&params).unwrap_or_default();
         let id = runs
-            .launch_with(
+            .submit(
                 PIPELINE_ID,
                 Trigger {
                     kind: "manual".into(),
@@ -434,8 +436,11 @@ impl BackupsUi {
                 },
                 value,
             )
+            .await
             .map_err(|e| match e {
-                AppError::Conflict(m) => LaunchError::Busy(m),
+                crate::TaskError::Busy(_) | crate::TaskError::NotLaunchable(_) => {
+                    LaunchError::Busy(e.to_string())
+                }
                 other => LaunchError::BadRequest(other.to_string()),
             })?;
         self.log.begin(&id, !params.apply, &format!("web:{actor}"));
@@ -949,6 +954,10 @@ impl Pipeline for BackupsSyncPipeline {
             description: "Aligne Databasus, Zerobyte et Healthchecks sur jobs.yaml (simulation par défaut ; l'application demande le rôle opérateur).".into(),
             launchable: true,
             read_only: false,
+            inputs: vec![
+                InputSpec::new("apply", "boolean", false, "appliquer les changements (simulation si absent ou faux)"),
+                InputSpec::new("delete_orphans", "boolean", false, "supprimer les éléments gérés absents de jobs.yaml"),
+            ],
         }
     }
 
@@ -1100,6 +1109,7 @@ impl Pipeline for BackupsSyncPipeline {
             summary: format!("synchronisation ({mode}) terminée : {counts:?}"),
             steps,
             findings: vec![],
+            result: Value::Null,
         })
     }
 }

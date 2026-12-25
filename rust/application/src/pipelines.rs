@@ -178,6 +178,58 @@ pub trait Pipeline: Send + Sync {
     fn spec(&self) -> PipelineSpec;
     /// Le statut du run est « échec » si le rapport contient une erreur ou si l'exécution échoue.
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError>;
+    /// Contrôle des entrées avant la création de l'exécution : une phrase par problème. Renvoie les entrées normalisées
+    /// (`null` si aucune). Par défaut : seules les entrées déclarées par `spec().inputs` sont acceptées, avec leur type.
+    fn validate(&self, params: &serde_json::Value) -> Result<serde_json::Value, Vec<String>> {
+        validate_inputs(&self.spec().inputs, params)
+    }
+}
+
+/// Contrôle générique d'un objet JSON contre les entrées déclarées (inconnues, manquantes, mauvais type).
+pub fn validate_inputs(
+    inputs: &[deployer_domain::InputSpec],
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, Vec<String>> {
+    use serde_json::Value;
+    let empty = serde_json::Map::new();
+    let obj = match params {
+        Value::Null => &empty,
+        Value::Object(o) => o,
+        _ => return Err(vec!["les entrées doivent être un objet JSON".into()]),
+    };
+    let mut problems = vec![];
+    for k in obj.keys() {
+        if !inputs.iter().any(|i| &i.name == k) {
+            problems.push(format!("entrée inconnue : {k}"));
+        }
+    }
+    for i in inputs {
+        match obj.get(&i.name) {
+            None | Some(Value::Null) if i.required => {
+                problems.push(format!("entrée requise : {}", i.name))
+            }
+            Some(v) if !v.is_null() => {
+                let ok = match i.kind.as_str() {
+                    "boolean" => v.is_boolean(),
+                    "string" => v.is_string(),
+                    "integer" => v.is_i64() || v.is_u64(),
+                    _ => true,
+                };
+                if !ok {
+                    problems.push(format!("{} : type {} attendu", i.name, i.kind));
+                }
+            }
+            _ => {}
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    Ok(if obj.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(obj.clone())
+    })
 }
 
 #[derive(Default, Clone)]
@@ -213,6 +265,7 @@ impl Pipeline for ConsistencyPipeline {
             description: "Compare les stacks du dépôt cloud-infra, le diagramme réseau et les ressources Coolify (lecture seule).".into(),
             launchable: true,
             read_only: true,
+            inputs: vec![],
         }
     }
 
@@ -350,6 +403,7 @@ impl Pipeline for ConsistencyPipeline {
             summary,
             steps,
             findings,
+            result: serde_json::Value::Null,
         })
     }
 }

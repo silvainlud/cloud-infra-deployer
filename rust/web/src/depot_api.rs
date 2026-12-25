@@ -7,6 +7,7 @@ use crate::routes::{require_header, ApiError, Authed, Shared};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_application::depot::{parse_max_age, DepotService};
@@ -122,7 +123,7 @@ async fn sync_now(
     State(st): State<Shared>,
     Authed(s): Authed,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     require_header(&headers)?;
     if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
         return Err(ApiError(
@@ -136,23 +137,24 @@ async fn sync_now(
     } else {
         s.identity.name.clone()
     };
-    let svc = service(&st)?;
-    match svc.sync_now().await {
-        Ok(o) => {
-            tracing::info!(acteur = %who, sha = ?o.sha, change = ?o.changed, "dépôt : synchronisation immédiate demandée");
-            Ok(Json(
-                json!({"ok": true, "revision": o.sha, "change": o.changed}),
-            ))
-        }
-        Err(m) => {
-            tracing::warn!(acteur = %who, erreur = %m, "dépôt : synchronisation immédiate refusée");
-            Err(ApiError(
-                StatusCode::CONFLICT,
-                "synchronisation_impossible",
-                m,
-            ))
-        }
-    }
+    service(&st)?;
+    // Passe par la tâche `depot-synchronisation` (tracée dans l'historique) ; la route attend son résultat.
+    Ok(
+        match crate::tasks_api::run_and_wait(
+            &st,
+            deployer_application::task_pipelines::DEPOT_SYNC,
+            who.clone(),
+        )
+        .await
+        {
+            Ok(r) => {
+                tracing::info!(acteur = %who, sha = ?r["sha"], change = ?r["modifie"], "dépôt : synchronisation immédiate demandée");
+                Json(json!({"ok": true, "revision": r["sha"], "change": r["modifie"]}))
+                    .into_response()
+            }
+            Err(resp) => resp,
+        },
+    )
 }
 
 /// Webhook GitHub `push` : signature HMAC-SHA256 obligatoire (`DEPLOYER_REPO_WEBHOOK_SECRET`), pas de session. Répond tout de suite (202) et

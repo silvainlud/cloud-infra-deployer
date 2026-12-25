@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_application::{AppError, QueryService, RunService};
-use deployer_domain::{Action, Policy, Trigger};
+use deployer_domain::{Action, Policy};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::PathBuf;
@@ -21,6 +21,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/auth/logout"),
     ("GET", "/api/me"),
     ("GET", "/api/pipelines"),
+    ("POST", "/api/tasks"),
+    ("GET", "/api/tasks"),
+    ("GET", "/api/tasks/{id}"),
+    ("GET", "/api/tasks/{id}/result"),
     ("POST", "/api/pipelines/{id}/runs"),
     ("GET", "/api/runs"),
     ("GET", "/api/runs/{id}"),
@@ -156,9 +160,6 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/pipelines", get(pipelines))
-        .route("/api/pipelines/{id}/runs", post(launch))
-        .route("/api/runs", get(list_runs))
-        .route("/api/runs/{id}", get(get_run))
         .route("/api/diagram", get(diagram))
         .route("/api/diagram/status", get(diagram_status))
         .route("/api/traefik", get(traefik_view))
@@ -166,6 +167,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sauvegardes", get(backups_view))
         .route("/api/sauvegardes/sync", post(backups_sync))
         .route("/api/sauvegardes/sync/{id}", get(backups_sync_get))
+        .merge(crate::tasks_api::routes())
         .merge(crate::confirmations_api::routes())
         .merge(crate::depot_api::routes())
         .merge(crate::compliance_api::routes());
@@ -319,70 +321,6 @@ async fn me(State(st): State<Shared>, parts: Parts) -> Response {
 
 async fn pipelines(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
     Json(json!(st.runs.pipelines()))
-}
-
-async fn launch(
-    State(st): State<Shared>,
-    Authed(s): Authed,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    require_header(&headers)?;
-    if !s.role.is_some_and(|r| r.allows(Action::LaunchPipeline)) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "role_insuffisant",
-            "le rôle opérateur est requis pour lancer une pipeline".into(),
-        ));
-    }
-    let actor = if s.identity.name.is_empty() {
-        s.identity.subject.clone()
-    } else {
-        s.identity.name.clone()
-    };
-    tracing::info!(pipeline = %id, acteur = %actor, "lancement manuel");
-    let run_id = st.runs.launch(
-        &id,
-        Trigger {
-            kind: "manual".into(),
-            actor,
-        },
-    )?;
-    Ok((StatusCode::ACCEPTED, Json(json!({"id": run_id}))).into_response())
-}
-
-#[derive(Deserialize)]
-struct ListQuery {
-    limit: Option<usize>,
-}
-
-async fn list_runs(
-    State(st): State<Shared>,
-    _a: Authed,
-    Query(q): Query<ListQuery>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let runs = st.runs.list(q.limit.unwrap_or(50).min(200)).await?;
-    // Liste : sans les traces détaillées, pour rester légère.
-    let light: Vec<_> = runs
-        .into_iter()
-        .map(|r| {
-            json!({"id": r.id, "pipeline": r.pipeline, "trigger": r.trigger, "status": r.status, "started_at": r.started_at,
-                   "finished_at": r.finished_at, "summary": r.report.as_ref().map(|x| x.summary.clone())})
-        })
-        .collect();
-    Ok(Json(json!(light)))
-}
-
-async fn get_run(
-    State(st): State<Shared>,
-    _a: Authed,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut run = json!(st.runs.get(&id).await?);
-    if let Some(l) = &st.operations.links {
-        l.enrich(&mut run);
-    }
-    Ok(Json(run))
 }
 
 async fn diagram(

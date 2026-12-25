@@ -16,17 +16,54 @@ adapters (sortants : disque, Coolify, stockage)  ─┼─▶ application (ports
 
 Une nouvelle pipeline = une implémentation de `Pipeline` enregistrée dans `main.rs`. Un nouveau système externe = un port dans `application` + un adaptateur.
 
-## API (toutes sous session, sauf `/healthz` et `/auth/*`)
+## Tâches : un seul point d'entrée pour toute exécution
+
+Toute action d'exécution passe par **une tâche** : synchroniser le clone, vérifier la cohérence, synchroniser les sauvegardes, proposer une pull
+request. Seules les actions purement d'interface restent des appels directs (décider une confirmation, éditer un brouillon `.coolify.yaml`).
+
+```
+POST /api/tasks {"pipeline": "<id>", "params": {…}}
+  1. répartiteur   : choisit la pipeline (404 `pipeline_inconnue`, 409 `non_lancable`)
+  2. validation    : entrées contrôlées avant tout effet (422 `entrees_invalides`, liste `erreurs`) ; `Pipeline::validate`,
+                     par défaut les entrées déclarées dans `spec().inputs` (inconnues, manquantes, mauvais type)
+  3. ligne en base : exécution créée dans SQLite (`runs`, statut `running`, entrées dans `params_json`) ; 409 `deja_en_cours` si la pipeline tourne déjà
+  4. réponse 202   : `{id, pipeline, statut, url, resultat}` et en-tête `Location: /api/tasks/{id}`
+  5. exécution     : asynchrone (`tokio::spawn`), traces et étapes écrites au fil de l'eau
+```
+
+`RunService::submit` (crate `application`, `runs.rs`) réalise la chaîne ; une nouvelle action = une implémentation de `Pipeline` enregistrée dans le
+registre de `main.rs`. Les pipelines actuelles :
+
+| Pipeline | Action | Entrées |
+|---|---|---|
+| `verification-coherence` | dépôt ↔ diagramme ↔ Coolify (lecture seule) | aucune |
+| `sauvegardes-sync` | Databasus, Zerobyte, Healthchecks alignés sur `jobs.yaml` | `apply`, `delete_orphans` (booléens ; simulation par défaut) |
+| `depot-synchronisation` | met à jour le clone cloud-infra lu (`DepotService::sync_now`) | aucune |
+| `confirmations-pull-request` | pull request des décisions « à confirmer » | aucune |
+| `conformite-pull-request` | pull request unique du menu Conformité | aucune |
+
+Les opérations du proxy GitHub (`/v1/deployments`, `/v1/traefik`, `/v1/crons`, `/v1/sauvegardes`) laissent aussi une exécution dans la même liste (`deploiement`,
+`traefik-<type>`, `crons-synchronisation`, `sauvegardes-synchronisation` ; déclencheur `github`) : `RunMirroredOperations` décore `OperationStore` et reflète
+chaque changement d'état. Le détail reste dans les vues dédiées ; les contrats `/v1/*` sont inchangés.
 
 | Route | Rôle requis | Usage |
 |---|---|---|
 | `GET /healthz` | aucun | version |
 | `GET /auth/login`, `/auth/callback`, `POST /auth/logout` | aucun | OIDC code + PKCE S256 |
 | `GET /api/me` | session | identité et rôle |
-| `GET /api/pipelines` | viewer | pipelines disponibles |
-| `POST /api/pipelines/{id}/runs` | operator | lancement (202 + id), en-tête `X-Requested-With: deployer` |
-| `GET /api/runs`, `/api/runs/{id}` | viewer | historique, traces, rapport |
+| `GET /api/pipelines` | viewer | pipelines lançables, avec leurs entrées |
+| `POST /api/tasks` | operator | soumission (202 + id), en-tête `X-Requested-With: deployer` |
+| `GET /api/tasks` | viewer | liste (`limit`, `pipeline`, `statut`), sans les traces |
+| `GET /api/tasks/{id}` | viewer | exécution complète : entrées, traces (info, avertissements, erreurs), étapes (le workflow), rapport, constats |
+| `GET /api/tasks/{id}/result` | viewer | **202** tant qu'elle tourne, **200** une fois finie (réussie ou échouée : champ `statut`) avec `resume`, `resultat`, `constats` |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
+
+Routes historiques conservées pour le front existant, sur le même modèle : `POST /api/pipelines/{id}/runs` (soumission sans entrées), `GET /api/runs`,
+`GET /api/runs/{id}` (mêmes données que `/api/tasks`). `POST /api/sauvegardes/sync` soumet `sauvegardes-sync` (202). `POST /api/confirmations/pull-request`,
+`POST /api/conformite/pull-request` et `POST /api/depot/synchroniser` soumettent leur tâche **et attendent sa fin** (au plus une minute) pour garder leur réponse d'origine
+(201 avec le lien de la pull request, 409 `proposition_impossible`, 502 `github_indisponible`…) : le résultat structuré est dans `report.result`, un refus attendu dans
+`report.result.erreur {code, statut, message}` (le run échoue, avec un constat d'erreur). Le front peut passer à `POST /api/tasks` puis suivre `/result` ; ces routes
+disparaîtront alors.
 
 ## Proxy de déploiement GitHub (`/v1/*`)
 
@@ -44,7 +81,7 @@ Chaque déploiement est aussi un **run** de l'historique de l'interface (pipelin
 
 Variables : `DEPLOY_LISTEN`, `DEPLOY_RESSOURCES_FILE`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`.
 
-Démarrage : `deployer-web gateway [ressources.yaml]` remplace `deploy-gateway serve` (port 8080). `deployer-web serve` (défaut) sert l'interface et, si `DEPLOY_RESSOURCES_FILE` est défini, le proxy sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, le proxy est exposé à GitHub.
+Démarrage : `deployer-web serve` (défaut), un seul processus : interface et API sur `DEPLOYER_LISTEN` (8080), et, si `DEPLOY_RESSOURCES_FILE` est défini, le proxy sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, le proxy est exposé à GitHub. Le sous-commande `gateway` n'existe plus.
 
 Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes`, `valider-crons`, `ecrire-crons` (voir ci-dessous), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
 
@@ -80,21 +117,21 @@ Runs, traces, rapports **et** état d'idempotence du proxy de déploiement sont 
 - **Modèle** : `runs` (id, pipeline, déclencheur, statut, `started_at`, `finished_at`, rapport JSON), `run_events` (une ligne par trace, `ON DELETE CASCADE`), `deploy_state` (une ligne : le document JSON d'idempotence), `imports` (sources JSON déjà importées), `schema_migrations`. Dates en RFC 3339 UTC à 9 décimales (l'ordre du texte est l'ordre chronologique). Index sur `started_at` et sur `(pipeline, started_at)`.
 - **Migrations** : fichiers `adapters/migrations/NNNN_nom.sql` embarqués par `include_str!`, appliqués au démarrage dans l'ordre, dans une transaction `EXCLUSIVE` qui relit la version (deux processus qui migrent en même temps : le second attend puis constate que tout est fait), version inscrite dans `schema_migrations`. Une base plus récente que l'application est refusée. Pour changer le schéma : ajouter le fichier suivant et l'entrée de `MIGRATIONS`, jamais modifier une migration publiée.
 - **Rétention** : `DEPLOYER_RETENTION_DAYS` (défaut 90) pour les runs, purge au démarrage puis chaque jour ; l'état des déploiements est gardé 24 h.
-- **Importation** : au premier démarrage, `runs/*.json` et `etat.json` des anciens dossiers (`DEPLOYER_DATA_DIR`, `DEPLOYER_DATA_DIR/deploy`, `DEPLOY_STATE_DIR`) sont importés une fois (table `imports`) ; les fichiers ne sont ni modifiés ni supprimés, un run déjà en base n'est pas écrasé. En mode `gateway` seul, la base est `DEPLOYER_DB_PATH` ou `DEPLOY_STATE_DIR/deployer.db` ; sans l'un ni l'autre, tout reste en mémoire.
+- **Importation** : au premier démarrage, `runs/*.json` et `etat.json` des anciens dossiers (`DEPLOYER_DATA_DIR`, `DEPLOYER_DATA_DIR/deploy`, `DEPLOY_STATE_DIR`) sont importés une fois (table `imports`) ; les fichiers ne sont ni modifiés ni supprimés, un run déjà en base n'est pas écrasé. La base est `DEPLOYER_DB_PATH` (défaut `$DEPLOYER_DATA_DIR/deployer.db`).
 - **Sauvegarde** : copie cohérente avec `sqlite3 deployer.db ".backup /data/sauvegarde/deployer.db"` (ou `VACUUM INTO`, aussi exposé par `SqliteDb::backup_to`) **avant** la sauvegarde de fichiers du volume ; copier le seul fichier `deployer.db` pendant que le service écrit n'est pas fiable (WAL). Voir [SQLITE-CLOUD-INFRA.md](SQLITE-CLOUD-INFRA.md).
 
-### Base partagée entre deux processus
+### Base SQLite et reprise
 
-L'interface (`DEPLOYER_MODE=ui`) et le proxy (`gateway`) ouvrent **le même fichier** `deployer.db` (même hôte, même dossier `/app-data/deployer` monté en lecture-écriture dans les deux conteneurs ; jamais `:ro`, jamais un système de fichiers réseau : le WAL a besoin de `-shm`).
+Un seul processus ouvre `deployer.db` (dossier `/app-data/deployer` monté en lecture-écriture ; jamais `:ro`, jamais un système de fichiers réseau : le WAL a besoin de `-shm`). Les mécanismes ci-dessous, conçus quand l'interface et le proxy étaient deux processus, restent valables (rolling update de Coolify : deux conteneurs se chevauchent brièvement sur le même dossier).
 
 | Sujet | Mécanisme |
 |---|---|
 | Accès concurrent | WAL (lecture pendant écriture), `busy_timeout` 10 s, écritures en transactions courtes `IMMEDIATE`, migrations en `EXCLUSIVE` avec relecture de la version ; une base plus récente que le binaire est refusée (« mettre l'application à jour ») |
-| Propriétaire | colonne `instance` (`ui`, `gateway`, `all` ou `DEPLOYER_INSTANCE`) sur `runs` et `operations` |
+| Propriétaire | colonne `instance` (`deployer` ou `DEPLOYER_INSTANCE`) sur `runs` et `operations` |
 | Signe de vie | tâche de fond toutes les 20 s : `updated_at` des lignes « en cours » du processus (`touch_alive`) ; `RunService` enregistre aussi le run dès son démarrage |
 | Interruption | une ligne « en cours » sans signe de vie depuis plus de 2 min est **présentée** interrompue (`echec`, trace « reprise ») par les lecteurs, sans être réécrite |
 | Reprise au démarrage | un processus ne fait échouer que **ses** lignes (`recover_own` pour les runs ; les gestionnaires Traefik, crons et sauvegardes ignorent les opérations d'une autre instance via `is_foreign`) |
-| Vues de l'interface | en mode `ui`, `/api/runs`, `/api/traefik` et `/api/crons` lisent la base (`OperationStore::load_view`) ; `all` garde les gestionnaires en mémoire, seuls dans leur processus |
+| Vues de l'interface | les gestionnaires en mémoire servent `/api/traefik` et `/api/crons` ; sans eux, la base (`OperationStore::load_view`) |
 | Verrous « une opération à la fois » | par ressource de déploiement, Traefik et crons : un seul processus (le proxy) les exécute, le verrou en mémoire (et `traefik.lock` sur disque) suffit. **Sauvegardes** : l'interface et le proxy peuvent lancer une synchronisation chacun ; verrou inter-processus à bail dans la table `locks` (`LOCK_BACKUPS`, transaction `IMMEDIATE`, bail = délai de la synchronisation + 2 min, repris s'il expire), refus « une synchronisation est déjà en cours (… tenu par « gateway ») » |
 | Purge | les deux processus purgent (idempotent) ; la rétention est celle de chacun |
 
@@ -102,8 +139,10 @@ Limites connues : l'état d'idempotence des déploiements (`deploy_state`, une l
 
 ## Modèle de traces
 
-`Run { id, pipeline, trigger{kind, actor}, status, started_at, finished_at, events[{at, level, step, message}], report{summary, steps[], findings[]} }`.
-Un run en cours est lisible en direct (l'interface l'interroge toutes les secondes) puis persisté en `<DEPLOYER_DATA_DIR>/runs/<id>.json`.
+`Run { id, pipeline, trigger{kind, actor}, status, started_at, finished_at, params, events[{at, level, step, message}], report{summary, steps[], findings[], result} }`.
+`trigger.kind` : `manual` (interface), `github` (proxy), `schedule`. `params` : entrées validées de la tâche, jamais de secret. `events` : traces `debug`, `info`, `warn`,
+`error`. `report.steps` est le workflow (étapes chronométrées et leurs éléments), `report.findings` les constats, `report.result` le résultat structuré (lien de la pull
+request, révision…). Un run en cours est lisible en direct (l'interface l'interroge toutes les secondes) puis persisté dans SQLite.
 Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 
 ## Sécurité
@@ -115,18 +154,20 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 - `DEPLOYER_AUTH_DEV=1` désactive l'authentification : développement local uniquement.
 - En ce mode seulement, Swagger UI est servi sur `/api/docs` (spécification : `/api/openapi.json`, écrite à la main dans `rust/web/src/openapi.json`) ; ces routes n'existent pas avec OIDC. Ouvrir `/auth/login` d'abord pour obtenir la session ; l'interface charge Swagger UI depuis unpkg.
 
-## Modes de démarrage (`DEPLOYER_MODE`)
+## Un seul mode de lancement
 
-| Mode | Sert | Écoute | Exige | N'exige pas |
-|---|---|---|---|---|
-| `ui` | interface, `/api/*`, `/auth/*`, Swagger (en dev) | `DEPLOYER_LISTEN` (8080) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URL` (ou `DEPLOYER_AUTH_DEV=1`) | `DEPLOY_OWNER_IDS`, jetons de déploiement, `ressources.yaml` |
-| `gateway` | proxy `/v1/*` seul (déploiements, `/v1/crons`, `/v1/traefik`, `/v1/sauvegardes`) | `DEPLOY_LISTEN` (8081) | `DEPLOY_RESSOURCES_FILE`, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` | tout ce qui est Keycloak ; pas de dépôt cloud-infra |
-| `all` (défaut) | les deux : interface sur 8080, proxy sur 8081 si `DEPLOY_RESSOURCES_FILE` est défini | les deux | selon ce qui est activé | |
+`deployer-web serve` lance, dans le même processus : l'interface, `/api/*` (dont l'API des tâches), `/auth/*` sur `DEPLOYER_LISTEN` (8080) et, si
+`DEPLOY_RESSOURCES_FILE` est défini, le proxy de déploiement `/v1/*` sur `DEPLOY_LISTEN` (8081). Les deux écoutes restent séparées parce que l'interface est
+derrière le VPN alors que le proxy est exposé à GitHub (deux domaines, deux routeurs Traefik, une seule stack).
 
-Une valeur inconnue est refusée au démarrage (code 2). La sonde `deployer-web sante` (HEALTHCHECK de l'image) vise le port du mode.
-Les deux processus (`ui` et `gateway`, deux stacks sur le serveur project) partagent **la même base** (`/app-data/deployer`, voir « Base partagée
-entre deux processus » ci-dessous) : l'interface voit les déploiements du proxy et les opérations Traefik, crons et sauvegardes qu'il crée.
-Tests : `web/tests/modes.rs` (vrai binaire, y compris deux processus qui démarrent ensemble sur le même dossier).
+| Sert | Écoute | Exige |
+|---|---|---|
+| interface, `/api/*`, `/auth/*`, Swagger (en dev) | `DEPLOYER_LISTEN` (8080) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URL` (ou `DEPLOYER_AUTH_DEV=1`) |
+| proxy `/v1/*` (déploiements, `/v1/crons`, `/v1/traefik`, `/v1/sauvegardes`) | `DEPLOY_LISTEN` (8081) | `DEPLOY_RESSOURCES_FILE`, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` ; absent = proxy désactivé |
+
+`DEPLOYER_MODE` et le sous-commande `gateway` sont supprimés : les définir est refusé au démarrage (code 2, message explicite), pour qu'une ancienne stack ne démarre pas
+autrement qu'annoncé. La sonde `deployer-web sante` (HEALTHCHECK de l'image) vise `DEPLOYER_LISTEN`. Tests : `web/tests/modes.rs` (vrai binaire : refus de l'ancienne
+variable, un seul processus qui sert interface, proxy et API des tâches, tâche soumise puis résultat relu).
 
 ## Lecture du dépôt : synchronisation à la demande (sans sidecar)
 
@@ -147,7 +188,7 @@ Synchronisation Traefik (mêmes variables que le Go, `build_traefik` dans `rust/
 | `DEPLOY_TRAEFIK_FILE` | **chemin** du fichier `traefik.yaml` (projet et environnement Coolify, image du writer, cibles, dépôts et workflows autorisés, historique) ; sa présence **active** `/v1/traefik` | absent = volet désactivé (`/api/traefik` : `actif:false`) ; fichier illisible ou invalide = refus de démarrer. Prod : `/config/traefik.yaml` (monté depuis `src/project/deploy-gateway/config/traefik.yaml`) |
 | `DEPLOY_TRAEFIK_COOLIFY` | nom de la paire `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui voit les deux serveurs) | obligatoire dès que `DEPLOY_TRAEFIK_FILE` est défini ; prod : `INFRA` |
 
-`DEPLOYER_MODE`, `CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
+`CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
 
 ## Feuille de route
 

@@ -64,13 +64,8 @@ pub async fn diagnostic(
 /// `sante` : interroge `/healthz` en local (HEALTHCHECK du conteneur, sans curl).
 pub async fn health(env: EnvFn<'_>) -> Result<(), String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    // Port sondé selon le mode : ui → DEPLOYER_LISTEN (8080), gateway → DEPLOY_LISTEN (8081), all/absent → DEPLOY_LISTEN (8080).
-    let mode = crate::config::Mode::parse(env("DEPLOYER_MODE").as_deref())?;
-    let (var, default) = match mode {
-        crate::config::Mode::Ui => ("DEPLOYER_LISTEN", "0.0.0.0:8080"),
-        crate::config::Mode::Gateway => ("DEPLOY_LISTEN", "0.0.0.0:8081"),
-        crate::config::Mode::All => ("DEPLOY_LISTEN", ":8080"),
-    };
+    // Un seul mode de lancement : la sonde suit le port de l'interface (`DEPLOYER_LISTEN`), qui répond aussi pour l'API des tâches.
+    let (var, default) = ("DEPLOYER_LISTEN", "0.0.0.0:8080");
     let listen = env(var).unwrap_or_else(|| default.into());
     let port = listen
         .rsplit(':')
@@ -170,10 +165,10 @@ mod tests {
                     .await;
             }
         });
-        let env = move |k: &str| (k == "DEPLOY_LISTEN").then(|| format!(":{port}"));
+        let env = move |k: &str| (k == "DEPLOYER_LISTEN").then(|| format!(":{port}"));
         assert!(health(&env).await.is_ok());
         assert!(health(&env).await.unwrap_err().contains("503"));
-        let down = |k: &str| (k == "DEPLOY_LISTEN").then(|| ":1".to_string());
+        let down = |k: &str| (k == "DEPLOYER_LISTEN").then(|| ":1".to_string());
         assert!(health(&down).await.is_err());
     }
 }

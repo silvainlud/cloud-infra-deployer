@@ -1,16 +1,15 @@
 //! Composition root : assemble les adaptateurs derrière les ports et démarre le serveur.
 
 use deployer_adapters::oidc::OidcClient;
-use deployer_adapters::{
-    FsInfraRepo, HttpCoolify, MemRunStore, SqliteDeployStateStore, SqliteRunStore,
-};
+use deployer_adapters::{FsInfraRepo, HttpCoolify, SqliteDeployStateStore, SqliteRunStore};
 use deployer_application::{
-    ConsistencyPipeline, PipelineRegistry, QueryService, RunService, RunStore, SystemClock,
+    task_pipelines, ConsistencyPipeline, PipelineRegistry, QueryService, RunService, RunStore,
+    SystemClock,
 };
 use deployer_domain::{Identity, Policy};
 use deployer_web::config::infra_dir_problem;
 use deployer_web::gateway_config::{
-    build_service, load_resources, open_storage, process_env, GatewayConfig, MemoryOnly,
+    build_service, load_resources, open_storage, process_env, GatewayConfig,
 };
 use deployer_web::{
     cli, gateway_router, router, AppState, AuthMode, Config, GatewayState, Sessions,
@@ -18,7 +17,7 @@ use deployer_web::{
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: deployer-web [serve] | gateway [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | valider-crons <crons.yaml> [--racine dir] [--ressource alias] [--maximum n] [--plan plan.json] | ecrire-crons <crons.yaml> --reponse reponse.json [--racine dir] [--sortie sortie.json] | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
+const USAGE: &str = "usage: deployer-web [serve] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | valider-crons <crons.yaml> [--racine dir] [--ressource alias] [--maximum n] [--plan plan.json] | ecrire-crons <crons.yaml> --reponse reponse.json [--racine dir] [--sortie sortie.json] | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
 
 fn init_logs() {
     tracing_subscriber::fmt()
@@ -51,7 +50,12 @@ async fn main() {
     let rest = args.get(1..).unwrap_or(&[]);
     match args.first().map(String::as_str) {
         None | Some("serve") => serve().await,
-        Some("gateway") => gateway_only(rest, "0.0.0.0:8080").await,
+        Some("gateway") => {
+            eprintln!(
+                "erreur: la sous-commande `gateway` n'existe plus : `serve` lance l'interface et l'API (proxy /v1 compris) dans le même processus"
+            );
+            std::process::exit(2)
+        }
         Some("valider") => {
             if let Err(e) = cli::validate(rest, &mut std::io::stdout()) {
                 fail(&e)
@@ -138,6 +142,11 @@ async fn start_gateway(
         ressources = resources.resources.len(), ressources_sha256 = %resources.sha256,
         ecoute = %gcfg.listen, version = %version(), "démarrage du proxy de déploiement"
     );
+    // Les opérations du proxy laissent aussi une exécution dans l'historique des tâches (même liste que celles de l'interface).
+    let ops: Option<Arc<dyn deployer_application::operations::OperationStore>> = ops.map(|o| {
+        Arc::new(deployer_application::operation_runs::RunMirroredOperations::new(o, runs.clone()))
+            as Arc<dyn deployer_application::operations::OperationStore>
+    });
     let backups = deployer_web::gateway_config::build_backups(
         &resources,
         Arc::new(|k: &str| process_env(k)),
@@ -209,65 +218,14 @@ async fn start_gateway(
     ))
 }
 
-/// `deployer-web gateway [ressources.yaml]` : remplaçant direct de `deploy-gateway serve` (port 8080 par défaut) ;
-/// avec `DEPLOYER_MODE=gateway`, même code sur le port 8081 par défaut. Aucune configuration Keycloak n'est lue.
-async fn gateway_only(args: &[String], default_listen: &str) {
-    init_logs();
-    if args.len() > 1 {
-        fail("usage: deployer-web gateway [ressources.yaml]");
-    }
-    let gcfg = GatewayConfig::from_env(
-        &process_env,
-        args.first().map(String::as_str),
-        default_listen,
-    )
-    .unwrap_or_else(|e| fail(&e));
-    let retention =
-        deployer_web::config::retention_days(process_env("DEPLOYER_RETENTION_DAYS").as_deref())
-            .unwrap_or_else(|e| fail(&e));
-    let db_path = gcfg
-        .db_path
-        .clone()
-        .or_else(|| gcfg.state_dir.as_ref().map(|d| d.join("deployer.db")))
-        .or_else(|| {
-            process_env("DEPLOYER_DATA_DIR").map(|d| std::path::Path::new(&d).join("deployer.db"))
-        });
-    type Stores = (
-        Arc<dyn RunStore>,
-        Arc<dyn deployer_application::deploy::DeployStateStore>,
-        Option<Arc<dyn deployer_application::operations::OperationStore>>,
-    );
-    let (runs, state, ops): Stores = match db_path {
-        Some(p) => {
-            let imports: Vec<_> = gcfg.state_dir.iter().cloned().collect();
-            let instance = deployer_web::gateway_config::instance_name(&process_env, "gateway");
-            let db = open_storage(&p, &imports, retention, &instance).unwrap_or_else(|e| fail(&e));
-            (
-                Arc::new(SqliteRunStore::new(db.clone())),
-                Arc::new(SqliteDeployStateStore::new(db.clone())),
-                Some(Arc::new(deployer_adapters::SqliteOperationStore::new(db))),
-            )
-        }
-        None => (Arc::new(MemRunStore::default()), Arc::new(MemoryOnly), None),
-    };
-    let (listener, app, _) = start_gateway(&gcfg, runs, state, ops)
-        .await
-        .unwrap_or_else(|e| fail(&e));
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .expect("serveur");
-}
-
+/// Un seul mode de lancement : l'interface, l'API des tâches et (si `DEPLOY_RESSOURCES_FILE` est défini) le proxy de déploiement
+/// `/v1/*` tournent dans le même processus. `DEPLOYER_MODE` n'existe plus : le refuser évite qu'une ancienne stack démarre autrement.
 async fn serve() {
-    let mode = deployer_web::config::Mode::from_env().unwrap_or_else(|e| {
-        eprintln!("configuration invalide : {e}");
+    if let Some(m) = process_env("DEPLOYER_MODE") {
+        eprintln!(
+            "configuration invalide : DEPLOYER_MODE={m} n'existe plus (un seul mode : interface, API et proxy dans le même processus) ; retirer la variable"
+        );
         std::process::exit(2)
-    });
-    if mode == deployer_web::config::Mode::Gateway {
-        return gateway_only(&[], "0.0.0.0:8081").await;
     }
     init_logs();
     let cfg = match Config::from_env() {
@@ -329,14 +287,7 @@ async fn serve() {
     if let Some(d) = process_env("DEPLOY_STATE_DIR") {
         imports.push(d.into());
     }
-    let instance = deployer_web::gateway_config::instance_name(
-        &process_env,
-        match mode {
-            deployer_web::config::Mode::Ui => "ui",
-            deployer_web::config::Mode::Gateway => "gateway",
-            deployer_web::config::Mode::All => "all",
-        },
-    );
+    let instance = deployer_web::gateway_config::instance_name(&process_env, "deployer");
     let db = open_storage(&cfg.db_path, &imports, cfg.retention_days, &instance)
         .unwrap_or_else(|e| fail(&e));
     let store = Arc::new(SqliteRunStore::new(db.clone()));
@@ -370,10 +321,38 @@ async fn serve() {
             )))
         })
     };
-    let mut pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
-        repo: repo.clone(),
-        coolify: coolify.clone(),
-    }));
+    // Services des actions de l'interface : construits avant le répartiteur, qui en enregistre les pipelines.
+    let confirmations =
+        deployer_web::confirmations_api::build_service(&cfg.infra_dir, db.clone(), &process_env);
+    let compliance = Arc::new(deployer_web::compliance_api::build(
+        repo.clone(),
+        coolify.clone(),
+        db.clone(),
+        Some(confirmations.clone()),
+        &process_env,
+    ));
+    let depot = deployer_web::depot_api::build_service_with(repo.clone(), repo_sync, &process_env)
+        .unwrap_or_else(|e| fail(&e));
+    if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), &process_env)
+        .unwrap_or_else(|e| fail(&e))
+    {
+        tracing::info!("dépôt : minuteur de secours actif");
+    }
+    // Répartiteur de tâches : toute action d'exécution est une pipeline enregistrée ici (voir `POST /api/tasks`).
+    let mut pipelines = PipelineRegistry::default()
+        .with(Arc::new(ConsistencyPipeline {
+            repo: repo.clone(),
+            coolify: coolify.clone(),
+        }))
+        .with(Arc::new(task_pipelines::DepotSyncPipeline {
+            depot: depot.clone(),
+        }))
+        .with(Arc::new(task_pipelines::ConfirmationsPrPipeline {
+            service: confirmations.clone(),
+        }))
+        .with(Arc::new(task_pipelines::CompliancePrPipeline {
+            service: compliance.tracking.clone(),
+        }));
     if let Some(ui) = &backups_ui {
         pipelines = pipelines.with(Arc::new(
             deployer_application::backups::overview::BackupsSyncPipeline { ui: ui.clone() },
@@ -421,8 +400,7 @@ async fn serve() {
     )));
     // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
-    let gateway_file =
-        process_env("DEPLOY_RESSOURCES_FILE").filter(|_| mode != deployer_web::config::Mode::Ui);
+    let gateway_file = process_env("DEPLOY_RESSOURCES_FILE");
     if let Some(file) = gateway_file {
         let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
             .unwrap_or_else(|e| fail(&e));
@@ -451,25 +429,8 @@ async fn serve() {
             }
         });
     }
-    state.operations.confirmations = Some(deployer_web::confirmations_api::build_service(
-        &cfg.infra_dir,
-        db.clone(),
-        &process_env,
-    ));
-    state.operations.compliance = Some(Arc::new(deployer_web::compliance_api::build(
-        repo.clone(),
-        coolify.clone(),
-        db.clone(),
-        state.operations.confirmations.clone(),
-        &process_env,
-    )));
-    let depot = deployer_web::depot_api::build_service_with(repo.clone(), repo_sync, &process_env)
-        .unwrap_or_else(|e| fail(&e));
-    if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), &process_env)
-        .unwrap_or_else(|e| fail(&e))
-    {
-        tracing::info!("dépôt : minuteur de secours actif");
-    }
+    state.operations.confirmations = Some(confirmations);
+    state.operations.compliance = Some(compliance);
     state.operations.depot = Some(depot);
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await

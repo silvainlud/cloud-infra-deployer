@@ -77,11 +77,15 @@ pub struct Report {
     pub summary: String,
     pub steps: Vec<StepReport>,
     pub findings: Vec<Finding>,
+    /// Résultat structuré de la tâche (ex. lien de la pull request créée, ou `{"erreur": {"code", "statut", "message"}}` d'un refus) ;
+    /// `null` si la pipeline n'en produit pas. Jamais de secret.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub result: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trigger {
-    /// `manual` (interface web) ou `schedule`.
+    /// `manual` (interface web), `api` (appel direct de `/api/tasks`), `github` (workflow du dépôt) ou `schedule`.
     pub kind: String,
     pub actor: String,
 }
@@ -96,6 +100,9 @@ pub struct Run {
     pub finished_at: Option<DateTime<Utc>>,
     pub events: Vec<TraceEvent>,
     pub report: Option<Report>,
+    /// Entrées validées de la tâche (jamais de secret) ; `null` si la pipeline n'en prend pas.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub params: serde_json::Value,
 }
 
 impl Run {
@@ -109,7 +116,13 @@ impl Run {
             finished_at: None,
             events: vec![],
             report: None,
+            params: serde_json::Value::Null,
         }
+    }
+
+    pub fn with_params(mut self, params: serde_json::Value) -> Self {
+        self.params = params;
+        self
     }
 
     pub fn log(
@@ -143,4 +156,28 @@ pub struct PipelineSpec {
     /// Peut être lancée depuis l'interface (rôle opérateur). Lecture seule par construction pour l'étape 1.
     pub launchable: bool,
     pub read_only: bool,
+    /// Entrées acceptées dans `params` (vide : aucune).
+    #[serde(default)]
+    pub inputs: Vec<InputSpec>,
+}
+
+/// Une entrée d'une tâche : documentée par `GET /api/tasks` et contrôlée avant la création de l'exécution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputSpec {
+    pub name: String,
+    /// `boolean`, `string`…
+    pub kind: String,
+    pub required: bool,
+    pub description: String,
+}
+
+impl InputSpec {
+    pub fn new(name: &str, kind: &str, required: bool, description: &str) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+            required,
+            description: description.into(),
+        }
+    }
 }

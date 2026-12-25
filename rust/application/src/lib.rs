@@ -7,10 +7,12 @@ pub mod crons;
 pub mod deploy;
 pub mod depot;
 pub mod error;
+pub mod operation_runs;
 pub mod operations;
 pub mod pipelines;
 pub mod ports;
 pub mod runs;
+pub mod task_pipelines;
 pub mod traefik;
 pub mod views;
 
@@ -19,5 +21,5 @@ pub use pipelines::{
     ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext, StepOutcome, StepTimer,
 };
 pub use ports::{Clock, CoolifyReader, InfraRepo, RepoSync, RunStore, SystemClock};
-pub use runs::RunService;
+pub use runs::{RunService, TaskError};
 pub use views::{DiagramView, QueryService};

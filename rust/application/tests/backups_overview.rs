@@ -297,7 +297,10 @@ async fn sync_is_a_simulation_by_default_with_traces_and_a_ui_report() {
     let f = fixture();
     let ui = Arc::new(BackupsUi::new(Arc::new(Source(f.clone()))));
     let (svc, _) = runs(&ui);
-    let id = svc.launch(PIPELINE_ID, trigger()).unwrap();
+    let id = svc
+        .submit(PIPELINE_ID, trigger(), serde_json::Value::Null)
+        .await
+        .unwrap();
     let run = wait(&svc, &id).await;
     assert_eq!(run.status, RunStatus::Succeeded, "{run:?}");
     assert!(run
@@ -330,10 +333,11 @@ async fn applying_writes_and_a_second_launch_while_running_is_refused() {
     let (svc, _) = runs(&ui);
     let params = serde_json::json!({"apply": true});
     let id = svc
-        .launch_with(PIPELINE_ID, trigger(), params.clone())
+        .submit(PIPELINE_ID, trigger(), params.clone())
+        .await
         .unwrap();
-    match svc.launch_with(PIPELINE_ID, trigger(), params) {
-        Err(AppError::Conflict(_)) => {}
+    match svc.submit(PIPELINE_ID, trigger(), params).await {
+        Err(deployer_application::TaskError::Busy(_)) => {}
         other => panic!("409 attendu, obtenu {other:?}"),
     }
     let run = wait(&svc, &id).await;
@@ -353,7 +357,10 @@ async fn a_failed_sync_fails_the_run_and_keeps_the_report() {
     f.db.fail_with(Some(BackupError::Timeout));
     let ui = Arc::new(BackupsUi::new(Arc::new(Source(f))));
     let (svc, _) = runs(&ui);
-    let id = svc.launch(PIPELINE_ID, trigger()).unwrap();
+    let id = svc
+        .submit(PIPELINE_ID, trigger(), serde_json::Value::Null)
+        .await
+        .unwrap();
     let run = wait(&svc, &id).await;
     assert_eq!(run.status, RunStatus::Failed);
     let op = ui.sync_op(&id).unwrap();
@@ -368,7 +375,10 @@ async fn syncs_are_persisted_and_an_interrupted_one_fails_after_restart() {
     let store: Arc<MemOperationStore> = Arc::default();
     let ui = Arc::new(BackupsUi::new(Arc::new(Source(f.clone()))).with_store(store.clone()));
     let (svc, _) = runs(&ui);
-    let id = svc.launch(PIPELINE_ID, trigger()).unwrap();
+    let id = svc
+        .submit(PIPELINE_ID, trigger(), serde_json::Value::Null)
+        .await
+        .unwrap();
     wait(&svc, &id).await;
     // simule un arrêt pendant une opération
     let json = serde_json::json!({"id":"zz","etat":"en_cours","dry_run":false,"commit":"","debut":"2026-12-25T00:00:00Z"}).to_string();
@@ -476,7 +486,10 @@ async fn a_sync_run_publishes_one_step_per_real_action_with_its_elements() {
     let f = fixture();
     let ui = Arc::new(BackupsUi::new(Arc::new(Source(f))));
     let (svc, _) = runs(&ui);
-    let id = svc.launch(PIPELINE_ID, trigger()).unwrap();
+    let id = svc
+        .submit(PIPELINE_ID, trigger(), serde_json::Value::Null)
+        .await
+        .unwrap();
     let run = wait(&svc, &id).await;
     assert_eq!(run.status, RunStatus::Succeeded, "{run:?}");
     let steps = run.report.clone().unwrap().steps;

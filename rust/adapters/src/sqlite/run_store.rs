@@ -51,12 +51,16 @@ pub(crate) fn write_run(conn: &mut Connection, run: &Run, instance: &str) -> Res
         .map(serde_json::to_string)
         .transpose()
         .map_err(se)?;
+    let task_params = (!run.params.is_null())
+        .then(|| serde_json::to_string(&run.params))
+        .transpose()
+        .map_err(se)?;
     tx.execute(
-        "INSERT INTO runs (id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, instance, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        "INSERT INTO runs (id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, instance, updated_at, params_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (id) DO UPDATE SET pipeline = ?2, trigger_kind = ?3, trigger_actor = ?4, status = ?5,
-             started_at = ?6, finished_at = ?7, report_json = ?8, instance = ?9, updated_at = ?10",
-        params![run.id, run.pipeline, run.trigger.kind, run.trigger.actor, enum_text(&run.status)?, ts(run.started_at), run.finished_at.map(ts), report, instance, ts(Utc::now())],
+             started_at = ?6, finished_at = ?7, report_json = ?8, instance = ?9, updated_at = ?10, params_json = ?11",
+        params![run.id, run.pipeline, run.trigger.kind, run.trigger.actor, enum_text(&run.status)?, ts(run.started_at), run.finished_at.map(ts), report, instance, ts(Utc::now()), task_params],
     )
     .map_err(se)?;
     tx.execute("DELETE FROM run_events WHERE run_id = ?1", [&run.id])
@@ -115,10 +119,11 @@ type RunRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, AppError> {
-    let (id, pipeline, kind, actor, status, started, finished, report, updated) = row;
+    let (id, pipeline, kind, actor, status, started, finished, report, updated, task_params) = row;
     let mut run = Run {
         events: read_events(conn, &id)?,
         id,
@@ -131,6 +136,11 @@ fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, 
             .map(|j| serde_json::from_str::<Report>(&j))
             .transpose()
             .map_err(se)?,
+        params: task_params
+            .map(|j| serde_json::from_str(&j))
+            .transpose()
+            .map_err(se)?
+            .unwrap_or(serde_json::Value::Null),
     };
     // Run « en cours » dont le processus propriétaire ne donne plus signe de vie : présenté comme interrompu, sans réécriture
     // (le propriétaire, s'il redémarre, l'enregistre lui-même via `recover_own`).
@@ -155,7 +165,7 @@ fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, 
 }
 
 const COLUMNS: &str =
-    "id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, updated_at";
+    "id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, updated_at, params_json";
 
 fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
     Ok((
@@ -168,6 +178,7 @@ fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
         r.get(6)?,
         r.get(7)?,
         r.get(8)?,
+        r.get(9)?,
     ))
 }
 

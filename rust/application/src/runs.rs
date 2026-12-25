@@ -6,6 +6,46 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Refus d'une demande de tâche, avant toute exécution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskError {
+    /// Aucune pipeline de cet identifiant (404).
+    Unknown(String),
+    /// La pipeline existe mais n'est pas lançable (409).
+    NotLaunchable(String),
+    /// Entrées refusées, une phrase par problème (422).
+    Invalid(Vec<String>),
+    /// La pipeline est déjà en cours (409).
+    Busy(String),
+    /// Impossible d'enregistrer la ligne d'exécution (500).
+    Store(String),
+}
+
+impl std::fmt::Display for TaskError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(p) => write!(f, "pipeline {p} inconnue"),
+            Self::NotLaunchable(p) => {
+                write!(f, "la pipeline {p} n'est pas lançable depuis l'interface")
+            }
+            Self::Invalid(m) => write!(f, "entrées invalides : {}", m.join(" ; ")),
+            Self::Busy(p) => write!(f, "la pipeline {p} est déjà en cours"),
+            Self::Store(m) => write!(f, "enregistrement impossible : {m}"),
+        }
+    }
+}
+
+impl From<TaskError> for AppError {
+    fn from(e: TaskError) -> Self {
+        match e {
+            TaskError::Unknown(_) => AppError::NotFound(e.to_string()),
+            TaskError::NotLaunchable(_) | TaskError::Busy(_) => AppError::Conflict(e.to_string()),
+            TaskError::Invalid(_) => AppError::Other(e.to_string()),
+            TaskError::Store(m) => AppError::Store(m),
+        }
+    }
+}
+
 /// Lancement et suivi des exécutions. Les runs en cours restent en mémoire (lecture en direct) puis sont persistés.
 pub struct RunService {
     pipelines: PipelineRegistry,
@@ -34,50 +74,52 @@ impl RunService {
         self.pipelines.specs()
     }
 
-    /// Démarre la pipeline en arrière-plan ; une seule exécution à la fois par pipeline.
-    pub fn launch(
-        self: &Arc<Self>,
-        pipeline_id: &str,
-        trigger: Trigger,
-    ) -> Result<String, AppError> {
-        self.launch_with(pipeline_id, trigger, serde_json::Value::Null)
-    }
-
-    /// Comme `launch`, avec des paramètres lus par la pipeline (`RunContext::params`).
-    pub fn launch_with(
+    /// Point d'entrée unique des tâches : le répartiteur choisit la pipeline, ses entrées sont validées, la ligne d'exécution est
+    /// enregistrée, puis la pipeline part en arrière-plan. Renvoie l'identifiant dès que la ligne existe (le résultat se lit avec
+    /// [`Self::get`]). Une seule exécution à la fois par pipeline.
+    pub async fn submit(
         self: &Arc<Self>,
         pipeline_id: &str,
         trigger: Trigger,
         params: serde_json::Value,
-    ) -> Result<String, AppError> {
+    ) -> Result<String, TaskError> {
+        // 1. répartition
         let pipeline = self
             .pipelines
             .get(pipeline_id)
-            .ok_or_else(|| AppError::NotFound(format!("pipeline {pipeline_id}")))?;
+            .ok_or_else(|| TaskError::Unknown(pipeline_id.into()))?;
         if !pipeline.spec().launchable {
-            return Err(AppError::Conflict(format!(
-                "la pipeline {pipeline_id} n'est pas lançable depuis l'interface"
-            )));
+            return Err(TaskError::NotLaunchable(pipeline_id.into()));
         }
+        // 2. validation des entrées
+        let params = pipeline.validate(&params).map_err(TaskError::Invalid)?;
+        // 3. ligne d'exécution
         let now = self.clock.now();
         let id = format!(
             "run-{}-{:03}",
             now.format("%Y%m%d-%H%M%S"),
             self.seq.fetch_add(1, Ordering::Relaxed) % 1000
         );
-        let run = Arc::new(Mutex::new(Run::new(id.clone(), pipeline_id, trigger, now)));
+        let run = Arc::new(Mutex::new(
+            Run::new(id.clone(), pipeline_id, trigger, now).with_params(params.clone()),
+        ));
         {
             let mut live = self.live.lock().unwrap();
             if live
                 .values()
                 .any(|r| r.lock().unwrap().pipeline == pipeline_id)
             {
-                return Err(AppError::Conflict(format!(
-                    "la pipeline {pipeline_id} est déjà en cours"
-                )));
+                return Err(TaskError::Busy(pipeline_id.into()));
             }
             live.insert(id.clone(), run.clone());
         }
+        // Run visible d'emblée dans la base partagée (tant que le signe de vie est rafraîchi, il est « en cours »).
+        let first = run.lock().unwrap().clone();
+        if let Err(e) = self.store.save(&first).await {
+            self.live.lock().unwrap().remove(&id);
+            return Err(TaskError::Store(e.to_string()));
+        }
+        // 4. exécution asynchrone
         let svc = self.clone();
         let ctx = RunContext {
             run: run.clone(),
@@ -86,11 +128,6 @@ impl RunService {
             params,
         };
         tokio::spawn(async move {
-            // Run visible d'emblée dans la base partagée (l'autre processus le voit « en cours » tant que le signe de vie est rafraîchi).
-            let first = run.lock().unwrap().clone();
-            if let Err(e) = svc.store.save(&first).await {
-                tracing::warn!(error = %e, run = %first.id, "enregistrement du début du run impossible");
-            }
             let outcome = pipeline.execute(&ctx).await;
             let now = svc.clock.now();
             let snapshot = {
@@ -127,6 +164,7 @@ impl RunService {
                                 summary: format!("échec : {e}"),
                                 steps,
                                 findings: vec![],
+                                result: serde_json::Value::Null,
                             },
                         );
                     }
@@ -139,6 +177,23 @@ impl RunService {
             svc.live.lock().unwrap().remove(&snapshot.id);
         });
         Ok(id)
+    }
+
+    /// Attend la fin d'une tâche (au plus `timeout`) : pour les routes historiques qui répondaient d'un seul coup.
+    /// Au délai, renvoie l'exécution telle qu'elle est (encore « en cours »).
+    pub async fn wait_finished(
+        &self,
+        id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<Run, AppError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let run = self.get(id).await?;
+            if run.status != RunStatus::Running || tokio::time::Instant::now() >= deadline {
+                return Ok(run);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
     }
 
     pub async fn get(&self, id: &str) -> Result<Run, AppError> {

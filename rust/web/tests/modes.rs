@@ -1,4 +1,5 @@
-//! Modes de démarrage `DEPLOYER_MODE` testés sur le vrai binaire : validation de configuration, sonde de santé, routes exposées.
+//! Mode de lancement unique testé sur le vrai binaire : validation de configuration, sonde de santé, interface, API des tâches et proxy
+//! de déploiement dans le même processus.
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -58,6 +59,26 @@ fn get(port: u16, path: &str) -> Option<String> {
     Some(buf)
 }
 
+/// Requête HTTP/1.0 avec en-têtes et corps ; renvoie la réponse brute.
+fn request(port: u16, method: &str, path: &str, headers: &[&str], body: &str) -> Option<String> {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let extra: String = headers.iter().map(|h| format!("{h}\r\n")).collect();
+    write!(
+        s,
+        "{method} {path} HTTP/1.0\r\nHost: localhost\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .ok()?;
+    let mut buf = String::new();
+    s.read_to_string(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn body_of(r: &str) -> &str {
+    r.split_once("\r\n\r\n").map_or("", |(_, b)| b)
+}
+
 fn wait_up(port: u16, child: &mut Guard) {
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(20) {
@@ -83,29 +104,34 @@ fn status_line(r: &str) -> &str {
 }
 
 #[test]
-fn unknown_mode_is_refused_with_exit_code_2() {
-    let out = command(&["serve"], &[("DEPLOYER_MODE", "proxy".into())])
-        .output()
-        .unwrap();
+fn the_old_mode_variable_and_the_gateway_subcommand_are_refused_with_exit_code_2() {
+    for mode in ["ui", "gateway", "all", "proxy"] {
+        let out = command(&["serve"], &[("DEPLOYER_MODE", mode.into())])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{mode}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("DEPLOYER_MODE"),
+            "{mode}"
+        );
+    }
+    let out = command(&["gateway"], &[]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("DEPLOYER_MODE"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("gateway"));
 }
 
 #[test]
-fn ui_mode_requires_oidc_but_not_the_deployment_variables() {
-    let out = command(&["serve"], &[("DEPLOYER_MODE", "ui".into())])
-        .output()
-        .unwrap();
+fn serve_requires_oidc_but_not_the_deployment_variables() {
+    let out = command(&["serve"], &[]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("OIDC_ISSUER"));
 }
 
 #[test]
-fn ui_mode_starts_without_deploy_variables_and_does_not_expose_the_proxy() {
+fn serve_without_a_resources_file_has_no_deployment_proxy() {
     let (port, dir) = (free_port(), tempfile::tempdir().unwrap());
     let env = [
-        ("DEPLOYER_MODE", "ui".to_string()),
-        ("DEPLOYER_AUTH_DEV", "1".into()),
+        ("DEPLOYER_AUTH_DEV", "1".to_string()),
         ("DEPLOYER_LISTEN", format!("127.0.0.1:{port}")),
         ("DEPLOYER_DATA_DIR", dir.path().display().to_string()),
         ("CLOUD_INFRA_DIR", dir.path().display().to_string()),
@@ -119,57 +145,111 @@ fn ui_mode_starts_without_deploy_variables_and_does_not_expose_the_proxy() {
     assert!(command(&["sante"], &env).status().unwrap().success());
 }
 
+/// Interface, API des tâches et proxy GitHub dans un seul processus : une tâche lancée par l'API est tracée et son résultat se lit.
 #[test]
-fn gateway_mode_needs_no_keycloak_and_exposes_only_the_proxy() {
-    let (port, dir) = (free_port(), tempfile::tempdir().unwrap());
-    let file = dir.path().join("ressources.yaml");
-    std::fs::write(&file, RESOURCES).unwrap();
-    let env = [
-        ("DEPLOYER_MODE", "gateway".to_string()),
-        ("DEPLOY_LISTEN", format!("127.0.0.1:{port}")),
-        ("DEPLOY_RESSOURCES_FILE", file.display().to_string()),
-        ("DEPLOY_OWNER_IDS", "1".into()),
-        ("DEPLOY_OIDC_JWKS_URL", "http://127.0.0.1:1/jwks".into()),
-        ("COOLIFY_PROJECT_URL", "http://127.0.0.1:1".into()),
-        ("COOLIFY_PROJECT_TOKEN", "jeton-de-test".into()),
-        ("DEPLOYER_DATA_DIR", dir.path().display().to_string()),
-    ];
-    let mut g = Guard(command(&["serve"], &env).spawn().unwrap());
-    wait_up(port, &mut g);
-    let me = get(port, "/api/me").unwrap();
-    assert!(status_line(&me).contains(" 404"), "{}", status_line(&me));
-    assert!(command(&["sante"], &env).status().unwrap().success());
-    assert!(dir.path().join("deployer.db").exists());
-}
-
-#[test]
-fn ui_and_gateway_processes_start_together_on_the_same_data_directory() {
+fn one_process_serves_the_interface_the_task_api_and_the_deployment_proxy() {
     let (ui_port, gw_port, dir) = (free_port(), free_port(), tempfile::tempdir().unwrap());
     let file = dir.path().join("ressources.yaml");
     std::fs::write(&file, RESOURCES).unwrap();
-    let data = dir.path().join("data");
-    let common = |mode: &'static str, port_var: &'static str, port: u16| {
-        vec![
-            ("DEPLOYER_MODE", mode.to_string()),
-            (port_var, format!("127.0.0.1:{port}")),
-            ("DEPLOYER_DATA_DIR", data.display().to_string()),
-            ("CLOUD_INFRA_DIR", dir.path().display().to_string()),
-        ]
-    };
-    let mut ui_env = common("ui", "DEPLOYER_LISTEN", ui_port);
-    ui_env.push(("DEPLOYER_AUTH_DEV", "1".into()));
-    let mut gw_env = common("gateway", "DEPLOY_LISTEN", gw_port);
-    gw_env.extend([
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    let env = [
+        ("DEPLOYER_AUTH_DEV", "1".to_string()),
+        ("DEPLOYER_LISTEN", format!("127.0.0.1:{ui_port}")),
+        ("DEPLOY_LISTEN", format!("127.0.0.1:{gw_port}")),
         ("DEPLOY_RESSOURCES_FILE", file.display().to_string()),
         ("DEPLOY_OWNER_IDS", "1".into()),
         ("DEPLOY_OIDC_JWKS_URL", "http://127.0.0.1:1/jwks".into()),
         ("COOLIFY_PROJECT_URL", "http://127.0.0.1:1".into()),
         ("COOLIFY_PROJECT_TOKEN", "jeton-de-test".into()),
-    ]);
-    // Démarrage simultané : ouverture et migration concurrentes de la même base.
-    let mut ui = Guard(command(&["serve"], &ui_env).spawn().unwrap());
-    let mut gw = Guard(command(&["serve"], &gw_env).spawn().unwrap());
-    wait_up(ui_port, &mut ui);
-    wait_up(gw_port, &mut gw);
-    assert!(data.join("deployer.db").exists());
+        (
+            "DEPLOYER_DATA_DIR",
+            dir.path().join("data").display().to_string(),
+        ),
+        ("CLOUD_INFRA_DIR", dir.path().display().to_string()),
+    ];
+    let mut g = Guard(command(&["serve"], &env).spawn().unwrap());
+    wait_up(ui_port, &mut g);
+    wait_up(gw_port, &mut g);
+    // Le proxy exige un jeton ; l'interface exige une session.
+    assert!(status_line(&get(gw_port, "/v1/deployments/x").unwrap()).contains(" 401"));
+    assert!(status_line(&get(ui_port, "/api/tasks").unwrap()).contains(" 401"));
+    assert!(status_line(&get(gw_port, "/api/tasks").unwrap()).contains(" 404"));
+    // Connexion de développement : le cookie de session.
+    let login = get(ui_port, "/auth/login").unwrap();
+    let cookie = login
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("set-cookie: ")
+                .or_else(|| l.strip_prefix("Set-Cookie: "))
+        })
+        .and_then(|c| c.split(';').next())
+        .expect("cookie de session")
+        .to_string();
+    let cookie_h = format!("Cookie: {cookie}");
+    let post_h = "X-Requested-With: deployer";
+    // Soumission : 202 avec l'identifiant (et pas de résultat inline).
+    let r = request(
+        ui_port,
+        "POST",
+        "/api/tasks",
+        &[&cookie_h, post_h, "Content-Type: application/json"],
+        r#"{"pipeline":"verification-coherence"}"#,
+    )
+    .unwrap();
+    assert!(status_line(&r).contains(" 202"), "{r}");
+    let v: serde_json::Value = serde_json::from_str(body_of(&r)).unwrap();
+    let id = v["id"].as_str().unwrap().to_string();
+    // Entrées invalides : 422 avant toute exécution ; pipeline inconnue : 404.
+    let r = request(
+        ui_port,
+        "POST",
+        "/api/tasks",
+        &[&cookie_h, post_h],
+        r#"{"pipeline":"verification-coherence","params":{"x":1}}"#,
+    )
+    .unwrap();
+    assert!(status_line(&r).contains(" 422"), "{r}");
+    let r = request(
+        ui_port,
+        "POST",
+        "/api/tasks",
+        &[&cookie_h, post_h],
+        r#"{"pipeline":"nope"}"#,
+    )
+    .unwrap();
+    assert!(status_line(&r).contains(" 404"), "{r}");
+    // Résultat : 202 tant que la tâche tourne, puis 200 avec le statut.
+    let t = Instant::now();
+    loop {
+        let r = request(
+            ui_port,
+            "GET",
+            &format!("/api/tasks/{id}/result"),
+            &[&cookie_h],
+            "",
+        )
+        .unwrap();
+        if status_line(&r).contains(" 200") {
+            let v: serde_json::Value = serde_json::from_str(body_of(&r)).unwrap();
+            assert_eq!(v["termine"], true);
+            assert_eq!(v["pipeline"], "verification-coherence");
+            break;
+        }
+        assert!(status_line(&r).contains(" 202"), "{r}");
+        assert!(t.elapsed() < Duration::from_secs(20), "tâche trop longue");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // L'exécution est relue en détail : traces et étapes.
+    let r = request(
+        ui_port,
+        "GET",
+        &format!("/api/tasks/{id}"),
+        &[&cookie_h],
+        "",
+    )
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_str(body_of(&r)).unwrap();
+    assert!(v["events"].as_array().is_some_and(|e| !e.is_empty()), "{v}");
+    assert!(command(&["sante"], &env).status().unwrap().success());
+    assert!(dir.path().join("data/deployer.db").exists());
 }

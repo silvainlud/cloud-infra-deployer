@@ -7,10 +7,10 @@
 use crate::routes::{require_header, ApiError, Authed, Shared};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use deployer_application::compliance::{ChangeSource, ComplianceService, LinksService};
-use deployer_application::confirmations::ProposeError;
 use deployer_application::{AppError, CoolifyReader, InfraRepo, SystemClock};
 use deployer_domain::Action;
 use serde::Deserialize;
@@ -146,29 +146,29 @@ async fn coolify_draft(
     Ok(Json(json!({"ok": true})))
 }
 
+/// Proposition de pull request : passe par la tâche `COMPLIANCE_PR` (tracée), la route attend son résultat.
 async fn propose(
     State(st): State<Shared>,
     Authed(s): Authed,
     headers: HeaderMap,
-) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+) -> Result<Response, ApiError> {
     require_header(&headers)?;
     let who = operator(&s)?;
-    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
-    match c.tracking.propose(&who).await {
-        Ok(pr) => {
-            tracing::info!(acteur = %who, pr = %pr.url, "conformité : pull request créée");
-            Ok((
-                StatusCode::CREATED,
-                Json(json!({"url": pr.url, "numero": pr.number, "branche": pr.branch})),
-            ))
-        }
-        Err(ProposeError::Refused(m)) => {
-            Err(ApiError(StatusCode::CONFLICT, "proposition_impossible", m))
-        }
-        Err(ProposeError::Remote(m)) => {
-            tracing::warn!(acteur = %who, erreur = %m, "conformité : GitHub a refusé la proposition");
-            Err(ApiError(StatusCode::BAD_GATEWAY, "github_indisponible", m))
-        }
-        Err(ProposeError::App(e)) => Err(app_err(e)),
-    }
+    // La configuration doit exister : même 404 qu'avant la migration vers les tâches.
+    st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    Ok(
+        match crate::tasks_api::run_and_wait(
+            &st,
+            deployer_application::task_pipelines::COMPLIANCE_PR,
+            who.clone(),
+        )
+        .await
+        {
+            Ok(pr) => {
+                tracing::info!(acteur = %who, pr = %pr["url"], "conformité : pull request créée");
+                (StatusCode::CREATED, Json(pr)).into_response()
+            }
+            Err(r) => r,
+        },
+    )
 }

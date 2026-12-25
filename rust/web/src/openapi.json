@@ -885,6 +885,45 @@
             "description": "`attente` retire la décision du brouillon"
           }
         }
+      },
+      "TacheDemande": {
+        "type": "object",
+        "required": [
+          "pipeline"
+        ],
+        "properties": {
+          "pipeline": {
+            "type": "string",
+            "description": "Identifiant de la pipeline (voir GET /api/pipelines, avec ses entrées)"
+          },
+          "params": {
+            "type": "object",
+            "description": "Entrées de la pipeline ; contrôlées avant la création de l'exécution (422 sinon). Jamais de secret."
+          }
+        }
+      },
+      "TacheAcceptee": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "pipeline": {
+            "type": "string"
+          },
+          "statut": {
+            "type": "string",
+            "enum": [
+              "running"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "resultat": {
+            "type": "string"
+          }
+        }
       }
     },
     "responses": {
@@ -1008,7 +1047,7 @@
     },
     "/api/pipelines/{id}/runs": {
       "post": {
-        "summary": "Lance une pipeline (rôle opérateur)",
+        "summary": "Lance une pipeline sans entrées (ancienne forme de POST /api/tasks, rôle opérateur)",
         "parameters": [
           {
             "name": "id",
@@ -1055,7 +1094,7 @@
     },
     "/api/runs": {
       "get": {
-        "summary": "Dernières exécutions (sans traces détaillées)",
+        "summary": "Dernières exécutions (ancienne forme de GET /api/tasks)",
         "parameters": [
           {
             "name": "limit",
@@ -2799,6 +2838,176 @@
           },
           "409": {
             "description": "Aucune correction à proposer pour cette stack"
+          }
+        }
+      }
+    },
+    "/api/tasks": {
+      "post": {
+        "summary": "Lance une tâche (point d'entrée unique, rôle opérateur) : répartition, validation, ligne d'exécution, réponse 202, exécution asynchrone",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TacheDemande"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Tâche acceptée ; en-tête Location vers l'exécution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TacheAcceptee"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Corps JSON invalide ou en-tête manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          },
+          "404": {
+            "description": "Pipeline inconnue"
+          },
+          "409": {
+            "description": "Pipeline déjà en cours ou non lançable"
+          },
+          "422": {
+            "description": "Entrées invalides (liste `erreurs`)"
+          }
+        }
+      },
+      "get": {
+        "summary": "Dernières tâches (sans traces détaillées)",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "pipeline",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "statut",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "running",
+                "succeeded",
+                "failed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Liste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Libre"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}": {
+      "get": {
+        "summary": "Exécution complète : entrées, traces (info, avertissements, erreurs), étapes et rapport, constats",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exécution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Inconnue"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}/result": {
+      "get": {
+        "summary": "Résultat d'une tâche : 202 tant qu'elle tourne, 200 une fois finie (réussie ou échouée, voir `statut`)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tâche terminée : statut, résumé, résultat, constats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Encore en cours"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Inconnue"
           }
         }
       }

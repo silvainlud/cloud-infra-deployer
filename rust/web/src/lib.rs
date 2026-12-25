@@ -20,6 +20,7 @@ pub mod gateway_traefik;
 pub mod routes;
 pub mod run_links;
 pub mod status;
+pub mod tasks_api;
 pub mod traefik_repo;
 pub mod urls;
 

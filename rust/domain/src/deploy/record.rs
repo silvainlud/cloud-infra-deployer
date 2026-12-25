@@ -467,7 +467,9 @@ impl Record {
                 summary,
                 steps,
                 findings: finding.into_iter().collect(),
+                result: serde_json::Value::Null,
             }),
+            params: serde_json::Value::Null,
         }
     }
 }

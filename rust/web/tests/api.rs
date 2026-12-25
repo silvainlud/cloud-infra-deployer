@@ -43,15 +43,6 @@ fn app_with_webhook(
     webhook_secret: Option<&'static str>,
 ) -> (axum::Router, String, String) {
     let repo = Arc::new(FsInfraRepo::new(repo_dir));
-    let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
-        repo: repo.clone(),
-        coolify: Arc::new(NoCoolify),
-    }));
-    let runs = RunService::new(
-        pipelines,
-        Arc::new(MemRunStore::default()),
-        Arc::new(SystemClock),
-    );
     let sessions = Sessions::default();
     let who = |g: &str| Identity {
         subject: g.into(),
@@ -89,6 +80,26 @@ fn app_with_webhook(
             .flatten()
     })
     .unwrap();
+    let pipelines = PipelineRegistry::default()
+        .with(Arc::new(ConsistencyPipeline {
+            repo: repo.clone(),
+            coolify: Arc::new(NoCoolify),
+        }))
+        .with(Arc::new(
+            deployer_application::task_pipelines::DepotSyncPipeline {
+                depot: depot.clone(),
+            },
+        ))
+        .with(Arc::new(
+            deployer_application::task_pipelines::CompliancePrPipeline {
+                service: compliance.tracking.clone(),
+            },
+        ));
+    let runs = RunService::new(
+        pipelines,
+        Arc::new(MemRunStore::default()),
+        Arc::new(SystemClock),
+    );
     let state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),

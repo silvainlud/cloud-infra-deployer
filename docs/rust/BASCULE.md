@@ -1,13 +1,18 @@
 # Bascule du proxy Go vers l'image Rust
 
-Checklist ordonnée et **réversible**. Le dépôt cloud-infra contient déjà la stack mère **`src/project/deployer`**, avec deux sous-stacks, chacune sa
-ressource Coolify sur project.silvain.eu (détail et fichiers : `src/project/deployer/README.md` de cloud-infra, qui fait foi pour les compose,
+Checklist ordonnée et **réversible**. Le dépôt cloud-infra contient aujourd'hui la stack mère **`src/project/deployer`**, encore découpée en deux sous-stacks (`api` et `ui`), chacune sa
+ressource Coolify (voir « Cloud-infra : une seule stack » ci-dessous) sur project.silvain.eu (détail et fichiers : `src/project/deployer/README.md` de cloud-infra, qui fait foi pour les compose,
 `stack.env`, `.env.example`, `endpoint.md` et `KEYCLOAK-CLIENT.md`) :
 
-| Sous-stack | Rôle | Image | `DEPLOYER_MODE` | Domaine | Accès |
-|---|---|---|---|---|---|
-| `project/deployer/api` (ex-`project/deploy-gateway`, **même ressource Coolify**) | proxy `/v1/*` seul (+ `/v1/crons`, `/v1/traefik`, `/v1/sauvegardes`) | **Go** aujourd'hui, Rust (`cloud-infra-deployer-rs`) après validation | `gateway` | `https://deploy.project.silvain.eu` (inchangé, appelé par GitHub) | public |
-| `project/deployer/ui` (nouvelle ressource) | interface, `/api/*`, `/auth/*` | Rust (`-rs`) | `ui` | `https://deployer.project.silvain.eu` (domaine privé) | tailnet (`private-app`) + Keycloak |
+**Une seule stack.** L'interface, l'API des tâches et le proxy GitHub tournent dans le même processus (`deployer-web serve`, plus de `DEPLOYER_MODE`, plus de
+sous-commande `gateway`) : une ressource Coolify, un conteneur, une base SQLite. Deux domaines pointent sur ce conteneur, comme avant :
+
+| Domaine | Port du conteneur | Accès |
+|---|---|---|
+| `https://deploy.project.silvain.eu` (inchangé, appelé par GitHub : `/v1/*`) | `DEPLOY_LISTEN` (8081) | public |
+| `https://deployer.project.silvain.eu` (interface, `/api/*`, `/auth/*`) | `DEPLOYER_LISTEN` (8080) | tailnet (`private-app`) + Keycloak |
+
+Image Rust (`cloud-infra-deployer-rs`) ; le proxy Go (`deploy-gateway`) reste en service tant que la bascule n'est pas validée (§2).
 
 L'image Rust est publiée à côté de l'image Go (`ghcr.io/silvainlud/cloud-infra-deployer-rs`, `…/traefik-writer-rs`, mêmes tags `vX.Y.Z` et `X.Y.Z`) et
 **n'est jamais redéployée automatiquement** : le job `redeployer` de `release.yml` ne touche que l'image Go (clé de ressource `deploy-gateway` de
@@ -28,8 +33,8 @@ Ce document ne modifie pas cloud-infra.
    cloud-infra (`CLOUD_INFRA_READ_TOKEN`, `Contents: read`, ce seul dépôt) pour la synchronisation intégrée de `ui`.
 5. **Sauvegarde du volume** : `docs/rust/SQLITE-CLOUD-INFRA.md` (job `files-deployer`, namespace `silvain-eu-cloud-provider`) **avant** le premier démarrage en production.
 
-Notes de conception (inchangées) : `ui` ne lit ni `DEPLOY_OWNER_IDS`, ni jetons de déploiement, ni `ressources.yaml` ; `gateway` ne lit aucune variable
-Keycloak. Les deux partagent **la même base SQLite** (`/app-data/deployer`, lecture-écriture, jamais `:ro`) : voir `SQLITE-CLOUD-INFRA.md` et `CONCEPTION.md`.
+Notes de conception : la stack lit à la fois la configuration Keycloak et celle du proxy (`DEPLOY_OWNER_IDS`, `ressources.yaml`, jetons Coolify). Une seule base SQLite
+(`/app-data/deployer`, lecture-écriture, jamais `:ro`) : voir `SQLITE-CLOUD-INFRA.md` et `CONCEPTION.md`.
 `DEPLOYER_AUTH_DEV` ne doit **jamais** être défini en production. Cloud-infra arrive sur project par la synchronisation intégrée du service (`git fetch` à la demande, indépendant des
 déploiements Coolify) ; repli : « Preserve Repository » avec montage `../../..:/cloud-infra:ro` et `CLOUD_INFRA_DIR=/cloud-infra`.
 
@@ -55,6 +60,19 @@ entrant. Chaque révision est extraite dans `worktrees/<sha>` puis le lien `curr
 un échec (réseau, jeton) laisse le clone courant intact et la fraîcheur affiche le bandeau « Données périmées » au-delà de `DEPLOYER_REPO_MAX_AGE`. L'image contient `git`.
 Migration : retirer `deployer-ui-git-sync` du compose, monter un volume sur `/data/repo`, définir `CLOUD_INFRA_DIR=/data/repo/current` et les variables ci-dessus.
 sans `git`, c'est la date de dernière mise à jour du clone, signalée comme telle.
+
+## Cloud-infra : une seule stack (à faire, ce dépôt ne le modifie pas)
+
+Le découpage `deployer/api` + `deployer/ui` n'a plus de raison d'être : un seul conteneur `deployer`, lancé sans `DEPLOYER_MODE`, sert l'interface sur 8080 et le proxy sur 8081.
+Dans cloud-infra :
+
+1. Fusionner `src/project/deployer/{api,ui}` en `src/project/deployer/` : un `compose.yaml` (service `deployer`, volume `/app-data/deployer:/data`, deux jeux d'étiquettes
+   Traefik : `deployer.project.silvain.eu` vers 8080 avec `private-app`, `deploy.project.silvain.eu` vers 8081, public), un `stack.env` (variables des deux sous-stacks, sans
+   `DEPLOYER_MODE` ni `DEPLOYER_INSTANCE`), `config/` (`ressources.yaml`, `traefik.yaml`), un seul `.env.example`, un seul `README.md`, `KEYCLOAK-CLIENT.md` et `endpoint.md`.
+2. Healthcheck : `["CMD", "/usr/local/bin/deployer-web", "sante"]` (sonde `DEPLOYER_LISTEN`).
+3. Une seule ressource Coolify : conserver celle de l'ancien `deploy-gateway` (même domaine appelé par GitHub), y ajouter le domaine de l'interface ; supprimer la ressource `ui`.
+4. Le sidecar `git-sync` disparaît (voir « Remplacement du sidecar » ci-dessus) ; le sidecar d'instantané SQLite reste dans la stack unique.
+5. `reseau.yaml` : un seul nœud `project/deployer` (puis `make diagramme`).
 
 ## Ordre des opérations
 
@@ -84,8 +102,8 @@ Coolify, le domaine et le conteneur `deploy-gateway` de l'ancienne stack. Les mo
 1. Fenêtre calme (aucun déploiement GitHub en cours). Noter le tag Go en production (variable Coolify `TAG_VERSION_DEPLOY_GATEWAY`).
 2. `compose.yaml` : image `ghcr.io/silvainlud/cloud-infra-deployer-rs:<tag>`, `user: "10001:10001"` (65532 dans l'image Go : revoir le propriétaire de
    `/app-data/deploy-gateway/state`), volume `/app-data/deployer:/data` (**même dossier que `ui`**, jamais `:ro`), healthcheck
-   `["CMD", "/usr/local/bin/deployer-web", "sante"]`. `stack.env` : `DEPLOYER_MODE=gateway`, `DEPLOY_LISTEN=0.0.0.0:8080` (même port que l'image Go : le domaine
-   ne change pas), `DEPLOYER_INSTANCE=gateway`, `DEPLOY_STATE_DIR=/state` (import unique de l'ancien état Go).
+   `["CMD", "/usr/local/bin/deployer-web", "sante"]`. `stack.env` : `DEPLOY_LISTEN=0.0.0.0:8080` pour garder le port et le domaine de l'image Go tant que l'interface n'est pas dans la même stack
+   (ne **pas** définir `DEPLOYER_MODE` : il est refusé), `DEPLOY_STATE_DIR=/state` (import unique de l'ancien état Go).
 3. Valider tout de suite après le redéploiement :
    - [ ] `GET https://deploy.project.silvain.eu/healthz` → 200 et `version` attendue ; `/api/me` → 404 (aucune interface sur ce port).
    - [ ] **Déploiement de test** : `actions/deployer` sur **une ressource sans risque**, rollback activé ; Deployment GitHub, idempotence (même `cle_idempotence`, même résultat).

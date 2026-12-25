@@ -30,8 +30,7 @@ ENV DEPLOYER_VERSION=${VERSION} \
 VOLUME /data
 # 8080 : interface web et API (derrière le VPN) ; 8081 : proxy de déploiement /v1/* (exposé à GitHub, actif si
 # DEPLOY_RESSOURCES_FILE est défini ; DEPLOY_LISTEN le déplace), avec /v1/sauvegardes, /v1/traefik et /v1/crons selon la configuration.
-# DEPLOYER_MODE : ui (interface seule, 8080), gateway (proxy /v1/* seul, 8081) ou all (défaut, les deux). La sonde `sante` suit le mode :
-# ui → DEPLOYER_LISTEN (8080) ; gateway → DEPLOY_LISTEN (8081) ; all → DEPLOY_LISTEN (8080 par défaut), comme avant.
+# Un seul mode de lancement (DEPLOYER_MODE n'existe plus) : la sonde `sante` suit DEPLOYER_LISTEN (8080).
 EXPOSE 8080 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/deployer-web", "sante"]
 ENTRYPOINT ["/usr/local/bin/deployer-web"]

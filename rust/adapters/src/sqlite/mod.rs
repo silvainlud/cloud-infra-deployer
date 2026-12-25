@@ -60,6 +60,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "coolify_link_drafts",
         include_str!("../../migrations/0006_coolify_link_drafts.sql"),
     ),
+    (
+        7,
+        "run_params",
+        include_str!("../../migrations/0007_run_params.sql"),
+    ),
 ];
 
 /// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.
