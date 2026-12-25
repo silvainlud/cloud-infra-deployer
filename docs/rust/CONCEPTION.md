@@ -38,7 +38,7 @@ Même contrat que le `deploy-gateway` Go, pour que l'action `actions/deployer` f
 | `GET /v1/deployments/{id}` | état (interroge Coolify tant que le déploiement n'est pas terminé) |
 | `POST /v1/deployments/{id}/rollback` | rétablit l'ancienne valeur |
 
-Règles : corps limité à 8 Ko, champs inconnus refusés, un déploiement actif par ressource, limitation de débit par dépôt et par ressource, état persistant 24 h (`DEPLOY_STATE_DIR/etat.json`), journal d'audit sans jeton. Statuts : `en_attente`, `en_cours`, `termine`, `echec`, `annule`, `delai_depasse`, `restaure`.
+Règles : corps limité à 8 Ko, champs inconnus refusés, un déploiement actif par ressource, limitation de débit par dépôt et par ressource, état d'idempotence conservé 24 h (table `deploy_state` de la base SQLite), journal d'audit sans jeton. Statuts : `en_attente`, `en_cours`, `termine`, `echec`, `annule`, `delai_depasse`, `restaure`.
 
 Chaque déploiement est aussi un **run** de l'historique de l'interface (pipeline `deploiement`, déclencheur `github` + acteur), avec ses traces et un rapport.
 
@@ -55,6 +55,17 @@ Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.ya
 - **Adaptateurs** : clients HTTP (`databasus_http`, `healthchecks_http`, `zerobyte_http`), `FsDepot` (lecture du dépôt cloud-infra).
 - **Routes** : `POST /v1/sauvegardes/syncs` (corps ≤ 512 Kio, 202/400/403/409/413), `GET /v1/sauvegardes/syncs/{id}`.
 - **Commandes** : `valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--plan f] [--generer]`, `sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport f]`, `diagnostic-sauvegardes [ressources.yaml]`. Les tests de résolution réutilisent le dépôt de test Go (`internal/sauvegardes/testdata`).
+
+## Stockage SQLite
+
+Runs, traces, rapports **et** état d'idempotence du proxy de déploiement sont dans une seule base SQLite (`DEPLOYER_DB_PATH`, défaut `$DEPLOYER_DATA_DIR/deployer.db`, soit `/data/deployer.db` dans l'image). Adaptateurs : `SqliteRunStore` (port `RunStore`) et `SqliteDeployStateStore` (port `DeployStateStore`) sur une `SqliteDb` (rusqlite `bundled`, une connexion protégée par un verrou, appels asynchrones via `spawn_blocking`). `MemRunStore` reste pour les tests.
+
+- **Pragmas** : WAL, `foreign_keys=ON`, `busy_timeout=5s`, `synchronous=NORMAL`.
+- **Modèle** : `runs` (id, pipeline, déclencheur, statut, `started_at`, `finished_at`, rapport JSON), `run_events` (une ligne par trace, `ON DELETE CASCADE`), `deploy_state` (une ligne : le document JSON d'idempotence), `imports` (sources JSON déjà importées), `schema_migrations`. Dates en RFC 3339 UTC à 9 décimales (l'ordre du texte est l'ordre chronologique). Index sur `started_at` et sur `(pipeline, started_at)`.
+- **Migrations** : fichiers `adapters/migrations/NNNN_nom.sql` embarqués par `include_str!`, appliqués au démarrage dans l'ordre, chacun dans une transaction, version inscrite dans `schema_migrations`. Une base plus récente que l'application est refusée. Pour changer le schéma : ajouter le fichier suivant et l'entrée de `MIGRATIONS`, jamais modifier une migration publiée.
+- **Rétention** : `DEPLOYER_RETENTION_DAYS` (défaut 90) pour les runs, purge au démarrage puis chaque jour ; l'état des déploiements est gardé 24 h.
+- **Importation** : au premier démarrage, `runs/*.json` et `etat.json` des anciens dossiers (`DEPLOYER_DATA_DIR`, `DEPLOYER_DATA_DIR/deploy`, `DEPLOY_STATE_DIR`) sont importés une fois (table `imports`) ; les fichiers ne sont ni modifiés ni supprimés, un run déjà en base n'est pas écrasé. En mode `gateway` seul, la base est `DEPLOYER_DB_PATH` ou `DEPLOY_STATE_DIR/deployer.db` ; sans l'un ni l'autre, tout reste en mémoire.
+- **Sauvegarde** : copie cohérente avec `sqlite3 deployer.db ".backup /data/sauvegarde/deployer.db"` (ou `VACUUM INTO`, aussi exposé par `SqliteDb::backup_to`) **avant** la sauvegarde de fichiers du volume ; copier le seul fichier `deployer.db` pendant que le service écrit n'est pas fiable (WAL). Voir [SQLITE-CLOUD-INFRA.md](SQLITE-CLOUD-INFRA.md).
 
 ## Modèle de traces
 
@@ -73,15 +84,16 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 
 ## Configuration
 
-`CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
+`CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
 
 ## Feuille de route
 
 1. (fait) Lecture du dépôt, cohérence, traces, interface, diagrammes, OIDC.
 2. (fait) Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, runs `deploiement`. Pas encore repris : les blocs `sauvegardes` et `crons` de `ressources.yaml` sont acceptés mais non interprétés (étapes 3 et 4).
 3. (fait) Synchronisations sauvegardes (Databasus, Zerobyte, Healthchecks) et commandes associées.
-4. Stockage SQLite, Traefik, crons.
-5. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
+4. (fait) Stockage SQLite.
+5. Traefik, crons.
+6. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
 
 ## Développer en local
 

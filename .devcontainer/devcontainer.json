@@ -9,6 +9,7 @@
     "DEPLOYER_AUTH_DEV": "1",
     "DEPLOYER_LISTEN": "0.0.0.0:8080",
     "DEPLOYER_DATA_DIR": "/tmp/deployer-data",
+    "DEPLOYER_DB_PATH": "/tmp/deployer-data/deployer.db",
     "CLOUD_INFRA_DIR": "/cloud-infra",
     "DEPLOYER_WEB_DIST": "${containerWorkspaceFolder}/web/dist"
   },
