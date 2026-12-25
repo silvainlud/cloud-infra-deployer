@@ -76,12 +76,29 @@ Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.ya
 
 Runs, traces, rapports **et** état d'idempotence du proxy de déploiement sont dans une seule base SQLite (`DEPLOYER_DB_PATH`, défaut `$DEPLOYER_DATA_DIR/deployer.db`, soit `/data/deployer.db` dans l'image). Adaptateurs : `SqliteRunStore` (port `RunStore`) et `SqliteDeployStateStore` (port `DeployStateStore`) sur une `SqliteDb` (rusqlite `bundled`, une connexion protégée par un verrou, appels asynchrones via `spawn_blocking`). `MemRunStore` reste pour les tests.
 
-- **Pragmas** : WAL, `foreign_keys=ON`, `busy_timeout=5s`, `synchronous=NORMAL`.
+- **Pragmas** : WAL, `foreign_keys=ON`, `busy_timeout=10s`, `synchronous=NORMAL`.
 - **Modèle** : `runs` (id, pipeline, déclencheur, statut, `started_at`, `finished_at`, rapport JSON), `run_events` (une ligne par trace, `ON DELETE CASCADE`), `deploy_state` (une ligne : le document JSON d'idempotence), `imports` (sources JSON déjà importées), `schema_migrations`. Dates en RFC 3339 UTC à 9 décimales (l'ordre du texte est l'ordre chronologique). Index sur `started_at` et sur `(pipeline, started_at)`.
-- **Migrations** : fichiers `adapters/migrations/NNNN_nom.sql` embarqués par `include_str!`, appliqués au démarrage dans l'ordre, chacun dans une transaction, version inscrite dans `schema_migrations`. Une base plus récente que l'application est refusée. Pour changer le schéma : ajouter le fichier suivant et l'entrée de `MIGRATIONS`, jamais modifier une migration publiée.
+- **Migrations** : fichiers `adapters/migrations/NNNN_nom.sql` embarqués par `include_str!`, appliqués au démarrage dans l'ordre, dans une transaction `EXCLUSIVE` qui relit la version (deux processus qui migrent en même temps : le second attend puis constate que tout est fait), version inscrite dans `schema_migrations`. Une base plus récente que l'application est refusée. Pour changer le schéma : ajouter le fichier suivant et l'entrée de `MIGRATIONS`, jamais modifier une migration publiée.
 - **Rétention** : `DEPLOYER_RETENTION_DAYS` (défaut 90) pour les runs, purge au démarrage puis chaque jour ; l'état des déploiements est gardé 24 h.
 - **Importation** : au premier démarrage, `runs/*.json` et `etat.json` des anciens dossiers (`DEPLOYER_DATA_DIR`, `DEPLOYER_DATA_DIR/deploy`, `DEPLOY_STATE_DIR`) sont importés une fois (table `imports`) ; les fichiers ne sont ni modifiés ni supprimés, un run déjà en base n'est pas écrasé. En mode `gateway` seul, la base est `DEPLOYER_DB_PATH` ou `DEPLOY_STATE_DIR/deployer.db` ; sans l'un ni l'autre, tout reste en mémoire.
 - **Sauvegarde** : copie cohérente avec `sqlite3 deployer.db ".backup /data/sauvegarde/deployer.db"` (ou `VACUUM INTO`, aussi exposé par `SqliteDb::backup_to`) **avant** la sauvegarde de fichiers du volume ; copier le seul fichier `deployer.db` pendant que le service écrit n'est pas fiable (WAL). Voir [SQLITE-CLOUD-INFRA.md](SQLITE-CLOUD-INFRA.md).
+
+### Base partagée entre deux processus
+
+L'interface (`DEPLOYER_MODE=ui`) et le proxy (`gateway`) ouvrent **le même fichier** `deployer.db` (même hôte, même dossier `/app-data/deployer` monté en lecture-écriture dans les deux conteneurs ; jamais `:ro`, jamais un système de fichiers réseau : le WAL a besoin de `-shm`).
+
+| Sujet | Mécanisme |
+|---|---|
+| Accès concurrent | WAL (lecture pendant écriture), `busy_timeout` 10 s, écritures en transactions courtes `IMMEDIATE`, migrations en `EXCLUSIVE` avec relecture de la version ; une base plus récente que le binaire est refusée (« mettre l'application à jour ») |
+| Propriétaire | colonne `instance` (`ui`, `gateway`, `all` ou `DEPLOYER_INSTANCE`) sur `runs` et `operations` |
+| Signe de vie | tâche de fond toutes les 20 s : `updated_at` des lignes « en cours » du processus (`touch_alive`) ; `RunService` enregistre aussi le run dès son démarrage |
+| Interruption | une ligne « en cours » sans signe de vie depuis plus de 2 min est **présentée** interrompue (`echec`, trace « reprise ») par les lecteurs, sans être réécrite |
+| Reprise au démarrage | un processus ne fait échouer que **ses** lignes (`recover_own` pour les runs ; les gestionnaires Traefik, crons et sauvegardes ignorent les opérations d'une autre instance via `is_foreign`) |
+| Vues de l'interface | en mode `ui`, `/api/runs`, `/api/traefik` et `/api/crons` lisent la base (`OperationStore::load_view`) ; `all` garde les gestionnaires en mémoire, seuls dans leur processus |
+| Verrous « une opération à la fois » | par ressource de déploiement, Traefik et crons : un seul processus (le proxy) les exécute, le verrou en mémoire (et `traefik.lock` sur disque) suffit. **Sauvegardes** : l'interface et le proxy peuvent lancer une synchronisation chacun ; verrou inter-processus à bail dans la table `locks` (`LOCK_BACKUPS`, transaction `IMMEDIATE`, bail = délai de la synchronisation + 2 min, repris s'il expire), refus « une synchronisation est déjà en cours (… tenu par « gateway ») » |
+| Purge | les deux processus purgent (idempotent) ; la rétention est celle de chacun |
+
+Limites connues : l'état d'idempotence des déploiements (`deploy_state`, une ligne) n'est écrit que par le proxy ; ne pas lancer deux proxies sur le même dossier (limitation de débit et verrous par ressource sont en mémoire). Tests : `adapters/tests/sqlite_multiprocess.rs` (deux connexions sur un fichier : migration concurrente, lecture pendant écriture, opération et run visibles de l'autre côté, interruption détectée sans réécriture, reprise limitée à ses lignes, verrous), `web/tests/api_shared.rs` (l'API de l'interface montre ce que le proxy a écrit).
 
 ## Modèle de traces
 
@@ -107,9 +124,9 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 | `all` (défaut) | les deux : interface sur 8080, proxy sur 8081 si `DEPLOY_RESSOURCES_FILE` est défini | les deux | selon ce qui est activé | |
 
 Une valeur inconnue est refusée au démarrage (code 2). La sonde `deployer-web sante` (HEALTHCHECK de l'image) vise le port du mode.
-Chaque mode a sa propre base SQLite (`DEPLOYER_DATA_DIR`) : deux stacks séparées ont donc deux historiques ; l'interface ne montre pas les
-déploiements du proxy (les opérations `/v1/*` et leurs vues `/api/traefik|crons` ne sont servies que là où le proxy tourne, donc en `all`).
-Tests : `web/tests/modes.rs` (vrai binaire).
+Les deux processus (`ui` et `gateway`, deux stacks sur le serveur project) partagent **la même base** (`/app-data/deployer`, voir « Base partagée
+entre deux processus » ci-dessous) : l'interface voit les déploiements du proxy et les opérations Traefik, crons et sauvegardes qu'il crée.
+Tests : `web/tests/modes.rs` (vrai binaire, y compris deux processus qui démarrent ensemble sur le même dossier).
 
 ## Configuration
 

@@ -27,7 +27,7 @@ L'interface web a **sa propre stack**, séparée du proxy : elles cohabitent tan
 | `project/deployer-ui` (nouvelle) | interface, `/api/*`, `/auth/*` | Rust (`-rs`) | `ui` | 8080 | `private-app` (VPN seulement) |
 
 Mode `ui` : ne lit ni `DEPLOY_OWNER_IDS`, ni jetons de déploiement, ni `ressources.yaml`. Mode `gateway` : ne lit aucune variable Keycloak.
-Chaque stack a sa base SQLite : l'interface n'affiche donc pas les déploiements du proxy (voir `CONCEPTION.md`, « Modes de démarrage »).
+Les deux stacks sont sur le serveur project et partagent **la même base SQLite** (`/app-data/deployer`, lecture-écriture dans les deux) : l'interface voit les déploiements du proxy et les opérations Traefik, crons et sauvegardes qu'il crée (voir `CONCEPTION.md`, « Base partagée entre deux processus »).
 Tous les textes ci-dessous sont **à reporter dans cloud-infra** (ce dépôt ne le modifie pas) ; ce qui ne se déduit pas du dépôt est marqué « à confirmer ».
 
 ### 1.1 Stack `project/deployer-ui` (nouvelle)
@@ -67,7 +67,7 @@ services:
       - "zerobyte.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"
       - "auth.data2.silvain.eu:${DATA2_TAILNET_IP:-100.64.0.23}"   # Keycloak, si le DNS de Docker ne résout pas le DNS Headscale (à confirmer)
     volumes:
-      - /app-data/deployer-ui/data:/data                           # SQLite (propriétaire 10001:10001)
+      - /app-data/deployer:/data                                   # SQLite partagée avec le proxy (propriétaire 10001:10001, jamais :ro)
       - deployer-ui-git:/cloud-infra:ro                            # clone de cloud-infra tenu à jour par git-sync (§1.1.5)
     depends_on:
       cloud-infra-sync:
@@ -125,6 +125,7 @@ DEPLOYER_MODE=ui
 DEPLOYER_LISTEN=0.0.0.0:8080
 DEPLOYER_DATA_DIR=/data
 DEPLOYER_DB_PATH=/data/deployer.db
+DEPLOYER_INSTANCE=ui
 DEPLOYER_RETENTION_DAYS=90
 CLOUD_INFRA_DIR=/cloud-infra/current
 # Keycloak (client « deployer », §1.1.6)
@@ -198,10 +199,12 @@ Documenter dans `src/project/deployer-ui/KEYCLOAK-CLIENT.md` comme pour `bield` 
 
 #### 1.1.7 Sauvegarde du volume SQLite (`BACKUPS.md`, `jobs.yaml`)
 
-Texte exact : `docs/rust/SQLITE-CLOUD-INFRA.md` (ligne `BACKUPS.md` `deployer-ui`, job `files-deployer-ui`, volume `/app-data/deployer-ui/data`).
-**Copie cohérente avant la sauvegarde** : un sidecar d'instantané (`avant: sqlite`, comme Headscale) exécute
-`sqlite3 /data/deployer.db ".backup /data/sauvegarde/deployer.db"` ; la source du job est `/data/sauvegarde` (jamais `deployer.db` + `-wal` +
-`-shm` vivants). Restauration : arrêter le service, remplacer `deployer.db` par la copie, supprimer `-wal` et `-shm`, redémarrer.
+**Un seul volume pour les deux stacks** : `/app-data/deployer`. Texte exact : `docs/rust/SQLITE-CLOUD-INFRA.md` (ligne `BACKUPS.md` « deployer (ui + proxy) »,
+job `files-deployer`, source `/data/sauvegarde`).
+Le **sidecar d'instantané `sqlite-snapshot` est dans la stack `project/deployer-ui` uniquement** (service à ajouter à son `compose.yaml`, texte au §1bis
+de `SQLITE-CLOUD-INFRA.md`) : il écrit toutes les heures `sqlite3 /data/deployer.db ".backup /data/sauvegarde/deployer.db"`, et le job sauvegarde ce
+dossier, jamais `deployer.db` + `-wal` + `-shm` vivants. La stack du proxy n'a pas de sidecar : un incident de sauvegarde ne doit pas la toucher.
+Restauration : arrêter les deux stacks, remplacer `deployer.db` par la copie, supprimer `-wal` et `-shm`, redémarrer.
 Le volume `deployer-ui-git` n'est pas sauvegardé (reconstruit par git-sync).
 
 #### 1.1.8 `diagrammes/reseau.yaml` : flux à ajouter (puis `scripts/diagramme.py`)
@@ -241,7 +244,7 @@ Le volume `deployer-ui-git` n'est pas sauvegardé (reconstruit par git-sync).
     a_confirmer: true
 ```
 
-Ajouter `project/deployer-ui` aux serveurs/stacks du fichier avec `deployer-ui: sans_stockage` (le volume SQLite est sauvegardé par le job ci-dessus).
+Ajouter `project/deployer-ui` aux serveurs/stacks du fichier avec `deployer-ui: sans_stockage` (le volume SQLite partagé est sauvegardé par le job `files-deployer`).
 Utilisateur → interface en `tailnet` (et non `public`) : le diagramme montre ainsi que l'accès exige le VPN.
 
 ### 1.2 Stack `project/deploy-gateway` (existante) : proxy seul
@@ -252,6 +255,8 @@ et `stack.env`, le reste (`ressources.yaml`, `traefik.yaml`, secrets, `extra_hos
 ```yaml
     image: ghcr.io/silvainlud/cloud-infra-deployer-rs:${TAG_VERSION_DEPLOY_GATEWAY:-v1.0.0}
     user: "10001:10001"                       # 65532 dans l'image Go : revoir le propriétaire de /app-data/deploy-gateway/state
+    volumes:                                  # en plus des montages existants (ressources.yaml, traefik.yaml) ; /state reste monté (import unique)
+      - /app-data/deployer:/data              # MÊME dossier que deployer-ui : une seule base SQLite partagée, lecture-écriture, jamais :ro
     healthcheck:
       test: ["CMD", "/usr/local/bin/deployer-web", "sante"]   # mode gateway : sonde DEPLOY_LISTEN
 ```
@@ -259,11 +264,14 @@ et `stack.env`, le reste (`ressources.yaml`, `traefik.yaml`, secrets, `extra_hos
 ```
 DEPLOYER_MODE=gateway
 DEPLOY_LISTEN=0.0.0.0:8080          # même port que l'image Go : le domaine Coolify ne change pas
-DEPLOYER_DATA_DIR=/state            # base SQLite (deployer.db) dans le volume d'état existant ; l'ancien etat.json y est importé une fois
+DEPLOYER_DB_PATH=/data/deployer.db  # prioritaire sur DEPLOY_STATE_DIR : la base est celle du dossier partagé
+DEPLOYER_DATA_DIR=/data             # base SQLite PARTAGÉE avec deployer-ui : volume /app-data/deployer:/data (lecture-écriture, jamais :ro)
+DEPLOYER_INSTANCE=gateway
+DEPLOY_STATE_DIR=/state             # ancien dossier d'état du Go (etat.json) : importé une fois dans la base, puis inutilisé
 ```
 
 Aucune variable Keycloak, aucun montage de cloud-infra. Pour la validation, une **copie temporaire** `project/deploy-gateway-rs` (même
-compose avec l'image Rust, domaine d'essai `https://deploy-rs.project.silvain.eu:8080`, volume d'état séparé) évite de toucher la production ;
+compose avec l'image Rust, domaine d'essai `https://deploy-rs.project.silvain.eu:8080`, même volume `/app-data/deployer`, `DEPLOYER_INSTANCE=gateway`) évite de toucher la production ;
 elle est supprimée après la bascule.
 
 ## Ordre des opérations
@@ -284,7 +292,8 @@ Chaque case est cochée avec une preuve (lien du run, extrait de journal sans se
 - [ ] Onglet **Sauvegardes** : états Databasus, Zerobyte et Healthchecks, puis *simulation* de synchronisation ; comparer avec le rapport de
   `actions/sauvegardes` côté Go (mêmes éléments `cree`/`inchange`/`orphelin`). N'appliquer que si la simulation est identique.
 - [ ] Redémarrage du conteneur : l'historique est conservé ; une opération en cours devient « échec (interrompue par un redémarrage) ».
-- [ ] Copie cohérente SQLite produite par le sidecar et job `files-deployer-ui` visible dans Healthchecks.
+- [ ] Copie cohérente SQLite produite par le sidecar (`/app-data/deployer/sauvegarde/deployer.db`) et job `files-deployer` visible dans Healthchecks.
+- [ ] Base partagée : un déploiement de test du proxy Rust apparaît dans l'onglet Exécutions de l'interface ; un redémarrage de l'interface ne marque pas en échec le déploiement en cours du proxy.
 
 ### Partie B : proxy Rust (`deploy-gateway-rs`, copie temporaire, domaine d'essai)
 
@@ -313,7 +322,7 @@ rapport de sauvegardes avec le Go, une fuite de secret dans un journal ou une r�
 
 1. **Proxy** : repasser `project/deploy-gateway` à l'image Go (tag noté en 3.1, `TAG_VERSION_DEPLOY_GATEWAY`), rétablir l'ancien `stack.env` et redéployer.
    Le dossier d'état n'est pas détruit (le Go relit `etat.json`) ; les opérations en vol côté Rust sont terminées par Coolify : relire leur état dans Coolify.
-2. **Interface** : indépendante du proxy, elle peut rester en service ; sinon arrêter la stack `deployer-ui` (ne pas supprimer `/app-data/deployer-ui/data` : analyse).
+2. **Interface** : indépendante du proxy, elle peut rester en service ; sinon arrêter la stack `deployer-ui` (ne pas supprimer `/app-data/deployer` : il porte aussi la base du proxy ; analyse).
 
 ## 5. Étape finale : supprimer `legacy-go/`
 
