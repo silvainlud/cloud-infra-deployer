@@ -1,5 +1,14 @@
-.PHONY: check test bats vet lint
-check: vet test bats lint
+.DEFAULT_GOAL := help
+.PHONY: help check legacy-test vet test bats lint dev run \
+	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev docker
+
+help: ## Liste les cibles
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+check: rust-fmt rust-lint rust-test web-build ## Vérifications du nouveau code (Rust + web)
+
+# --- ancien code Go et scripts de l'action (conservé) ---
+legacy-test: vet test bats lint ## Go (vet, test), bats et shellcheck
 
 vet:
 	go vet ./...
@@ -12,6 +21,36 @@ bats:
 
 lint:
 	shellcheck -x -S warning scripts/*.sh tests/lancer.sh
+
+# --- Rust (rust/) ---
+rust-fmt: ## cargo fmt --check
+	cd rust && cargo fmt --all --check
+
+rust-lint: ## cargo clippy, avertissements refusés
+	cd rust && cargo clippy --workspace --all-targets -- -D warnings
+
+rust-test: ## cargo test
+	cd rust && cargo test --workspace
+
+rust-build: ## Binaire release deployer-web
+	cd rust && cargo build --release -p deployer-web
+
+rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080)
+	cd rust && DEPLOYER_AUTH_DEV=1 CLOUD_INFRA_DIR=../../cloud-infra DEPLOYER_DATA_DIR=/tmp/deployer-data \
+	DEPLOYER_WEB_DIST=../web/dist DEPLOYER_LISTEN=127.0.0.1:8080 cargo run -p deployer-web
+
+# --- Front (web/) ---
+web-install: ## npm ci
+	cd web && npm ci
+
+web-build: ## Build du front (dist/)
+	cd web && npm run build
+
+web-dev: ## Serveur vite (port 5173, proxy vers 8080)
+	cd web && npm run dev
+
+docker: ## Image de développement
+	docker build -f deploy/Dockerfile -t cloud-infra-deployer:dev .
 
 # --- essai local : faux Coolify + faux OIDC (terminal 1), proxy (terminal 2) ---
 RESSOURCES ?= internal/config/testdata/cloud-infra-pilote.yaml

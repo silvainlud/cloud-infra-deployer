@@ -402,7 +402,7 @@ de `ci.yml`, puis du dépôt pilote une fois la stack du proxy déployée.
 ## Développement
 
 ```bash
-make check          # go vet, go test, bats, shellcheck
+make legacy-test    # go vet, go test, bats, shellcheck
 tests/lancer.sh     # bats seul (Docker si bats n'est pas installé)
 ```
 
