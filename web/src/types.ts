@@ -11,7 +11,9 @@ export interface RunSummary {
 export interface TraceEvent { at: string; level: "debug" | "info" | "warn" | "error"; step: string; message: string }
 export type StepStatus = "ok" | "warning" | "failed";
 /** Élément traité par une étape ; `detail` porte la cause quand `status` vaut « failed » (jamais de secret). */
-export interface StepElement { kind: string; key: string; namespace?: string; action: string; status: StepStatus; detail?: string }
+/** Lien vers une ressource, construit côté serveur depuis la configuration (jamais de secret). */
+export interface ResourceLink { libelle: string; url: string; type: string }
+export interface StepElement { kind: string; key: string; namespace?: string; action: string; status: StepStatus; detail?: string; liens?: ResourceLink[] }
 export interface StepReport {
   name: string; status: StepStatus; duration_ms: number; detail: string;
   /** Champs ajoutés : absents des anciens runs. */
