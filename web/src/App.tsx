@@ -1,4 +1,4 @@
-import { Activity, LogIn, LogOut, Network, Rocket } from "lucide-react";
+import { Activity, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun } from "lucide-react";
 import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
@@ -6,7 +6,26 @@ import DiagramPage from "./pages/DiagramPage";
 import Dashboard from "./pages/Dashboard";
 import RunDetail from "./pages/RunDetail";
 import Runs from "./pages/Runs";
+import { type ThemeChoice, useTheme } from "./theme";
 import type { Me } from "./types";
+
+const THEMES: { id: ThemeChoice; label: string; icon: typeof Sun }[] = [
+  { id: "light", label: "Thème clair", icon: Sun },
+  { id: "dark", label: "Thème sombre", icon: Moon },
+  { id: "system", label: "Thème du système", icon: Monitor },
+];
+
+function ThemeToggle() {
+  const { choice, set } = useTheme();
+  return (
+    <div className="join" role="radiogroup" aria-label="Thème">
+      {THEMES.map(({ id, label, icon: Icon }) => (
+        <button key={id} role="radio" aria-checked={choice === id} aria-label={label} title={label} data-theme-choice={id}
+          className={`btn btn-sm btn-square join-item ${choice === id ? "btn-active btn-primary" : "btn-ghost"}`} onClick={() => set(id)}><Icon size={15} /></button>
+      ))}
+    </div>
+  );
+}
 
 function Shell({ me }: { me: Me }) {
   const wide = useLocation().pathname.startsWith("/diagramme");
@@ -23,6 +42,7 @@ function Shell({ me }: { me: Me }) {
           </ul>
         </div>
         <div className="flex items-center gap-3 text-sm">
+          <ThemeToggle />
           <span>{me.identity.name || me.identity.subject}</span>
           <span className="badge badge-outline">{me.role}</span>
           <button className="btn btn-ghost btn-sm" onClick={async () => { await api.logout(); location.href = "/"; }}><LogOut size={16} /> Quitter</button>

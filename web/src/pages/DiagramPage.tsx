@@ -1,3 +1,4 @@
+import { useTheme } from "../theme";
 import { Background, Controls, type Edge, MiniMap, type Node, ReactFlow, ReactFlowProvider, useReactFlow, useViewport } from "@xyflow/react";
 import { Database, Globe, RefreshCw, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +54,7 @@ function activeSet(nodes: Node[], edges: Edge[], sel: Selection) {
 
 function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () => void }) {
   const model = useMemo(() => buildModel(view), [view]);
+  const theme = useTheme();
   const [level, setLevel] = useState<Level>("stacks");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [hiddenVia, setHiddenVia] = useState<Set<Via>>(new Set());
@@ -257,6 +259,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
       <div className="relative">
         <div ref={wrapRef} className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
           <ReactFlow
+            className={theme.effective === "dark" ? "dark" : "light"}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}
             nodesConnectable={false} nodesDraggable={false} elementsSelectable={false} zoomOnDoubleClick={false}
             onNodeClick={(ev, n) => {
@@ -272,7 +275,7 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
             onPaneClick={clearSelection}
             onEdgeMouseEnter={(_, e) => setHoverEdge(e.id)} onEdgeMouseLeave={() => setHoverEdge(null)}
           >
-            <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.type === "zone" ? "transparent" : n.type === "external" ? "#a78bfa" : n.type === "traefik" ? "#f59e0b" : "#64748b")} maskColor="rgba(100,116,139,0.15)" />
+            <Background /><Controls showInteractive={false} /><MiniMap pannable zoomable nodeStrokeWidth={3} nodeColor={(n) => (n.type === "zone" ? "transparent" : n.type === "external" ? "#a78bfa" : n.type === "traefik" ? "#f59e0b" : "#64748b")} maskColor={theme.effective === "dark" ? "rgba(2,6,23,0.55)" : "rgba(100,116,139,0.15)"} style={{ background: "var(--color-base-100)" }} />
             <Legend hiddenVia={hiddenVia} onToggle={toggleVia} />
           </ReactFlow>
         </div>

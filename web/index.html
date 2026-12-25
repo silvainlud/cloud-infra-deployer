@@ -3,6 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Appliqué avant le premier rendu : évite le flash de thème clair.
+      (function () {
+        try {
+          var c = localStorage.getItem("deployer-theme");
+          var t = c === "light" || c === "dark" ? c : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          document.documentElement.setAttribute("data-theme", t);
+          document.documentElement.style.colorScheme = t;
+        } catch (e) {}
+      })();
+    </script>
     <title>Deployer · cloud-infra</title>
   </head>
   <body>
