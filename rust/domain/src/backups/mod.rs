@@ -1,8 +1,14 @@
 //! Sauvegardes : plan résolu (jobs `database` Databasus, jobs `files` Zerobyte), contrôles d'un plan reçu d'un appelant non
 //! fiable, validation des crons. Aucun accès disque ni réseau.
 
+pub mod compose;
+pub mod depot;
 pub mod env;
+pub mod generate;
+pub mod jobs;
+pub mod lien;
 pub mod plan;
+pub mod resolve;
 
 pub use plan::*;
 

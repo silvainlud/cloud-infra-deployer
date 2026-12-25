@@ -46,7 +46,15 @@ Variables : `DEPLOY_LISTEN`, `DEPLOY_RESSOURCES_FILE`, `DEPLOY_STATE_DIR`, `DEPL
 
 Démarrage : `deployer-web gateway [ressources.yaml]` remplace `deploy-gateway serve` (port 8080). `deployer-web serve` (défaut) sert l'interface et, si `DEPLOY_RESSOURCES_FILE` est défini, le proxy sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, le proxy est exposé à GitHub.
 
-Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
+Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes` (voir ci-dessous), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
+
+## Sauvegardes (`/v1/sauvegardes/*` et commandes locales)
+
+- **Domaine** (`domain/src/backups/`) : `plan` (plan résolu, `Plan::check` pour un plan reçu), `jobs` (`jobs.yaml` v2 strict, durées, sources), `compose` (lecture minimale d'un compose : réseaux, alias, ports, environnement, montages), `lien` (`.coolify.yaml`), `resolve` (`analyze` : plan, verrou des ports de passerelle, diagnostics), `generate` (verrou, `serve.json`, contrôle inverse de `BACKUPS.md`), `depot` (port de lecture du dépôt, `MemDepot` pour les tests). Aucun accès disque.
+- **Application** (`application/src/backups/`) : ports Databasus, Healthchecks, Zerobyte, lecture des variables Coolify ; `synchronize` (idempotent, simulation par défaut) ; `BackupManager` (une opération à la fois, clé d'idempotence, délai).
+- **Adaptateurs** : clients HTTP (`databasus_http`, `healthchecks_http`, `zerobyte_http`), `FsDepot` (lecture du dépôt cloud-infra).
+- **Routes** : `POST /v1/sauvegardes/syncs` (corps ≤ 512 Kio, 202/400/403/409/413), `GET /v1/sauvegardes/syncs/{id}`.
+- **Commandes** : `valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--plan f] [--generer]`, `sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport f]`, `diagnostic-sauvegardes [ressources.yaml]`. Les tests de résolution réutilisent le dépôt de test Go (`internal/sauvegardes/testdata`).
 
 ## Modèle de traces
 
@@ -71,8 +79,9 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 
 1. (fait) Lecture du dépôt, cohérence, traces, interface, diagrammes, OIDC.
 2. (fait) Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, runs `deploiement`. Pas encore repris : les blocs `sauvegardes` et `crons` de `ressources.yaml` sont acceptés mais non interprétés (étapes 3 et 4).
-3. Synchronisations sauvegardes (Databasus, Zerobyte, Healthchecks), Traefik, crons.
-4. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
+3. (fait) Synchronisations sauvegardes (Databasus, Zerobyte, Healthchecks) et commandes associées.
+4. Stockage SQLite, Traefik, crons.
+5. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
 
 ## Développer en local
 

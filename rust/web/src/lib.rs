@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod cli;
+pub mod cli_backups;
 pub mod config;
 pub mod docs;
 pub mod gateway;

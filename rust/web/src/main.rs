@@ -14,7 +14,7 @@ use deployer_web::{
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: deployer-web [serve] | gateway [ressources.yaml] | valider <ressources.yaml> | diagnostic <alias> [ressources.yaml] | sante | version";
+const USAGE: &str = "usage: deployer-web [serve] | gateway [ressources.yaml] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
 
 fn init_logs() {
     tracing_subscriber::fmt()
@@ -44,6 +44,34 @@ async fn main() {
         Some("gateway") => gateway_only(rest).await,
         Some("valider") => {
             if let Err(e) = cli::validate(rest, &mut std::io::stdout()) {
+                fail(&e)
+            }
+        }
+        Some("valider-sauvegardes") => {
+            if let Err(e) = deployer_web::cli_backups::validate_backups(
+                rest,
+                &process_env,
+                &mut std::io::stdout(),
+            ) {
+                fail(&e)
+            }
+        }
+        Some("sync-sauvegardes") => {
+            if let Err(e) =
+                deployer_web::cli_backups::sync_backups(rest, &process_env, &mut std::io::stdout())
+                    .await
+            {
+                fail(&e)
+            }
+        }
+        Some("diagnostic-sauvegardes") => {
+            if let Err(e) = deployer_web::cli_backups::diagnose_backups(
+                rest,
+                &process_env,
+                &mut std::io::stdout(),
+            )
+            .await
+            {
                 fail(&e)
             }
         }
