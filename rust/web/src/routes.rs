@@ -1,4 +1,5 @@
 use crate::auth::{cookie_value, AuthMode, Session, Sessions, COOKIE};
+use crate::status::StatusService;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -24,11 +25,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/runs"),
     ("GET", "/api/runs/{id}"),
     ("GET", "/api/diagram"),
+    ("GET", "/api/diagram/status"),
 ];
 
 pub struct AppState {
     pub runs: Arc<RunService>,
     pub queries: QueryService,
+    pub diagram_status: Arc<StatusService>,
     pub auth: AuthMode,
     pub policy: Policy,
     pub sessions: Sessions,
@@ -115,7 +118,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/pipelines/{id}/runs", post(launch))
         .route("/api/runs", get(list_runs))
         .route("/api/runs/{id}", get(get_run))
-        .route("/api/diagram", get(diagram));
+        .route("/api/diagram", get(diagram))
+        .route("/api/diagram/status", get(diagram_status));
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {
         app = app.merge(crate::docs::routes());
@@ -333,4 +337,12 @@ async fn diagram(
     _a: Authed,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     Ok(Json(json!(st.queries.diagram().await?)))
+}
+
+/// État Coolify des stacks du diagramme ; Coolify injoignable n'est pas une erreur (voir `unreachable`).
+async fn diagram_status(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(st.diagram_status.status().await?)))
 }

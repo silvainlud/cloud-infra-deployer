@@ -61,6 +61,10 @@ fn app(repo_dir: &std::path::Path) -> (axum::Router, String, String) {
         role: Some(Role::Viewer),
     });
     let state = AppState {
+        diagram_status: Arc::new(deployer_web::status::StatusService::new(
+            repo.clone(),
+            Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
+        )),
         queries: QueryService::new(repo, runs.clone()),
         runs,
         auth: AuthMode::Dev(who("dev")),
@@ -198,4 +202,21 @@ async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findi
     let (_, view) = call(&app, "GET", "/api/diagram", Some(&op), false).await;
     assert_eq!(view["findings_run"], id.as_str());
     assert_eq!(view["diagram"]["flux"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn diagram_status_is_authenticated_and_never_fails_without_coolify() {
+    let d = repo_fixture();
+    let (app, _op, viewer) = app(d.path());
+    assert_eq!(
+        call(&app, "GET", "/api/diagram/status", None, false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (code, body) = call(&app, "GET", "/api/diagram/status", Some(&viewer), false).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(body["generated_at"].is_string());
+    assert!(body["resources"].is_array());
+    assert!(body["unreachable"].is_object());
 }

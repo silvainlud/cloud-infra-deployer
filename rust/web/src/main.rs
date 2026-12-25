@@ -166,6 +166,10 @@ async fn serve() {
         }
     };
     let coolify = Arc::new(HttpCoolify::from_env(&teams));
+    let diagram_status = Arc::new(deployer_web::status::StatusService::new(
+        repo.clone(),
+        coolify.clone(),
+    ));
     let store = Arc::new(FsRunStore::new(cfg.data_dir.join("runs")).expect("dossier de données"));
     let gateway_runs: Arc<dyn RunStore> = store.clone();
     let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
@@ -192,6 +196,7 @@ async fn serve() {
     let state = AppState {
         runs,
         queries,
+        diagram_status,
         auth,
         policy: Policy {
             viewer_groups: cfg.viewer_groups.clone(),

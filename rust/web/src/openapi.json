@@ -400,6 +400,26 @@
         }
       }
     },
+    "/api/diagram/status": {
+      "get": {
+        "summary": "État Coolify des stacks du diagramme (lecture seule, mis en cache 10 s)",
+        "responses": {
+          "200": {
+            "description": "Une entrée par dossier du dépôt lié à Coolify ; les équipes illisibles sont listées dans `unreachable` et leurs ressources sont en état « unknown »",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
     "/v1/deployments": {
       "post": {
         "summary": "Écrit la variable de la ressource dans Coolify puis déclenche le déploiement",

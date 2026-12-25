@@ -7,6 +7,7 @@ pub mod docs;
 pub mod gateway;
 pub mod gateway_config;
 pub mod routes;
+pub mod status;
 
 pub use auth::{AuthMode, Sessions};
 pub use config::Config;

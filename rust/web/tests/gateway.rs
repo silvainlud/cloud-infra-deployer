@@ -90,6 +90,10 @@ fn env(rate_repo: usize) -> Env {
         role: Some(Role::Operator),
     });
     let ui = router(AppState {
+        diagram_status: Arc::new(deployer_web::status::StatusService::new(
+            repo.clone(),
+            Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
+        )),
         queries: QueryService::new(repo, run_service.clone()),
         runs: run_service,
         auth: AuthMode::Dev(who),

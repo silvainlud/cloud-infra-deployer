@@ -191,7 +191,10 @@ impl HttpCoolify {
     /// `environment_id` → (uuid du projet, uuid de l'environnement), pour fabriquer les liens. Échec = pas de lien précis.
     async fn environments(&self, a: &TeamAccess) -> BTreeMap<i64, (String, Option<String>)> {
         let mut out = BTreeMap::new();
-        let Ok(projects) = self.get_json::<Vec<ProjectRef>>(a, "/api/v1/projects").await else {
+        let Ok(projects) = self
+            .get_json::<Vec<ProjectRef>>(a, "/api/v1/projects")
+            .await
+        else {
             return out;
         };
         for p in projects {
@@ -305,7 +308,12 @@ mod tests {
         );
         let no_env_uuid = ("p1".to_string(), None);
         assert_eq!(
-            resource_url("https://c", CoolifyKind::Application, "u", Some(&no_env_uuid)),
+            resource_url(
+                "https://c",
+                CoolifyKind::Application,
+                "u",
+                Some(&no_env_uuid)
+            ),
             "https://c/project/p1"
         );
         assert_eq!(
