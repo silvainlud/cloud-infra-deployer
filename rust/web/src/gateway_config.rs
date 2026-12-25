@@ -259,7 +259,14 @@ pub fn build_traefik(
         &token,
         &cfg.envs_path,
     ));
-    let m = deployer_application::traefik::TraefikManager::new(tcfg, client, cfg.state_dir.clone());
+    let m = deployer_application::traefik::TraefikManager::new(
+        tcfg,
+        client,
+        // verrou et historique du proxy : dossier d'état dédié, sinon le dossier de données (mode serve : état dans la base)
+        cfg.state_dir
+            .clone()
+            .or_else(|| env("DEPLOYER_DATA_DIR").map(Into::into)),
+    );
     Ok(Some(Arc::new(match ops {
         Some(s) => m.with_store(s),
         None => m,

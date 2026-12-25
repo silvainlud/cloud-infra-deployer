@@ -1,4 +1,5 @@
-# Service deployer (Rust) + interface web (React). Build : docker build -f deploy/Dockerfile -t cloud-infra-deployer .
+# Service deployer (Rust) : interface web, API et proxy de déploiement GitHub dans une seule image.
+# Build : docker build -f deploy/Dockerfile --build-arg VERSION=1.2.3 -t cloud-infra-deployer .
 FROM node:22-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
@@ -9,7 +10,7 @@ RUN npm run build
 FROM rust:1-bookworm AS rust
 WORKDIR /src
 COPY rust/ ./
-RUN cargo build --release -p deployer-web
+RUN cargo build --release --locked -p deployer-web
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
@@ -17,9 +18,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=rust /src/target/release/deployer-web /usr/local/bin/deployer-web
 COPY --from=web /web/dist /app/web
 USER deployer
-ENV DEPLOYER_WEB_DIST=/app/web DEPLOYER_DATA_DIR=/data DEPLOYER_DB_PATH=/data/deployer.db CLOUD_INFRA_DIR=/cloud-infra
-# Base SQLite (runs, traces, état des déploiements) : volume à conserver et à sauvegarder (voir docs/rust/SQLITE-CLOUD-INFRA.md).
+ARG VERSION=dev
+ENV DEPLOYER_VERSION=${VERSION} \
+    DEPLOYER_WEB_DIST=/app/web \
+    DEPLOYER_DATA_DIR=/data \
+    DEPLOYER_DB_PATH=/data/deployer.db \
+    DEPLOYER_LISTEN=0.0.0.0:8080 \
+    CLOUD_INFRA_DIR=/cloud-infra
+# Base SQLite (runs, traces, état des déploiements, opérations Traefik/crons/sauvegardes), verrou et historique du proxy Traefik :
+# volume à conserver et à sauvegarder (voir docs/rust/SQLITE-CLOUD-INFRA.md). Un seul processus écrit dedans.
 VOLUME /data
-EXPOSE 8080
-HEALTHCHECK CMD ["/usr/local/bin/deployer-web", "--healthcheck"]
+# 8080 : interface web et API (derrière le VPN) ; 8081 : proxy de déploiement /v1/* (exposé à GitHub, actif si
+# DEPLOY_RESSOURCES_FILE est défini ; DEPLOY_LISTEN le déplace), avec /v1/sauvegardes, /v1/traefik et /v1/crons selon la configuration.
+EXPOSE 8080 8081
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/deployer-web", "sante"]
 ENTRYPOINT ["/usr/local/bin/deployer-web"]
+CMD ["serve"]

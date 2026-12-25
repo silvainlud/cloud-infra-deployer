@@ -1,0 +1,14 @@
+# Image minimale du service éphémère qui pose la configuration dynamique de Traefik (remplace ../Dockerfile.writer, version Go).
+# Binaire Rust statique (musl), sans shell, sans réseau requis. Build : docker build -f deploy/Dockerfile.writer -t traefik-writer .
+FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY rust/ ./
+RUN cargo build --release --locked -p traefik-writer
+
+FROM scratch
+COPY --from=build /src/target/release/traefik-writer /traefik-writer
+# Exécuté en root par le compose généré (le dossier hôte appartient à root) ; aucun privilège supplémentaire (cap_drop ALL).
+ENV CIBLE=/cible HISTORIQUE=/historique HISTORIQUE_MAX=10
+ENTRYPOINT ["/traefik-writer"]
+CMD ["appliquer"]
