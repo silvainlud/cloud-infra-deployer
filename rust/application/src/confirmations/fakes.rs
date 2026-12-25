@@ -21,7 +21,10 @@ impl FakeConfigSource {
     pub fn set(&self, files: &[(&str, &str)]) {
         *self.files.lock().unwrap() = files
             .iter()
-            .map(|(p, c)| SourceFile { path: (*p).into(), content: (*c).into() })
+            .map(|(p, c)| SourceFile {
+                path: (*p).into(),
+                content: (*c).into(),
+            })
             .collect();
     }
 }
@@ -83,13 +86,20 @@ pub struct FakePullRequests {
 
 impl Default for FakePullRequests {
     fn default() -> Self {
-        Self { available: true, fail_with: Mutex::new(None), proposals: Mutex::new(vec![]) }
+        Self {
+            available: true,
+            fail_with: Mutex::new(None),
+            proposals: Mutex::new(vec![]),
+        }
     }
 }
 
 impl FakePullRequests {
     pub fn unavailable() -> Self {
-        Self { available: false, ..Self::default() }
+        Self {
+            available: false,
+            ..Self::default()
+        }
     }
 }
 
@@ -98,8 +108,7 @@ impl PullRequestPublisher for FakePullRequests {
     fn status(&self) -> PublisherStatus {
         PublisherStatus {
             disponible: self.available,
-            raison: (!self.available)
-                .then(|| "DEPLOY_GITHUB_TOKEN n'est pas défini".to_string()),
+            raison: (!self.available).then(|| "DEPLOY_GITHUB_TOKEN n'est pas défini".to_string()),
             depot: "silvainlud/cloud-infra".into(),
             base: "main".into(),
         }

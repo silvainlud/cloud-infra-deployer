@@ -8,7 +8,7 @@ mod ports;
 mod service;
 
 pub use ports::{
-    ConfigSource, DraftStore, FileChange, ProposedPullRequest, Proposal, PublishError,
+    ConfigSource, DraftStore, FileChange, Proposal, ProposedPullRequest, PublishError,
     PublisherStatus, PullRequestPublisher, SourceFile, StoredDecision,
 };
 pub use service::{

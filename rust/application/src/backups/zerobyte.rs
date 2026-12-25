@@ -82,6 +82,15 @@ pub struct CreateRepository {
 
 // ---- volumes ----
 
+/// `null` explicite = valeur par défaut (`#[serde(default)]` ne couvre que l'absence du champ).
+fn null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VolumeConfig {
@@ -107,6 +116,8 @@ pub struct Volume {
     pub name: String,
     /// `managed` | `filesystem`.
     pub source_kind: String,
+    /// `null` pour un volume `filesystem` (source de confiance d'un agent) : la configuration est alors vide.
+    #[serde(deserialize_with = "null_default")]
     pub config: VolumeConfig,
     pub source_location: Option<VolumeLocation>,
 }

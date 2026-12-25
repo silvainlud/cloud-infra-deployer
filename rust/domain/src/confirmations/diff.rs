@@ -18,7 +18,11 @@ pub fn unified_diff(path: &str, before: &str, after: &str) -> String {
     let mut t = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            t[i][j] = if ma[i] == mb[j] { t[i + 1][j + 1] + 1 } else { t[i + 1][j].max(t[i][j + 1]) };
+            t[i][j] = if ma[i] == mb[j] {
+                t[i + 1][j + 1] + 1
+            } else {
+                t[i + 1][j].max(t[i][j + 1])
+            };
         }
     }
     // Lignes du diff : (marqueur, texte, ligne avant, ligne après).
@@ -67,7 +71,10 @@ pub fn unified_diff(path: &str, before: &str, after: &str) -> String {
     for (s, e) in hunks {
         let na = all[s..e].iter().filter(|(m, _)| *m != '+').count();
         let nb = all[s..e].iter().filter(|(m, _)| *m != '-').count();
-        out.push_str(&format!("@@ -{},{} +{},{} @@\n", pos[s].0, na, pos[s].1, nb));
+        out.push_str(&format!(
+            "@@ -{},{} +{},{} @@\n",
+            pos[s].0, na, pos[s].1, nb
+        ));
         for (m, l) in &all[s..e] {
             out.push(*m);
             out.push_str(l);

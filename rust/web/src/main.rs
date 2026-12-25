@@ -191,6 +191,7 @@ async fn start_gateway(
         backups: None,
         reader: None,
         repo_root: None,
+        confirmations: None,
     };
     Ok((
         listener,
@@ -423,6 +424,11 @@ async fn serve() {
             }
         });
     }
+    state.operations.confirmations = Some(deployer_web::confirmations_api::build_service(
+        &cfg.infra_dir,
+        db.clone(),
+        &process_env,
+    ));
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
         .expect("écoute");

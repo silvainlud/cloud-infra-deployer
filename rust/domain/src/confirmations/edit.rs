@@ -40,8 +40,9 @@ pub fn apply_decisions(
         match (item.kind, d) {
             (ItemKind::Flux, Decision::Confirme) => lines[at] = None,
             (ItemKind::Flux, Decision::Infirme) => {
-                let (s, e) = flow_block(&src, at)
-                    .ok_or_else(|| EditError(format!("{path} : flux introuvable ligne {}", item.line)))?;
+                let (s, e) = flow_block(&src, at).ok_or_else(|| {
+                    EditError(format!("{path} : flux introuvable ligne {}", item.line))
+                })?;
                 for l in &mut lines[s..e] {
                     *l = None;
                 }

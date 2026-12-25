@@ -6,6 +6,7 @@ pub mod cli;
 pub mod cli_backups;
 pub mod cli_crons;
 pub mod config;
+pub mod confirmations_api;
 pub mod docs;
 pub mod dotenv_local;
 pub mod endpoints;

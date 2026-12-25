@@ -33,6 +33,10 @@ pub enum BackupError {
     /// Réseau : service injoignable.
     #[error("{0}")]
     Network(String),
+    /// Réponse reçue mais illisible : l'étape, le statut, le type de contenu, le champ fautif et un extrait sans secret
+    /// (message sûr, conservé tel quel dans le rapport au lieu d'un renvoi vers les journaux).
+    #[error("{0}")]
+    Decode(String),
     #[error("délai dépassé")]
     Timeout,
     #[error("opération annulée")]
@@ -95,7 +99,7 @@ impl BackupError {
             Self::Coolify(_) => Some((codes::COOLIFY, "échec de l'appel à Coolify")),
             Self::Network(_) => Some((codes::NETWORK, "service injoignable")),
             Self::Annotated { source, .. } => source.classify(),
-            Self::Zerobyte(_) | Self::Config(_) => None,
+            Self::Zerobyte(_) | Self::Config(_) | Self::Decode(_) => None,
         }
     }
 

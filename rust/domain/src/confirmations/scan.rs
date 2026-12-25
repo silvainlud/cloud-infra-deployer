@@ -20,7 +20,11 @@ pub(super) fn short_hash(parts: &[&str]) -> String {
         h.update(p.as_bytes());
         h.update([0]);
     }
-    h.finalize().iter().take(5).map(|b| format!("{b:02x}")).collect()
+    h.finalize()
+        .iter()
+        .take(5)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn indent(l: &str) -> usize {
@@ -85,7 +89,10 @@ pub fn scan_file(path: &str, content: &str) -> Vec<Item> {
 }
 
 fn title_of(line: &str) -> String {
-    let t = line.trim().trim_start_matches(['-', '*', '|', '#', '/', ' ']).trim();
+    let t = line
+        .trim()
+        .trim_start_matches(['-', '*', '|', '#', '/', ' '])
+        .trim();
     let t: String = t.chars().take(90).collect();
     t.trim().to_string()
 }
@@ -98,7 +105,9 @@ fn scan_flows(path: &str, lines: &[&str]) -> Vec<Item> {
         if t != "a_confirmer: true" || l.trim_start().starts_with('-') {
             continue;
         }
-        let Some((s, e)) = flow_block(lines, i) else { continue };
+        let Some((s, e)) = flow_block(lines, i) else {
+            continue;
+        };
         let block = &lines[s..e];
         let de = field(block, "de").unwrap_or("?");
         let vers = field(block, "vers").unwrap_or("?");
@@ -125,7 +134,11 @@ fn scan_flows(path: &str, lines: &[&str]) -> Vec<Item> {
                     (!usage.is_empty()).then(|| usage.to_string()),
                     Some(format!(
                         "via {via}{}",
-                        if ports.is_empty() { String::new() } else { format!(", ports {ports}") }
+                        if ports.is_empty() {
+                            String::new()
+                        } else {
+                            format!(", ports {ports}")
+                        }
                     )),
                 ]
                 .into_iter()

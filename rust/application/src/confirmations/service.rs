@@ -84,7 +84,12 @@ impl ConfirmationService {
         publisher: Arc<dyn PullRequestPublisher>,
         clock: Arc<dyn Clock>,
     ) -> Self {
-        Self { source, draft, publisher, clock }
+        Self {
+            source,
+            draft,
+            publisher,
+            clock,
+        }
     }
 
     pub fn publisher_status(&self) -> PublisherStatus {
@@ -93,16 +98,29 @@ impl ConfirmationService {
 
     async fn scan(&self) -> Result<(Vec<SourceFile>, Vec<Item>), AppError> {
         let files = self.source.files().await?;
-        let items = files.iter().flat_map(|f| scan_file(&f.path, &f.content)).collect();
+        let items = files
+            .iter()
+            .flat_map(|f| scan_file(&f.path, &f.content))
+            .collect();
         Ok((files, items))
     }
 
     pub async fn overview(&self) -> Result<Overview, AppError> {
         let (files, items) = self.scan().await?;
-        let stored: BTreeMap<String, StoredDecision> =
-            self.draft.list()?.into_iter().map(|d| (d.item_id.clone(), d)).collect();
-        let mut summary = DraftSummary { total: items.len(), ..Default::default() };
-        summary.obsoletes = stored.keys().filter(|k| !items.iter().any(|i| &i.id == *k)).count();
+        let stored: BTreeMap<String, StoredDecision> = self
+            .draft
+            .list()?
+            .into_iter()
+            .map(|d| (d.item_id.clone(), d))
+            .collect();
+        let mut summary = DraftSummary {
+            total: items.len(),
+            ..Default::default()
+        };
+        summary.obsoletes = stored
+            .keys()
+            .filter(|k| !items.iter().any(|i| &i.id == *k))
+            .count();
         let views: Vec<ItemView> = items
             .iter()
             .map(|item| {
@@ -162,15 +180,25 @@ impl ConfirmationService {
             let decisions: Vec<(String, Decision)> = items
                 .iter()
                 .filter(|i| i.file == f.path)
-                .filter_map(|i| stored.get(&i.id).filter(|d| d.pr_url.is_none()).map(|d| (i.id.clone(), d.decision)))
+                .filter_map(|i| {
+                    stored
+                        .get(&i.id)
+                        .filter(|d| d.pr_url.is_none())
+                        .map(|d| (i.id.clone(), d.decision))
+                })
                 .collect();
             if decisions.is_empty() {
                 continue;
             }
-            let after = apply_decisions(&f.path, &f.content, &decisions).map_err(|e| e.to_string())?;
+            let after =
+                apply_decisions(&f.path, &f.content, &decisions).map_err(|e| e.to_string())?;
             if after != f.content {
                 out.push((
-                    FileChange { path: f.path.clone(), before: f.content.clone(), after },
+                    FileChange {
+                        path: f.path.clone(),
+                        before: f.content.clone(),
+                        after,
+                    },
                     decisions.len(),
                 ));
             }
@@ -190,18 +218,26 @@ impl ConfirmationService {
             .iter()
             .find(|i| i.id == item_id)
             .ok_or_else(|| AppError::NotFound(format!("élément {item_id}")))?;
-        self.draft.set(item_id, &item.file, decision, by, self.clock.now())
+        self.draft
+            .set(item_id, &item.file, decision, by, self.clock.now())
     }
 
     /// Propose les décisions du brouillon non encore proposées dans une pull request.
     pub async fn propose(&self, by: &str) -> Result<ProposedPullRequest, ProposeError> {
         let st = self.publisher.status();
         if !st.disponible {
-            return Err(ProposeError::Refused(st.raison.unwrap_or_else(|| "publication indisponible".into())));
+            return Err(ProposeError::Refused(
+                st.raison
+                    .unwrap_or_else(|| "publication indisponible".into()),
+            ));
         }
         let (files, items) = self.scan().await?;
-        let stored: BTreeMap<String, StoredDecision> =
-            self.draft.list()?.into_iter().map(|d| (d.item_id.clone(), d)).collect();
+        let stored: BTreeMap<String, StoredDecision> = self
+            .draft
+            .list()?
+            .into_iter()
+            .map(|d| (d.item_id.clone(), d))
+            .collect();
         let changes = self.changes(&files, &items, &stored).map_err(|e| {
             ProposeError::Refused(format!("le brouillon ne s'applique plus au dépôt : {e}"))
         })?;
@@ -212,7 +248,12 @@ impl ConfirmationService {
         }
         let pending: Vec<(&Item, &StoredDecision)> = items
             .iter()
-            .filter_map(|i| stored.get(&i.id).filter(|d| d.pr_url.is_none()).map(|d| (i, d)))
+            .filter_map(|i| {
+                stored
+                    .get(&i.id)
+                    .filter(|d| d.pr_url.is_none())
+                    .map(|d| (i, d))
+            })
             .collect();
         let now = self.clock.now();
         let proposal = Proposal {
@@ -224,13 +265,22 @@ impl ConfirmationService {
                 if pending.len() > 1 { "s" } else { "" }
             ),
             body: body(&pending, by),
-            commit_message: format!("docs: confirmation de {} élément(s) à confirmer", pending.len()),
+            commit_message: format!(
+                "docs: confirmation de {} élément(s) à confirmer",
+                pending.len()
+            ),
             changes: changes.into_iter().map(|(c, _)| c).collect(),
         };
-        let pr = self.publisher.propose(&proposal).await.map_err(|e| match e {
-            PublishError::Unavailable(m) | PublishError::Diverged(m) => ProposeError::Refused(m),
-            PublishError::Remote(m) => ProposeError::Remote(m),
-        })?;
+        let pr = self
+            .publisher
+            .propose(&proposal)
+            .await
+            .map_err(|e| match e {
+                PublishError::Unavailable(m) | PublishError::Diverged(m) => {
+                    ProposeError::Refused(m)
+                }
+                PublishError::Remote(m) => ProposeError::Remote(m),
+            })?;
         let ids: Vec<String> = pending.iter().map(|(i, _)| i.id.clone()).collect();
         self.draft.mark_proposed(&ids, &pr.url)?;
         Ok(pr)
@@ -242,7 +292,10 @@ fn body(pending: &[(&Item, &StoredDecision)], by: &str) -> String {
         "Pull request proposée depuis l'onglet « Confirmations » du deployer par {by}.\n\n\
          Confirmer retire le marqueur ; infirmer supprime le flux ou remplace la mention par « infirmé : à corriger » (à reprendre à la relecture).\n"
     );
-    for (title, d) in [("Confirmés", Decision::Confirme), ("Infirmés", Decision::Infirme)] {
+    for (title, d) in [
+        ("Confirmés", Decision::Confirme),
+        ("Infirmés", Decision::Infirme),
+    ] {
         let list: Vec<_> = pending.iter().filter(|(_, s)| s.decision == d).collect();
         if list.is_empty() {
             continue;
@@ -253,7 +306,10 @@ fn body(pending: &[(&Item, &StoredDecision)], by: &str) -> String {
                 ItemKind::Flux => format!("flux `{}`", i.title),
                 ItemKind::Mention => format!("« {} »", i.title),
             };
-            s.push_str(&format!("- `{}:{}` : {what} (décidé par {})\n", i.file, i.line, st.decided_by));
+            s.push_str(&format!(
+                "- `{}:{}` : {what} (décidé par {})\n",
+                i.file, i.line, st.decided_by
+            ));
         }
     }
     if pending.iter().any(|(i, _)| i.kind == ItemKind::Flux) {

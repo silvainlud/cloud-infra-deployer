@@ -31,6 +31,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/sauvegardes"),
     ("POST", "/api/sauvegardes/sync"),
     ("GET", "/api/sauvegardes/sync/{id}"),
+    ("GET", "/api/confirmations"),
+    ("PUT", "/api/confirmations/decision"),
+    ("POST", "/api/confirmations/pull-request"),
 ];
 
 /// Gestionnaires du proxy de déploiement vus par l'interface (lecture seule) ; vides si le volet n'est pas configuré.
@@ -44,6 +47,8 @@ pub struct OperationViews {
     pub reader: Option<Arc<dyn deployer_application::operations::OperationStore>>,
     /// Racine du dépôt cloud-infra : sert la vue en lecture seule de l'onglet Traefik (routes déclarées, `traefik.yaml`).
     pub repo_root: Option<PathBuf>,
+    /// Onglet « Confirmations » : éléments « à confirmer » de cloud-infra, brouillon et proposition de pull request.
+    pub confirmations: Option<Arc<deployer_application::confirmations::ConfirmationService>>,
 }
 
 pub struct AppState {
@@ -59,9 +64,9 @@ pub struct AppState {
     pub operations: OperationViews,
 }
 
-type Shared = Arc<AppState>;
+pub(crate) type Shared = Arc<AppState>;
 
-struct ApiError(StatusCode, &'static str, String);
+pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) &'static str, pub(crate) String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -87,7 +92,7 @@ impl From<AppError> for ApiError {
 }
 
 /// Session authentifiée disposant d'un rôle (sinon 401 / 403).
-struct Authed(Session);
+pub(crate) struct Authed(pub(crate) Session);
 
 impl FromRequestParts<Shared> for Authed {
     type Rejection = ApiError;
@@ -143,7 +148,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/crons", get(crons_view))
         .route("/api/sauvegardes", get(backups_view))
         .route("/api/sauvegardes/sync", post(backups_sync))
-        .route("/api/sauvegardes/sync/{id}", get(backups_sync_get));
+        .route("/api/sauvegardes/sync/{id}", get(backups_sync_get))
+        .merge(crate::confirmations_api::routes());
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {
         app = app.merge(crate::docs::routes());
@@ -248,7 +254,7 @@ async fn callback(State(st): State<Shared>, Query(q): Query<CallbackQuery>) -> R
     }
 }
 
-fn require_header(h: &HeaderMap) -> Result<(), ApiError> {
+pub(crate) fn require_header(h: &HeaderMap) -> Result<(), ApiError> {
     // En-tête personnalisé : un formulaire d'un autre site ne peut pas l'envoyer (protection CSRF en plus de SameSite=Lax).
     match h.get("x-requested-with").and_then(|v| v.to_str().ok()) {
         Some("deployer") => Ok(()),
