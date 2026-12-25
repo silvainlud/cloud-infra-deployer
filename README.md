@@ -411,6 +411,19 @@ Un dev container est fourni (`.devcontainer/`). Le faux Coolify (`internal/fakec
 
 Le workflow `ci.yml` exécute les tests, construit l'image (sans la publier) et exécute l'action contre un faux proxy.
 
+### Service web Rust en local (`.env.local`)
+
+```bash
+cp .env.local.example .env.local   # puis renseigner les jetons Coolify (fichier ignoré par Git et Docker)
+make rust-run                      # le service charge .env.local au démarrage (noms journalisés, jamais les valeurs)
+make web-dev                       # Vite sur :5173, proxy /api et /auth vers http://localhost:8080
+```
+
+Les variables déjà définies dans l'environnement priment sur `.env.local`. Pour viser un autre service local :
+`VITE_API_TARGET=http://localhost:8765 npm run dev` (dans `web/`). Variables couvertes : `CLOUD_INFRA_DIR`,
+`DEPLOYER_AUTH_DEV`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`,
+`COOLIFY_<NOM>_URL` / `_TOKEN` (`INFRA`, `PROJECT`), `OIDC_*` et les groupes `DEPLOYER_*_GROUPS`.
+
 ## Publier une version
 
 Un seul workflow, `release.yml`, fait tout dans le même run, sans dépendre d'un autre déclencheur.

@@ -38,6 +38,8 @@ fn fail(msg: &str) -> ! {
 
 #[tokio::main]
 async fn main() {
+    // Développement : `.env.local` (jamais en production, où le fichier est absent de l'image).
+    deployer_web::dotenv_local::load_local();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--healthcheck") {
         std::process::exit(healthcheck().await);

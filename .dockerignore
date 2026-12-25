@@ -4,3 +4,5 @@ action.yml
 scripts
 tests
 *.md
+.env.local
+.env.local.example
