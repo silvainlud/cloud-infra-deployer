@@ -203,10 +203,10 @@ async fn serve() {
         }
     };
     let coolify = Arc::new(HttpCoolify::from_env(&teams));
-    let diagram_status = Arc::new(deployer_web::status::StatusService::new(
-        repo.clone(),
-        coolify.clone(),
-    ));
+    let diagram_status = Arc::new(
+        deployer_web::status::StatusService::new(repo.clone(), coolify.clone())
+            .with_endpoints_root(&cfg.infra_dir),
+    );
     let store = Arc::new(FsRunStore::new(cfg.data_dir.join("runs")).expect("dossier de données"));
     let gateway_runs: Arc<dyn RunStore> = store.clone();
     let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {

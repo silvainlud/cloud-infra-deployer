@@ -69,6 +69,18 @@ pub struct ResourceStatus {
     pub url: Option<String>,
     /// Domaines d'exposition (`fqdn` Coolify), vides si Coolify n'en renvoie pas.
     pub domains: Vec<String>,
+    /// Domaines d'exposition fusionnés : Coolify (`fqdn`) en priorité, sinon `endpoint.md`.
+    pub exposures: Vec<Exposure>,
+    /// Middlewares Traefik documentés dans `endpoint.md` (vide si le fichier n'existe pas).
+    pub middlewares: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Exposure {
+    pub url: String,
+    pub port: Option<String>,
+    /// `coolify` ou `endpoint.md`.
+    pub source: &'static str,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,6 +100,16 @@ fn kind_name(k: CoolifyKind) -> &'static str {
 
 /// Rattache les ressources lues dans Coolify aux dossiers du dépôt qui les déclarent (`.coolify.yaml`).
 pub fn map_status(catalog: &Catalog, snap: &StatusSnapshot, now: String) -> DiagramStatus {
+    map_status_with(catalog, snap, now, None)
+}
+
+/// Comme `map_status`, avec un repli sur les `endpoint.md` du dépôt (`racine`) pour les domaines.
+pub fn map_status_with(
+    catalog: &Catalog,
+    snap: &StatusSnapshot,
+    now: String,
+    racine: Option<&std::path::Path>,
+) -> DiagramStatus {
     let by_key: BTreeMap<(&str, &str), &StatusItem> = snap
         .items
         .iter()
@@ -105,6 +127,37 @@ pub fn map_status(catalog: &Catalog, snap: &StatusSnapshot, now: String) -> Diag
             Some(i) => classify(i.status.as_deref()),
             None => (State::Unknown, Health::Unknown),
         };
+        let domains: Vec<String> = found.map(|i| i.domains.clone()).unwrap_or_default();
+        let doc = racine.and_then(|r| crate::endpoints::read_endpoint(r, &node.path));
+        let middlewares = doc
+            .as_ref()
+            .map(|d| d.middlewares.clone())
+            .unwrap_or_default();
+        let exposures = if !domains.is_empty() {
+            domains
+                .iter()
+                .map(|d| {
+                    let (url, port) = crate::endpoints::split_url_port(d);
+                    Exposure {
+                        url,
+                        port,
+                        source: "coolify",
+                    }
+                })
+                .collect()
+        } else {
+            doc.map(|d| {
+                d.domains
+                    .into_iter()
+                    .map(|x| Exposure {
+                        url: x.url,
+                        port: x.port,
+                        source: "endpoint.md",
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+        };
         resources.push(ResourceStatus {
             path: node.path.clone(),
             team: link.coolify.clone(),
@@ -121,7 +174,9 @@ pub fn map_status(catalog: &Catalog, snap: &StatusSnapshot, now: String) -> Diag
             updated_at: found.and_then(|i| i.updated_at.clone()),
             last_online_at: found.and_then(|i| i.last_online_at.clone()),
             url: found.and_then(|i| i.url.clone()),
-            domains: found.map(|i| i.domains.clone()).unwrap_or_default(),
+            domains,
+            exposures,
+            middlewares,
         });
     }
     DiagramStatus {
@@ -135,6 +190,7 @@ pub struct StatusService {
     repo: Arc<dyn InfraRepo>,
     coolify: Arc<HttpCoolify>,
     cache: Mutex<Option<(Instant, DiagramStatus)>>,
+    endpoints_root: Option<std::path::PathBuf>,
 }
 
 impl StatusService {
@@ -143,7 +199,14 @@ impl StatusService {
             repo,
             coolify,
             cache: Mutex::new(None),
+            endpoints_root: None,
         }
+    }
+
+    /// Racine du dépôt cloud-infra : active le repli sur les `endpoint.md`.
+    pub fn with_endpoints_root(mut self, root: impl Into<std::path::PathBuf>) -> Self {
+        self.endpoints_root = Some(root.into());
+        self
     }
 
     /// Ne renvoie jamais d'erreur Coolify : elle est reportée dans `unreachable`. Seul le dépôt illisible échoue.
@@ -165,7 +228,12 @@ impl StatusService {
             .into_iter()
             .collect();
         let snap = self.coolify.snapshot(&teams).await;
-        let status = map_status(&catalog, &snap, chrono::Utc::now().to_rfc3339());
+        let status = map_status_with(
+            &catalog,
+            &snap,
+            chrono::Utc::now().to_rfc3339(),
+            self.endpoints_root.as_deref(),
+        );
         *cache = Some((Instant::now(), status.clone()));
         Ok(status)
     }

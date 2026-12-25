@@ -5,6 +5,7 @@ pub mod cli;
 pub mod cli_backups;
 pub mod config;
 pub mod docs;
+pub mod endpoints;
 pub mod gateway;
 pub mod gateway_backups;
 pub mod gateway_config;
