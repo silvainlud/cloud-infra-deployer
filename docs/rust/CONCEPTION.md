@@ -9,10 +9,10 @@ adapters (sortants : disque, Coolify, stockage)  ─┼─▶ application (ports
 
 | Crate | Rôle | Dépend de |
 |---|---|---|
-| `domain` | catalogue des stacks, modèle `reseau.yaml`, runs/traces/rapports, constats, rôles, `check_consistency` (pure) | rien |
-| `application` | ports `InfraRepo`, `CoolifyReader`, `RunStore`, `Clock` ; `RunService`, `QueryService`, trait `Pipeline` | domain |
-| `adapters` | `FsInfraRepo` (lecture seule), `HttpCoolify` (GET), `FsRunStore`, `OidcClient` | domain, application |
-| `web` | routes JSON, sessions, fichiers statiques, composition root (`main.rs`) | tout |
+| `domain` | catalogue des stacks, modèle `reseau.yaml`, runs/traces/rapports, constats, rôles, `check_consistency`, et pour le proxy de déploiement : `ressources.yaml` (validation), autorisation des revendications GitHub, état des déploiements, critère de santé, limiteur (tout pur) | rien |
+| `application` | ports `InfraRepo`, `CoolifyReader`, `RunStore`, `Clock` ; `RunService`, `QueryService`, trait `Pipeline` ; proxy : ports `CoolifyDeployer`, `TokenVerifier`, `DeployStateStore`, `Journal`, `DeploymentService`, faux en mémoire (`deploy::fakes`) | domain |
+| `adapters` | `FsInfraRepo` (lecture seule), `HttpCoolify` (GET), `FsRunStore`, `OidcClient` ; proxy : `HttpCoolifyDeployer`, `GithubOidcVerifier` + `HttpJwks`, `FsDeployStateStore`, `TracingJournal` | domain, application |
+| `web` | routes JSON, sessions, fichiers statiques, routeur du proxy `/v1/*`, sous-commandes CLI, composition root (`main.rs`) | tout |
 
 Une nouvelle pipeline = une implémentation de `Pipeline` enregistrée dans `main.rs`. Un nouveau système externe = un port dans `application` + un adaptateur.
 
@@ -27,6 +27,26 @@ Une nouvelle pipeline = une implémentation de `Pipeline` enregistrée dans `mai
 | `POST /api/pipelines/{id}/runs` | operator | lancement (202 + id), en-tête `X-Requested-With: deployer` |
 | `GET /api/runs`, `/api/runs/{id}` | viewer | historique, traces, rapport |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
+
+## Proxy de déploiement GitHub (`/v1/*`)
+
+Même contrat que le `deploy-gateway` Go, pour que l'action `actions/deployer` fonctionne sans changement : mêmes routes, mêmes codes d'erreur JSON (`code` + `message`), mêmes variables d'environnement, même `ressources.yaml` (version 1). Ces routes ne passent **pas** par la session Keycloak : elles sont servies par un second routeur (`gateway_router`), authentifié par le jeton OIDC de GitHub Actions (RS256, JWKS en cache, `iss`, `aud`, `exp`/`nbf` ±60 s, `repository_owner_id` de confiance).
+
+| Route | Usage |
+|---|---|
+| `POST /v1/deployments` | écrit la variable de la ressource, déclenche Coolify (202, ou 200 en rejeu idempotent) |
+| `GET /v1/deployments/{id}` | état (interroge Coolify tant que le déploiement n'est pas terminé) |
+| `POST /v1/deployments/{id}/rollback` | rétablit l'ancienne valeur |
+
+Règles : corps limité à 8 Ko, champs inconnus refusés, un déploiement actif par ressource, limitation de débit par dépôt et par ressource, état persistant 24 h (`DEPLOY_STATE_DIR/etat.json`), journal d'audit sans jeton. Statuts : `en_attente`, `en_cours`, `termine`, `echec`, `annule`, `delai_depasse`, `restaure`.
+
+Chaque déploiement est aussi un **run** de l'historique de l'interface (pipeline `deploiement`, déclencheur `github` + acteur), avec ses traces et un rapport.
+
+Variables : `DEPLOY_LISTEN`, `DEPLOY_RESSOURCES_FILE`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`.
+
+Démarrage : `deployer-web gateway [ressources.yaml]` remplace `deploy-gateway serve` (port 8080). `deployer-web serve` (défaut) sert l'interface et, si `DEPLOY_RESSOURCES_FILE` est défini, le proxy sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, le proxy est exposé à GitHub.
+
+Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
 
 ## Modèle de traces
 
@@ -50,7 +70,7 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 ## Feuille de route
 
 1. (fait) Lecture du dépôt, cohérence, traces, interface, diagrammes, OIDC.
-2. Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, pipeline `deploiement`.
+2. (fait) Proxy de déploiement GitHub (OIDC GitHub Actions, `ressources.yaml`) : port `CoolifyDeployer`, runs `deploiement`. Pas encore repris : les blocs `sauvegardes` et `crons` de `ressources.yaml` sont acceptés mais non interprétés (étapes 3 et 4).
 3. Synchronisations sauvegardes (Databasus, Zerobyte, Healthchecks), Traefik, crons.
 4. Suppression de `legacy-go/`, regroupement des actions dans `actions/`.
 

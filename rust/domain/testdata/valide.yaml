@@ -1,0 +1,10 @@
+version: 1
+serveurs:
+  project: { coolify: PROJECT }
+ressources:
+  x-api:
+    serveur: project
+    uuid: "abcdefgh1234"
+    depots: [a/b]
+    environnements: [production]
+    variable: { nom: T, valeur: "^[0-9]+$" }

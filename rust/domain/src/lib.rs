@@ -3,6 +3,7 @@
 //! Rien ici ne dépend d'un framework web, d'un client HTTP ni du système de fichiers.
 
 pub mod consistency;
+pub mod deploy;
 pub mod diagram;
 pub mod finding;
 pub mod identity;

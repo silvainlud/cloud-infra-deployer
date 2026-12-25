@@ -1,25 +1,139 @@
 //! Composition root : assemble les adaptateurs derrière les ports et démarre le serveur.
 
 use deployer_adapters::oidc::OidcClient;
-use deployer_adapters::{FsInfraRepo, FsRunStore, HttpCoolify};
+use deployer_adapters::{FsInfraRepo, FsRunStore, HttpCoolify, MemRunStore};
 use deployer_application::{
-    ConsistencyPipeline, PipelineRegistry, QueryService, RunService, SystemClock,
+    ConsistencyPipeline, PipelineRegistry, QueryService, RunService, RunStore, SystemClock,
 };
 use deployer_domain::{Identity, Policy};
 use deployer_web::config::infra_dir_problem;
-use deployer_web::{router, AppState, AuthMode, Config, Sessions};
+use deployer_web::gateway_config::{build_service, load_resources, process_env, GatewayConfig};
+use deployer_web::{
+    cli, gateway_router, router, AppState, AuthMode, Config, GatewayState, Sessions,
+};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() {
-    if std::env::args().any(|a| a == "--healthcheck") {
-        std::process::exit(healthcheck().await);
-    }
+const USAGE: &str = "usage: deployer-web [serve] | gateway [ressources.yaml] | valider <ressources.yaml> | diagnostic <alias> [ressources.yaml] | sante | version";
+
+fn init_logs() {
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+}
+
+fn version() -> String {
+    process_env("DEPLOYER_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
+}
+
+fn fail(msg: &str) -> ! {
+    eprintln!("erreur: {msg}");
+    std::process::exit(1)
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--healthcheck") {
+        std::process::exit(healthcheck().await);
+    }
+    let rest = args.get(1..).unwrap_or(&[]);
+    match args.first().map(String::as_str) {
+        None | Some("serve") => serve().await,
+        Some("gateway") => gateway_only(rest).await,
+        Some("valider") => {
+            if let Err(e) = cli::validate(rest, &mut std::io::stdout()) {
+                fail(&e)
+            }
+        }
+        Some("diagnostic") => {
+            if let Err(e) = cli::diagnostic(rest, &process_env, &mut std::io::stdout()).await {
+                fail(&e)
+            }
+        }
+        Some("sante") => {
+            if let Err(e) = cli::health(&process_env).await {
+                fail(&e)
+            }
+        }
+        Some("version") => println!("{}", version()),
+        Some(_) => {
+            eprintln!("{USAGE}");
+            std::process::exit(2)
+        }
+    }
+}
+
+/// Prépare le proxy de déploiement : charge et valide `ressources.yaml`, assemble le service, sonde le JWKS.
+async fn start_gateway(
+    gcfg: &GatewayConfig,
+    runs: Arc<dyn RunStore>,
+) -> Result<(tokio::net::TcpListener, axum::Router), String> {
+    let resources = load_resources(&gcfg.resources_file).map_err(|e| {
+        format!("fichier d'autorisation invalide ou absent (refus de démarrer): {e}")
+    })?;
+    tracing::info!(
+        emetteur = %gcfg.issuer, audience = %gcfg.audience, jwks = %gcfg.jwks_url,
+        owner_ids = %gcfg.owner_ids.join(","), "configuration OIDC"
+    );
+    tracing::info!(
+        ressources = resources.resources.len(), ressources_sha256 = %resources.sha256,
+        ecoute = %gcfg.listen, version = %version(), "démarrage du proxy de déploiement"
+    );
+    let (service, jwks) = build_service(gcfg, resources, &process_env, runs, &version())?;
+    tokio::spawn(async move {
+        // Informatif : un échec est journalisé sans bloquer le démarrage.
+        match jwks.probe().await {
+            Ok(n) => tracing::info!(cles = n, "sonde au démarrage : JWKS joint"),
+            Err(e) => {
+                tracing::warn!(erreur = %e, "sonde au démarrage : JWKS injoignable, aucun jeton ne pourra être vérifié")
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind(&gcfg.listen)
+        .await
+        .map_err(|e| format!("écoute {} : {e}", gcfg.listen))?;
+    Ok((
+        listener,
+        gateway_router(GatewayState {
+            service,
+            version: version(),
+        }),
+    ))
+}
+
+/// `deployer-web gateway [ressources.yaml]` : remplaçant direct de `deploy-gateway serve` (port 8080 par défaut).
+async fn gateway_only(args: &[String]) {
+    init_logs();
+    if args.len() > 1 {
+        fail("usage: deployer-web gateway [ressources.yaml]");
+    }
+    let gcfg = GatewayConfig::from_env(
+        &process_env,
+        args.first().map(String::as_str),
+        "0.0.0.0:8080",
+    )
+    .unwrap_or_else(|e| fail(&e));
+    let runs: Arc<dyn RunStore> = match &gcfg.state_dir {
+        Some(d) => {
+            Arc::new(FsRunStore::new(d.join("runs")).unwrap_or_else(|e| fail(&e.to_string())))
+        }
+        None => Arc::new(MemRunStore::default()),
+    };
+    let (listener, app) = start_gateway(&gcfg, runs)
+        .await
+        .unwrap_or_else(|e| fail(&e));
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .expect("serveur");
+}
+
+async fn serve() {
+    init_logs();
     let cfg = match Config::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -53,6 +167,7 @@ async fn main() {
     };
     let coolify = Arc::new(HttpCoolify::from_env(&teams));
     let store = Arc::new(FsRunStore::new(cfg.data_dir.join("runs")).expect("dossier de données"));
+    let gateway_runs: Arc<dyn RunStore> = store.clone();
     let pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
         repo: repo.clone(),
         coolify,
@@ -87,6 +202,26 @@ async fn main() {
         version: cfg.version.clone(),
         web_dist: cfg.web_dist.clone(),
     };
+    // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE, sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
+    // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
+    if let Some(file) = process_env("DEPLOY_RESSOURCES_FILE") {
+        let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
+            .unwrap_or_else(|e| fail(&e));
+        let dir = gcfg
+            .state_dir
+            .clone()
+            .unwrap_or_else(|| cfg.data_dir.join("deploy"));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&e.to_string()));
+        gcfg.state_dir = Some(dir);
+        let (gl, gapp) = start_gateway(&gcfg, gateway_runs)
+            .await
+            .unwrap_or_else(|e| fail(&e));
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(gl, gapp).await {
+                tracing::error!(error = %e, "proxy de déploiement arrêté");
+            }
+        });
+    }
     let listener = tokio::net::TcpListener::bind(&cfg.listen)
         .await
         .expect("écoute");

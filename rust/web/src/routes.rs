@@ -12,6 +12,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tower_http::services::{ServeDir, ServeFile};
 
+/// Routes de l'interface ; `openapi.json` les documente (sauf le retour de connexion, voir `docs`).
+pub const ROUTES: &[(&str, &str)] = &[
+    ("GET", "/healthz"),
+    ("GET", "/auth/login"),
+    ("GET", "/auth/callback"),
+    ("POST", "/auth/logout"),
+    ("GET", "/api/me"),
+    ("GET", "/api/pipelines"),
+    ("POST", "/api/pipelines/{id}/runs"),
+    ("GET", "/api/runs"),
+    ("GET", "/api/runs/{id}"),
+    ("GET", "/api/diagram"),
+];
+
 pub struct AppState {
     pub runs: Arc<RunService>,
     pub queries: QueryService,

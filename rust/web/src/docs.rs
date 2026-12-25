@@ -27,9 +27,46 @@ async fn spec() -> impl IntoResponse {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     #[test]
     fn la_specification_est_du_json_valide() {
         let v: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
         assert!(v["paths"]["/api/runs"].is_object());
+    }
+
+    /// Chaque route des deux routeurs (interface et proxy de déploiement) est documentée, et inversement.
+    #[test]
+    fn toutes_les_routes_sont_documentees() {
+        let v: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
+        let documentees: BTreeSet<(String, String)> = v["paths"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .flat_map(|(path, ops)| {
+                ops.as_object()
+                    .unwrap()
+                    .keys()
+                    .map(move |m| (m.to_uppercase(), path.clone()))
+            })
+            .collect();
+        // Le retour de connexion OIDC n'est pas appelé à la main : il n'a pas de fiche.
+        let sans_fiche = [("GET", "/auth/callback")];
+        let routees: BTreeSet<(String, String)> = crate::routes::ROUTES
+            .iter()
+            .chain(crate::gateway::ROUTES)
+            .filter(|r| !sans_fiche.contains(r))
+            .map(|(m, p)| (m.to_string(), p.to_string()))
+            .collect();
+        let manquantes: Vec<_> = routees.difference(&documentees).collect();
+        let en_trop: Vec<_> = documentees.difference(&routees).collect();
+        assert!(
+            manquantes.is_empty(),
+            "routes sans fiche openapi : {manquantes:?}"
+        );
+        assert!(
+            en_trop.is_empty(),
+            "fiches openapi sans route : {en_trop:?}"
+        );
     }
 }

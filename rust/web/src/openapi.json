@@ -3,83 +3,727 @@
   "info": {
     "title": "cloud-infra-deployer",
     "version": "0.1.0",
-    "description": "API du deployer. Disponible en local uniquement (DEPLOYER_AUTH_DEV=1). La session passe par un cookie : ouvrir /auth/login d'abord."
+    "description": "API du deployer. Disponible en local uniquement (DEPLOYER_AUTH_DEV=1). L'interface passe par un cookie de session (ouvrir /auth/login d'abord) ; les routes /v1/* du proxy de déploiement s'authentifient par un jeton OIDC GitHub Actions (en-tête Authorization: Bearer), pas par la session."
   },
-  "servers": [{ "url": "/" }],
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
   "components": {
     "securitySchemes": {
-      "session": { "type": "apiKey", "in": "cookie", "name": "deployer_session" }
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "deployer_session"
+      },
+      "githubOidc": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Jeton OIDC GitHub Actions (RS256, audience deploy-gateway). Les routes /v1/* ne reconnaissent pas la session de l'interface."
+      }
     },
     "parameters": {
       "XRequestedWith": {
         "name": "X-Requested-With",
         "in": "header",
         "required": true,
-        "schema": { "type": "string", "enum": ["deployer"] },
+        "schema": {
+          "type": "string",
+          "enum": [
+            "deployer"
+          ]
+        },
         "description": "Protection CSRF : doit valoir `deployer`."
       }
     },
     "schemas": {
       "Erreur": {
         "type": "object",
-        "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
       },
-      "Libre": { "type": "object", "additionalProperties": true }
+      "Libre": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "DeploiementDemande": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ressource",
+          "valeur",
+          "cle_idempotence"
+        ],
+        "properties": {
+          "ressource": {
+            "type": "string",
+            "description": "Alias dans ressources.yaml"
+          },
+          "valeur": {
+            "type": "string",
+            "description": "Nouvelle valeur de la variable déclarée (doit respecter sa regex)"
+          },
+          "cle_idempotence": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._:-]{1,128}$"
+          },
+          "rollback": {
+            "type": "boolean",
+            "description": "Demande explicite de rollback ; refusé si la variable ne l'autorise pas"
+          }
+        }
+      },
+      "DeploiementInitial": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "statut": {
+            "$ref": "#/components/schemas/StatutDeploiement"
+          },
+          "ancienne_valeur": {
+            "type": "string",
+            "description": "Absente si la variable n'existait pas ou si le rollback est interdit"
+          },
+          "deploiement_coolify": {
+            "type": "string"
+          },
+          "url_coolify": {
+            "type": "string"
+          }
+        }
+      },
+      "StatutDeploiement": {
+        "type": "string",
+        "enum": [
+          "en_attente",
+          "en_cours",
+          "termine",
+          "echec",
+          "annule",
+          "delai_depasse",
+          "restaure"
+        ]
+      },
+      "DeploiementVue": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ressource": {
+            "type": "string"
+          },
+          "statut": {
+            "$ref": "#/components/schemas/StatutDeploiement"
+          },
+          "sante": {
+            "type": "string"
+          },
+          "etat_coolify": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "duree_s": {
+            "type": "integer"
+          },
+          "url_coolify": {
+            "type": "string"
+          },
+          "erreur": {
+            "type": "string"
+          },
+          "rollback_id": {
+            "type": "string"
+          }
+        }
+      }
     },
     "responses": {
-      "NonAuthentifie": { "description": "Connexion requise", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Erreur" } } } },
-      "Interdit": { "description": "Rôle insuffisant", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Erreur" } } } }
+      "NonAuthentifie": {
+        "description": "Connexion requise",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erreur"
+            }
+          }
+        }
+      },
+      "Interdit": {
+        "description": "Rôle insuffisant",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Erreur"
+            }
+          }
+        }
+      }
     }
   },
-  "security": [{ "session": [] }],
+  "security": [
+    {
+      "session": []
+    }
+  ],
   "paths": {
     "/healthz": {
-      "get": { "summary": "Santé", "security": [], "responses": { "200": { "description": "ok", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } } } }
+      "get": {
+        "summary": "Santé",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "/auth/login": {
-      "get": { "summary": "Ouvre une session (identité fixe en mode dev)", "security": [], "responses": { "303": { "description": "Redirection vers /" } } }
+      "get": {
+        "summary": "Ouvre une session (identité fixe en mode dev)",
+        "security": [],
+        "responses": {
+          "303": {
+            "description": "Redirection vers /"
+          }
+        }
+      }
     },
     "/auth/logout": {
-      "post": { "summary": "Ferme la session", "parameters": [{ "$ref": "#/components/parameters/XRequestedWith" }], "responses": { "200": { "description": "ok" } } }
+      "post": {
+        "summary": "Ferme la session",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
+      }
     },
     "/api/me": {
-      "get": { "summary": "Identité et rôle courants", "responses": { "200": { "description": "Identité", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" } } }
+      "get": {
+        "summary": "Identité et rôle courants",
+        "responses": {
+          "200": {
+            "description": "Identité",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
     },
     "/api/pipelines": {
-      "get": { "summary": "Pipelines lançables", "responses": { "200": { "description": "Liste", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Libre" } } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" }, "403": { "$ref": "#/components/responses/Interdit" } } }
+      "get": {
+        "summary": "Pipelines lançables",
+        "responses": {
+          "200": {
+            "description": "Liste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Libre"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          }
+        }
+      }
     },
     "/api/pipelines/{id}/runs": {
       "post": {
         "summary": "Lance une pipeline (rôle opérateur)",
         "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
-          { "$ref": "#/components/parameters/XRequestedWith" }
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
         ],
         "responses": {
-          "202": { "description": "Exécution acceptée", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" } } } } } },
-          "401": { "$ref": "#/components/responses/NonAuthentifie" },
-          "403": { "$ref": "#/components/responses/Interdit" },
-          "404": { "description": "Pipeline inconnue" },
-          "409": { "description": "Conflit" }
+          "202": {
+            "description": "Exécution acceptée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          },
+          "404": {
+            "description": "Pipeline inconnue"
+          },
+          "409": {
+            "description": "Conflit"
+          }
         }
       }
     },
     "/api/runs": {
       "get": {
         "summary": "Dernières exécutions (sans traces détaillées)",
-        "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50, "maximum": 200 } }],
-        "responses": { "200": { "description": "Liste", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Libre" } } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" } }
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Liste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Libre"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
       }
     },
     "/api/runs/{id}": {
       "get": {
         "summary": "Exécution complète : traces et rapport",
-        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Exécution", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } }, "404": { "description": "Introuvable" } }
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exécution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Introuvable"
+          }
+        }
       }
     },
     "/api/diagram": {
-      "get": { "summary": "Diagramme (reseau.yaml) avec les écarts de cohérence", "responses": { "200": { "description": "Diagramme", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Libre" } } } }, "401": { "$ref": "#/components/responses/NonAuthentifie" } } }
+      "get": {
+        "summary": "Diagramme (reseau.yaml) avec les écarts de cohérence",
+        "responses": {
+          "200": {
+            "description": "Diagramme",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/v1/deployments": {
+      "post": {
+        "summary": "Écrit la variable de la ressource dans Coolify puis déclenche le déploiement",
+        "tags": [
+          "proxy de déploiement"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploiementDemande"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Déploiement déclenché",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploiementInitial"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Rejeu idempotent de la première réponse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploiementInitial"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "requete_invalide (corps de plus de 8 Ko, champ inconnu ou manquant)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : déploiement déjà en cours, clé d'idempotence en cours ou réutilisée avec un autre corps",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "valeur_refusee : valeur hors regex ou rollback interdit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes (en-tête Retry-After)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide : jeton absent ou invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : alias inconnu ou refus de la liste blanche (indiscernables)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "coolify_indisponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/deployments/{id}": {
+      "get": {
+        "summary": "État du déploiement (interroge Coolify tant qu'il n'est pas terminé)",
+        "tags": [
+          "proxy de déploiement"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "État",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploiementVue"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "introuvable (inconnu ou d'un autre dépôt)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide : jeton absent ou invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : alias inconnu ou refus de la liste blanche (indiscernables)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "coolify_indisponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/deployments/{id}/rollback": {
+      "post": {
+        "summary": "Rétablit l'ancienne valeur de la variable (déploiement terminé, rollback autorisé)",
+        "tags": [
+          "proxy de déploiement"
+        ],
+        "security": [
+          {
+            "githubOidc": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Rollback déclenché",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploiementInitial"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Rollback déjà demandé : renvoie le même",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploiementInitial"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "introuvable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "conflit : rollback interdit, déjà un rollback, déploiement en cours, ancienne valeur inconnue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "trop_de_requetes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "jeton_invalide : jeton absent ou invalide",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "non_autorise : alias inconnu ou refus de la liste blanche (indiscernables)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "coolify_indisponible",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

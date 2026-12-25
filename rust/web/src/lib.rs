@@ -1,10 +1,14 @@
 //! Adaptateur entrant HTTP : API JSON, session OIDC, fichiers statiques du front.
 
 pub mod auth;
+pub mod cli;
 pub mod config;
 pub mod docs;
+pub mod gateway;
+pub mod gateway_config;
 pub mod routes;
 
 pub use auth::{AuthMode, Sessions};
 pub use config::Config;
+pub use gateway::{gateway_router, GatewayState};
 pub use routes::{router, AppState};

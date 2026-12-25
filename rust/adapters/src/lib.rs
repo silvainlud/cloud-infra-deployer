@@ -1,10 +1,18 @@
 //! Adaptateurs : implémentations concrètes des ports de la couche application.
 
+pub mod coolify_deployer;
 pub mod coolify_http;
+pub mod deploy_state_fs;
+pub mod github_oidc;
+pub mod journal_tracing;
 pub mod oidc;
 pub mod repo_fs;
 pub mod store_fs;
 
+pub use coolify_deployer::HttpCoolifyDeployer;
 pub use coolify_http::HttpCoolify;
+pub use deploy_state_fs::FsDeployStateStore;
+pub use github_oidc::{GithubOidcVerifier, HttpJwks};
+pub use journal_tracing::TracingJournal;
 pub use repo_fs::FsInfraRepo;
 pub use store_fs::{FsRunStore, MemRunStore};

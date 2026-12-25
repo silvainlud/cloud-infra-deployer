@@ -1,0 +1,968 @@
+use super::ports::*;
+use crate::ports::{Clock, RunStore};
+use chrono::Duration;
+use deployer_domain::deploy::Resource;
+use deployer_domain::deploy::{
+    self, apply_coolify_state, Claims, DeployState, DeployStatus, Observation, RateLimiter, Record,
+    ResourcesConfig,
+};
+use deployer_domain::Level;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Échec d'un cas d'usage ; la couche HTTP en tire statut, code et message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeployError {
+    /// 401 `jeton_invalide`.
+    InvalidToken,
+    /// 503 `service_indisponible`.
+    KeysUnavailable,
+    /// 400 `requete_invalide`.
+    BadRequest,
+    /// 403 `non_autorise`.
+    Forbidden,
+    /// 429 `trop_de_requetes`, avec `Retry-After`.
+    RateLimited(u32),
+    /// 422 `valeur_refusee`.
+    ValueRejected(String),
+    /// 409 `conflit`.
+    Conflict(String),
+    /// 404 `introuvable`.
+    NotFound,
+    /// 502 `coolify_indisponible`.
+    CoolifyUnavailable(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct ServiceOptions {
+    /// Limites par minute.
+    pub rate_per_repository: usize,
+    pub rate_per_resource: usize,
+    /// Durée après la fin du déploiement Coolify au-delà de laquelle `running:starting` / `running:unknown` vaut succès.
+    pub grace: Duration,
+}
+
+impl Default for ServiceOptions {
+    fn default() -> Self {
+        Self {
+            rate_per_repository: 20,
+            rate_per_resource: 10,
+            grace: Duration::seconds(30),
+        }
+    }
+}
+
+pub struct ServiceParts {
+    pub config: Arc<ResourcesConfig>,
+    pub verifier: Arc<dyn TokenVerifier>,
+    /// Un client par nom de serveur du fichier.
+    pub coolify: HashMap<String, Arc<dyn CoolifyDeployer>>,
+    pub clock: Arc<dyn Clock>,
+    pub state_store: Arc<dyn DeployStateStore>,
+    /// Les déploiements apparaissent comme runs dans l'historique de l'interface.
+    pub runs: Arc<dyn RunStore>,
+    pub journal: Arc<dyn Journal>,
+    pub options: ServiceOptions,
+}
+
+/// Réponse d'une création : `replay` = rejeu idempotent (200) ; sinon 202.
+#[derive(Debug, Clone)]
+pub struct Created {
+    pub replay: bool,
+    pub json: String,
+}
+
+/// Vue renvoyée par `GET /v1/deployments/{id}`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct DeploymentView {
+    pub id: String,
+    pub ressource: String,
+    pub statut: DeployStatus,
+    pub sante: String,
+    pub etat_coolify: String,
+    pub commit: String,
+    pub duree_s: i64,
+    pub url_coolify: String,
+    pub erreur: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rollback_id: String,
+}
+
+#[derive(Serialize)]
+struct InitialView<'a> {
+    id: &'a str,
+    statut: DeployStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ancienne_valeur: Option<&'a str>,
+    deploiement_coolify: &'a str,
+    url_coolify: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Demand {
+    #[serde(default)]
+    ressource: String,
+    valeur: Option<String>,
+    #[serde(default)]
+    cle_idempotence: String,
+    #[serde(default)]
+    rollback: bool,
+}
+
+const MAX_BODY: usize = 8 << 10;
+
+fn valid_key(k: &str) -> bool {
+    (1..=128).contains(&k.len())
+        && k.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+fn hash(parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(format!("{}:{}", p.len(), p));
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn new_id() -> String {
+    use rand::RngCore;
+    let mut b = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut b);
+    format!(
+        "dep_{}",
+        b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+    )
+}
+
+pub struct DeploymentService {
+    p: ServiceParts,
+    state: Mutex<DeployState>,
+    limiter: Mutex<RateLimiter>,
+}
+
+impl DeploymentService {
+    /// Refuse de démarrer si un serveur utilisé n'a pas de client Coolify ou si l'état persistant est illisible.
+    pub fn new(p: ServiceParts) -> Result<Self, String> {
+        for name in p.config.servers.keys() {
+            if p.config.server_in_use(name) && !p.coolify.contains_key(name) {
+                return Err(format!("client Coolify manquant pour le serveur {name}"));
+            }
+        }
+        let now = p.clock.now();
+        let state = match p.state_store.load()? {
+            Some(text) => DeployState::from_json(&text, now)
+                .map_err(|e| format!("fichier d'état illisible: {e}"))?,
+            None => DeployState::default(),
+        };
+        Ok(Self {
+            p,
+            state: Mutex::new(state),
+            limiter: Mutex::new(RateLimiter::default()),
+        })
+    }
+
+    pub fn config(&self) -> &ResourcesConfig {
+        &self.p.config
+    }
+
+    // ---- journal et persistance ----
+
+    /// `subject` = (alias, variable) ; `outcome` = (décision, code HTTP).
+    fn audit(
+        &self,
+        m: &RequestMeta,
+        cl: Option<&Claims>,
+        subject: (&str, &str),
+        outcome: (&'static str, u16),
+        detail: &str,
+        extra: Vec<(&'static str, String)>,
+    ) {
+        self.p.journal.audit(&AuditEntry {
+            method: m.method,
+            path: m.path.clone(),
+            alias: subject.0.into(),
+            variable: subject.1.into(),
+            decision: outcome.0,
+            code: outcome.1,
+            detail: detail.into(),
+            claims: cl.cloned(),
+            extra,
+        });
+    }
+
+    /// Écrit l'état (le verrou est tenu par l'appelant).
+    fn persist(&self, st: &DeployState) {
+        self.p.state_store.save(&st.to_json());
+    }
+
+    /// Publie le déploiement comme run de l'historique.
+    async fn publish(&self, rec: &Record) {
+        if let Err(e) = self.p.runs.save(&rec.to_run()).await {
+            tracing::warn!(error = %e, id = %rec.id, "historique des runs : enregistrement impossible");
+        }
+    }
+
+    fn incident(&self, id: &str, phase: &str, alias: &str, err: &CoolifyError) {
+        let emoji = if matches!(err, CoolifyError::Timeout) {
+            "⏱️"
+        } else {
+            "❌"
+        };
+        self.p.journal.incident(
+            &format!("{emoji} {phase} ({alias})"),
+            &[
+                ("operation", id.into()),
+                ("phase", phase.into()),
+                ("ressource", alias.into()),
+                ("erreur", format!("{err}{}", err.hint())),
+            ],
+        );
+    }
+
+    // ---- authentification ----
+
+    pub async fn authenticate(
+        &self,
+        m: &RequestMeta,
+        authorization: Option<&str>,
+    ) -> Result<Claims, DeployError> {
+        let token = authorization
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        let Some(token) = token else {
+            let d = match authorization {
+                None | Some("") => "jeton absent : en-tête Authorization manquant",
+                Some(_) => "en-tête Authorization sans schéma « Bearer »",
+            };
+            self.audit(m, None, ("", ""), ("refus", 401), d, vec![]);
+            return Err(DeployError::InvalidToken);
+        };
+        match self.p.verifier.verify(token).await {
+            Ok(c) => Ok(c),
+            Err(TokenError::KeysUnavailable(why)) => {
+                // Défaut d'infrastructure, pas du jeton : réessayable par l'action.
+                self.audit(m, None, ("", ""), ("echec", 503), &why, vec![]);
+                Err(DeployError::KeysUnavailable)
+            }
+            Err(TokenError::Invalid(why)) => {
+                // La raison exacte reste dans le journal ; le client reçoit toujours la même réponse.
+                self.audit(m, None, ("", ""), ("refus", 401), &why, vec![]);
+                Err(DeployError::InvalidToken)
+            }
+        }
+    }
+
+    // ---- POST /v1/deployments ----
+
+    pub async fn create(
+        &self,
+        m: &RequestMeta,
+        authorization: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<Created, DeployError> {
+        let cl = self.authenticate(m, authorization).await?;
+        let demand: Option<Demand> = body
+            .filter(|b| b.len() <= MAX_BODY)
+            .and_then(|b| serde_json::from_slice(b).ok());
+        let Some(d) = demand.filter(|d| {
+            !d.ressource.is_empty() && d.valeur.is_some() && valid_key(&d.cle_idempotence)
+        }) else {
+            self.audit(
+                m,
+                Some(&cl),
+                ("", ""),
+                ("refus", 400),
+                "requête invalide",
+                vec![],
+            );
+            return Err(DeployError::BadRequest);
+        };
+        let value = d.valeur.clone().unwrap_or_default();
+        let res = match deploy::authorize(&self.p.config, &cl, &d.ressource) {
+            Ok(r) => r,
+            Err(deny) => {
+                self.audit(
+                    m,
+                    Some(&cl),
+                    (&d.ressource, ""),
+                    ("refus", 403),
+                    &deny.0,
+                    vec![],
+                );
+                return Err(DeployError::Forbidden);
+            }
+        };
+        let var = res.variable.name.clone();
+        let now = self.p.clock.now();
+        let limited = self.limiter.lock().unwrap().check(
+            now,
+            &format!("depot:{}", cl.repository),
+            self.p.options.rate_per_repository,
+            &format!("ressource:{}", d.ressource),
+            self.p.options.rate_per_resource,
+        );
+        if let Err(retry) = limited {
+            self.audit(
+                m,
+                Some(&cl),
+                (&d.ressource, &var),
+                ("refus", 429),
+                "limite de débit",
+                vec![],
+            );
+            return Err(DeployError::RateLimited(retry));
+        }
+        if !res.variable.accepts(&value) {
+            self.audit(
+                m,
+                Some(&cl),
+                (&d.ressource, &var),
+                ("refus", 422),
+                "valeur hors regex",
+                vec![],
+            );
+            return Err(DeployError::ValueRejected(
+                "valeur non conforme à la variable déclarée".into(),
+            ));
+        }
+        if d.rollback && !res.variable.rollback {
+            self.audit(
+                m,
+                Some(&cl),
+                (&d.ressource, &var),
+                ("refus", 422),
+                "rollback non autorisé",
+                vec![],
+            );
+            return Err(DeployError::ValueRejected(
+                "rollback non autorisé pour cette variable".into(),
+            ));
+        }
+
+        let body_hash = hash(&[&d.ressource, &value, &d.rollback.to_string()]);
+        let key_hash = hash(&[&cl.repository, &d.cle_idempotence]);
+        let id = new_id();
+        {
+            let mut st = self.state.lock().unwrap();
+            st.purge(now);
+            if let Some(prev) = st.by_key(&key_hash) {
+                if prev.response.is_empty() {
+                    self.audit(
+                        m,
+                        Some(&cl),
+                        (&d.ressource, &var),
+                        ("refus", 409),
+                        "clé d'idempotence en cours d'initialisation",
+                        vec![],
+                    );
+                    return Err(DeployError::Conflict(
+                        "un appel avec cette clé d'idempotence est en cours".into(),
+                    ));
+                }
+                if prev.body_hash != body_hash {
+                    self.audit(
+                        m,
+                        Some(&cl),
+                        (&d.ressource, &var),
+                        ("refus", 409),
+                        "clé d'idempotence réutilisée",
+                        vec![],
+                    );
+                    return Err(DeployError::Conflict(
+                        "clé d'idempotence déjà utilisée avec un autre corps".into(),
+                    ));
+                }
+                let json = prev.response.clone();
+                let pid = prev.id.clone();
+                self.audit(
+                    m,
+                    Some(&cl),
+                    (&d.ressource, &var),
+                    ("rejeu", 200),
+                    "idempotence",
+                    vec![("id", pid)],
+                );
+                return Ok(Created { replay: true, json });
+            }
+            if st.active(&d.ressource, now, res).is_some() {
+                drop(st);
+                self.audit(
+                    m,
+                    Some(&cl),
+                    (&d.ressource, &var),
+                    ("refus", 409),
+                    "déploiement en cours",
+                    vec![],
+                );
+                return Err(DeployError::Conflict(
+                    "un déploiement est déjà en cours sur cette ressource".into(),
+                ));
+            }
+            let mut rec = Record {
+                id: id.clone(),
+                alias: d.ressource.clone(),
+                repository: cl.repository.clone(),
+                git_ref: cl.git_ref.clone(),
+                environment: cl.environment.clone(),
+                actor: cl.actor.clone(),
+                value: value.clone(),
+                previous_value: String::new(),
+                previous_known: false,
+                key_hash,
+                body_hash,
+                response: String::new(),
+                deploy_uuid: String::new(),
+                status: DeployStatus::Pending,
+                health: String::new(),
+                coolify_state: String::new(),
+                commit: String::new(),
+                error: String::new(),
+                started_at: now,
+                coolify_finished_at: None,
+                finished_at: None,
+                rollback_of: String::new(),
+                rollback_id: String::new(),
+                events: vec![],
+            };
+            rec.trace(
+                now,
+                Level::Info,
+                "Demande",
+                format!(
+                    "déploiement de {} ({} = {}) demandé par {} depuis {}@{} (environnement {})",
+                    d.ressource, var, value, cl.actor, cl.repository, cl.git_ref, cl.environment
+                ),
+            );
+            st.add(rec);
+            self.persist(&st);
+        }
+
+        if let Err(err) = self.launch(&id, res, &value).await {
+            self.fail_launch(&id);
+            self.incident(&id, "lancement du déploiement", &d.ressource, &err);
+            self.audit(
+                m,
+                Some(&cl),
+                (&d.ressource, &var),
+                ("echec", 502),
+                &err.to_string(),
+                vec![("id", id.clone())],
+            );
+            self.publish_by_id(&id).await;
+            return Err(DeployError::CoolifyUnavailable(format!(
+                "{} (opération {id} : voir les logs de la gateway)",
+                err.summary()
+            )));
+        }
+        let (json, snapshot) = {
+            let mut st = self.state.lock().unwrap();
+            let rec = st.get_mut(&id).expect("enregistrement créé plus haut");
+            let json = initial_json(rec);
+            rec.response = json.clone();
+            let snap = rec.clone();
+            self.persist(&st);
+            (json, snap)
+        };
+        self.audit(
+            m,
+            Some(&cl),
+            (&d.ressource, &var),
+            ("accepte", 202),
+            "déploiement déclenché",
+            vec![("id", id.clone()), ("valeur", value)],
+        );
+        self.publish(&snapshot).await;
+        Ok(Created {
+            replay: false,
+            json,
+        })
+    }
+
+    /// Mémorise l'ancienne valeur, écrit la variable puis déclenche le déploiement.
+    async fn launch(&self, id: &str, res: &Resource, value: &str) -> Result<(), CoolifyError> {
+        let c = self.coolify_for(res);
+        let previous = c.get_env(&res.uuid, &res.variable.name).await?;
+        let now = self.p.clock.now();
+        {
+            let mut st = self.state.lock().unwrap();
+            if let Some(rec) = st.get_mut(id) {
+                if res.variable.rollback {
+                    if let Some(p) = &previous {
+                        rec.previous_value = p.clone();
+                        rec.previous_known = true;
+                    }
+                }
+                rec.trace(
+                    now,
+                    Level::Info,
+                    "Variable",
+                    format!("écriture de {}", res.variable.name),
+                );
+            }
+        }
+        c.set_env(&res.uuid, &res.variable.name, value, previous.is_some())
+            .await?;
+        let dep = c.deploy(&res.uuid).await?;
+        let now = self.p.clock.now();
+        let mut st = self.state.lock().unwrap();
+        if let Some(rec) = st.get_mut(id) {
+            rec.deploy_uuid = dep.clone();
+            rec.trace(
+                now,
+                Level::Info,
+                "Déploiement",
+                format!("déploiement Coolify {dep} déclenché"),
+            );
+        }
+        Ok(())
+    }
+
+    /// Termine l'enregistrement et libère sa clé d'idempotence : un nouvel essai avec la même clé doit relancer
+    /// l'opération, jamais rejouer une réponse vide.
+    fn fail_launch(&self, id: &str) {
+        let now = self.p.clock.now();
+        let mut st = self.state.lock().unwrap();
+        st.release_key(id);
+        if let Some(rec) = st.get_mut(id) {
+            rec.finish(DeployStatus::Failed, "lancement échoué côté Coolify", now);
+            rec.trace(
+                now,
+                Level::Error,
+                "Déploiement",
+                "lancement échoué côté Coolify",
+            );
+        }
+        self.persist(&st);
+    }
+
+    async fn publish_by_id(&self, id: &str) {
+        let rec = self.state.lock().unwrap().get(id).cloned();
+        if let Some(r) = rec {
+            self.publish(&r).await;
+        }
+    }
+
+    fn coolify_for(&self, res: &Resource) -> Arc<dyn CoolifyDeployer> {
+        self.p.coolify[&res.server].clone()
+    }
+
+    // ---- GET /v1/deployments/{id} ----
+
+    /// Authentification, appartenance au dépôt appelant et liste blanche.
+    async fn find(
+        &self,
+        m: &RequestMeta,
+        authorization: Option<&str>,
+        id: &str,
+    ) -> Result<(Claims, Record, &Resource), DeployError> {
+        let cl = self.authenticate(m, authorization).await?;
+        let rec = self.state.lock().unwrap().get(id).cloned();
+        let Some(rec) = rec.filter(|r| r.repository.eq_ignore_ascii_case(&cl.repository)) else {
+            self.audit(
+                m,
+                Some(&cl),
+                ("", ""),
+                ("refus", 404),
+                "déploiement inconnu",
+                vec![("id", id.into())],
+            );
+            return Err(DeployError::NotFound);
+        };
+        match deploy::authorize(&self.p.config, &cl, &rec.alias) {
+            Ok(res) => Ok((cl, rec, res)),
+            Err(deny) => {
+                self.audit(
+                    m,
+                    Some(&cl),
+                    (&rec.alias, ""),
+                    ("refus", 403),
+                    &deny.0,
+                    vec![("id", id.into())],
+                );
+                Err(DeployError::Forbidden)
+            }
+        }
+    }
+
+    pub async fn get(
+        &self,
+        m: &RequestMeta,
+        authorization: Option<&str>,
+        id: &str,
+    ) -> Result<DeploymentView, DeployError> {
+        let (cl, rec, res) = self.find(m, authorization, id).await?;
+        match self.refresh(&rec.id, res).await {
+            Ok(cp) => Ok(self.view(&cp)),
+            Err(err) => {
+                self.incident(
+                    &rec.id,
+                    "lecture de l'état du déploiement",
+                    &rec.alias,
+                    &err,
+                );
+                self.audit(
+                    m,
+                    Some(&cl),
+                    (&rec.alias, &res.variable.name),
+                    ("echec", 502),
+                    &err.to_string(),
+                    vec![("id", rec.id.clone())],
+                );
+                Err(DeployError::CoolifyUnavailable(format!(
+                    "{} (opération {} : voir les logs de la gateway)",
+                    err.summary(),
+                    rec.id
+                )))
+            }
+        }
+    }
+
+    fn view(&self, rec: &Record) -> DeploymentView {
+        let end = rec.finished_at.unwrap_or_else(|| self.p.clock.now());
+        DeploymentView {
+            id: rec.id.clone(),
+            ressource: rec.alias.clone(),
+            statut: rec.status,
+            sante: rec.health.clone(),
+            etat_coolify: rec.coolify_state.clone(),
+            commit: rec.commit.clone(),
+            duree_s: (end - rec.started_at).num_seconds(),
+            url_coolify: String::new(),
+            erreur: rec.error.clone(),
+            rollback_id: rec.rollback_id.clone(),
+        }
+    }
+
+    /// Interroge Coolify (hors verrou) et met à jour l'enregistrement tant qu'il n'est pas terminal.
+    async fn refresh(&self, id: &str, res: &Resource) -> Result<Record, CoolifyError> {
+        let mut cp = match self.state.lock().unwrap().get(id).cloned() {
+            Some(r) => r,
+            None => return Err(CoolifyError::Other("enregistrement disparu".into())),
+        };
+        if cp.is_final() || cp.deploy_uuid.is_empty() {
+            return Ok(cp);
+        }
+        let c = self.coolify_for(res);
+        let dep = c.deployment(&cp.deploy_uuid).await?;
+        let health = if dep.status == "finished" {
+            Some(c.health(&res.uuid).await?)
+        } else {
+            None
+        };
+        let now = self.p.clock.now();
+        let (before_status, before_state) = (cp.status, cp.coolify_state.clone());
+        let term = apply_coolify_state(
+            &mut cp,
+            &Observation {
+                status: &dep.status,
+                commit: &dep.commit,
+                health: health.as_deref(),
+            },
+            res,
+            now,
+            self.p.options.grace,
+        );
+        if let Some(t) = &term {
+            let emoji = if t.code == "delai_depasse" {
+                "⏱️"
+            } else {
+                "❌"
+            };
+            self.p.journal.incident(
+                &format!("{emoji} déploiement {} : {}", cp.alias, t.code),
+                &[
+                    ("operation", cp.id.clone()),
+                    ("phase", "deploiement".into()),
+                    ("ressource", cp.alias.clone()),
+                    ("code", t.code.into()),
+                    ("detail", t.detail.clone()),
+                    ("delai_secondes", t.delay_s.to_string()),
+                    ("etat_coolify", cp.coolify_state.clone()),
+                    ("sante", cp.health.clone()),
+                ],
+            );
+        }
+        if cp.coolify_state != before_state || cp.status != before_status {
+            let level = if matches!(
+                cp.status,
+                DeployStatus::Failed | DeployStatus::TimedOut | DeployStatus::Cancelled
+            ) {
+                Level::Error
+            } else {
+                Level::Info
+            };
+            let msg = if cp.is_final() {
+                format!(
+                    "terminé : {:?} (état Coolify « {} », santé « {} »)",
+                    cp.status, cp.coolify_state, cp.health
+                )
+            } else {
+                format!("état Coolify : {}", cp.coolify_state)
+            };
+            cp.trace(now, level, "Suivi", msg);
+        }
+        let merged = {
+            let mut st = self.state.lock().unwrap();
+            let mut parent_to_publish = None;
+            let out = match st.get_mut(id) {
+                Some(rec) if !rec.is_final() => {
+                    rec.status = cp.status;
+                    rec.health = cp.health.clone();
+                    rec.coolify_state = cp.coolify_state.clone();
+                    rec.commit = cp.commit.clone();
+                    rec.coolify_finished_at = cp.coolify_finished_at;
+                    rec.finished_at = cp.finished_at;
+                    rec.error = cp.error.clone();
+                    rec.events = cp.events.clone();
+                    let done_rollback =
+                        rec.status == DeployStatus::Done && !rec.rollback_of.is_empty();
+                    let parent = rec.rollback_of.clone();
+                    let out = rec.clone();
+                    if done_rollback {
+                        if let Some(p) = st.get_mut(&parent) {
+                            p.status = DeployStatus::Restored;
+                            p.trace(
+                                now,
+                                Level::Warn,
+                                "Rollback",
+                                "version remplacée par un rollback réussi",
+                            );
+                            parent_to_publish = Some(p.clone());
+                        }
+                    }
+                    out
+                }
+                Some(rec) => rec.clone(),
+                None => cp.clone(),
+            };
+            self.persist(&st);
+            (out, parent_to_publish)
+        };
+        self.publish(&merged.0).await;
+        if let Some(p) = merged.1 {
+            self.publish(&p).await;
+        }
+        Ok(merged.0)
+    }
+
+    // ---- POST /v1/deployments/{id}/rollback ----
+
+    pub async fn rollback(
+        &self,
+        m: &RequestMeta,
+        authorization: Option<&str>,
+        id: &str,
+    ) -> Result<Created, DeployError> {
+        let (cl, rec, res) = self.find(m, authorization, id).await?;
+        let var = res.variable.name.clone();
+        let refuse = |code: u16, kind: DeployError, detail: &str| {
+            self.audit(
+                m,
+                Some(&cl),
+                (&rec.alias, &var),
+                ("refus", code),
+                detail,
+                vec![("id", rec.id.clone())],
+            );
+            Err(kind)
+        };
+        if !res.variable.rollback {
+            return refuse(
+                409,
+                DeployError::Conflict("rollback non autorisé pour cette variable".into()),
+                "rollback interdit",
+            );
+        }
+        let rec = match self.refresh(&rec.id, res).await {
+            Ok(r) => r,
+            Err(e) => {
+                return refuse(
+                    502,
+                    DeployError::CoolifyUnavailable("Coolify indisponible".into()),
+                    &e.to_string(),
+                );
+            }
+        };
+        let now = self.p.clock.now();
+        let child_id = new_id();
+        {
+            let mut st = self.state.lock().unwrap();
+            if !rec.rollback_id.is_empty() {
+                let child = st.get(&rec.rollback_id).cloned();
+                drop(st);
+                return match child {
+                    None => refuse(
+                        409,
+                        DeployError::Conflict("rollback déjà demandé".into()),
+                        "rollback orphelin",
+                    ),
+                    Some(c) => {
+                        self.audit(
+                            m,
+                            Some(&cl),
+                            (&rec.alias, &var),
+                            ("rejeu", 200),
+                            "rollback déjà demandé",
+                            vec![("id", c.id.clone())],
+                        );
+                        Ok(Created {
+                            replay: true,
+                            json: initial_json(&c),
+                        })
+                    }
+                };
+            }
+            if !rec.rollback_of.is_empty() {
+                drop(st);
+                return refuse(
+                    409,
+                    DeployError::Conflict("un rollback ne peut pas être annulé".into()),
+                    "rollback de rollback",
+                );
+            }
+            if !rec.previous_known {
+                drop(st);
+                return refuse(
+                    409,
+                    DeployError::Conflict(
+                        "aucune ancienne valeur mémorisée : rollback impossible".into(),
+                    ),
+                    "ancienne valeur absente",
+                );
+            }
+            if !rec.is_final() {
+                drop(st);
+                return refuse(
+                    409,
+                    DeployError::Conflict("le déploiement est encore en cours".into()),
+                    "déploiement actif",
+                );
+            }
+            if st.active(&rec.alias, now, res).is_some() {
+                drop(st);
+                return refuse(
+                    409,
+                    DeployError::Conflict(
+                        "un déploiement est déjà en cours sur cette ressource".into(),
+                    ),
+                    "verrou",
+                );
+            }
+            let limited = self.limiter.lock().unwrap().check(
+                now,
+                &format!("depot:{}", cl.repository),
+                self.p.options.rate_per_repository,
+                &format!("ressource:{}", rec.alias),
+                self.p.options.rate_per_resource,
+            );
+            if let Err(retry) = limited {
+                drop(st);
+                self.audit(
+                    m,
+                    Some(&cl),
+                    (&rec.alias, &var),
+                    ("refus", 429),
+                    "limite de débit",
+                    vec![("id", rec.id.clone())],
+                );
+                return Err(DeployError::RateLimited(retry));
+            }
+            let mut child = Record {
+                id: child_id.clone(),
+                alias: rec.alias.clone(),
+                repository: rec.repository.clone(),
+                git_ref: cl.git_ref.clone(),
+                environment: cl.environment.clone(),
+                actor: cl.actor.clone(),
+                value: rec.previous_value.clone(),
+                previous_value: String::new(),
+                previous_known: false,
+                key_hash: String::new(),
+                body_hash: String::new(),
+                response: String::new(),
+                deploy_uuid: String::new(),
+                status: DeployStatus::Pending,
+                health: String::new(),
+                coolify_state: String::new(),
+                commit: String::new(),
+                error: String::new(),
+                started_at: now,
+                coolify_finished_at: None,
+                finished_at: None,
+                rollback_of: rec.id.clone(),
+                rollback_id: String::new(),
+                events: vec![],
+            };
+            child.trace(
+                now,
+                Level::Info,
+                "Rollback",
+                format!(
+                    "retour à la valeur précédente de {} (déploiement {})",
+                    var, rec.id
+                ),
+            );
+            if let Some(parent) = st.get_mut(&rec.id) {
+                parent.rollback_id = child_id.clone();
+            }
+            st.add(child);
+            self.persist(&st);
+        }
+        let value = rec.previous_value.clone();
+        if let Err(err) = self.launch(&child_id, res, &value).await {
+            self.fail_launch(&child_id);
+            {
+                let mut st = self.state.lock().unwrap();
+                if let Some(p) = st.get_mut(&rec.id) {
+                    p.rollback_id.clear();
+                }
+                self.persist(&st);
+            }
+            self.incident(&child_id, "lancement du rollback", &rec.alias, &err);
+            self.publish_by_id(&child_id).await;
+            return refuse(
+                502,
+                DeployError::CoolifyUnavailable(err.summary()),
+                &err.to_string(),
+            );
+        }
+        let (json, snapshot) = {
+            let mut st = self.state.lock().unwrap();
+            let child = st.get_mut(&child_id).expect("rollback créé plus haut");
+            let json = initial_json(child);
+            child.response = json.clone();
+            let snap = child.clone();
+            self.persist(&st);
+            (json, snap)
+        };
+        self.audit(
+            m,
+            Some(&cl),
+            (&rec.alias, &var),
+            ("accepte", 202),
+            "rollback déclenché",
+            vec![("id", child_id), ("valeur", value)],
+        );
+        self.publish(&snapshot).await;
+        Ok(Created {
+            replay: false,
+            json,
+        })
+    }
+}
+
+fn initial_json(rec: &Record) -> String {
+    let v = InitialView {
+        id: &rec.id,
+        statut: rec.status,
+        ancienne_valeur: rec.previous_known.then_some(rec.previous_value.as_str()),
+        deploiement_coolify: &rec.deploy_uuid,
+        url_coolify: "",
+    };
+    serde_json::to_string(&v).unwrap_or_default() + "\n"
+}

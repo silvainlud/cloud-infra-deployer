@@ -1,0 +1,29 @@
+# Fichier d'autorisation du proxy deploy-gateway (src/project/deploy-gateway).
+# Format : deploy/schema.json ; spécification : docs/specs/deploiement-github.md (§4).
+# Lu directement par le proxy (monté en lecture seule) : un commit sur main qui modifie deploy/**
+# redéploie la stack. Aucun secret ici : uniquement des noms et des motifs.
+version: 1
+
+serveurs:
+  # coolify : nom de la paire de variables COOLIFY_<NOM>_URL / COOLIFY_<NOM>_TOKEN du proxy.
+  project: { coolify: PROJECT }
+  data2: { coolify: DATA2 }
+
+ressources:
+  # Pilote : Riftbound API (ressource Coolify src/project/riftbound/api).
+  riftbound-api:
+    serveur: project
+    # À REMPLACER : uuid de la ressource api dans Coolify de project (valeur provisoire).
+    uuid: xxxxxxxxxxxxxxxxxxxxxxxx
+    # À CONFIRMER : dépôt exact de Riftbound API.
+    depots: [silvainlud/riftbound-api]
+    # refs absente : refs/heads/main et refs/heads/master.
+    # À CONFIRMER : environnements GitHub du dépôt.
+    environnements: [production]
+    variable:
+      # Variable du compose src/project/riftbound/api/compose.yaml (tag de l'image).
+      nom: TAG_VERSION_RIFTBOUND_API
+      valeur: '^[A-Za-z0-9._-]{1,128}$'
+      rollback: true
+    delai_deploiement: 1200
+    delai_sante: 600
