@@ -1,10 +1,12 @@
-//! Routes `/v1/crons/*` : authentification, bloc `crons` de la ressource, une synchronisation par ressource, URL de ping réservées au
-//! dépôt qui a lancé la demande, aucun secret dans l'audit.
+//! Tâche `crons-synchronisation` (workflow GitHub) : authentification, bloc `crons` de la ressource, une synchronisation par ressource,
+//! URL de ping réservées au dépôt qui a lancé la demande, aucun secret dans l'audit ni dans l'historique.
+
+mod common;
 
 use async_trait::async_trait;
-use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+use axum::http::StatusCode;
 use chrono::Utc;
+use common::{finished, gateway, send, submit};
 use deployer_adapters::MemRunStore;
 use deployer_application::backups::fakes::FakeHealthchecks;
 use deployer_application::backups::{
@@ -12,16 +14,15 @@ use deployer_application::backups::{
 };
 use deployer_application::crons::CronsManager;
 use deployer_application::deploy::fakes::*;
+use deployer_application::deploy::github_pipelines::CronsPipeline;
 use deployer_application::deploy::*;
+use deployer_application::{PipelineRegistry, RunService, SystemClock};
 use deployer_domain::crons::{validate, CronsFile, Options, Plan};
 use deployer_domain::deploy::{Claims, ResourcesConfig};
-use deployer_web::{gateway_router, GatewayState};
-use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tower::ServiceExt;
 
 const YAML: &str = r#"
 version: 1
@@ -136,6 +137,31 @@ struct Env {
     open: Arc<AtomicBool>,
 }
 
+fn service(resources: ResourcesConfig, journal: Arc<MemJournal>) -> Arc<DeploymentService> {
+    let verifier = StaticVerifier::default()
+        .with("bon", claims("riftbound-tracker-batch", "deploy.yml"))
+        .with(
+            "autre-workflow",
+            claims("riftbound-tracker-batch", "build.yml"),
+        )
+        .with("autre-depot", claims("riftbound-api", "deploy.yml"));
+    Arc::new(
+        DeploymentService::new(ServiceParts {
+            config: Arc::new(resources),
+            verifier: Arc::new(verifier),
+            coolify: HashMap::from([(
+                "project".to_string(),
+                Arc::new(FakeCoolify::new()) as Arc<dyn CoolifyDeployer>,
+            )]),
+            clock: Arc::new(ManualClock::new(Utc::now())),
+            state_store: Arc::new(MemStateStore::default()),
+            journal,
+            options: ServiceOptions::default(),
+        })
+        .unwrap(),
+    )
+}
+
 fn env(open: bool, with_key: bool) -> Env {
     let hc = FakeHealthchecks::new(&[KEY]);
     hc.add_channel(
@@ -162,36 +188,16 @@ fn env(open: bool, with_key: bool) -> Env {
     )
     .unwrap();
     let journal = Arc::new(MemJournal::default());
-    let verifier = StaticVerifier::default()
-        .with("bon", claims("riftbound-tracker-batch", "deploy.yml"))
-        .with(
-            "autre-workflow",
-            claims("riftbound-tracker-batch", "build.yml"),
-        )
-        .with("autre-depot", claims("riftbound-api", "deploy.yml"));
-    let service = DeploymentService::new(ServiceParts {
-        config: Arc::new(resources),
-        verifier: Arc::new(verifier),
-        coolify: HashMap::from([(
-            "project".to_string(),
-            Arc::new(FakeCoolify::new()) as Arc<dyn CoolifyDeployer>,
-        )]),
-        clock: Arc::new(ManualClock::new(Utc::now())),
-        state_store: Arc::new(MemStateStore::default()),
-        runs: Arc::new(MemRunStore::default()),
-        journal: journal.clone(),
-        options: ServiceOptions::default(),
-    })
-    .unwrap();
-    let gw = gateway_router(GatewayState {
-        service: Arc::new(service),
-        version: "t".into(),
-        backups: None,
-        traefik: None,
-        crons: Some(Arc::new(crons)),
-    });
+    let service = service(resources, journal.clone());
+    let mut pipeline = CronsPipeline::new(service.clone(), Arc::new(crons));
+    pipeline.poll = std::time::Duration::from_millis(5);
+    let runs = RunService::new(
+        PipelineRegistry::default().with(Arc::new(pipeline)),
+        Arc::new(MemRunStore::default()),
+        Arc::new(SystemClock),
+    );
     Env {
-        gw,
+        gw: gateway(service, runs),
         journal,
         hc,
         open,
@@ -204,129 +210,51 @@ fn plan(y: &str) -> Plan {
     r.plan.unwrap()
 }
 
-async fn call(
-    gw: &axum::Router,
-    method: &str,
-    uri: &str,
-    token: Option<&str>,
-    body: Option<String>,
-) -> (StatusCode, axum::http::HeaderMap, String) {
-    let mut b = Request::builder().method(method).uri(uri);
-    if let Some(t) = token {
-        b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
-    }
-    let resp = gw
-        .clone()
-        .oneshot(b.body(body.map_or(Body::empty(), Body::from)).unwrap())
-        .await
-        .unwrap();
-    let (s, h) = (resp.status(), resp.headers().clone());
-    (
-        s,
-        h,
-        String::from_utf8(
-            resp.into_body()
-                .collect()
-                .await
-                .unwrap()
-                .to_bytes()
-                .to_vec(),
-        )
-        .unwrap(),
-    )
-}
-
-fn body(p: &Plan, extra: Value) -> String {
+fn params(p: &Plan, extra: Value) -> Value {
     let mut d = json!({"commit": "abc1234", "plan": p});
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         d[k] = v;
     }
-    d.to_string()
+    d
 }
 
-async fn wait_done(gw: &axum::Router, id: &str) -> Value {
-    for _ in 0..300 {
-        let (s, _, t) = call(
-            gw,
-            "GET",
-            &format!("/v1/crons/syncs/{id}"),
-            Some("bon"),
-            None,
-        )
-        .await;
-        let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
-        if s == StatusCode::OK && v["etat"] != "en_cours" {
-            return v;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("opération non terminée");
-}
+const SYNC: &str = "crons-synchronisation";
 
 #[tokio::test]
-async fn routes_are_absent_without_the_crons_block() {
-    let st = GatewayState {
-        service: e_service(),
-        version: "t".into(),
-        backups: None,
-        traefik: None,
-        crons: None,
-    };
-    let (s, _, _) = call(
-        &gateway_router(st),
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some("{}".into()),
-    )
-    .await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
-}
-
-fn e_service() -> Arc<DeploymentService> {
-    Arc::new(
-        DeploymentService::new(ServiceParts {
-            config: Arc::new(ResourcesConfig::parse(YAML).unwrap()),
-            verifier: Arc::new(StaticVerifier::default()),
-            coolify: HashMap::from([(
-                "project".to_string(),
-                Arc::new(FakeCoolify::new()) as Arc<dyn CoolifyDeployer>,
-            )]),
-            clock: Arc::new(ManualClock::new(Utc::now())),
-            state_store: Arc::new(MemStateStore::default()),
-            runs: Arc::new(MemRunStore::default()),
-            journal: Arc::new(MemJournal::default()),
-            options: ServiceOptions::default(),
-        })
-        .unwrap(),
-    )
+async fn the_pipeline_is_absent_without_the_crons_block() {
+    let runs = RunService::new(
+        PipelineRegistry::default(),
+        Arc::new(MemRunStore::default()),
+        Arc::new(SystemClock),
+    );
+    let gw = gateway(
+        service(ResourcesConfig::parse(YAML).unwrap(), Default::default()),
+        runs,
+    );
+    let r = submit(&gw, Some("bon"), SYNC, &json!({})).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn authorization_is_uniform_and_creates_nothing() {
     let e = env(true, true);
-    let c = body(&plan(BATCH), json!({}));
-    let (s, ..) = call(&e.gw, "POST", "/v1/crons/syncs", None, Some(c.clone())).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let c = params(&plan(BATCH), json!({}));
+    let r = submit(&e.gw, None, SYNC, &c).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     for tok in ["autre-workflow", "autre-depot"] {
-        let (s, _, t) = call(&e.gw, "POST", "/v1/crons/syncs", Some(tok), Some(c.clone())).await;
+        let r = submit(&e.gw, Some(tok), SYNC, &c).await;
+        let t = r.json.to_string();
         assert!(
-            s == StatusCode::FORBIDDEN && !t.contains("workflow") && !t.contains("dépôt"),
-            "{tok} : {s} {t}"
+            r.status == StatusCode::FORBIDDEN && !t.contains("workflow") && !t.contains("dépôt"),
+            "{tok} : {} {t}",
+            r.status
         );
     }
     let other = BATCH.replace("riftbound-batch", "riftbound-api");
-    let (s, ..) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&plan(&other), json!({}))),
-    )
-    .await;
-    assert_eq!(s, StatusCode::FORBIDDEN, "ressource sans bloc crons");
-    let (s, ..) = call(&e.gw, "GET", "/v1/crons/syncs/x", Some("autre-depot"), None).await;
-    assert!(s == StatusCode::NOT_FOUND || s == StatusCode::FORBIDDEN);
+    let r = submit(&e.gw, Some("bon"), SYNC, &params(&plan(&other), json!({}))).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "ressource sans bloc crons");
+    let r = send(&e.gw, "GET", "/api/tasks/x", Some("autre-depot"), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert!(e.hc.checks(KEY).is_empty());
 }
 
@@ -334,69 +262,66 @@ async fn authorization_is_uniform_and_creates_nothing() {
 async fn dry_run_by_default_then_apply_with_ping_urls_for_the_owner_only() {
     let e = env(true, true);
     let p = plan(BATCH);
-    let (s, _, t) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&p, json!({}))),
-    )
-    .await;
-    assert_eq!(s, StatusCode::ACCEPTED, "{t}");
-    let v: Value = serde_json::from_str(&t).unwrap();
-    assert_eq!(v["dry_run"], true, "simulation par défaut");
-    let done = wait_done(&e.gw, v["id"].as_str().unwrap()).await;
-    assert!(
-        done["etat"] == "reussi" && e.hc.checks(KEY).is_empty(),
-        "{done}"
+    let r = submit(&e.gw, Some("bon"), SYNC, &params(&p, json!({}))).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.json);
+    let done = finished(&e.gw, "bon", r.json["id"].as_str().unwrap()).await;
+    assert_eq!(
+        done.json["resultat"]["dry_run"], true,
+        "simulation par défaut"
     );
-    let (s, _, t) = call(
+    assert!(
+        done.json["resultat"]["etat"] == "reussi" && e.hc.checks(KEY).is_empty(),
+        "{}",
+        done.json
+    );
+    let r = submit(
         &e.gw,
-        "POST",
-        "/v1/crons/syncs",
         Some("bon"),
-        Some(body(&p, json!({"dry_run": false}))),
+        SYNC,
+        &params(&p, json!({"dry_run": false})),
     )
     .await;
     assert!(
-        s == StatusCode::ACCEPTED && !t.contains("ping.example"),
-        "{s} {t}"
+        r.status == StatusCode::ACCEPTED && !r.json.to_string().contains("ping.example"),
+        "{} {}",
+        r.status,
+        r.json
     );
-    let id = serde_json::from_str::<Value>(&t).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let done = wait_done(&e.gw, &id).await;
+    let id = r.json["id"].as_str().unwrap().to_string();
+    let done = finished(&e.gw, "bon", &id).await;
     assert!(
-        done["etat"] == "reussi" && e.hc.checks(KEY).len() == 2,
-        "{done}"
+        done.json["resultat"]["etat"] == "reussi" && e.hc.checks(KEY).len() == 2,
+        "{}",
+        done.json
     );
-    let (_, _, t) = call(
-        &e.gw,
-        "GET",
-        &format!("/v1/crons/syncs/{id}"),
-        Some("bon"),
-        None,
-    )
-    .await;
+    // Le dépôt appelant relit les URL de ping dans le résultat de sa tâche…
+    let t = done.json.to_string();
     assert!(
         t.contains("\"url_ping\":\"https://ping.example.test/ping/00000000-0000-0000-0000-"),
         "{t}"
     );
     assert!(!t.contains("ping//") && !t.contains(KEY), "{t}");
-    for tok in ["autre-depot", "autre-workflow"] {
-        let (s, _, t) = call(
-            &e.gw,
-            "GET",
-            &format!("/v1/crons/syncs/{id}"),
-            Some(tok),
-            None,
-        )
-        .await;
-        assert!(
-            s != StatusCode::OK && !t.contains("url_ping"),
-            "{tok} : {s} {t}"
-        );
+    // …mais elles ne sont ni dans la tâche enregistrée (visible de l'interface), ni lisibles par un autre dépôt.
+    let full = send(&e.gw, "GET", &format!("/api/tasks/{id}"), Some("bon"), None).await;
+    assert!(!full.json.to_string().contains("url_ping"), "{}", full.json);
+    assert!(
+        !full.json.to_string().contains("ping.example"),
+        "{}",
+        full.json
+    );
+    for tok in ["autre-depot"] {
+        for path in [
+            format!("/api/tasks/{id}"),
+            format!("/api/tasks/{id}/result"),
+        ] {
+            let r = send(&e.gw, "GET", &path, Some(tok), None).await;
+            assert!(
+                r.status == StatusCode::NOT_FOUND && !r.json.to_string().contains("url_ping"),
+                "{tok} {path} : {} {}",
+                r.status,
+                r.json
+            );
+        }
     }
     // ni URL, ni UUID, ni clé dans l'audit
     let audits = format!("{:?}", e.journal.audits.lock().unwrap());
@@ -406,102 +331,64 @@ async fn dry_run_by_default_then_apply_with_ping_urls_for_the_owner_only() {
     assert!(audits.contains("plan_sha256"));
     // purge par défaut : un cron retiré disparaît (2 → 1)
     let one = plan(&BATCH.replace("  news:\n    nom: Actualités\n    periode: 1h\n", ""));
-    let (_, _, t) = call(
+    let r = submit(
         &e.gw,
-        "POST",
-        "/v1/crons/syncs",
         Some("bon"),
-        Some(body(&one, json!({"dry_run": false}))),
+        SYNC,
+        &params(&one, json!({"dry_run": false})),
     )
     .await;
-    let id = serde_json::from_str::<Value>(&t).unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let done = wait_done(&e.gw, &id).await;
+    let done = finished(&e.gw, "bon", r.json["id"].as_str().unwrap()).await;
     assert!(
-        done["etat"] == "reussi" && e.hc.checks(KEY).len() == 1,
-        "{done}"
+        done.json["resultat"]["etat"] == "reussi" && e.hc.checks(KEY).len() == 1,
+        "{}",
+        done.json
     );
 }
 
+/// Soumet et rend le refus : à l'admission (statut HTTP) ou, après l'exécution, dans le résultat (`erreur.statut`).
+async fn refusal(e: &Env, p: Value) -> (u16, String) {
+    let r = submit(&e.gw, Some("bon"), SYNC, &p).await;
+    if r.status != StatusCode::ACCEPTED {
+        return (r.status.as_u16(), r.json.to_string());
+    }
+    let done = finished(&e.gw, "bon", r.json["id"].as_str().unwrap()).await;
+    let status = done.json["resultat"]["erreur"]["statut"]
+        .as_u64()
+        .unwrap_or(0) as u16;
+    (status, done.json.to_string())
+}
+
 #[tokio::test]
-async fn bad_plans_and_bodies_are_refused() {
+async fn bad_plans_and_inputs_are_refused() {
     let e = env(true, true);
     let p = plan(BATCH);
     let mut forged = p.clone();
     forged.crons[0].slug = "db-keycloak".into();
     forged.sha256 = forged.compute();
-    let (s, _, t) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&forged, json!({}))),
-    )
-    .await;
-    assert!(
-        s == StatusCode::BAD_REQUEST && t.contains("slug"),
-        "{s} {t}"
-    );
+    let (s, t) = refusal(&e, params(&forged, json!({}))).await;
+    assert!(s == 400 && t.contains("slug"), "{s} {t}");
     let mut bad = p.clone();
     bad.sha256 = "0".repeat(64);
-    assert_eq!(
-        call(
-            &e.gw,
-            "POST",
-            "/v1/crons/syncs",
-            Some("bon"),
-            Some(body(&bad, json!({})))
-        )
-        .await
-        .0,
-        StatusCode::BAD_REQUEST
-    );
+    assert_eq!(refusal(&e, params(&bad, json!({}))).await.0, 400);
     let many = format!(
         "{BATCH}  a1:\n    nom: a1\n    periode: 1h\n  a2:\n    nom: a2\n    periode: 1h\n"
     );
-    let (s, _, t) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&plan(&many), json!({}))),
-    )
-    .await;
-    assert!(
-        s == StatusCode::BAD_REQUEST && t.contains("maximum"),
-        "{s} {t}"
-    );
-    let big = format!("{{\"x\":\"{}\"}}", "a".repeat(70 << 10));
+    let (s, t) = refusal(&e, params(&plan(&many), json!({}))).await;
+    assert!(s == 400 && t.contains("maximum"), "{s} {t}");
+    let big = json!({"commit": "a".repeat(70 << 10), "plan": {"ressource": "riftbound-batch"}});
     for (name, b) in [
-        ("vide", String::new()),
-        ("pas du JSON", "{".into()),
-        ("sans plan", r#"{"commit":"x"}"#.into()),
-        ("sans ressource", r#"{"plan":{"version":1}}"#.into()),
+        ("sans plan", json!({"commit": "x"})),
+        ("sans ressource", json!({"plan": {"version": 1}})),
         ("trop gros", big),
+        (
+            "champ inconnu",
+            json!({"nouveau_champ": 1, "plan": {"ressource": "riftbound-batch"}}),
+        ),
     ] {
-        let (s, ..) = call(&e.gw, "POST", "/v1/crons/syncs", Some("bon"), Some(b)).await;
-        assert!(
-            s == StatusCode::BAD_REQUEST || s == StatusCode::PAYLOAD_TOO_LARGE,
-            "{name} : {s}"
-        );
+        let (s, t) = refusal(&e, b).await;
+        assert!(s == 422, "{name} : {s} {t}");
     }
-    // champ inconnu (autre version de l'action) : toléré, le plan est revalidé
-    let mut d: Value = serde_json::from_str(&body(&p, json!({}))).unwrap();
-    d["nouveau_champ"] = json!(1);
-    assert_eq!(
-        call(
-            &e.gw,
-            "POST",
-            "/v1/crons/syncs",
-            Some("bon"),
-            Some(d.to_string())
-        )
-        .await
-        .0,
-        StatusCode::ACCEPTED
-    );
     assert!(
         e.hc.checks(KEY).is_empty(),
         "rien n'est créé en simulation ou en refus"
@@ -511,16 +398,9 @@ async fn bad_plans_and_bodies_are_refused() {
 #[tokio::test]
 async fn the_gateway_needs_the_healthchecks_key_of_the_namespace() {
     let e = env(true, false);
-    let (s, _, t) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&plan(BATCH), json!({}))),
-    )
-    .await;
+    let (s, t) = refusal(&e, params(&plan(BATCH), json!({}))).await;
     assert!(
-        s == StatusCode::BAD_REQUEST && t.contains("HC_API_KEY_MEDIA") && !t.contains(KEY),
+        s == 400 && t.contains("HC_API_KEY_MEDIA") && !t.contains(KEY),
         "{s} {t}"
     );
 }
@@ -529,26 +409,16 @@ async fn the_gateway_needs_the_healthchecks_key_of_the_namespace() {
 async fn one_synchronization_per_resource() {
     let e = env(false, true);
     let p = plan(BATCH);
-    let (s, ..) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&p, json!({}))),
-    )
-    .await;
-    assert_eq!(s, StatusCode::ACCEPTED);
-    let (s, h, t) = call(
-        &e.gw,
-        "POST",
-        "/v1/crons/syncs",
-        Some("bon"),
-        Some(body(&p, json!({}))),
-    )
-    .await;
+    let r = submit(&e.gw, Some("bon"), SYNC, &params(&p, json!({}))).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let r2 = submit(&e.gw, Some("bon"), SYNC, &params(&p, json!({}))).await;
     assert!(
-        s == StatusCode::CONFLICT && h.contains_key(header::RETRY_AFTER) && t.contains("conflit"),
-        "{s} {t}"
+        r2.status == StatusCode::CONFLICT && r2.json["code"] == "deja_en_cours",
+        "{} {}",
+        r2.status,
+        r2.json
     );
+    // une autre ressource n'est pas bloquée par la première : la clé d'exclusion est par ressource
     e.open.store(true, Ordering::SeqCst);
+    finished(&e.gw, "bon", r.json["id"].as_str().unwrap()).await;
 }

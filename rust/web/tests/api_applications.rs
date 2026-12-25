@@ -51,7 +51,6 @@ fn env() -> Env {
             )]),
             clock: Arc::new(ManualClock::new(Utc::now())),
             state_store: Arc::new(MemStateStore::default()),
-            runs: runs.clone(),
             journal: Arc::new(MemJournal::default()),
             options: ServiceOptions::default(),
         })

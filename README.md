@@ -2,7 +2,7 @@
 
 Déploiement de projets GitHub vers Coolify **sans exposer l'API Coolify** :
 
-- un **proxy Go** (`deploy-gateway`) qui n'expose que `POST/GET /v1/deployments` et `POST /v1/deployments/{id}/rollback`,
+- une **gateway** (service Rust `deployer-web`, historiquement le proxy Go `deploy-gateway`) dont l'écoute GitHub n'expose que l'API de tâches : `POST /api/tasks` (`{"pipeline": "deploiement", "params": …}`), `GET /api/tasks/{id}` et `GET /api/tasks/{id}/result` ; chaque action (déploiement, retour arrière, sauvegardes, Traefik, crons) est une pipeline (voir `docs/rust/CONCEPTION.md` et `/api/docs`),
   valide le jeton **OIDC GitHub Actions**, et ne travaille que sur les ressources listées dans `deploy/ressources.yaml`
   (dépôt `cloud-infra`) ;
 - une **composite action** réutilisable qui met à jour une variable (un tag d'image), déclenche le déploiement, déclare un
@@ -138,7 +138,7 @@ l'état de l'application :
 | `running:starting`, `running:unknown` (healthcheck lent ou absent) | `termine` après `DEPLOY_SANTE_GRACE` s : l'application tourne, et le **healthcheck HTTP de l'action**, avec ses essais, confirme la santé réelle |
 | `running:unhealthy`, `exited`, `restarting`… | on attend (le conteneur peut se rétablir) jusqu'à `delai_sante` après la fin du déploiement, puis `delai_depasse` |
 
-`GET /v1/deployments/{id}` expose `etat_coolify` (statut brut du déploiement) et `sante` (état brut de l'application) ; à l'expiration
+Le résultat de la tâche de déploiement (`GET /api/tasks/{id}/result`, champ `resultat`) expose `etat_coolify` (statut brut du déploiement) et `sante` (état brut de l'application) ; à l'expiration
 (`delai_deploiement`, `delai_sante`, ou `delai` de l'action) le message `erreur` cite le dernier état observé. L'action n'exécute
 son healthcheck HTTP qu'une fois `termine` déclaré.
 
@@ -175,7 +175,7 @@ côté Healthchecks, seuls les checks portant le tag `cloud-infra-deployer` sont
 
 ### Via la gateway
 
-`POST /v1/sauvegardes/syncs` (puis `GET /v1/sauvegardes/syncs/{id}`) : le client envoie le **plan résolu** (contrôlé : bornes, jeux de caractères)
+Tâche `sauvegardes-synchronisation` (`POST /api/tasks`, puis `GET /api/tasks/{id}/result`) : le client envoie le **plan résolu** (contrôlé : bornes, jeux de caractères)
 et non des URL ; celles de Databasus, de Healthchecks et du domaine de ping viennent uniquement de la section `sauvegardes:` de `ressources.yaml`.
 Jeton OIDC GitHub, liste blanche dépôt × ref × environnement × workflow, namespaces autorisés, une opération à la fois (`409` + `Retry-After`),
 journal d'audit sans secret.
@@ -291,7 +291,7 @@ Le résumé (résumé du job GitHub et artefact `sauvegardes-sync-resume`, même
 
 ### Taille du corps des requêtes
 
-La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko pour `/v1/traefik/` et pour `/v1/sauvegardes/`, 64 Ko pour `/v1/crons/`. Le plan de sauvegardes réel pèse environ 8,3 Ko (7 Ko pour les jobs) : il dépassait la limite globale de 8 Ko, qui coupait le corps avant celle du volet sauvegardes et provoquait un `HTTP 413` annonçant pourtant « limite 512 Ko ». Désormais le 413 indique la limite appliquée et la taille annoncée (journaux : `limite_octets`, `taille_annoncee_octets`), et l'action affiche la taille du plan envoyé. **Redéployer la gateway** (le correctif est côté gateway ; l'action seule ne suffit pas).
+La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko pour les tâches Traefik et sauvegardes, 64 Ko pour les crons (le corps de `POST /api/tasks` est borné à 768 Ko au total). Le plan de sauvegardes réel pèse environ 8,3 Ko (7 Ko pour les jobs) : il dépassait la limite globale de 8 Ko, qui coupait le corps avant celle du volet sauvegardes et provoquait un `HTTP 413` annonçant pourtant « limite 512 Ko ». Désormais le 413 indique la limite appliquée et la taille annoncée (journaux : `limite_octets`, `taille_annoncee_octets`), et l'action affiche la taille du plan envoyé. **Redéployer la gateway** (le correctif est côté gateway ; l'action seule ne suffit pas).
 
 ### Lecture des variables dans Coolify : équipe, repli, diagnostic
 
@@ -308,7 +308,7 @@ La gateway borne le corps des requêtes : 8 Ko pour les déploiements, 512 Ko po
 ## Crons des dépôts applicatifs (Healthchecks)
 
 Un dépôt applicatif déclare ses crons dans `.cloud-infra/crons.yaml` ([exemple](docs/exemples/crons.yaml)) ; l'action `crons/` envoie à la gateway un **plan résolu, sans secret ni destination**
-(`POST /v1/crons/syncs`, puis `GET /v1/crons/syncs/{id}`, 64 Ko au plus), qui crée, met à jour et **purge** les checks du projet Healthchecks du namespace. La gateway revalide tout
+(tâche `crons-synchronisation` : `POST /api/tasks`, puis `GET /api/tasks/{id}/result`, 64 Ko au plus), qui crée, met à jour et **purge** les checks du projet Healthchecks du namespace. La gateway revalide tout
 (plan, empreinte `sha256`, bornes), construit elle-même les URL de ping depuis `sauvegardes.healthchecks_ping_url` et ne rend ces URL **qu'à l'appelant authentifié du même dépôt** (jamais dans les journaux, l'audit, le résumé ni l'artefact).
 Spécification : `cloud-infra/docs/specs/crons-healthchecks.md`.
 
@@ -389,9 +389,9 @@ make run
 curl -s localhost:8080/healthz
 DEPLOY_LISTEN=127.0.0.1:8080 go run -C legacy-go ./cmd/deploy-gateway sante && echo ok
 J=$(cat /tmp/deploy-dev.jeton)
-curl -s -XPOST localhost:8080/v1/deployments -H "Authorization: Bearer $J" \
-  -d '{"ressource":"riftbound-api","valeur":"1.4.2","cle_idempotence":"essai-1"}'
-curl -s localhost:8080/v1/deployments/<id> -H "Authorization: Bearer $J"
+curl -s -XPOST localhost:8080/api/tasks -H "Authorization: Bearer $J" \
+  -d '{"pipeline":"deploiement","params":{"ressource":"riftbound-api","valeur":"1.4.2","cle_idempotence":"essai-1"}}'
+curl -s localhost:8080/api/tasks/<id>/result -H "Authorization: Bearer $J"
 ```
 
 Avec l'image : `docker build -t deploy-gateway .` puis `docker run --rm -p 8080:8080 -v $PWD/deploy:/config:ro -e DEPLOY_OWNER_ID=... -e COOLIFY_PROJECT_URL=... -e COOLIFY_PROJECT_TOKEN=... deploy-gateway`.

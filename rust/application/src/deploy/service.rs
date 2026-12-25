@@ -1,5 +1,5 @@
 use super::ports::*;
-use crate::ports::{Clock, RunStore};
+use crate::ports::Clock;
 use chrono::Duration;
 use deployer_domain::deploy::Resource;
 use deployer_domain::deploy::{
@@ -61,8 +61,6 @@ pub struct ServiceParts {
     pub coolify: HashMap<String, Arc<dyn CoolifyDeployer>>,
     pub clock: Arc<dyn Clock>,
     pub state_store: Arc<dyn DeployStateStore>,
-    /// Les déploiements apparaissent comme runs dans l'historique de l'interface.
-    pub runs: Arc<dyn RunStore>,
     pub journal: Arc<dyn Journal>,
     pub options: ServiceOptions,
 }
@@ -102,14 +100,14 @@ struct InitialView<'a> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Demand {
+pub(crate) struct Demand {
     #[serde(default)]
-    ressource: String,
-    valeur: Option<String>,
+    pub(crate) ressource: String,
+    pub(crate) valeur: Option<String>,
     #[serde(default)]
-    cle_idempotence: String,
+    pub(crate) cle_idempotence: String,
     #[serde(default)]
-    rollback: bool,
+    pub(crate) rollback: bool,
 }
 
 const MAX_BODY: usize = 8 << 10;
@@ -215,17 +213,6 @@ impl DeploymentService {
         self.p.state_store.save(&st.to_json());
     }
 
-    /// Publie le déploiement comme run de l'historique. Un déploiement demandé depuis l'interface est déjà une tâche
-    /// (la pipeline `deploiement-application`) : il n'a pas de seconde ligne dans l'historique.
-    async fn publish(&self, rec: &Record) {
-        if rec.repository == MANUAL_REPOSITORY {
-            return;
-        }
-        if let Err(e) = self.p.runs.save(&rec.to_run()).await {
-            tracing::warn!(error = %e, id = %rec.id, "historique des runs : enregistrement impossible");
-        }
-    }
-
     fn incident(&self, id: &str, phase: &str, alias: &str, err: &CoolifyError) {
         let emoji = if matches!(err, CoolifyError::Timeout) {
             "⏱️"
@@ -277,25 +264,30 @@ impl DeploymentService {
         }
     }
 
-    // ---- POST /v1/deployments ----
+    // ---- création d'un déploiement (tâche `deploiement`) ----
 
-    pub async fn create(
+    /// Lit la demande (corps JSON strict, 8 Ko au plus) ; `None` si elle est illisible ou incomplète.
+    fn parse_demand(body: Option<&[u8]>) -> Option<Demand> {
+        body.filter(|b| b.len() <= MAX_BODY)
+            .and_then(|b| serde_json::from_slice::<Demand>(b).ok())
+            .filter(|d| {
+                !d.ressource.is_empty() && d.valeur.is_some() && valid_key(&d.cle_idempotence)
+            })
+    }
+
+    /// Admission d'une demande de déploiement : entrées lisibles, ressource autorisée pour le workflow, limite de débit, valeur
+    /// conforme, retour arrière permis. Appelée avant la création de la tâche ; ne change aucun état hors compteur de débit.
+    pub fn admit_create(
         &self,
         m: &RequestMeta,
-        authorization: Option<&str>,
+        cl: &Claims,
         body: Option<&[u8]>,
-    ) -> Result<Created, DeployError> {
-        let cl = self.authenticate(m, authorization).await?;
-        let demand: Option<Demand> = body
-            .filter(|b| b.len() <= MAX_BODY)
-            .and_then(|b| serde_json::from_slice(b).ok());
-        let Some(d) = demand.filter(|d| {
-            !d.ressource.is_empty() && d.valeur.is_some() && valid_key(&d.cle_idempotence)
-        }) else {
+    ) -> Result<(), DeployError> {
+        let Some(d) = Self::parse_demand(body) else {
             tracing::error!(chemin = %m.path, raison = %body_refusal(body), "❌ corps de requête refusé");
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 ("", ""),
                 ("refus", 400),
                 "requête invalide",
@@ -303,13 +295,22 @@ impl DeploymentService {
             );
             return Err(DeployError::BadRequest);
         };
+        self.admit(m, cl, &d).map(|_| ())
+    }
+
+    fn admit<'a>(
+        &'a self,
+        m: &RequestMeta,
+        cl: &Claims,
+        d: &Demand,
+    ) -> Result<&'a Resource, DeployError> {
         let value = d.valeur.clone().unwrap_or_default();
-        let res = match deploy::authorize(&self.p.config, &cl, &d.ressource) {
+        let res = match deploy::authorize(&self.p.config, cl, &d.ressource) {
             Ok(r) => r,
             Err(deny) => {
                 self.audit(
                     m,
-                    Some(&cl),
+                    Some(cl),
                     (&d.ressource, ""),
                     ("refus", 403),
                     &deny.0,
@@ -330,7 +331,7 @@ impl DeploymentService {
         if let Err(retry) = limited {
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 (&d.ressource, &var),
                 ("refus", 429),
                 "limite de débit",
@@ -341,7 +342,7 @@ impl DeploymentService {
         if !res.variable.accepts(&value) {
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 (&d.ressource, &var),
                 ("refus", 422),
                 "valeur hors regex",
@@ -354,7 +355,7 @@ impl DeploymentService {
         if d.rollback && !res.variable.rollback {
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 (&d.ressource, &var),
                 ("refus", 422),
                 "rollback non autorisé",
@@ -364,7 +365,34 @@ impl DeploymentService {
                 "rollback non autorisé pour cette variable".into(),
             ));
         }
+        Ok(res)
+    }
 
+    /// Crée le déploiement : admission puis lancement (voir [`Self::create_admitted`]).
+    pub async fn create(
+        &self,
+        m: &RequestMeta,
+        cl: &Claims,
+        body: Option<&[u8]>,
+    ) -> Result<Created, DeployError> {
+        self.admit_create(m, cl, body)?;
+        // Corps déjà contrôlé par l'admission.
+        let d = Self::parse_demand(body).ok_or(DeployError::BadRequest)?;
+        self.create_admitted(m, cl, &d).await
+    }
+
+    /// Lancement d'un déploiement dont l'admission est faite : idempotence, verrou de ressource, écriture de la variable, Coolify.
+    pub(crate) async fn create_admitted(
+        &self,
+        m: &RequestMeta,
+        cl: &Claims,
+        d: &Demand,
+    ) -> Result<Created, DeployError> {
+        let value = d.valeur.clone().unwrap_or_default();
+        let res = deploy::authorize(&self.p.config, cl, &d.ressource)
+            .map_err(|_| DeployError::Forbidden)?;
+        let var = res.variable.name.clone();
+        let now = self.p.clock.now();
         let body_hash = hash(&[&d.ressource, &value, &d.rollback.to_string()]);
         let key_hash = hash(&[&cl.repository, &d.cle_idempotence]);
         let id = new_id();
@@ -375,7 +403,7 @@ impl DeploymentService {
                 if prev.response.is_empty() {
                     self.audit(
                         m,
-                        Some(&cl),
+                        Some(cl),
                         (&d.ressource, &var),
                         ("refus", 409),
                         "clé d'idempotence en cours d'initialisation",
@@ -388,7 +416,7 @@ impl DeploymentService {
                 if prev.body_hash != body_hash {
                     self.audit(
                         m,
-                        Some(&cl),
+                        Some(cl),
                         (&d.ressource, &var),
                         ("refus", 409),
                         "clé d'idempotence réutilisée",
@@ -402,7 +430,7 @@ impl DeploymentService {
                 let pid = prev.id.clone();
                 self.audit(
                     m,
-                    Some(&cl),
+                    Some(cl),
                     (&d.ressource, &var),
                     ("rejeu", 200),
                     "idempotence",
@@ -414,7 +442,7 @@ impl DeploymentService {
                 drop(st);
                 self.audit(
                     m,
-                    Some(&cl),
+                    Some(cl),
                     (&d.ressource, &var),
                     ("refus", 409),
                     "déploiement en cours",
@@ -468,36 +496,33 @@ impl DeploymentService {
             self.incident(&id, "lancement du déploiement", &d.ressource, &err);
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 (&d.ressource, &var),
                 ("echec", 502),
                 &err.to_string(),
                 vec![("id", id.clone())],
             );
-            self.publish_by_id(&id).await;
             return Err(DeployError::CoolifyUnavailable(format!(
                 "{} (opération {id} : voir les logs de la gateway)",
                 err.summary()
             )));
         }
-        let (json, snapshot) = {
+        let json = {
             let mut st = self.state.lock().unwrap();
             let rec = st.get_mut(&id).expect("enregistrement créé plus haut");
             let json = initial_json(rec);
             rec.response = json.clone();
-            let snap = rec.clone();
             self.persist(&st);
-            (json, snap)
+            json
         };
         self.audit(
             m,
-            Some(&cl),
+            Some(cl),
             (&d.ressource, &var),
             ("accepte", 202),
             "déploiement déclenché",
             vec![("id", id.clone()), ("valeur", value)],
         );
-        self.publish(&snapshot).await;
         Ok(Created {
             replay: false,
             json,
@@ -561,13 +586,6 @@ impl DeploymentService {
         self.persist(&st);
     }
 
-    async fn publish_by_id(&self, id: &str) {
-        let rec = self.state.lock().unwrap().get(id).cloned();
-        if let Some(r) = rec {
-            self.publish(&r).await;
-        }
-    }
-
     fn coolify_for(&self, res: &Resource) -> Arc<dyn CoolifyDeployer> {
         self.p.coolify[&res.server].clone()
     }
@@ -575,18 +593,17 @@ impl DeploymentService {
     // ---- GET /v1/deployments/{id} ----
 
     /// Authentification, appartenance au dépôt appelant et liste blanche.
-    async fn find(
+    fn find(
         &self,
         m: &RequestMeta,
-        authorization: Option<&str>,
+        cl: &Claims,
         id: &str,
-    ) -> Result<(Claims, Record, &Resource), DeployError> {
-        let cl = self.authenticate(m, authorization).await?;
+    ) -> Result<(Record, &Resource), DeployError> {
         let rec = self.state.lock().unwrap().get(id).cloned();
         let Some(rec) = rec.filter(|r| r.repository.eq_ignore_ascii_case(&cl.repository)) else {
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 ("", ""),
                 ("refus", 404),
                 "déploiement inconnu",
@@ -594,12 +611,12 @@ impl DeploymentService {
             );
             return Err(DeployError::NotFound);
         };
-        match deploy::authorize(&self.p.config, &cl, &rec.alias) {
-            Ok(res) => Ok((cl, rec, res)),
+        match deploy::authorize(&self.p.config, cl, &rec.alias) {
+            Ok(res) => Ok((rec, res)),
             Err(deny) => {
                 self.audit(
                     m,
-                    Some(&cl),
+                    Some(cl),
                     (&rec.alias, ""),
                     ("refus", 403),
                     &deny.0,
@@ -613,10 +630,10 @@ impl DeploymentService {
     pub async fn get(
         &self,
         m: &RequestMeta,
-        authorization: Option<&str>,
+        cl: &Claims,
         id: &str,
     ) -> Result<DeploymentView, DeployError> {
-        let (cl, rec, res) = self.find(m, authorization, id).await?;
+        let (rec, res) = self.find(m, cl, id)?;
         match self.refresh(&rec.id, res).await {
             Ok(cp) => Ok(self.view(&cp)),
             Err(err) => {
@@ -628,7 +645,7 @@ impl DeploymentService {
                 );
                 self.audit(
                     m,
-                    Some(&cl),
+                    Some(cl),
                     (&rec.alias, &res.variable.name),
                     ("echec", 502),
                     &err.to_string(),
@@ -729,7 +746,6 @@ impl DeploymentService {
         }
         let merged = {
             let mut st = self.state.lock().unwrap();
-            let mut parent_to_publish = None;
             let out = match st.get_mut(id) {
                 Some(rec) if !rec.is_final() => {
                     rec.status = cp.status;
@@ -753,7 +769,6 @@ impl DeploymentService {
                                 "Rollback",
                                 "version remplacée par un rollback réussi",
                             );
-                            parent_to_publish = Some(p.clone());
                         }
                     }
                     out
@@ -762,13 +777,9 @@ impl DeploymentService {
                 None => cp.clone(),
             };
             self.persist(&st);
-            (out, parent_to_publish)
+            out
         };
-        self.publish(&merged.0).await;
-        if let Some(p) = merged.1 {
-            self.publish(&p).await;
-        }
-        Ok(merged.0)
+        Ok(merged)
     }
 
     // ---- POST /v1/deployments/{id}/rollback ----
@@ -776,15 +787,15 @@ impl DeploymentService {
     pub async fn rollback(
         &self,
         m: &RequestMeta,
-        authorization: Option<&str>,
+        cl: &Claims,
         id: &str,
     ) -> Result<Created, DeployError> {
-        let (cl, rec, res) = self.find(m, authorization, id).await?;
+        let (rec, res) = self.find(m, cl, id)?;
         let var = res.variable.name.clone();
         let refuse = |code: u16, kind: DeployError, detail: &str| {
             self.audit(
                 m,
-                Some(&cl),
+                Some(cl),
                 (&rec.alias, &var),
                 ("refus", code),
                 detail,
@@ -825,7 +836,7 @@ impl DeploymentService {
                     Some(c) => {
                         self.audit(
                             m,
-                            Some(&cl),
+                            Some(cl),
                             (&rec.alias, &var),
                             ("rejeu", 200),
                             "rollback déjà demandé",
@@ -885,7 +896,7 @@ impl DeploymentService {
                 drop(st);
                 self.audit(
                     m,
-                    Some(&cl),
+                    Some(cl),
                     (&rec.alias, &var),
                     ("refus", 429),
                     "limite de débit",
@@ -945,31 +956,28 @@ impl DeploymentService {
                 self.persist(&st);
             }
             self.incident(&child_id, "lancement du rollback", &rec.alias, &err);
-            self.publish_by_id(&child_id).await;
             return refuse(
                 502,
                 DeployError::CoolifyUnavailable(err.summary()),
                 &err.to_string(),
             );
         }
-        let (json, snapshot) = {
+        let json = {
             let mut st = self.state.lock().unwrap();
             let child = st.get_mut(&child_id).expect("rollback créé plus haut");
             let json = initial_json(child);
             child.response = json.clone();
-            let snap = child.clone();
             self.persist(&st);
-            (json, snap)
+            json
         };
         self.audit(
             m,
-            Some(&cl),
+            Some(cl),
             (&rec.alias, &var),
             ("accepte", 202),
             "rollback déclenché",
             vec![("id", child_id), ("valeur", value)],
         );
-        self.publish(&snapshot).await;
         Ok(Created {
             replay: false,
             json,
@@ -1152,6 +1160,21 @@ impl DeploymentService {
         let st = self.state.lock().unwrap();
         self.persist(&st);
         Ok(id)
+    }
+
+    /// Admission d'un retour arrière : le déploiement existe, appartient au dépôt appelant et à une ressource autorisée.
+    pub fn admit_rollback(
+        &self,
+        m: &RequestMeta,
+        cl: &Claims,
+        id: &str,
+    ) -> Result<(), DeployError> {
+        self.find(m, cl, id).map(|_| ())
+    }
+
+    /// Vue d'un enregistrement (statut, santé, état Coolify, durée…), telle que la lisait `GET /v1/deployments/{id}`.
+    pub fn view_of(&self, rec: &Record) -> DeploymentView {
+        self.view(rec)
     }
 
     /// Enregistrement d'un déploiement conservé (24 h).

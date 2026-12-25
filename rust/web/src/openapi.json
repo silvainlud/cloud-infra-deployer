@@ -3,7 +3,7 @@
   "info": {
     "title": "cloud-infra-deployer",
     "version": "0.1.0",
-    "description": "API du deployer. Disponible en local uniquement (DEPLOYER_AUTH_DEV=1). L'interface passe par un cookie de session (ouvrir /auth/login d'abord) ; les routes /v1/* du proxy de déploiement s'authentifient par un jeton OIDC GitHub Actions (en-tête Authorization: Bearer), pas par la session."
+    "description": "API du deployer. Tout ce qui s'exécute est une tâche : `POST /api/tasks` avec `{\"pipeline\": …, \"params\": …}` répond 202 avec l'identifiant, l'exécution est asynchrone ; `GET /api/tasks/{id}` donne l'exécution complète et `GET /api/tasks/{id}/result` son résultat (202 tant qu'elle tourne, 200 une fois finie). `GET /api/pipelines` liste les pipelines et leurs entrées. Deux écouteurs servent ces mêmes routes : l'interface (cookie de session, en-tête `X-Requested-With: deployer`, pipelines de l'interface) et le port exposé à GitHub (`DEPLOY_LISTEN`, jeton OIDC GitHub Actions en `Authorization: Bearer`, pipelines des workflows, uniquement les tâches du même dépôt). Une session ne peut pas lancer une pipeline de workflow, ni l'inverse (403 `non_autorise`). Restent directes les seules actions d'interface qui ne font qu'écrire un brouillon ou une décision (`PUT /api/confirmations/decision`, `PUT /api/conformite/coolify/brouillon`) et le webhook GitHub signé (`POST /api/depot/webhook`), qui soumet lui-même la tâche `depot-synchronisation`. Les tâches de l'interface sont disponibles en local avec DEPLOYER_AUTH_DEV=1."
   },
   "servers": [
     {
@@ -21,7 +21,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Jeton OIDC GitHub Actions (RS256, audience deploy-gateway). Les routes /v1/* ne reconnaissent pas la session de l'interface."
+        "description": "Jeton OIDC GitHub Actions (RS256, audience deploy-gateway) sur l'écouteur DEPLOY_LISTEN. Il ne reconnaît pas la session de l'interface, et la session ne reconnaît pas ce jeton."
       }
     },
     "parameters": {
@@ -81,74 +81,6 @@
           }
         }
       },
-      "DeploiementInitial": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "statut": {
-            "$ref": "#/components/schemas/StatutDeploiement"
-          },
-          "ancienne_valeur": {
-            "type": "string",
-            "description": "Absente si la variable n'existait pas ou si le rollback est interdit"
-          },
-          "deploiement_coolify": {
-            "type": "string"
-          },
-          "url_coolify": {
-            "type": "string"
-          }
-        }
-      },
-      "StatutDeploiement": {
-        "type": "string",
-        "enum": [
-          "en_attente",
-          "en_cours",
-          "termine",
-          "echec",
-          "annule",
-          "delai_depasse",
-          "restaure"
-        ]
-      },
-      "DeploiementVue": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "ressource": {
-            "type": "string"
-          },
-          "statut": {
-            "$ref": "#/components/schemas/StatutDeploiement"
-          },
-          "sante": {
-            "type": "string"
-          },
-          "etat_coolify": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "duree_s": {
-            "type": "integer"
-          },
-          "url_coolify": {
-            "type": "string"
-          },
-          "erreur": {
-            "type": "string"
-          },
-          "rollback_id": {
-            "type": "string"
-          }
-        }
-      },
       "SauvegardesDemande": {
         "type": "object",
         "required": [
@@ -169,133 +101,6 @@
           "plan": {
             "type": "object",
             "description": "Plan résolu (version 2) : namespaces, stockages, passerelles, jobs (database), fichiers et volumes (files). Les URL du plan sont ignorées : la gateway utilise sa propre configuration."
-          }
-        }
-      },
-      "SauvegardesAcceptee": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "etat": {
-            "type": "string",
-            "enum": [
-              "en_cours"
-            ]
-          },
-          "dry_run": {
-            "type": "boolean"
-          }
-        }
-      },
-      "SauvegardesOperation": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "etat": {
-            "type": "string",
-            "enum": [
-              "en_cours",
-              "reussi",
-              "echec"
-            ]
-          },
-          "dry_run": {
-            "type": "boolean"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "debut": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "fin": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "erreur": {
-            "type": "string",
-            "description": "Résumé court ; la cause complète est dans les journaux de la gateway (opération <id>)."
-          },
-          "rapport": {
-            "$ref": "#/components/schemas/SauvegardesRapport"
-          }
-        }
-      },
-      "SauvegardesRapport": {
-        "type": "object",
-        "properties": {
-          "dry_run": {
-            "type": "boolean"
-          },
-          "jobs_sha256": {
-            "type": "string"
-          },
-          "version_databasus": {
-            "type": "string"
-          },
-          "echecs": {
-            "type": "integer"
-          },
-          "elements": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "description": "espace | stockage | notifier | check | base | planning | depot | volume | destination | tache"
-                },
-                "cle": {
-                  "type": "string"
-                },
-                "namespace": {
-                  "type": "string"
-                },
-                "action": {
-                  "type": "string",
-                  "enum": [
-                    "cree",
-                    "mis_a_jour",
-                    "inchange",
-                    "orphelin",
-                    "supprime",
-                    "echec",
-                    "cree (simulation)",
-                    "mis_a_jour (simulation)"
-                  ]
-                },
-                "detail": {
-                  "type": "string"
-                },
-                "projet_id": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "avertissements": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "projets_healthchecks": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "identifiants_bases": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "description": "Origine des identifiants (noms de variables, jamais de valeur)."
-            }
           }
         }
       },
@@ -326,22 +131,6 @@
                 }
               }
             }
-          }
-        }
-      },
-      "TraefikAcceptee": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "etat": {
-            "type": "string",
-            "enum": [
-              "en_cours",
-              "reussi",
-              "echec"
-            ]
           }
         }
       },
@@ -377,141 +166,6 @@
             "description": "Compose complet du proxy par cible",
             "additionalProperties": {
               "type": "string"
-            }
-          }
-        }
-      },
-      "TraefikEtat": {
-        "type": "object",
-        "properties": {
-          "verrou": {
-            "type": "boolean"
-          },
-          "operation": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string"
-          },
-          "depuis": {
-            "type": "string",
-            "format": "date-time"
-          }
-        }
-      },
-      "TraefikOperation": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "synchronisation",
-              "restauration",
-              "proxy"
-            ]
-          },
-          "etat": {
-            "type": "string",
-            "enum": [
-              "en_cours",
-              "reussi",
-              "echec"
-            ]
-          },
-          "commit": {
-            "type": "string"
-          },
-          "debut": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "fin": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "cibles": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "properties": {
-                "etat": {
-                  "type": "string",
-                  "enum": [
-                    "en_cours",
-                    "reussi",
-                    "echec"
-                  ]
-                },
-                "erreur": {
-                  "type": "string"
-                },
-                "service_supprime": {
-                  "type": "boolean"
-                },
-                "resultat": {
-                  "type": "object",
-                  "description": "Dernière ligne JSON du writer",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean"
-                    },
-                    "erreur": {
-                      "type": "string"
-                    },
-                    "ecrits": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "supprimes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "inchanges": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "sha256": {
-                      "type": "string"
-                    },
-                    "sauvegarde": {
-                      "type": "string"
-                    },
-                    "premiere": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "proxy": {
-                  "type": "object",
-                  "properties": {
-                    "etat": {
-                      "type": "string",
-                      "enum": [
-                        "applique",
-                        "inchange",
-                        "annule",
-                        "critique",
-                        "non_execute"
-                      ]
-                    },
-                    "sauvegarde": {
-                      "type": "string"
-                    },
-                    "detail": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
             }
           }
         }
@@ -612,122 +266,6 @@
           },
           "sha256": {
             "type": "string"
-          }
-        }
-      },
-      "CronsAcceptee": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "etat": {
-            "type": "string",
-            "enum": [
-              "en_cours",
-              "reussi",
-              "echec"
-            ]
-          },
-          "dry_run": {
-            "type": "boolean"
-          }
-        }
-      },
-      "CronsOperation": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "etat": {
-            "type": "string",
-            "enum": [
-              "en_cours",
-              "reussi",
-              "echec"
-            ]
-          },
-          "dry_run": {
-            "type": "boolean"
-          },
-          "ressource": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "debut": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "fin": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "erreur": {
-            "type": "string"
-          },
-          "rapport": {
-            "type": "object",
-            "properties": {
-              "dry_run": {
-                "type": "boolean"
-              },
-              "ressource": {
-                "type": "string"
-              },
-              "echecs": {
-                "type": "integer"
-              },
-              "avertissements": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "elements": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "type": {
-                      "type": "string",
-                      "enum": [
-                        "cron",
-                        "check"
-                      ]
-                    },
-                    "cle": {
-                      "type": "string"
-                    },
-                    "slug": {
-                      "type": "string"
-                    },
-                    "etat": {
-                      "type": "string",
-                      "enum": [
-                        "cree",
-                        "mis_a_jour",
-                        "adopte",
-                        "inchange",
-                        "pause",
-                        "supprime",
-                        "orphelin",
-                        "echec"
-                      ]
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "url_ping": {
-                      "type": "string",
-                      "description": "Seulement en application réelle."
-                    }
-                  }
-                }
-              }
-            }
           }
         }
       },
@@ -898,7 +436,30 @@
           },
           "params": {
             "type": "object",
-            "description": "Entrées de la pipeline ; contrôlées avant la création de l'exécution (422 sinon). Jamais de secret."
+            "description": "Entrées de la pipeline ; contrôlées avant la création de l'exécution (422 sinon, y compris pour une entrée inconnue). Jamais de secret. Schémas des entrées : DeploiementDemande, RetourArriereDemande, SauvegardesDemande, TraefikDemande, TraefikRestauration, TraefikProxyDemande, CronsDemande.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeploiementDemande"
+              },
+              {
+                "$ref": "#/components/schemas/RetourArriereDemande"
+              },
+              {
+                "$ref": "#/components/schemas/SauvegardesDemande"
+              },
+              {
+                "$ref": "#/components/schemas/TraefikDemande"
+              },
+              {
+                "$ref": "#/components/schemas/TraefikRestauration"
+              },
+              {
+                "$ref": "#/components/schemas/TraefikProxyDemande"
+              },
+              {
+                "$ref": "#/components/schemas/CronsDemande"
+              }
+            ]
           }
         }
       },
@@ -922,6 +483,19 @@
           },
           "resultat": {
             "type": "string"
+          }
+        }
+      },
+      "RetourArriereDemande": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identifiant du déploiement (`deploiement_id` du résultat)"
           }
         }
       }
@@ -957,7 +531,7 @@
   "paths": {
     "/healthz": {
       "get": {
-        "summary": "Santé",
+        "summary": "Santé (interface et port GitHub)",
         "security": [],
         "responses": {
           "200": {
@@ -1021,7 +595,7 @@
     },
     "/api/pipelines": {
       "get": {
-        "summary": "Pipelines lançables",
+        "summary": "Pipelines lançables par l'appelant, avec leurs entrées",
         "responses": {
           "200": {
             "description": "Liste",
@@ -1032,7 +606,56 @@
                   "items": {
                     "$ref": "#/components/schemas/Libre"
                   }
-                }
+                },
+                "example": [
+                  {
+                    "id": "deploiement",
+                    "title": "Déploiement d'une ressource (workflow GitHub)",
+                    "description": "…",
+                    "launchable": true,
+                    "read_only": false,
+                    "inputs": [
+                      {
+                        "name": "ressource",
+                        "type": "string",
+                        "required": true,
+                        "description": "Alias de la ressource dans ressources.yaml."
+                      },
+                      {
+                        "name": "valeur",
+                        "type": "string",
+                        "required": true,
+                        "description": "Nouvelle valeur de la variable déclarée pour la ressource."
+                      },
+                      {
+                        "name": "cle_idempotence",
+                        "type": "string",
+                        "required": true,
+                        "description": "Clé d'idempotence (1 à 128 caractères)."
+                      },
+                      {
+                        "name": "rollback",
+                        "type": "boolean",
+                        "required": false,
+                        "description": "Mémoriser l'ancienne valeur pour permettre un retour arrière."
+                      }
+                    ]
+                  },
+                  {
+                    "id": "deploiement-retour-arriere",
+                    "title": "Retour arrière d'un déploiement (workflow GitHub)",
+                    "launchable": true,
+                    "read_only": false,
+                    "inputs": [
+                      {
+                        "name": "id",
+                        "type": "string",
+                        "required": true,
+                        "description": "Identifiant du déploiement à annuler."
+                      }
+                    ]
+                  }
+                ]
               }
             }
           },
@@ -1042,118 +665,16 @@
           "403": {
             "$ref": "#/components/responses/Interdit"
           }
-        }
-      }
-    },
-    "/api/pipelines/{id}/runs": {
-      "post": {
-        "summary": "Lance une pipeline sans entrées (ancienne forme de POST /api/tasks, rôle opérateur)",
-        "parameters": [
+        },
+        "description": "Sur l'écouteur de l'interface : les pipelines de l'interface. Sur le port GitHub (jeton OIDC) : les pipelines des workflows (`deploiement`, `deploiement-retour-arriere`, `sauvegardes-synchronisation`, `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy`, `crons-synchronisation`), dans la mesure où le volet est activé.",
+        "security": [
           {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
+            "session": []
           },
           {
-            "$ref": "#/components/parameters/XRequestedWith"
+            "githubOidc": []
           }
-        ],
-        "responses": {
-          "202": {
-            "description": "Exécution acceptée",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "$ref": "#/components/responses/Interdit"
-          },
-          "404": {
-            "description": "Pipeline inconnue"
-          },
-          "409": {
-            "description": "Conflit"
-          }
-        }
-      }
-    },
-    "/api/runs": {
-      "get": {
-        "summary": "Dernières exécutions (ancienne forme de GET /api/tasks)",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 50,
-              "maximum": 200
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Liste",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Libre"
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/runs/{id}": {
-      "get": {
-        "summary": "Exécution complète : traces et rapport",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Exécution",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Introuvable"
-          }
-        }
+        ]
       }
     },
     "/api/diagram": {
@@ -1192,1221 +713,6 @@
           },
           "401": {
             "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/v1/deployments": {
-      "post": {
-        "summary": "Écrit la variable de la ressource dans Coolify puis déclenche le déploiement",
-        "tags": [
-          "proxy de déploiement"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DeploiementDemande"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Déploiement déclenché",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeploiementInitial"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "Rejeu idempotent de la première réponse",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeploiementInitial"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "requete_invalide (corps de plus de 8 Ko, champ inconnu ou manquant)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : déploiement déjà en cours, clé d'idempotence en cours ou réutilisée avec un autre corps",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "valeur_refusee : valeur hors regex ou rollback interdit",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide : jeton absent ou invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : alias inconnu ou refus de la liste blanche (indiscernables)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "coolify_indisponible",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/deployments/{id}": {
-      "get": {
-        "summary": "État du déploiement (interroge Coolify tant qu'il n'est pas terminé)",
-        "tags": [
-          "proxy de déploiement"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "État",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeploiementVue"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "introuvable (inconnu ou d'un autre dépôt)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide : jeton absent ou invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : alias inconnu ou refus de la liste blanche (indiscernables)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "coolify_indisponible",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/deployments/{id}/rollback": {
-      "post": {
-        "summary": "Rétablit l'ancienne valeur de la variable (déploiement terminé, rollback autorisé)",
-        "tags": [
-          "proxy de déploiement"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Rollback déclenché",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeploiementInitial"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "Rollback déjà demandé : renvoie le même",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DeploiementInitial"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "introuvable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : rollback interdit, déjà un rollback, déploiement en cours, ancienne valeur inconnue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide : jeton absent ou invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : alias inconnu ou refus de la liste blanche (indiscernables)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "coolify_indisponible",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : JWKS de GitHub injoignable (réessayable)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sauvegardes/syncs": {
-      "post": {
-        "summary": "Lance la synchronisation d'un plan de sauvegardes avec Databasus, Zerobyte et Healthchecks (simulation par défaut)",
-        "tags": [
-          "sauvegardes"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SauvegardesDemande"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Opération acceptée, exécutée en arrière-plan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SauvegardesAcceptee"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "requete_invalide : plan absent ou invalide, namespace non autorisé, variables d'environnement absentes de la gateway",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : dépôt, ref, environnement ou workflow hors de la liste blanche sauvegardes",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : une synchronisation est déjà en cours (en-tête Retry-After, champ actif)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "corps_trop_volumineux (limite 512 Kio)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/sauvegardes/syncs/{id}": {
-      "get": {
-        "summary": "État et rapport d'une synchronisation (les 20 dernières opérations sont gardées en mémoire)",
-        "tags": [
-          "sauvegardes"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Opération",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SauvegardesOperation"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "introuvable : opération inconnue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/traefik/syncs": {
-      "post": {
-        "summary": "Synchronise les fichiers dynamiques de Traefik : un lot par cible, un service Coolify éphémère par serveur",
-        "tags": [
-          "traefik"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TraefikDemande"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Opération acceptée, exécutée en arrière-plan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikAcceptee"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "Demande identique déjà connue : opération existante renvoyée (idempotence, 10 minutes)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikAcceptee"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "requete_invalide : lot, nom de fichier, cible ou compose invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : une opération est déjà en cours (en-tête Retry-After, champ actif)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "corps_trop_volumineux (limite 512 Kio)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/traefik/syncs/{id}": {
-      "get": {
-        "summary": "État d'une opération Traefik (synchronisation ou restauration)",
-        "tags": [
-          "traefik"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Opération",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikOperation"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "introuvable : opération inconnue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/traefik/restaurations": {
-      "post": {
-        "summary": "Remet une entrée de l'historique sur une cible",
-        "tags": [
-          "traefik"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TraefikRestauration"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Restauration acceptée",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikAcceptee"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "requete_invalide : lot, nom de fichier, cible ou compose invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : une opération est déjà en cours (en-tête Retry-After, champ actif)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "corps_trop_volumineux (limite 512 Kio)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/traefik/etat": {
-      "get": {
-        "summary": "État du verrou global des opérations Traefik",
-        "tags": [
-          "traefik"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "État du verrou",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikEtat"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/traefik/proxy": {
-      "post": {
-        "summary": "Remplace le compose du proxy Coolify, cible par cible (sauvegarde, redémarrage, contrôle de santé, retour arrière automatique)",
-        "tags": [
-          "traefik"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TraefikProxyDemande"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Mise à jour acceptée, exécutée en arrière-plan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikAcceptee"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "requete_invalide : lot, nom de fichier, cible ou compose invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : une opération est déjà en cours (en-tête Retry-After, champ actif)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "corps_trop_volumineux (limite 512 Kio)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/traefik/proxy/{id}": {
-      "get": {
-        "summary": "État d'une mise à jour du proxy",
-        "tags": [
-          "traefik"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Opération de type proxy",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TraefikOperation"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : claims hors de la liste blanche de traefik.yaml",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "introuvable : opération inconnue",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ]
-      }
-    },
-    "/v1/crons/syncs": {
-      "post": {
-        "summary": "Lance la synchronisation du plan de crons d'une ressource avec Healthchecks (simulation par défaut)",
-        "tags": [
-          "crons"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CronsDemande"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Opération acceptée, exécutée en arrière-plan",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CronsAcceptee"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "requete_invalide : plan absent, sans ressource ou invalide, ressource sans crons, variable HC_API_KEY_<NS> absente de la gateway",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise : dépôt, ref, environnement ou workflow hors du bloc crons de la ressource",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "conflit : une synchronisation est déjà en cours pour cette ressource (en-tête Retry-After, champ actif)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "corps_trop_volumineux (limite 64 Kio)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "trop_de_requetes : limite de débit (en-tête Retry-After)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "service_indisponible : clés du jeton momentanément indisponibles",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/crons/syncs/{id}": {
-      "get": {
-        "summary": "État et rapport d'une synchronisation de crons, avec les URL de ping (réservé au dépôt qui l'a lancée)",
-        "tags": [
-          "crons"
-        ],
-        "security": [
-          {
-            "githubOidc": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Opération",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CronsOperation"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "jeton_invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "non_autorise",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "introuvable : opération inconnue ou lancée par un autre dépôt",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Erreur"
-                }
-              }
-            }
           }
         }
       }
@@ -2495,94 +801,6 @@
         }
       }
     },
-    "/api/sauvegardes/sync": {
-      "post": {
-        "summary": "Lance une synchronisation des sauvegardes (rôle opérateur) comme un run de la pipeline `sauvegardes-sync` (traces dans Exécutions) : simulation sauf `dry_run: false`, une seule à la fois",
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "dry_run": {
-                    "type": "boolean"
-                  },
-                  "appliquer": {
-                    "type": "boolean",
-                    "description": "Équivalent de dry_run: false"
-                  },
-                  "supprimer_orphelins": {
-                    "type": "boolean",
-                    "description": "Supprime les checks Healthchecks orphelins marqués par le deployer (jamais les bases ni les plannings)"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Opération acceptée",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Plan invalide ou variables d'environnement absentes (noms seulement)"
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "description": "Rôle opérateur requis"
-          },
-          "404": {
-            "description": "Volet sauvegardes non configuré"
-          },
-          "409": {
-            "description": "Une synchronisation est déjà en cours"
-          }
-        }
-      }
-    },
-    "/api/sauvegardes/sync/{id}": {
-      "get": {
-        "summary": "Opération de synchronisation : état, rapport (créations, modifications, suppressions)",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Opération",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Opération inconnue"
-          }
-        }
-      }
-    },
     "/api/confirmations": {
       "get": {
         "summary": "Éléments « à confirmer » de cloud-infra, brouillon des décisions, aperçu du diff et état de la publication (lecture seule, tout compte autorisé)",
@@ -2634,49 +852,6 @@
           },
           "404": {
             "description": "Élément absent du dépôt"
-          }
-        }
-      }
-    },
-    "/api/confirmations/pull-request": {
-      "post": {
-        "summary": "Propose les décisions non encore proposées dans une pull request (branche confirmations/…, un commit, jamais de push sur la branche de base). Rôle opérateur ; jeton DEPLOY_GITHUB_TOKEN requis côté serveur",
-        "responses": {
-          "201": {
-            "description": "Pull request créée",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "url": {
-                      "type": "string"
-                    },
-                    "numero": {
-                      "type": "integer"
-                    },
-                    "branche": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "En-tête manquant"
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "description": "Rôle opérateur requis"
-          },
-          "409": {
-            "description": "Rien à proposer, jeton absent, ou GitHub diverge du dépôt lu (rien n'est créé)"
-          },
-          "502": {
-            "description": "GitHub a refusé ou est injoignable (le brouillon est conservé)"
           }
         }
       }
@@ -2739,31 +914,6 @@
           },
           "404": {
             "description": "Menu non configuré"
-          }
-        }
-      }
-    },
-    "/api/conformite/pull-request": {
-      "post": {
-        "summary": "Propose UNE pull request regroupant les changements de toutes les sources prêtes (branche conformite/…, un commit ; rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit jamais dans cloud-infra autrement que par cette pull request",
-        "responses": {
-          "201": {
-            "description": "Pull request créée (url, numero, branche)"
-          },
-          "400": {
-            "description": "En-tête manquant"
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "403": {
-            "description": "Rôle opérateur requis"
-          },
-          "409": {
-            "description": "Rien à proposer, jeton absent, source obsolète ou dépôt distant divergent"
-          },
-          "502": {
-            "description": "GitHub a refusé la proposition"
           }
         }
       }
@@ -2843,10 +993,19 @@
     },
     "/api/tasks": {
       "post": {
-        "summary": "Lance une tâche (point d'entrée unique, rôle opérateur) : répartition, validation, ligne d'exécution, réponse 202, exécution asynchrone",
+        "summary": "Lance une tâche (point d'entrée unique) : droits, limitation de débit, validation des entrées, ligne d'exécution, réponse 202 ; exécution asynchrone",
         "parameters": [
           {
-            "$ref": "#/components/parameters/XRequestedWith"
+            "name": "X-Requested-With",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "deployer"
+              ]
+            },
+            "description": "Protection CSRF, obligatoire avec la session ; inutile avec le jeton GitHub."
           }
         ],
         "requestBody": {
@@ -2855,6 +1014,140 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TacheDemande"
+              },
+              "examples": {
+                "deploiement": {
+                  "summary": "Déploiement d'une ressource (workflow GitHub)",
+                  "value": {
+                    "pipeline": "deploiement",
+                    "params": {
+                      "ressource": "api-prod",
+                      "valeur": "1.4.2",
+                      "cle_idempotence": "run-123456-1",
+                      "rollback": true
+                    }
+                  }
+                },
+                "retour-arriere": {
+                  "summary": "Retour arrière d'un déploiement (workflow GitHub)",
+                  "value": {
+                    "pipeline": "deploiement-retour-arriere",
+                    "params": {
+                      "id": "dep_01JABCDEF"
+                    }
+                  }
+                },
+                "sauvegardes": {
+                  "summary": "Synchronisation des sauvegardes, simulation (workflow GitHub)",
+                  "value": {
+                    "pipeline": "sauvegardes-synchronisation",
+                    "params": {
+                      "commit": "4f2c1ab",
+                      "dry_run": true,
+                      "plan": {
+                        "version": 2,
+                        "namespaces": [],
+                        "jobs": [],
+                        "fichiers": []
+                      }
+                    }
+                  }
+                },
+                "traefik": {
+                  "summary": "Synchronisation Traefik (workflow GitHub)",
+                  "value": {
+                    "pipeline": "traefik-synchronisation",
+                    "params": {
+                      "commit": "4f2c1ab",
+                      "cibles": {
+                        "data2": {
+                          "fichiers": {
+                            "routes.yml": "aHR0cDoge30K"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "traefik-restauration": {
+                  "summary": "Restauration Traefik (workflow GitHub)",
+                  "value": {
+                    "pipeline": "traefik-restauration",
+                    "params": {
+                      "cible": "data2",
+                      "entree": "20260101T120000Z-4f2c1ab"
+                    }
+                  }
+                },
+                "traefik-proxy": {
+                  "summary": "Mise à jour du conteneur Traefik (workflow GitHub)",
+                  "value": {
+                    "pipeline": "traefik-proxy",
+                    "params": {
+                      "commit": "4f2c1ab",
+                      "configurations": {
+                        "data2": "services:\n  traefik:\n    image: traefik:v3\n"
+                      }
+                    }
+                  }
+                },
+                "crons": {
+                  "summary": "Synchronisation des crons, simulation (workflow GitHub)",
+                  "value": {
+                    "pipeline": "crons-synchronisation",
+                    "params": {
+                      "commit": "4f2c1ab",
+                      "dry_run": true,
+                      "plan": {
+                        "version": 1,
+                        "ressource": "api-prod",
+                        "crons": [],
+                        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+                      }
+                    }
+                  }
+                },
+                "verification": {
+                  "summary": "Vérification de cohérence (interface)",
+                  "value": {
+                    "pipeline": "verification-coherence",
+                    "params": {}
+                  }
+                },
+                "depot": {
+                  "summary": "Synchronisation du dépôt (interface, bouton « Synchroniser maintenant »)",
+                  "value": {
+                    "pipeline": "depot-synchronisation",
+                    "params": {}
+                  }
+                },
+                "application": {
+                  "summary": "Changement de version d'une application (interface)",
+                  "value": {
+                    "pipeline": "deploiement-application",
+                    "params": {
+                      "ressource": "api-prod",
+                      "valeur": "1.4.2"
+                    }
+                  }
+                },
+                "sauvegardes-ui": {
+                  "summary": "Synchronisation des sauvegardes depuis jobs.yaml (interface, application des changements)",
+                  "value": {
+                    "pipeline": "sauvegardes-sync",
+                    "params": {
+                      "apply": true,
+                      "delete_orphans": false
+                    }
+                  }
+                },
+                "pr-conformite": {
+                  "summary": "Pull request de conformité (interface)",
+                  "value": {
+                    "pipeline": "conformite-pull-request",
+                    "params": {}
+                  }
+                }
               }
             }
           }
@@ -2866,29 +1159,84 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TacheAcceptee"
+                },
+                "example": {
+                  "id": "run_01JXYZ",
+                  "pipeline": "deploiement",
+                  "statut": "running",
+                  "url": "/api/tasks/run_01JXYZ",
+                  "resultat": "/api/tasks/run_01JXYZ/result"
                 }
+              }
+            },
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "URL de l'exécution (/api/tasks/{id})"
               }
             }
           },
           "400": {
-            "description": "Corps JSON invalide ou en-tête manquant"
+            "description": "Corps JSON invalide, ou en-tête X-Requested-With manquant avec la session"
           },
           "401": {
             "$ref": "#/components/responses/NonAuthentifie"
           },
           "403": {
-            "$ref": "#/components/responses/Interdit"
+            "description": "Rôle insuffisant, ou pipeline qui n'est pas de cet écouteur, ou revendications refusées (`non_autorise`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Pipeline inconnue"
+            "description": "Pipeline inconnue (`pipeline_inconnue`)"
           },
           "409": {
-            "description": "Pipeline déjà en cours ou non lançable"
+            "description": "Déjà en cours (`deja_en_cours`) ou non lançable (`non_lancable`)"
           },
           "422": {
-            "description": "Entrées invalides (liste `erreurs`)"
+            "description": "Entrées invalides (liste `erreurs`)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "entrees_invalides",
+                  "message": "entrées invalides : l'entrée « valeur » est obligatoire",
+                  "erreurs": [
+                    "l'entrée « valeur » est obligatoire"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limite de débit atteinte ; en-tête Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Corps trop grand (768 Kio au plus)"
           }
-        }
+        },
+        "description": "Session : rôle opérateur et en-tête `X-Requested-With`. Jeton GitHub : revendications vérifiées par pipeline (dépôt, environnement, branche, liste blanche de la ressource ou du volet). Les entrées inconnues sont refusées (422), jamais ignorées. Une tâche de même clé d'exclusion déjà en cours donne 409 `deja_en_cours` (les trois pipelines Traefik partagent un verrou, un déploiement l'a par ressource). Le résultat conserve le corps de l'ancienne opération sous `resultat` (par exemple `etat`, `cibles`, `rapport`).",
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "githubOidc": []
+          }
+        ]
       },
       "get": {
         "summary": "Dernières tâches (sans traces détaillées)",
@@ -2939,7 +1287,12 @@
           "401": {
             "$ref": "#/components/responses/NonAuthentifie"
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/api/tasks/{id}": {
@@ -2972,7 +1325,16 @@
           "404": {
             "description": "Inconnue"
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "githubOidc": []
+          }
+        ],
+        "description": "Avec le jeton GitHub, seules les tâches lancées par le même dépôt se lisent (404 sinon)."
       }
     },
     "/api/tasks/{id}/result": {
@@ -2995,12 +1357,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Libre"
+                },
+                "examples": {
+                  "deploiement": {
+                    "summary": "Déploiement terminé",
+                    "value": {
+                      "id": "run_01JXYZ",
+                      "pipeline": "deploiement",
+                      "statut": "succeeded",
+                      "termine": true,
+                      "debut": "2026-01-01T12:00:00Z",
+                      "fin": "2026-01-01T12:01:10Z",
+                      "resume": "déploiement terminé",
+                      "resultat": {
+                        "deploiement_id": "dep_01JABCDEF",
+                        "statut": "termine",
+                        "sante": "running:healthy",
+                        "etat_coolify": "finished",
+                        "commit": "4f2c1ab",
+                        "ancienne_valeur": "1.4.1"
+                      },
+                      "constats": [],
+                      "url": "/api/tasks/run_01JXYZ"
+                    }
+                  },
+                  "refus": {
+                    "summary": "Refus constaté à l'exécution : la tâche est en échec et l'erreur porte le code HTTP historique",
+                    "value": {
+                      "id": "run_01JXYZ",
+                      "pipeline": "conformite-pull-request",
+                      "statut": "failed",
+                      "termine": true,
+                      "resume": "refusé : aucune correction à proposer",
+                      "resultat": {
+                        "erreur": {
+                          "code": "proposition_impossible",
+                          "statut": 409,
+                          "message": "aucune correction à proposer"
+                        }
+                      },
+                      "constats": [],
+                      "url": "/api/tasks/run_01JXYZ"
+                    }
+                  }
                 }
               }
             }
           },
           "202": {
-            "description": "Encore en cours"
+            "description": "Encore en cours (même corps, `termine` vaut false)",
+            "content": {
+              "application/json": {
+                "example": {
+                  "id": "run_01JXYZ",
+                  "pipeline": "deploiement",
+                  "statut": "running",
+                  "termine": false,
+                  "resultat": null,
+                  "url": "/api/tasks/run_01JXYZ"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/NonAuthentifie"
@@ -3008,7 +1425,15 @@
           "404": {
             "description": "Inconnue"
           }
-        }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "githubOidc": []
+          }
+        ]
       }
     }
   }

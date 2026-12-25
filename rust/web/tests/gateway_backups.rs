@@ -1,24 +1,25 @@
-//! Routes `/v1/sauvegardes/*` : authentification, liste blanche du volet, une opération à la fois, rapport sans secret.
+//! Tâche `sauvegardes-synchronisation` (workflow GitHub) : authentification, liste blanche du volet, une opération à la fois, rapport sans secret.
 
-use axum::body::Body;
-use axum::http::{header, Request, StatusCode};
+mod common;
+
+use axum::http::StatusCode;
 use chrono::Utc;
+use common::{finished, gateway, send, submit};
 use deployer_adapters::MemRunStore;
 use deployer_application::backups::fakes::{FakeDatabasus, FakeHealthchecks};
 use deployer_application::backups::{BackupManager, DepsFactory, EnvFn, SyncDeps};
 use deployer_application::deploy::fakes::*;
+use deployer_application::deploy::github_pipelines::BackupsPlanPipeline;
 use deployer_application::deploy::*;
+use deployer_application::{PipelineRegistry, RunService, SystemClock};
 use deployer_domain::backups::{
     AlertChannel, CredentialsPlan, JobPlan, NamespacePlan, Plan, ResourceLink, Retention,
     StoragePlan, PLAN_VERSION,
 };
 use deployer_domain::deploy::{Claims, ResourcesConfig};
-use deployer_web::{gateway_router, GatewayState};
-use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tower::ServiceExt;
 
 const YAML: &str = r#"
 version: 1
@@ -95,28 +96,33 @@ fn env() -> Env {
     let verifier = StaticVerifier::default()
         .with(TOKEN, claims("sauvegardes.yml"))
         .with("jeton-autre-workflow", claims("autre.yml"));
-    let service = DeploymentService::new(ServiceParts {
-        config: Arc::new(resources),
-        verifier: Arc::new(verifier),
-        coolify: HashMap::from([(
-            "project".to_string(),
-            Arc::new(FakeCoolify::new()) as Arc<dyn CoolifyDeployer>,
-        )]),
-        clock: Arc::new(ManualClock::new(Utc::now())),
-        state_store: Arc::new(MemStateStore::default()),
-        runs: Arc::new(MemRunStore::default()),
-        journal: journal.clone(),
-        options: ServiceOptions::default(),
-    })
-    .unwrap();
-    let gw = gateway_router(GatewayState {
-        service: Arc::new(service),
-        version: "t".into(),
-        backups: Some(backups),
-        traefik: None,
-        crons: None,
-    });
-    Env { gw, journal, hc }
+    let service = Arc::new(
+        DeploymentService::new(ServiceParts {
+            config: Arc::new(resources),
+            verifier: Arc::new(verifier),
+            coolify: HashMap::from([(
+                "project".to_string(),
+                Arc::new(FakeCoolify::new()) as Arc<dyn CoolifyDeployer>,
+            )]),
+            clock: Arc::new(ManualClock::new(Utc::now())),
+            state_store: Arc::new(MemStateStore::default()),
+            journal: journal.clone(),
+            options: ServiceOptions::default(),
+        })
+        .unwrap(),
+    );
+    let mut pipeline = BackupsPlanPipeline::new(service.clone(), backups);
+    pipeline.poll = std::time::Duration::from_millis(5);
+    let runs = RunService::new(
+        PipelineRegistry::default().with(Arc::new(pipeline)),
+        Arc::new(MemRunStore::default()),
+        Arc::new(SystemClock),
+    );
+    Env {
+        gw: gateway(service, runs),
+        journal,
+        hc,
+    }
 }
 
 fn plan() -> Plan {
@@ -181,74 +187,29 @@ fn plan() -> Plan {
     }
 }
 
-async fn call(
-    gw: &axum::Router,
-    method: &str,
-    uri: &str,
-    token: Option<&str>,
-    body: Option<Value>,
-) -> (StatusCode, axum::http::HeaderMap, Value) {
-    let mut b = Request::builder().method(method).uri(uri);
-    if let Some(t) = token {
-        b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
-    }
-    let body = body.map_or(Body::empty(), |v| Body::from(v.to_string()));
-    let resp = gw.clone().oneshot(b.body(body).unwrap()).await.unwrap();
-    let (status, headers) = (resp.status(), resp.headers().clone());
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        headers,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
-}
-
-async fn wait_done(gw: &axum::Router, id: &str) -> Value {
-    for _ in 0..200 {
-        let (s, _, v) = call(
-            gw,
-            "GET",
-            &format!("/v1/sauvegardes/syncs/{id}"),
-            Some(TOKEN),
-            None,
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK);
-        if v["etat"] != "en_cours" {
-            return v;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    panic!("opération non terminée");
-}
+const SYNC: &str = "sauvegardes-synchronisation";
 
 #[tokio::test]
 async fn authentication_and_the_whitelist_are_enforced() {
     let e = env();
-    let body = json!({"plan": plan()});
-    let (s, _, v) = call(
-        &e.gw,
-        "POST",
-        "/v1/sauvegardes/syncs",
-        None,
-        Some(body.clone()),
-    )
-    .await;
+    let params = json!({"plan": plan()});
+    let r = submit(&e.gw, None, SYNC, &params).await;
     assert_eq!(
-        (s, v["code"].as_str()),
+        (r.status, r.json["code"].as_str()),
         (StatusCode::UNAUTHORIZED, Some("jeton_invalide"))
     );
-    let (s, _, v) = call(
-        &e.gw,
-        "POST",
-        "/v1/sauvegardes/syncs",
-        Some("jeton-autre-workflow"),
-        Some(body),
-    )
-    .await;
+    let r = submit(&e.gw, Some("jeton-autre-workflow"), SYNC, &params).await;
     assert_eq!(
-        (s, v["code"].as_str()),
-        (StatusCode::FORBIDDEN, Some("non_autorise"))
+        (
+            r.status,
+            r.json["code"].as_str(),
+            r.json["message"].as_str()
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            Some("non_autorise"),
+            Some("non autorisé")
+        )
     );
     assert!(e
         .journal
@@ -258,64 +219,67 @@ async fn authentication_and_the_whitelist_are_enforced() {
         .clone()
         .iter()
         .any(|a| a.decision == "refus" && a.code == 403 && a.detail.contains("workflow")));
-    let (s, _, _) = call(
+    // rien n'a été créé : ni exécution ni opération
+    let r = send(
         &e.gw,
         "GET",
-        "/v1/sauvegardes/syncs/abc",
+        "/api/tasks/abc",
         Some("jeton-autre-workflow"),
         None,
     )
     .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn a_sync_is_accepted_runs_and_reports_without_secrets() {
     let e = env();
     // sans dry_run : simulation
-    let (s, _, v) = call(
+    let r = submit(
         &e.gw,
-        "POST",
-        "/v1/sauvegardes/syncs",
         Some(TOKEN),
-        Some(json!({"commit": "abc1234", "plan": plan()})),
+        SYNC,
+        &json!({"commit": "abc1234", "plan": plan()}),
     )
     .await;
-    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.json);
+    let done = finished(&e.gw, TOKEN, r.json["id"].as_str().unwrap()).await;
+    assert_eq!(done.json["statut"], "succeeded", "{}", done.json);
+    let op = &done.json["resultat"];
     assert_eq!(
-        (v["etat"].as_str(), v["dry_run"].as_bool()),
-        (Some("en_cours"), Some(true))
+        (op["etat"].as_str(), op["dry_run"].as_bool()),
+        (Some("reussi"), Some(true))
     );
-    let id = v["id"].as_str().unwrap().to_string();
-    let done = wait_done(&e.gw, &id).await;
-    assert_eq!(done["etat"], "reussi", "{done}");
     assert!(e.hc.checks(HC_KEY).is_empty(), "simulation : rien d'écrit");
-    assert!(done["rapport"]["elements"]
+    assert!(op["rapport"]["elements"]
         .as_array()
         .unwrap()
         .iter()
         .any(|x| x["type"] == "check" && x["action"] == "cree (simulation)"));
     // application
-    let (s, _, v) = call(
+    let r = submit(
         &e.gw,
-        "POST",
-        "/v1/sauvegardes/syncs",
         Some(TOKEN),
-        Some(json!({"commit": "abc1234", "dry_run": false, "plan": plan()})),
+        SYNC,
+        &json!({"commit": "abc1234", "dry_run": false, "plan": plan()}),
     )
     .await;
-    assert_eq!(s, StatusCode::ACCEPTED);
-    let done = wait_done(&e.gw, v["id"].as_str().unwrap()).await;
-    assert_eq!(done["etat"], "reussi", "{done}");
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let id = r.json["id"].as_str().unwrap().to_string();
+    let done = finished(&e.gw, TOKEN, &id).await;
+    assert_eq!(done.json["resultat"]["etat"], "reussi", "{}", done.json);
     assert_eq!(e.hc.checks(HC_KEY).len(), 1);
-    let text = done.to_string();
-    for secret in [HC_KEY, "pw-tech", "admin-pw", "SK"] {
-        assert!(
-            !text.contains(&format!("\"{secret}\"")) && !text.contains(&format!("{secret} ")),
-            "{secret} fuite"
-        );
+    // Ni la tâche relue par le workflow, ni son enregistrement ne portent de secret ni le plan complet.
+    let full = send(&e.gw, "GET", &format!("/api/tasks/{id}"), Some(TOKEN), None).await;
+    for text in [done.json.to_string(), full.json.to_string()] {
+        assert!(!text.contains(HC_KEY) && !text.contains("pw-tech") && !text.contains("admin-pw"));
     }
-    assert!(!text.contains(HC_KEY) && !text.contains("pw-tech") && !text.contains("admin-pw"));
+    assert_eq!(
+        full.json["params"]["plan"]["jobs"], 1,
+        "{}",
+        full.json["params"]
+    );
+    assert!(full.json["params"]["plan"].get("storages").is_none());
     assert!(e
         .journal
         .audits
@@ -327,10 +291,29 @@ async fn a_sync_is_accepted_runs_and_reports_without_secrets() {
 }
 
 #[tokio::test]
-async fn bad_requests_are_400_with_a_precise_message() {
+async fn bad_requests_are_refused_with_a_precise_message() {
     let e = env();
+    // Entrée absente ou inconnue : refus avant toute exécution.
+    let r = submit(&e.gw, Some(TOKEN), SYNC, &json!({})).await;
+    assert_eq!(
+        (r.status, r.json["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("entrees_invalides"))
+    );
+    assert!(
+        r.json["message"].as_str().unwrap().contains("plan"),
+        "{}",
+        r.json
+    );
+    let r = submit(
+        &e.gw,
+        Some(TOKEN),
+        SYNC,
+        &json!({"plan": plan(), "url": "https://x"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Plan refusé par le gestionnaire : la tâche échoue avec le motif exact (400 historique).
     let cases: Vec<(Value, &str)> = vec![
-        (json!({}), "plan absent"),
         (json!({"plan": {"version": 1}}), "plan invalide"),
         (
             {
@@ -342,94 +325,86 @@ async fn bad_requests_are_400_with_a_precise_message() {
             "non autorisé sur cette gateway",
         ),
     ];
-    for (body, needle) in cases {
-        let (s, _, v) = call(
-            &e.gw,
-            "POST",
-            "/v1/sauvegardes/syncs",
-            Some(TOKEN),
-            Some(body),
-        )
-        .await;
-        assert_eq!(s, StatusCode::BAD_REQUEST);
-        assert_eq!(v["code"], "requete_invalide");
-        assert!(v["message"].as_str().unwrap().contains(needle), "{v}");
+    for (params, needle) in cases {
+        let r = submit(&e.gw, Some(TOKEN), SYNC, &params).await;
+        assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.json);
+        let done = finished(&e.gw, TOKEN, r.json["id"].as_str().unwrap()).await;
+        assert_eq!(done.json["statut"], "failed");
+        let err = &done.json["resultat"]["erreur"];
+        assert_eq!(
+            (err["code"].as_str(), err["statut"].as_u64()),
+            (Some("requete_invalide"), Some(400)),
+            "{}",
+            done.json
+        );
+        assert!(err["message"].as_str().unwrap().contains(needle), "{err}");
     }
-    // JSON invalide : position seulement
-    let resp =
-        e.gw.clone()
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/v1/sauvegardes/syncs")
-                    .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
-                    .body(Body::from("{\"plan\": ["))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    // corps trop volumineux
-    let big = json!({"commit": "x".repeat(600 << 10)});
-    let (s, _, v) = call(
+    // JSON invalide : refusé tout de suite
+    let r = send(
         &e.gw,
         "POST",
-        "/v1/sauvegardes/syncs",
+        "/api/tasks",
         Some(TOKEN),
-        Some(big),
+        Some("{\"pipeline\": ["),
     )
     .await;
-    assert_eq!(
-        (s, v["code"].as_str()),
-        (StatusCode::PAYLOAD_TOO_LARGE, Some("corps_trop_volumineux"))
-    );
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // entrées trop volumineuses (plus de 512 Kio)
+    let big = json!({"commit": "x".repeat(600 << 10), "plan": {}});
+    let r = submit(&e.gw, Some(TOKEN), SYNC, &big).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(r.json["message"]
+        .as_str()
+        .unwrap()
+        .contains("trop volumineuses"));
+    // au-delà de la limite de corps de l'écoute : 413
+    let huge = json!({"commit": "x".repeat(900 << 10)});
+    let r = submit(&e.gw, Some(TOKEN), SYNC, &huge).await;
+    assert_eq!(r.status, StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]
-async fn unknown_operations_are_404() {
+async fn unknown_tasks_are_404() {
     let e = env();
-    let (s, _, v) = call(
-        &e.gw,
-        "GET",
-        "/v1/sauvegardes/syncs/inconnu",
-        Some(TOKEN),
-        None,
-    )
-    .await;
+    let r = send(&e.gw, "GET", "/api/tasks/inconnu/result", Some(TOKEN), None).await;
     assert_eq!(
-        (s, v["code"].as_str()),
+        (r.status, r.json["code"].as_str()),
         (StatusCode::NOT_FOUND, Some("introuvable"))
     );
 }
 
 #[tokio::test]
-async fn a_second_sync_while_one_runs_is_a_409_with_retry_after() {
+async fn a_second_sync_while_one_runs_is_a_409() {
     let e = env();
-    // deux demandes immédiates : la première occupe le gestionnaire jusqu'à sa fin ; la tâche tourne en arrière-plan.
-    let (s1, _, v1) = call(
-        &e.gw,
-        "POST",
-        "/v1/sauvegardes/syncs",
-        Some(TOKEN),
-        Some(json!({"plan": plan()})),
-    )
-    .await;
-    assert_eq!(s1, StatusCode::ACCEPTED);
-    let (s2, h2, v2) = call(
-        &e.gw,
-        "POST",
-        "/v1/sauvegardes/syncs",
-        Some(TOKEN),
-        Some(json!({"plan": plan()})),
-    )
-    .await;
-    if s2 == StatusCode::CONFLICT {
-        assert_eq!(h2.get(header::RETRY_AFTER).unwrap(), "30");
-        assert_eq!(v2["code"], "conflit");
-        assert_eq!(v2["actif"], v1["id"]);
+    // Deux demandes immédiates : la première occupe le répartiteur jusqu'à sa fin (tâche en arrière-plan).
+    let r1 = submit(&e.gw, Some(TOKEN), SYNC, &json!({"plan": plan()})).await;
+    assert_eq!(r1.status, StatusCode::ACCEPTED);
+    let r2 = submit(&e.gw, Some(TOKEN), SYNC, &json!({"plan": plan()})).await;
+    if r2.status == StatusCode::CONFLICT {
+        assert_eq!(r2.json["code"], "deja_en_cours");
     } else {
         // la première opération a déjà fini (faux instantanés) : la seconde est acceptée
-        assert_eq!(s2, StatusCode::ACCEPTED);
+        assert_eq!(r2.status, StatusCode::ACCEPTED);
     }
-    wait_done(&e.gw, v1["id"].as_str().unwrap()).await;
+    finished(&e.gw, TOKEN, r1.json["id"].as_str().unwrap()).await;
+}
+
+#[tokio::test]
+async fn the_pipeline_documents_the_plan_input() {
+    let e = env();
+    let r = send(&e.gw, "GET", "/api/pipelines", Some(TOKEN), None).await;
+    assert_eq!(r.json[0]["id"], SYNC);
+    let plan_input = r.json[0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "plan")
+        .unwrap();
+    assert_eq!(
+        (
+            plan_input["kind"].as_str(),
+            plan_input["required"].as_bool()
+        ),
+        (Some("object"), Some(true))
+    );
 }

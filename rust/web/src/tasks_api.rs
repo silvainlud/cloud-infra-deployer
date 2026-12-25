@@ -1,16 +1,18 @@
 //! Point d'entrée unique des actions d'exécution : `POST /api/tasks`.
 //!
-//! Chaîne : répartiteur (choisit la pipeline) → validation des entrées → ligne d'exécution en base → réponse `202` avec l'identifiant
-//! → exécution asynchrone. Tout se relit ensuite avec `GET /api/tasks/{id}` (traces, avertissements, rapport, étapes) et
-//! `GET /api/tasks/{id}/result` (résultat, `202` tant que la tâche n'est pas finie). Seules les actions purement d'interface
-//! (décider une confirmation, éditer un brouillon) restent des appels directs.
+//! Chaîne : répartiteur (choisit la pipeline) → admission et validation des entrées → ligne d'exécution en base → réponse `202` avec
+//! l'identifiant → exécution asynchrone. Tout se relit ensuite avec `GET /api/tasks/{id}` (traces, avertissements, rapport, étapes) et
+//! `GET /api/tasks/{id}/result` (résultat, `202` tant que la tâche n'est pas finie). Les mêmes routes sont servies aux workflows
+//! GitHub sur l'écoute exposée (voir `gateway`), avec le jeton OIDC de GitHub au lieu de la session. Seules les actions purement
+//! d'interface (décider une confirmation, éditer un brouillon) et les entrées d'événements externes (webhook GitHub) restent
+//! des appels directs.
 
 use crate::auth::Session;
 use crate::routes::{require_header, ApiError, Authed, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use deployer_application::TaskError;
 use deployer_domain::{Action, RunStatus, Trigger};
@@ -22,10 +24,6 @@ pub fn routes() -> Router<Shared> {
         .route("/api/tasks", get(list).post(submit))
         .route("/api/tasks/{id}", get(read))
         .route("/api/tasks/{id}/result", get(result))
-        // Anciennes routes des runs, conservées pour le front existant : mêmes données, même modèle.
-        .route("/api/pipelines/{id}/runs", post(launch_legacy))
-        .route("/api/runs", get(list))
-        .route("/api/runs/{id}", get(read))
 }
 
 /// Nom affiché de l'auteur d'une action (nom, sinon identifiant du compte).
@@ -73,6 +71,20 @@ pub(crate) fn task_error(e: TaskError) -> Response {
             })),
         )
             .into_response(),
+        TaskError::Forbidden(m) => {
+            ApiError(StatusCode::FORBIDDEN, "non_autorise", m).into_response()
+        }
+        TaskError::RateLimited(retry) => {
+            let mut r = ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "trop_de_requetes",
+                "limite de débit atteinte".into(),
+            )
+            .into_response();
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(retry));
+            r
+        }
         TaskError::Store(m) => {
             tracing::error!(erreur = %m, "tâche : enregistrement impossible");
             ApiError(
@@ -85,7 +97,7 @@ pub(crate) fn task_error(e: TaskError) -> Response {
     }
 }
 
-fn accepted(pipeline: &str, id: &str) -> Response {
+pub(crate) fn accepted(pipeline: &str, id: &str) -> Response {
     let url = format!("/api/tasks/{id}");
     let mut r = (
         StatusCode::ACCEPTED,
@@ -99,10 +111,10 @@ fn accepted(pipeline: &str, id: &str) -> Response {
 }
 
 #[derive(Deserialize)]
-struct TaskBody {
-    pipeline: String,
+pub(crate) struct TaskBody {
+    pub(crate) pipeline: String,
     #[serde(default)]
-    params: Value,
+    pub(crate) params: Value,
 }
 
 async fn submit(
@@ -131,26 +143,6 @@ async fn submit(
             Err(e) => task_error(e),
         },
     )
-}
-
-/// `POST /api/pipelines/{id}/runs` : ancienne forme de la soumission, sans entrées.
-async fn launch_legacy(
-    State(st): State<Shared>,
-    Authed(s): Authed,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    require_header(&headers)?;
-    let actor = require_operator(&s)?;
-    tracing::info!(pipeline = %id, acteur = %actor, "lancement manuel");
-    let trigger = Trigger {
-        kind: "manual".into(),
-        actor,
-    };
-    Ok(match st.runs.submit(&id, trigger, Value::Null).await {
-        Ok(run) => (StatusCode::ACCEPTED, Json(json!({"id": run}))).into_response(),
-        Err(e) => task_error(e),
-    })
 }
 
 #[derive(Deserialize)]
@@ -213,6 +205,12 @@ async fn result(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let run = st.runs.get(&id).await?;
+    Ok(result_response(&run, None))
+}
+
+/// Corps et statut du résultat d'une tâche. `own` remplace le résultat enregistré quand l'appelant a droit à davantage (voir
+/// `Pipeline::result_for_caller`).
+pub(crate) fn result_response(run: &deployer_domain::Run, own: Option<Value>) -> Response {
     let finished = run.status != RunStatus::Running;
     let (summary, result, findings) = match &run.report {
         Some(r) => (Some(r.summary.clone()), r.result.clone(), json!(r.findings)),
@@ -226,7 +224,7 @@ async fn result(
         "debut": run.started_at,
         "fin": run.finished_at,
         "resume": summary,
-        "resultat": result,
+        "resultat": own.unwrap_or(result),
         "constats": findings,
         "url": format!("/api/tasks/{}", run.id),
     });
@@ -235,60 +233,5 @@ async fn result(
     } else {
         StatusCode::ACCEPTED
     };
-    Ok((code, Json(body)).into_response())
-}
-
-/// Pour les routes historiques qui répondaient d'un seul coup : soumet la tâche, attend sa fin (au plus une minute) et rend son
-/// résultat structuré ; un refus attendu (`report.result.erreur`) devient l'erreur HTTP d'origine. La tâche reste tracée comme les autres.
-pub(crate) async fn run_and_wait(
-    st: &Shared,
-    pipeline: &str,
-    actor: String,
-) -> Result<Value, Response> {
-    let trigger = Trigger {
-        kind: "manual".into(),
-        actor,
-    };
-    let id = st
-        .runs
-        .submit(pipeline, trigger, Value::Null)
-        .await
-        .map_err(task_error)?;
-    let run = st
-        .runs
-        .wait_finished(&id, std::time::Duration::from_secs(60))
-        .await
-        .map_err(|e| ApiError::from(e).into_response())?;
-    let result = deployer_application::task_pipelines::result_of(&run).clone();
-    match run.status {
-        RunStatus::Succeeded => Ok(result),
-        RunStatus::Running => Err((
-            StatusCode::ACCEPTED,
-            Json(
-                json!({"id": run.id, "statut": "running", "url": format!("/api/tasks/{}", run.id)}),
-            ),
-        )
-            .into_response()),
-        RunStatus::Failed => {
-            let e = &result["erreur"];
-            let status = e["statut"]
-                .as_u64()
-                .and_then(|n| StatusCode::from_u16(n as u16).ok())
-                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            let code = e["code"].as_str().unwrap_or("tache_echouee").to_string();
-            let msg = e["message"]
-                .as_str()
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    run.report
-                        .as_ref()
-                        .map_or_else(|| "la tâche a échoué".into(), |r| r.summary.clone())
-                });
-            Err((
-                status,
-                Json(json!({"code": code, "message": msg, "id": run.id})),
-            )
-                .into_response())
-        }
-    }
+    (code, Json(body)).into_response()
 }

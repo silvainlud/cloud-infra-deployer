@@ -45,7 +45,6 @@ fn env() -> Env {
             coolify: map,
             clock: Arc::new(ManualClock::new(Utc::now())),
             state_store: Arc::new(MemStateStore::default()),
-            runs: history.clone(),
             journal: Arc::new(MemJournal::default()),
             options: ServiceOptions::default(),
         })

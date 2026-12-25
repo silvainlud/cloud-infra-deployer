@@ -1,6 +1,7 @@
-use crate::pipelines::{PipelineRegistry, RunContext};
+use crate::pipelines::{Audience, PipelineRegistry, RunContext};
 use crate::ports::{Clock, RunStore};
 use crate::AppError;
+use deployer_domain::deploy::Claims;
 use deployer_domain::{Level, Report, Run, RunStatus, Severity, Trigger};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +20,10 @@ pub enum TaskError {
     Busy(String),
     /// Impossible d'enregistrer la ligne d'exécution (500).
     Store(String),
+    /// Le demandeur n'a pas le droit de lancer cette tâche (403) ; le message ne dit rien de la liste blanche.
+    Forbidden(String),
+    /// Limite de débit atteinte (429) : secondes avant de réessayer.
+    RateLimited(u32),
 }
 
 impl std::fmt::Display for TaskError {
@@ -31,6 +36,8 @@ impl std::fmt::Display for TaskError {
             Self::Invalid(m) => write!(f, "entrées invalides : {}", m.join(" ; ")),
             Self::Busy(p) => write!(f, "la pipeline {p} est déjà en cours"),
             Self::Store(m) => write!(f, "enregistrement impossible : {m}"),
+            Self::Forbidden(m) => write!(f, "{m}"),
+            Self::RateLimited(_) => write!(f, "limite de débit atteinte"),
         }
     }
 }
@@ -42,16 +49,21 @@ impl From<TaskError> for AppError {
             TaskError::NotLaunchable(_) | TaskError::Busy(_) => AppError::Conflict(e.to_string()),
             TaskError::Invalid(_) => AppError::Other(e.to_string()),
             TaskError::Store(m) => AppError::Store(m),
+            TaskError::Forbidden(_) | TaskError::RateLimited(_) => AppError::Other(e.to_string()),
         }
     }
 }
 
 /// Lancement et suivi des exécutions. Les runs en cours restent en mémoire (lecture en direct) puis sont persistés.
+/// Exécution en cours (partagée avec ses observateurs) et sa clé d'exclusion.
+type LiveRun = (Arc<Mutex<Run>>, String);
+
 pub struct RunService {
     pipelines: PipelineRegistry,
     store: Arc<dyn RunStore>,
     clock: Arc<dyn Clock>,
-    live: Mutex<HashMap<String, Arc<Mutex<Run>>>>,
+    /// Exécutions en cours : la ligne et sa clé d'exclusion (voir `Pipeline::concurrency_key`).
+    live: Mutex<HashMap<String, LiveRun>>,
     seq: AtomicU64,
 }
 
@@ -70,8 +82,21 @@ impl RunService {
         })
     }
 
+    /// Pipelines que l'interface peut lancer, avec leurs entrées.
     pub fn pipelines(&self) -> Vec<deployer_domain::PipelineSpec> {
-        self.pipelines.specs()
+        self.pipelines.specs_for(Audience::Interface)
+    }
+
+    /// Pipelines que les workflows GitHub peuvent lancer, avec leurs entrées.
+    pub fn github_pipelines(&self) -> Vec<deployer_domain::PipelineSpec> {
+        self.pipelines.specs_for(Audience::Github)
+    }
+
+    /// Résultat d'une tâche tel que le voit le workflow qui l'a soumise (voir `Pipeline::result_for_caller`).
+    pub fn result_for_caller(&self, run: &Run, claims: &Claims) -> Option<serde_json::Value> {
+        self.pipelines
+            .get(&run.pipeline)?
+            .result_for_caller(run, claims)
     }
 
     /// Point d'entrée unique des tâches : le répartiteur choisit la pipeline, ses entrées sont validées, la ligne d'exécution est
@@ -83,6 +108,32 @@ impl RunService {
         trigger: Trigger,
         params: serde_json::Value,
     ) -> Result<String, TaskError> {
+        self.dispatch(pipeline_id, trigger, None, params).await
+    }
+
+    /// Soumission par un workflow GitHub : les revendications du jeton (déjà vérifié) servent à l'admission de la pipeline.
+    /// L'exécution est rattachée au dépôt appelant (déclencheur `github`, acteur = dépôt) : lui seul la relit.
+    pub async fn submit_github(
+        self: &Arc<Self>,
+        pipeline_id: &str,
+        claims: Claims,
+        params: serde_json::Value,
+    ) -> Result<String, TaskError> {
+        let trigger = Trigger {
+            kind: "github".into(),
+            actor: claims.repository.clone(),
+        };
+        self.dispatch(pipeline_id, trigger, Some(claims), params)
+            .await
+    }
+
+    async fn dispatch(
+        self: &Arc<Self>,
+        pipeline_id: &str,
+        trigger: Trigger,
+        claims: Option<Claims>,
+        params: serde_json::Value,
+    ) -> Result<String, TaskError> {
         // 1. répartition
         let pipeline = self
             .pipelines
@@ -91,8 +142,22 @@ impl RunService {
         if !pipeline.spec().launchable {
             return Err(TaskError::NotLaunchable(pipeline_id.into()));
         }
-        // 2. validation des entrées
-        let params = pipeline.validate(&params).map_err(TaskError::Invalid)?;
+        let expected = if claims.is_some() {
+            Audience::Github
+        } else {
+            Audience::Interface
+        };
+        if pipeline.audience() != expected {
+            return Err(TaskError::Forbidden(match expected {
+                Audience::Github => {
+                    "cette tâche n'est pas lançable depuis un workflow GitHub".into()
+                }
+                Audience::Interface => "cette tâche est réservée aux workflows GitHub".into(),
+            }));
+        }
+        // 2. admission : droits, limite de débit, validation des entrées
+        let params = pipeline.admit(claims.as_ref(), &params)?;
+        let key = pipeline.concurrency_key(&params);
         // 3. ligne d'exécution
         let now = self.clock.now();
         let id = format!(
@@ -101,17 +166,15 @@ impl RunService {
             self.seq.fetch_add(1, Ordering::Relaxed) % 1000
         );
         let run = Arc::new(Mutex::new(
-            Run::new(id.clone(), pipeline_id, trigger, now).with_params(params.clone()),
+            Run::new(id.clone(), pipeline_id, trigger, now)
+                .with_params(pipeline.stored_params(&params)),
         ));
         {
             let mut live = self.live.lock().unwrap();
-            if live
-                .values()
-                .any(|r| r.lock().unwrap().pipeline == pipeline_id)
-            {
-                return Err(TaskError::Busy(pipeline_id.into()));
+            if live.values().any(|(_, k)| *k == key) {
+                return Err(TaskError::Busy(key));
             }
-            live.insert(id.clone(), run.clone());
+            live.insert(id.clone(), (run.clone(), key));
         }
         // Run visible d'emblée dans la base partagée (tant que le signe de vie est rafraîchi, il est « en cours »).
         let first = run.lock().unwrap().clone();
@@ -126,6 +189,7 @@ impl RunService {
             clock: self.clock.clone(),
             steps: Arc::new(Mutex::new(vec![])),
             params,
+            claims,
         };
         tokio::spawn(async move {
             let outcome = pipeline.execute(&ctx).await;
@@ -197,7 +261,7 @@ impl RunService {
     }
 
     pub async fn get(&self, id: &str) -> Result<Run, AppError> {
-        if let Some(r) = self.live.lock().unwrap().get(id) {
+        if let Some((r, _)) = self.live.lock().unwrap().get(id) {
             return Ok(r.lock().unwrap().clone());
         }
         self.store
@@ -212,7 +276,7 @@ impl RunService {
             .lock()
             .unwrap()
             .values()
-            .map(|r| r.lock().unwrap().clone())
+            .map(|(r, _)| r.lock().unwrap().clone())
             .collect();
         for r in self.store.list(limit).await? {
             if !all.iter().any(|x| x.id == r.id) {

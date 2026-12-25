@@ -32,7 +32,7 @@ mod tests {
     #[test]
     fn la_specification_est_du_json_valide() {
         let v: serde_json::Value = serde_json::from_str(super::SPEC).unwrap();
-        assert!(v["paths"]["/api/runs"].is_object());
+        assert!(v["paths"]["/api/tasks"].is_object());
     }
 
     /// Chaque route des deux routeurs (interface et proxy de déploiement) est documentée, et inversement.

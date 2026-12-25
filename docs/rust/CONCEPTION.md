@@ -12,7 +12,7 @@ adapters (sortants : disque, Coolify, stockage)  ─┼─▶ application (ports
 | `domain` | catalogue des stacks, modèle `reseau.yaml`, runs/traces/rapports, constats, rôles, `check_consistency`, et pour le proxy de déploiement : `ressources.yaml` (validation), autorisation des revendications GitHub, état des déploiements, critère de santé, limiteur (tout pur) | rien |
 | `application` | ports `InfraRepo`, `CoolifyReader`, `RunStore`, `Clock` ; `RunService`, `QueryService`, trait `Pipeline` ; proxy : ports `CoolifyDeployer`, `TokenVerifier`, `DeployStateStore`, `Journal`, `DeploymentService`, faux en mémoire (`deploy::fakes`) | domain |
 | `adapters` | `FsInfraRepo` (lecture seule), `HttpCoolify` (GET), `FsRunStore`, `OidcClient` ; proxy : `HttpCoolifyDeployer`, `GithubOidcVerifier` + `HttpJwks`, `FsDeployStateStore`, `TracingJournal` | domain, application |
-| `web` | routes JSON, sessions, fichiers statiques, routeur du proxy `/v1/*`, sous-commandes CLI, composition root (`main.rs`) | tout |
+| `web` | routes JSON, sessions, fichiers statiques, routeur de l'écoute GitHub (`/api/tasks` par jeton OIDC), sous-commandes CLI, composition root (`main.rs`) | tout |
 
 Une nouvelle pipeline = une implémentation de `Pipeline` enregistrée dans `main.rs`. Un nouveau système externe = un port dans `application` + un adaptateur.
 
@@ -46,11 +46,13 @@ registre de `main.rs`. Les pipelines actuelles :
 Page **Applications** : un changement de version est la tâche `deploiement-application` (entrées contrôlées avant la ligne : alias connu, valeur conforme au motif).
 Elle réutilise le `DeploymentService` du proxy : même verrou par ressource (un déploiement actif à la fois, GitHub ou interface), même suivi Coolify et même critère de
 santé ; le déploiement n'a pas de seconde ligne d'historique (ses traces sont recopiées dans la tâche). Le répartiteur n'exécute qu'une tâche de cette pipeline à la fois.
-Le service de déploiement est donc construit avant le répartiteur (`main.rs`), le routeur `/v1/*` n'étant servi qu'ensuite.
+Le service de déploiement est donc construit avant le répartiteur (`main.rs`), l'écoute GitHub n'étant servie qu'ensuite.
 
-Les opérations du proxy GitHub (`/v1/deployments`, `/v1/traefik`, `/v1/crons`, `/v1/sauvegardes`) laissent aussi une exécution dans la même liste (`deploiement`,
-`traefik-<type>`, `crons-synchronisation`, `sauvegardes-synchronisation` ; déclencheur `github`) : `RunMirroredOperations` décore `OperationStore` et reflète
-chaque changement d'état. Le détail reste dans les vues dédiées ; les contrats `/v1/*` sont inchangés.
+**Tout ce qui s'exécute est une tâche**, une pipeline par action, y compris ce que lancent les workflows GitHub (voir la section suivante) : il n'existe plus
+d'endpoint d'exécution à part (`/v1/*`, `/api/sauvegardes/sync`, `/api/confirmations/pull-request`, `/api/conformite/pull-request`, `/api/depot/synchroniser`,
+`/api/pipelines/{id}/runs`, `/api/runs*`). Seuls restent directs : la décision de confirmation (`PUT /api/confirmations/decision`) et le brouillon `.coolify`
+(`PUT /api/conformite/coolify/brouillon`), qui ne font qu'écrire un choix de l'utilisateur dans la base sans effet de bord externe, et `POST /api/depot/webhook`,
+appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-même que soumettre la tâche `depot-synchronisation`. Les lectures (`GET`) restent des vues.
 
 | Route | Rôle requis | Usage |
 |---|---|---|
@@ -65,55 +67,73 @@ chaque changement d'état. Le détail reste dans les vues dédiées ; les contra
 | `GET /api/applications` | viewer | applications déployables (`ressources.yaml`) : version courante lue dans Coolify, dépôts, lien Coolify, dernier changement lancé depuis l'interface ; vide (`actif: false`) sans `DEPLOY_RESSOURCES_FILE` |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
 
-Routes historiques conservées pour le front existant, sur le même modèle : `POST /api/pipelines/{id}/runs` (soumission sans entrées), `GET /api/runs`,
-`GET /api/runs/{id}` (mêmes données que `/api/tasks`). `POST /api/sauvegardes/sync` soumet `sauvegardes-sync` (202). `POST /api/confirmations/pull-request`,
-`POST /api/conformite/pull-request` et `POST /api/depot/synchroniser` soumettent leur tâche **et attendent sa fin** (au plus une minute) pour garder leur réponse d'origine
-(201 avec le lien de la pull request, 409 `proposition_impossible`, 502 `github_indisponible`…) : le résultat structuré est dans `report.result`, un refus attendu dans
-`report.result.erreur {code, statut, message}` (le run échoue, avec un constat d'erreur). Le front peut passer à `POST /api/tasks` puis suivre `/result` ; ces routes
-disparaîtront alors.
+Un refus constaté pendant l'exécution (conflit, GitHub indisponible…) fait échouer la tâche : le résultat porte alors `resultat.erreur {code, statut, message}` avec
+le code HTTP historique, et le rapport un constat d'erreur. Le front suit `POST /api/tasks` puis `GET /api/tasks/{id}/result`.
 
-## Proxy de déploiement GitHub (`/v1/*`)
+Le contrat complet (création, lecture, résultat, entrées de chaque pipeline, exemples) est dans `rust/web/src/openapi.json`, servi sur `/api/openapi.json` et
+`/api/docs`.
 
-Même contrat que le `deploy-gateway` Go, pour que l'action `actions/deployer` fonctionne sans changement : mêmes routes, mêmes codes d'erreur JSON (`code` + `message`), mêmes variables d'environnement, même `ressources.yaml` (version 1). Ces routes ne passent **pas** par la session Keycloak : elles sont servies par un second routeur (`gateway_router`), authentifié par le jeton OIDC de GitHub Actions (RS256, JWKS en cache, `iss`, `aud`, `exp`/`nbf` ±60 s, `repository_owner_id` de confiance).
+## Tâches des workflows GitHub (écoute `DEPLOY_LISTEN`)
 
-| Route | Usage |
-|---|---|
-| `POST /v1/deployments` | écrit la variable de la ressource, déclenche Coolify (202, ou 200 en rejeu idempotent) |
-| `GET /v1/deployments/{id}` | état (interroge Coolify tant que le déploiement n'est pas terminé) |
-| `POST /v1/deployments/{id}/rollback` | rétablit l'ancienne valeur |
+Le port exposé à GitHub (8081) sert les mêmes routes de tâches que l'interface, mais authentifiées par le **jeton OIDC de GitHub Actions** (RS256, JWKS en cache,
+`iss`, `aud`, `exp`/`nbf` ±60 s, `repository_owner_id` de confiance) et non par la session Keycloak : `GET /healthz`, `GET /api/pipelines`, `POST /api/tasks`,
+`GET /api/tasks/{id}` et `GET /api/tasks/{id}/result`. Rien d'autre n'y est servi. Chaque pipeline porte une **audience** : une session ne lance que les pipelines
+de l'interface, un jeton GitHub que celles des workflows (403 `non_autorise` sinon). Un jeton ne lit que les tâches lancées par son dépôt (404 sinon).
 
-Règles : corps limité à 8 Ko, champs inconnus refusés, un déploiement actif par ressource, limitation de débit par dépôt et par ressource, état d'idempotence conservé 24 h (table `deploy_state` de la base SQLite), journal d'audit sans jeton. Statuts : `en_attente`, `en_cours`, `termine`, `echec`, `annule`, `delai_depasse`, `restaure`.
+| Pipeline (workflow GitHub) | Action | Entrées | Exclusion |
+|---|---|---|---|
+| `deploiement` | écrit la variable de la ressource, déclenche Coolify, suit jusqu'à la santé | `ressource`, `valeur`, `cle_idempotence`, `rollback` | par ressource |
+| `deploiement-retour-arriere` | rétablit l'ancienne valeur d'un déploiement | `id` (le `deploiement_id` du résultat) | par ressource |
+| `sauvegardes-synchronisation` | Databasus, Zerobyte, Healthchecks alignés sur un plan résolu | `commit`, `dry_run`, `supprimer_orphelins`, `plan` | une à la fois |
+| `traefik-synchronisation` | écrit les fichiers dynamiques Traefik par cible | `commit`, `cibles` | verrou `traefik` |
+| `traefik-restauration` | restaure une entrée de l'historique d'une cible | `cible`, `entree` | verrou `traefik` |
+| `traefik-proxy` | met à jour le compose du conteneur Traefik (pas un proxy HTTP : c'est le reverse proxy qu'on redéploie) | `commit`, `configurations` | verrou `traefik` |
+| `crons-synchronisation` | crée, met à jour et purge les checks Healthchecks d'une ressource | `commit`, `dry_run`, `supprimer_orphelins`, `plan` | par ressource |
 
-Chaque déploiement est aussi un **run** de l'historique de l'interface (pipeline `deploiement`, déclencheur `github` + acteur), avec ses traces et un rapport.
+Les entrées inconnues sont refusées (422) et jamais ignorées. Les droits (revendications du jeton épinglées par ressource ou par volet, liste blanche), la limitation de
+débit et l'audit sont appliqués à l'admission, avant la ligne d'exécution. Le résultat conserve le corps de l'ancienne opération sous `resultat` (`etat`, `cibles`,
+`rapport`…), si bien que les scripts des actions (`scripts/*.sh`) ne changent que de transport : `POST /api/tasks`, puis `GET /api/tasks/{id}/result` jusqu'à `200`.
+Corps limités à 768 Kio au total, puis 8 Ko pour un déploiement, 512 Kio pour les sauvegardes et Traefik, 64 Kio pour les crons.
+
+Limite connue : une tâche de déploiement s'exécute dans le processus du deployer. Si le déploiement redéploie le deployer lui-même, l'exécution peut être marquée
+interrompue alors que Coolify continue ; l'action tolère les coupures (`tolerer_coupure`) et relit le résultat.
+
+## Déploiement (`deploiement`, `deploiement-retour-arriere`)
+
+Mêmes règles que l'ancien `deploy-gateway` Go : mêmes codes d'erreur JSON (`code` + `message`), mêmes variables d'environnement, même `ressources.yaml` (version 1).
+
+Règles : champs inconnus refusés, un déploiement actif par ressource, limitation de débit par dépôt et par ressource, état d'idempotence conservé 24 h (table `deploy_state` de la base SQLite), journal d'audit sans jeton. Statuts du déploiement dans le résultat : `en_attente`, `en_cours`, `termine`, `echec`, `annule`, `delai_depasse`, `restaure`.
+
+Chaque déploiement est une exécution de l'historique de l'interface (déclencheur `github` + dépôt), avec ses traces et un rapport.
 
 Variables : `DEPLOY_LISTEN`, `DEPLOY_RESSOURCES_FILE`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`.
 
-Démarrage : `deployer-web serve` (défaut), un seul processus : interface et API sur `DEPLOYER_LISTEN` (8080), et, si `DEPLOY_RESSOURCES_FILE` est défini, le proxy sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, le proxy est exposé à GitHub. Le sous-commande `gateway` n'existe plus.
+Démarrage : `deployer-web serve` (défaut), un seul processus : interface et API sur `DEPLOYER_LISTEN` (8080), et, si `DEPLOY_RESSOURCES_FILE` est défini, l'écoute GitHub sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, l'écoute GitHub est exposée. Le sous-commande `gateway` n'existe plus.
 
 Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes`, `valider-crons`, `ecrire-crons` (voir ci-dessous), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
 
-## Sauvegardes (`/v1/sauvegardes/*` et commandes locales)
+## Sauvegardes (tâche `sauvegardes-synchronisation` et commandes locales)
 
 - **Domaine** (`domain/src/backups/`) : `plan` (plan résolu, `Plan::check` pour un plan reçu), `jobs` (`jobs.yaml` v2 strict, durées, sources), `compose` (lecture minimale d'un compose : réseaux, alias, ports, environnement, montages), `lien` (`.coolify.yaml`), `resolve` (`analyze` : plan, verrou des ports de passerelle, diagnostics), `generate` (verrou, `serve.json`, contrôle inverse de `BACKUPS.md`), `depot` (port de lecture du dépôt, `MemDepot` pour les tests). Aucun accès disque.
 - **Application** (`application/src/backups/`) : ports Databasus, Healthchecks, Zerobyte, lecture des variables Coolify ; `synchronize` (idempotent, simulation par défaut) ; `BackupManager` (une opération à la fois, clé d'idempotence, délai).
 - **Adaptateurs** : clients HTTP (`databasus_http`, `healthchecks_http`, `zerobyte_http`), `FsDepot` (lecture du dépôt cloud-infra).
-- **Routes** : `POST /v1/sauvegardes/syncs` (corps ≤ 512 Kio, 202/400/403/409/413), `GET /v1/sauvegardes/syncs/{id}`.
+- **Tâches** : `sauvegardes-synchronisation` (workflow GitHub, plan ≤ 512 Kio) ; depuis l'interface, `sauvegardes-sync` relit `jobs.yaml` du dépôt (`apply`, `delete_orphans`, simulation par défaut).
 - **Commandes** : `valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--plan f] [--generer]`, `sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport f]`, `diagnostic-sauvegardes [ressources.yaml]`. Les tests de résolution réutilisent le dépôt de test Go (`legacy-go/internal/sauvegardes/testdata`).
 
-## Traefik (`/v1/traefik/*`, binaire `traefik-writer`)
+## Traefik (tâches `traefik-*`, binaire `traefik-writer`)
 
 - **Domaine** (`domain::traefik`) : lot de fichiers dynamiques (`Batch`, JSON `fichiers` en base64, 32 fichiers, 64 Kio par fichier, 256 Kio au total, clés privées refusées, certificats PEM contrôlés, références `/traefik/dynamic/…` vérifiées), `TraefikConfig` (`traefik.yaml`, claims épinglés pour les volets fichiers et proxy), `ProxyConfig` (compose du proxy).
 - **Application** (`application::traefik`) : `TraefikManager` (synchronisation, restauration, mise à jour du proxy avec retour arrière, verrou global à bail persisté dans `<état>/traefik.lock`, reprise des services `traefik-sync-*` orphelins au démarrage), port `TraefikCoolify` (adaptateur `HttpCoolifyDeployer`, double en mémoire `FakeTraefikCoolify` qui exécute le vrai `FsWriter`).
-- **Routes** : `POST /v1/traefik/syncs`, `GET /v1/traefik/syncs/{id}`, `POST /v1/traefik/restaurations`, `GET /v1/traefik/etat`, `POST /v1/traefik/proxy`, `GET /v1/traefik/proxy/{id}` (corps ≤ 512 Kio, 202/400/403/409/413/429).
+- **Tâches** : `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy` (corps ≤ 512 Kio, 202/403/409/422/429) ; l'état se lit dans `GET /api/traefik` (interface).
 - **Configuration** : `DEPLOY_TRAEFIK_FILE` (traefik.yaml) et `DEPLOY_TRAEFIK_COOLIFY` (équipe Coolify, avec `COOLIFY_<NOM>_URL` / `_TOKEN`) ; sans elles les routes ne sont pas montées.
 - **Binaire `traefik-writer`** (crate `traefik-writer`, remplace `legacy-go/cmd/traefik-writer`) : exécuté dans le service Coolify éphémère ; `appliquer`, `restaurer <id>`, `lister`, `version`, variables `CIBLE`, `HISTORIQUE`, `HISTORIQUE_MAX`, `FICHIERS_B64` ; dernière ligne de stdout = résultat JSON.
 
-## Crons (`/v1/crons/*` et commandes locales)
+## Crons (tâche `crons-synchronisation` et commandes locales)
 
 - **Domaine** (`domain::crons`) : `crons.yaml` strict (`CronsFile`), validation (`validate`, expression cinq champs, durées `1h30m`/`2j`, fuseaux IANA, chemins properties/dotenv/yaml), `Plan` avec empreinte sha256 (JSON canonique identique à celui du Go) et `Plan::check` (revalidation complète côté gateway), `targets` (valeurs à écrire par destination), éditeur de fichiers (`apply_writes` : properties, dotenv, yaml ; édition minimale, idempotente). Les sorties de l'éditeur sont comparées aux fichiers `legacy-go/internal/editeur/testdata/*.golden` du Go.
 - **Application** (`application::crons`) : `synchronize` (upsert par slug, reprise par UUID, pause, purge bornée par les deux tags de propriété, gardes plan vide / plus de la moitié) et `CronsManager` (une synchronisation par ressource, 20 opérations gardées en mémoire, URL de ping réservées au dépôt qui a lancé la demande).
 - **Adaptateurs** : `adapters::crons_fs` (confinement sous la racine du dépôt, liens symboliques compris, écriture conservant les droits).
-- **Routes** : `POST /v1/crons/syncs` (corps ≤ 64 Kio, simulation par défaut, 202/400/403/409/413/429), `GET /v1/crons/syncs/{id}` ; montées dès qu'une ressource a un bloc `crons` et que `sauvegardes` fournit les URL Healthchecks ; clé `HC_API_KEY_<NAMESPACE>` dans l'environnement de la gateway.
+- **Tâche** : `crons-synchronisation` (plan ≤ 64 Kio, simulation par défaut, 202/403/409/422/429), enregistrée dès qu'une ressource a un bloc `crons` et que `sauvegardes` fournit les URL Healthchecks ; clé `HC_API_KEY_<NAMESPACE>` dans l'environnement de la gateway.
 - **Commandes** : `valider-crons <crons.yaml> [--racine d] [--ressource a] [--maximum n] [--plan f]`, `ecrire-crons <crons.yaml> --reponse r.json [--racine d] [--sortie f]` (n'affiche jamais les valeurs écrites).
 
 ## Stockage SQLite
@@ -164,13 +184,13 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 ## Un seul mode de lancement
 
 `deployer-web serve` lance, dans le même processus : l'interface, `/api/*` (dont l'API des tâches), `/auth/*` sur `DEPLOYER_LISTEN` (8080) et, si
-`DEPLOY_RESSOURCES_FILE` est défini, le proxy de déploiement `/v1/*` sur `DEPLOY_LISTEN` (8081). Les deux écoutes restent séparées parce que l'interface est
+`DEPLOY_RESSOURCES_FILE` est défini, l'écoute GitHub (tâches des workflows) sur `DEPLOY_LISTEN` (8081). Les deux écoutes restent séparées parce que l'interface est
 derrière le VPN alors que le proxy est exposé à GitHub (deux domaines, deux routeurs Traefik, une seule stack).
 
 | Sert | Écoute | Exige |
 |---|---|---|
 | interface, `/api/*`, `/auth/*`, Swagger (en dev) | `DEPLOYER_LISTEN` (8080) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URL` (ou `DEPLOYER_AUTH_DEV=1`) |
-| proxy `/v1/*` (déploiements, `/v1/crons`, `/v1/traefik`, `/v1/sauvegardes`) | `DEPLOY_LISTEN` (8081) | `DEPLOY_RESSOURCES_FILE`, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` ; absent = proxy désactivé |
+| écoute GitHub (`/api/tasks` : déploiements, crons, Traefik, sauvegardes) | `DEPLOY_LISTEN` (8081) | `DEPLOY_RESSOURCES_FILE`, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` ; absent = proxy désactivé |
 
 `DEPLOYER_MODE` et le sous-commande `gateway` sont supprimés : les définir est refusé au démarrage (code 2, message explicite), pour qu'une ancienne stack ne démarre pas
 autrement qu'annoncé. La sonde `deployer-web sante` (HEALTHCHECK de l'image) vise `DEPLOYER_LISTEN`. Tests : `web/tests/modes.rs` (vrai binaire : refus de l'ancienne
@@ -193,7 +213,7 @@ Synchronisation Traefik (mêmes variables que le Go, `build_traefik` dans `rust/
 
 | Variable | Rôle | Défaut / obligation |
 |---|---|---|
-| `DEPLOY_TRAEFIK_FILE` | **chemin** du fichier `traefik.yaml` (projet et environnement Coolify, image du writer, cibles, dépôts et workflows autorisés, historique) ; sa présence **active** `/v1/traefik` | absent = volet désactivé (`/api/traefik` : `actif:false`) ; fichier illisible ou invalide = refus de démarrer. Prod : `/config/traefik.yaml` (monté depuis `src/project/deploy-gateway/config/traefik.yaml`) |
+| `DEPLOY_TRAEFIK_FILE` | **chemin** du fichier `traefik.yaml` (projet et environnement Coolify, image du writer, cibles, dépôts et workflows autorisés, historique) ; sa présence **active** les tâches `traefik-*` | absent = volet désactivé (`/api/traefik` : `actif:false`) ; fichier illisible ou invalide = refus de démarrer. Prod : `/config/traefik.yaml` (monté depuis `src/project/deploy-gateway/config/traefik.yaml`) |
 | `DEPLOY_TRAEFIK_COOLIFY` | nom de la paire `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui voit les deux serveurs) | obligatoire dès que `DEPLOY_TRAEFIK_FILE` est défini ; prod : `INFRA` |
 
 `CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).

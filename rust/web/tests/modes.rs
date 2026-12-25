@@ -1,5 +1,5 @@
-//! Mode de lancement unique testé sur le vrai binaire : validation de configuration, sonde de santé, interface, API des tâches et proxy
-//! de déploiement dans le même processus.
+//! Mode de lancement unique testé sur le vrai binaire : validation de configuration, sonde de santé, interface et API des tâches
+//! (session sur un port, jeton GitHub sur l'autre) dans le même processus.
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -128,7 +128,7 @@ fn serve_requires_oidc_but_not_the_deployment_variables() {
 }
 
 #[test]
-fn serve_without_a_resources_file_has_no_deployment_proxy() {
+fn serve_without_a_resources_file_has_no_github_listener() {
     let (port, dir) = (free_port(), tempfile::tempdir().unwrap());
     let env = [
         ("DEPLOYER_AUTH_DEV", "1".to_string()),
@@ -138,16 +138,15 @@ fn serve_without_a_resources_file_has_no_deployment_proxy() {
     ];
     let mut g = Guard(command(&["serve"], &env).spawn().unwrap());
     wait_up(port, &mut g);
-    // L'API existe (401 sans session) ; le proxy /v1 n'est pas servi.
+    // L'API existe (401 sans session) ; sans fichier de ressources, aucune tâche GitHub n'est ouverte.
     assert!(get(port, "/api/me").unwrap().contains(" 401"));
-    assert!(get(port, "/v1/deployments/x").unwrap().contains(" 404"));
     // La sonde du conteneur suit le port de l'interface.
     assert!(command(&["sante"], &env).status().unwrap().success());
 }
 
-/// Interface, API des tâches et proxy GitHub dans un seul processus : une tâche lancée par l'API est tracée et son résultat se lit.
+/// Interface et API des tâches (deux écouteurs) dans un seul processus : une tâche lancée par l'API est tracée et son résultat se lit.
 #[test]
-fn one_process_serves_the_interface_the_task_api_and_the_deployment_proxy() {
+fn one_process_serves_the_interface_and_the_task_api_on_both_listeners() {
     let (ui_port, gw_port, dir) = (free_port(), free_port(), tempfile::tempdir().unwrap());
     let file = dir.path().join("ressources.yaml");
     std::fs::write(&file, RESOURCES).unwrap();
@@ -170,10 +169,11 @@ fn one_process_serves_the_interface_the_task_api_and_the_deployment_proxy() {
     let mut g = Guard(command(&["serve"], &env).spawn().unwrap());
     wait_up(ui_port, &mut g);
     wait_up(gw_port, &mut g);
-    // Le proxy exige un jeton ; l'interface exige une session.
-    assert!(status_line(&get(gw_port, "/v1/deployments/x").unwrap()).contains(" 401"));
+    // Le port GitHub exige un jeton OIDC ; l'interface exige une session ; les anciennes routes /v1 n'existent plus.
+    assert!(status_line(&get(gw_port, "/api/pipelines").unwrap()).contains(" 401"));
+    assert!(status_line(&get(gw_port, "/api/tasks/x").unwrap()).contains(" 401"));
+    assert!(status_line(&get(gw_port, "/v1/deployments/x").unwrap()).contains(" 404"));
     assert!(status_line(&get(ui_port, "/api/tasks").unwrap()).contains(" 401"));
-    assert!(status_line(&get(gw_port, "/api/tasks").unwrap()).contains(" 404"));
     // Connexion de développement : le cookie de session.
     let login = get(ui_port, "/auth/login").unwrap();
     let cookie = login

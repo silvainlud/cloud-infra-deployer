@@ -94,6 +94,47 @@ fn ctx(github: FakePullRequests, with_service: bool) -> Ctx {
     }
 }
 
+/// Demande la pull request par la tâche `confirmations-pull-request` et ramène le résultat sous l'ancienne forme :
+/// `201` et le corps en cas de succès, sinon le code HTTP et l'erreur portés par le résultat.
+async fn propose(c: &Ctx, cookie: Option<&str>, csrf: bool) -> (StatusCode, Value) {
+    let (s, v) = call(
+        c,
+        "POST",
+        "/api/tasks",
+        cookie,
+        csrf,
+        Some(json!({"pipeline": "confirmations-pull-request"})),
+    )
+    .await;
+    if s != StatusCode::ACCEPTED {
+        return (s, v);
+    }
+    let id = v["id"].as_str().unwrap().to_string();
+    for _ in 0..200 {
+        let (s, r) = call(
+            c,
+            "GET",
+            &format!("/api/tasks/{id}/result"),
+            cookie,
+            false,
+            None,
+        )
+        .await;
+        if s == StatusCode::OK {
+            let res = &r["resultat"];
+            return match res.get("erreur") {
+                Some(e) => (
+                    StatusCode::from_u16(e["statut"].as_u64().unwrap() as u16).unwrap(),
+                    e.clone(),
+                ),
+                None => (StatusCode::CREATED, res.clone()),
+            };
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("la tâche {id} ne se termine pas");
+}
+
 async fn call(
     c: &Ctx,
     method: &str,
@@ -182,29 +223,11 @@ async fn only_the_admin_decides_and_proposes_and_csrf_header_is_required() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        call(
-            &c,
-            "POST",
-            "/api/confirmations/pull-request",
-            Some(&c.viewer),
-            true,
-            None
-        )
-        .await
-        .0,
+        propose(&c, Some(&c.viewer), true).await.0,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        call(
-            &c,
-            "POST",
-            "/api/confirmations/pull-request",
-            Some(&c.op),
-            false,
-            None
-        )
-        .await
-        .0,
+        propose(&c, Some(&c.op), false).await.0,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
@@ -296,15 +319,7 @@ async fn draft_then_pull_request_end_to_end() {
     .await;
     let (_, v) = call(&c, "GET", "/api/confirmations", Some(&c.op), false, None).await;
     assert_eq!(v["brouillon"]["a_proposer"], 1);
-    let (s, pr) = call(
-        &c,
-        "POST",
-        "/api/confirmations/pull-request",
-        Some(&c.op),
-        true,
-        None,
-    )
-    .await;
+    let (s, pr) = propose(&c, Some(&c.op), true).await;
     assert_eq!(s, StatusCode::CREATED, "{pr}");
     assert_eq!(
         pr["url"],
@@ -326,19 +341,7 @@ async fn draft_then_pull_request_end_to_end() {
         "https://github.com/silvainlud/cloud-infra/pull/1"
     );
     // plus rien à proposer
-    assert_eq!(
-        call(
-            &c,
-            "POST",
-            "/api/confirmations/pull-request",
-            Some(&c.op),
-            true,
-            None
-        )
-        .await
-        .0,
-        StatusCode::CONFLICT
-    );
+    assert_eq!(propose(&c, Some(&c.op), true).await.0, StatusCode::CONFLICT);
 }
 
 #[tokio::test]
@@ -360,15 +363,7 @@ async fn without_a_token_the_proposal_is_refused_with_the_reason() {
         Some(json!({"id": id, "decision": "confirme"})),
     )
     .await;
-    let (s, e) = call(
-        &c,
-        "POST",
-        "/api/confirmations/pull-request",
-        Some(&c.op),
-        true,
-        None,
-    )
-    .await;
+    let (s, e) = propose(&c, Some(&c.op), true).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(e["code"], "proposition_impossible");
 }
@@ -388,15 +383,7 @@ async fn a_github_failure_is_a_bad_gateway_and_keeps_the_draft() {
         Some(json!({"id": id, "decision": "confirme"})),
     )
     .await;
-    let (s, _) = call(
-        &c,
-        "POST",
-        "/api/confirmations/pull-request",
-        Some(&c.op),
-        true,
-        None,
-    )
-    .await;
+    let (s, _) = propose(&c, Some(&c.op), true).await;
     assert_eq!(s, StatusCode::BAD_GATEWAY);
     let (_, v) = call(&c, "GET", "/api/confirmations", Some(&c.op), false, None).await;
     assert_eq!(v["brouillon"]["a_proposer"], 1);

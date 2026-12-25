@@ -3,8 +3,7 @@
 use deployer_adapters::oidc::OidcClient;
 use deployer_adapters::{FsInfraRepo, HttpCoolify, SqliteDeployStateStore, SqliteRunStore};
 use deployer_application::{
-    task_pipelines, ConsistencyPipeline, PipelineRegistry, QueryService, RunService, RunStore,
-    SystemClock,
+    task_pipelines, ConsistencyPipeline, PipelineRegistry, QueryService, RunService, SystemClock,
 };
 use deployer_domain::{Identity, Policy};
 use deployer_web::config::infra_dir_problem;
@@ -117,21 +116,23 @@ async fn main() {
     }
 }
 
+/// Ce que prépare la configuration du proxy de déploiement : l'écoute, le service de déploiement et les gestionnaires des volets
+/// (sauvegardes, Traefik, crons). Le routeur n'est monté qu'une fois le répartiteur de tâches construit.
+struct GatewayParts {
+    listener: tokio::net::TcpListener,
+    service: Arc<deployer_application::deploy::DeploymentService>,
+    backups: Option<Arc<deployer_application::backups::BackupManager>>,
+    traefik: Option<Arc<deployer_application::traefik::TraefikManager>>,
+    crons: Option<Arc<deployer_application::crons::CronsManager>>,
+    views: deployer_web::routes::OperationViews,
+}
+
 /// Prépare le proxy de déploiement : charge et valide `ressources.yaml`, assemble le service, sonde le JWKS.
 async fn start_gateway(
     gcfg: &GatewayConfig,
-    runs: Arc<dyn RunStore>,
     state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
     ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
-) -> Result<
-    (
-        tokio::net::TcpListener,
-        axum::Router,
-        deployer_web::routes::OperationViews,
-        Arc<deployer_application::deploy::DeploymentService>,
-    ),
-    String,
-> {
+) -> Result<GatewayParts, String> {
     let resources = load_resources(&gcfg.resources_file).map_err(|e| {
         format!(
             "fichier d'autorisation invalide ou absent (refus de démarrer) : {e}. DEPLOY_RESSOURCES_FILE doit pointer vers \
@@ -146,11 +147,6 @@ async fn start_gateway(
         ressources = resources.resources.len(), ressources_sha256 = %resources.sha256,
         ecoute = %gcfg.listen, version = %version(), "démarrage du proxy de déploiement"
     );
-    // Les opérations du proxy laissent aussi une exécution dans l'historique des tâches (même liste que celles de l'interface).
-    let ops: Option<Arc<dyn deployer_application::operations::OperationStore>> = ops.map(|o| {
-        Arc::new(deployer_application::operation_runs::RunMirroredOperations::new(o, runs.clone()))
-            as Arc<dyn deployer_application::operations::OperationStore>
-    });
     let backups = deployer_web::gateway_config::build_backups(
         &resources,
         Arc::new(|k: &str| process_env(k)),
@@ -158,7 +154,7 @@ async fn start_gateway(
         ops.clone(),
     );
     if backups.is_some() {
-        tracing::info!("volet sauvegardes actif (/v1/sauvegardes)");
+        tracing::info!("volet sauvegardes actif (tâche sauvegardes-synchronisation)");
     }
     let crons = deployer_web::gateway_config::build_crons(
         &resources,
@@ -166,7 +162,7 @@ async fn start_gateway(
         ops.clone(),
     );
     if crons.is_some() {
-        tracing::info!("synchronisation des crons active (/v1/crons)");
+        tracing::info!("synchronisation des crons active (tâche crons-synchronisation)");
     }
     let traefik = deployer_web::gateway_config::build_traefik(gcfg, &process_env, ops)?;
     if let Some(t) = &traefik {
@@ -181,11 +177,10 @@ async fn start_gateway(
         tracing::info!(
             cibles = t.config().targets.len(),
             historique = t.config().history,
-            "synchronisation Traefik activée (/v1/traefik)"
+            "synchronisation Traefik activée (tâches traefik-*)"
         );
     }
-    let (service, jwks) =
-        build_service(gcfg, resources, &process_env, runs, state_store, &version())?;
+    let (service, jwks) = build_service(gcfg, resources, &process_env, state_store, &version())?;
     tokio::spawn(async move {
         // Informatif : un échec est journalisé sans bloquer le démarrage.
         match jwks.probe().await {
@@ -210,18 +205,14 @@ async fn start_gateway(
         compliance: None,
         deployments: None,
     };
-    Ok((
+    Ok(GatewayParts {
         listener,
-        gateway_router(GatewayState {
-            service: service.clone(),
-            version: version(),
-            backups,
-            traefik,
-            crons,
-        }),
-        views,
         service,
-    ))
+        backups,
+        traefik,
+        crons,
+        views,
+    })
 }
 
 /// Un seul mode de lancement : l'interface, l'API des tâches et (si `DEPLOY_RESSOURCES_FILE` est défini) le proxy de déploiement
@@ -292,7 +283,6 @@ async fn serve() {
     let db = open_storage(&cfg.db_path, &imports, cfg.retention_days, &instance)
         .unwrap_or_else(|e| fail(&e));
     let store = Arc::new(SqliteRunStore::new(db.clone()));
-    let gateway_runs: Arc<dyn RunStore> = store.clone();
     // Volet sauvegardes de l'interface : actif si jobs.yaml existe dans le dépôt ; les identifiants des bases sont lus dans Coolify
     // quand DEPLOY_RESSOURCES_FILE décrit le bloc `sauvegardes`, sinon dans DBADMIN_*.
     let backups_ui = {
@@ -331,7 +321,6 @@ async fn serve() {
         Some(
             start_gateway(
                 &gcfg,
-                gateway_runs,
                 Arc::new(SqliteDeployStateStore::new(db.clone())),
                 Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
                     db.clone(),
@@ -375,12 +364,45 @@ async fn serve() {
             deployer_application::backups::overview::BackupsSyncPipeline { ui: ui.clone() },
         ));
     }
-    if let Some((_, _, _, service)) = &gateway {
-        pipelines = pipelines.with(Arc::new(
-            deployer_application::deploy::DeployApplicationPipeline::new(service.clone()),
-        ));
+    if let Some(g) = &gateway {
+        use deployer_application::deploy::github_pipelines as gh;
+        // Déploiement depuis la page Applications (session de l'interface) ; l'identique pour les workflows GitHub plus bas.
+        pipelines = pipelines
+            .with(Arc::new(
+                deployer_application::deploy::DeployApplicationPipeline::new(g.service.clone()),
+            ))
+            .with(Arc::new(gh::DeployPipeline::new(g.service.clone())))
+            .with(Arc::new(gh::RollbackPipeline::new(g.service.clone())));
+        if let Some(b) = &g.backups {
+            pipelines = pipelines.with(Arc::new(gh::BackupsPlanPipeline::new(
+                g.service.clone(),
+                b.clone(),
+            )));
+        }
+        if let Some(t) = &g.traefik {
+            pipelines = pipelines
+                .with(Arc::new(gh::TraefikSyncPipeline::new(
+                    g.service.clone(),
+                    t.clone(),
+                )))
+                .with(Arc::new(gh::TraefikRestorePipeline::new(
+                    g.service.clone(),
+                    t.clone(),
+                )))
+                .with(Arc::new(gh::TraefikProxyPipeline::new(
+                    g.service.clone(),
+                    t.clone(),
+                )));
+        }
+        if let Some(c) = &g.crons {
+            pipelines = pipelines.with(Arc::new(gh::CronsPipeline::new(
+                g.service.clone(),
+                c.clone(),
+            )));
+        }
     }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
+    let gateway_runs = runs.clone();
     let queries = QueryService::new(repo.clone(), runs.clone());
     // Minuteur de secours : soumet la tâche de synchronisation au répartiteur (disponible seulement ici).
     if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), runs.clone(), &process_env)
@@ -428,7 +450,13 @@ async fn serve() {
     )));
     // Proxy de déploiement GitHub : voir plus haut ; son routeur est servi sur son propre port (DEPLOY_LISTEN, 8081 par défaut)
     // car il est exposé à GitHub alors que l'interface reste derrière le VPN.
-    if let Some((gl, gapp, views, service)) = gateway {
+    if let Some(g) = gateway {
+        let (gl, service, views) = (g.listener, g.service, g.views);
+        let gapp = gateway_router(GatewayState {
+            service: service.clone(),
+            runs: gateway_runs,
+            version: version(),
+        });
         let backups_ui = state.operations.backups.take();
         let reader = state.operations.reader.take();
         let links = state.operations.links.take();

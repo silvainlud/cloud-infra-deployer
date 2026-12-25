@@ -6,8 +6,7 @@
 use crate::routes::{require_header, ApiError, Authed, Shared};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use deployer_application::confirmations::ConfirmationService;
 use deployer_application::{AppError, SystemClock};
@@ -22,7 +21,6 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/confirmations", get(overview))
         .route("/api/confirmations/decision", put(decide))
-        .route("/api/confirmations/pull-request", post(propose))
 }
 
 /// Publieur GitHub commun à la page Confirmations et au menu Conformité (mêmes variables `DEPLOY_GITHUB_*`).
@@ -141,31 +139,4 @@ async fn decide(
         .map_err(app_err)?;
     tracing::info!(acteur = %who, element = %body.id, decision = %body.decision, "confirmations : décision enregistrée");
     Ok(Json(json!({"ok": true})))
-}
-
-/// Proposition de pull request : passe par la tâche `CONFIRMATIONS_PR` (tracée), la route attend son résultat.
-async fn propose(
-    State(st): State<Shared>,
-    Authed(s): Authed,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    require_header(&headers)?;
-    let who = require_admin(&s)?;
-    // La configuration doit exister : même 404 qu'avant la migration vers les tâches.
-    service(&st)?;
-    Ok(
-        match crate::tasks_api::run_and_wait(
-            &st,
-            deployer_application::task_pipelines::CONFIRMATIONS_PR,
-            who.clone(),
-        )
-        .await
-        {
-            Ok(pr) => {
-                tracing::info!(acteur = %who, pr = %pr["url"], "confirmations : pull request créée");
-                (StatusCode::CREATED, Json(pr)).into_response()
-            }
-            Err(r) => r,
-        },
-    )
 }

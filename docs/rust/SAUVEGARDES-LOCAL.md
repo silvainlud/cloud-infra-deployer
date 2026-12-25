@@ -1,6 +1,6 @@
 # Sauvegardes en local
 
-L'onglet **Sauvegardes** (et `POST /api/sauvegardes/sync`) lit `src/data2/backups/jobs.yaml` du dépôt cloud-infra (`CLOUD_INFRA_DIR`) et interroge
+L'onglet **Sauvegardes** (et la tâche `sauvegardes-sync`, `POST /api/tasks`) lit `src/data2/backups/jobs.yaml` du dépôt cloud-infra (`CLOUD_INFRA_DIR`) et interroge
 Databasus, Zerobyte et Healthchecks. Les variables viennent de l'environnement du service web ; `make rust-run` charge `.env.local`
 (modèle : `.env.local.example`, valeurs vides = outil non configuré, une variable déjà définie dans l'environnement l'emporte).
 Aucune valeur n'est journalisée ni renvoyée par l'API : seuls les **noms** manquants sont cités.

@@ -27,6 +27,6 @@ le retrait retire tout le fichier. Un brouillon est **obsolète** si le fichier 
 
 ## API
 
-`GET /api/conformite` (suivi), `POST /api/conformite/pull-request` (opérateur), `GET /api/conformite/coolify`, `PUT /api/conformite/coolify/brouillon` (opérateur).
+`GET /api/conformite` (suivi), la tâche `conformite-pull-request` (`POST /api/tasks`, opérateur), `GET /api/conformite/coolify`, `PUT /api/conformite/coolify/brouillon` (opérateur).
 Tests : `cargo test -p deployer-domain coolify_link`, `-p deployer-application compliance`, `-p deployer-web --test api` ; Playwright
 `web/tests/conformite.e2e.cjs` avec `web/tests/mock/fmock.py` (scénarios `operator`, `viewer`, `sans-jeton`).

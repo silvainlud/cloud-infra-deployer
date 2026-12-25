@@ -20,7 +20,7 @@ pub const CONFIRMATIONS_PR: &str = "confirmations-pull-request";
 pub const COMPLIANCE_PR: &str = "conformite-pull-request";
 
 /// Rapport d'un refus attendu : le run échoue (constat d'erreur) et le résultat porte le code HTTP historique.
-fn refusal(ctx: &RunContext, code: &str, status: u16, message: String) -> Report {
+pub(crate) fn refusal(ctx: &RunContext, code: &str, status: u16, message: String) -> Report {
     let steps = ctx.steps.lock().unwrap().clone();
     Report {
         summary: format!("refusé : {message}"),

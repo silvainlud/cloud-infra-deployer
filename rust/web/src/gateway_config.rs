@@ -353,7 +353,6 @@ pub fn build_service(
     cfg: &GatewayConfig,
     resources: ResourcesConfig,
     env: EnvFn,
-    runs: Arc<dyn deployer_application::RunStore>,
     state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
     version: &str,
 ) -> Result<
@@ -384,7 +383,6 @@ pub fn build_service(
         coolify,
         clock,
         state_store,
-        runs,
         journal: Arc::new(deployer_adapters::TracingJournal {
             version: version.into(),
         }),

@@ -1,84 +1,56 @@
-//! Routeur du proxy de déploiement : routes `/v1/*` authentifiées par le jeton OIDC GitHub Actions
-//! (pas par la session Keycloak de l'interface). Les handlers restent minces : tout passe par `DeploymentService`.
+//! Écoute exposée à GitHub (port `DEPLOY_LISTEN`) : la même API de tâches que l'interface, authentifiée par le jeton OIDC de
+//! GitHub Actions au lieu de la session Keycloak. Un workflow soumet une tâche (`POST /api/tasks`), puis relit son état
+//! (`GET /api/tasks/{id}`) et son résultat (`GET /api/tasks/{id}/result`). Il ne voit que les tâches qu'il a lancées : celles de son
+//! dépôt. Il ne peut lancer que les pipelines réservées aux workflows (déploiement, sauvegardes, Traefik, crons), et chacune
+//! vérifie la liste blanche de la ressource visée avant toute exécution.
 
-use axum::body::{to_bytes, Body};
-use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use crate::tasks_api::{accepted, result_response, task_error, TaskBody};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
-use deployer_application::backups::BackupManager;
-use deployer_application::deploy::{Created, DeployError, DeploymentService, RequestMeta};
-use deployer_application::traefik::TraefikManager;
+use deployer_application::deploy::{DeployError, DeploymentService, RequestMeta};
+use deployer_application::RunService;
+use deployer_domain::deploy::Claims;
+use deployer_domain::Run;
 use serde_json::json;
 use std::sync::Arc;
 
-/// Taille maximale du corps d'une demande de déploiement.
-const MAX_BODY: usize = 8 << 10;
+/// Taille maximale d'une demande de tâche : le plus gros plan (sauvegardes, lot Traefik) tient dans 512 Kio.
+const MAX_BODY: usize = 768 << 10;
 
-/// Routes du proxy ; `openapi.json` doit les documenter toutes (voir le test de couverture dans `docs`).
+/// Routes de l'écoute GitHub ; `openapi.json` doit les documenter (voir le test de couverture dans `docs`).
 pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/healthz"),
-    ("POST", "/v1/deployments"),
-    ("GET", "/v1/deployments/{id}"),
-    ("POST", "/v1/deployments/{id}/rollback"),
-    ("POST", "/v1/sauvegardes/syncs"),
-    ("GET", "/v1/sauvegardes/syncs/{id}"),
-    ("POST", "/v1/traefik/syncs"),
-    ("GET", "/v1/traefik/syncs/{id}"),
-    ("POST", "/v1/traefik/restaurations"),
-    ("GET", "/v1/traefik/etat"),
-    ("POST", "/v1/traefik/proxy"),
-    ("GET", "/v1/traefik/proxy/{id}"),
-    ("POST", "/v1/crons/syncs"),
-    ("GET", "/v1/crons/syncs/{id}"),
+    ("GET", "/api/pipelines"),
+    ("POST", "/api/tasks"),
+    ("GET", "/api/tasks/{id}"),
+    ("GET", "/api/tasks/{id}/result"),
 ];
 
 #[derive(Clone)]
 pub struct GatewayState {
+    /// Vérifie le jeton OIDC de GitHub Actions, tient le journal d'audit et la limitation de débit.
     pub service: Arc<DeploymentService>,
+    /// Le répartiteur de tâches, partagé avec l'interface : une seule liste d'exécutions.
+    pub runs: Arc<RunService>,
     /// Version publiée, exposée par `/healthz` (confirme un redéploiement automatique). Vide = omise.
     pub version: String,
-    /// Volet sauvegardes (`sauvegardes:` de `ressources.yaml`) ; absent = routes `/v1/sauvegardes` non montées.
-    pub backups: Option<Arc<BackupManager>>,
-    /// Synchronisation Traefik (`DEPLOY_TRAEFIK_FILE`) ; absent = routes `/v1/traefik` non montées.
-    pub traefik: Option<Arc<TraefikManager>>,
-    /// Synchronisation des crons (`crons` des ressources) ; absent = routes `/v1/crons` non montées.
-    pub crons: Option<Arc<deployer_application::crons::CronsManager>>,
 }
 
 pub fn gateway_router(state: GatewayState) -> Router {
-    let mut r = Router::new()
+    Router::new()
         .route("/healthz", get(healthz))
-        .route("/v1/deployments", post(create))
-        .route("/v1/deployments/{id}", get(read))
-        .route("/v1/deployments/{id}/rollback", post(rollback));
-    if state.backups.is_some() {
-        r = r
-            .route("/v1/sauvegardes/syncs", post(crate::gateway_backups::start))
-            .route(
-                "/v1/sauvegardes/syncs/{id}",
-                get(crate::gateway_backups::read),
-            );
-    }
-    if state.traefik.is_some() {
-        use crate::gateway_traefik as t;
-        r = r
-            .route("/v1/traefik/syncs", post(t::sync))
-            .route("/v1/traefik/syncs/{id}", get(t::read))
-            .route("/v1/traefik/restaurations", post(t::restore))
-            .route("/v1/traefik/etat", get(t::state))
-            .route("/v1/traefik/proxy", post(t::proxy))
-            .route("/v1/traefik/proxy/{id}", get(t::proxy_read));
-    }
-    if state.crons.is_some() {
-        use crate::gateway_crons as c;
-        r = r
-            .route("/v1/crons/syncs", post(c::start))
-            .route("/v1/crons/syncs/{id}", get(c::read));
-    }
-    r.layer(middleware::from_fn(no_store)).with_state(state)
+        .route("/api/pipelines", get(pipelines))
+        .route("/api/tasks", axum::routing::post(submit))
+        .route("/api/tasks/{id}", get(read))
+        .route("/api/tasks/{id}/result", get(result))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::from_fn(no_store))
+        .with_state(state)
 }
 
 async fn no_store(req: axum::extract::Request, next: Next) -> Response {
@@ -92,68 +64,49 @@ pub(crate) fn auth(h: &HeaderMap) -> Option<&str> {
     h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())
 }
 
-pub(crate) fn meta(method: &Method, uri: &Uri) -> RequestMeta {
-    RequestMeta {
-        method: if method == Method::GET { "GET" } else { "POST" },
-        path: uri.path().to_string(),
-    }
-}
-
 pub(crate) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"code": code, "message": message}))).into_response()
 }
 
-/// Statut, code et message de chaque échec : même contrat que le proxy Go.
+/// Statut, code et message d'un échec d'authentification (401 jeton invalide, 503 clés indisponibles).
 pub(crate) fn failure(e: DeployError) -> Response {
     match e {
-        DeployError::InvalidToken => error(
-            StatusCode::UNAUTHORIZED,
-            "jeton_invalide",
-            "jeton absent ou invalide",
-        ),
-        DeployError::KeysUnavailable => error(
+        DeployError::KeysUnavailable | DeployError::CoolifyUnavailable(_) => error(
             StatusCode::SERVICE_UNAVAILABLE,
             "service_indisponible",
             "vérification du jeton momentanément indisponible",
         ),
-        DeployError::BadRequest => error(
-            StatusCode::BAD_REQUEST,
-            "requete_invalide",
-            "corps JSON invalide ou champ manquant",
+        _ => error(
+            StatusCode::UNAUTHORIZED,
+            "jeton_invalide",
+            "jeton absent ou invalide",
         ),
-        DeployError::Forbidden => error(StatusCode::FORBIDDEN, "non_autorise", "non autorisé"),
-        DeployError::RateLimited(retry) => {
-            let mut r = error(
-                StatusCode::TOO_MANY_REQUESTS,
-                "trop_de_requetes",
-                "limite de débit atteinte",
-            );
-            r.headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from(retry));
-            r
-        }
-        DeployError::ValueRejected(m) => {
-            error(StatusCode::UNPROCESSABLE_ENTITY, "valeur_refusee", &m)
-        }
-        DeployError::Conflict(m) => error(StatusCode::CONFLICT, "conflit", &m),
-        DeployError::NotFound => error(
-            StatusCode::NOT_FOUND,
-            "introuvable",
-            "déploiement introuvable",
-        ),
-        DeployError::CoolifyUnavailable(m) => {
-            error(StatusCode::BAD_GATEWAY, "coolify_indisponible", &m)
-        }
     }
 }
 
-fn created(c: Created) -> Response {
-    let status = if c.replay {
-        StatusCode::OK
+fn meta() -> RequestMeta {
+    RequestMeta {
+        method: "POST",
+        path: "/api/tasks".into(),
+    }
+}
+
+async fn claims(st: &GatewayState, headers: &HeaderMap) -> Result<Claims, Response> {
+    st.service
+        .authenticate(&meta(), auth(headers))
+        .await
+        .map_err(failure)
+}
+
+/// Une tâche n'est visible que du dépôt qui l'a lancée ; sinon « inconnue », sans distinction.
+async fn own_run(st: &GatewayState, cl: &Claims, id: &str) -> Result<Run, Response> {
+    let unknown = || error(StatusCode::NOT_FOUND, "introuvable", "tâche inconnue");
+    let run = st.runs.get(id).await.map_err(|_| unknown())?;
+    if run.trigger.kind == "github" && run.trigger.actor.eq_ignore_ascii_case(&cl.repository) {
+        Ok(run)
     } else {
-        StatusCode::ACCEPTED
-    };
-    (status, [(header::CONTENT_TYPE, "application/json")], c.json).into_response()
+        Err(unknown())
+    }
 }
 
 async fn healthz(State(st): State<GatewayState>) -> Json<serde_json::Value> {
@@ -164,55 +117,64 @@ async fn healthz(State(st): State<GatewayState>) -> Json<serde_json::Value> {
     }
 }
 
-async fn create(
-    State(st): State<GatewayState>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    body: Body,
-) -> Response {
-    // Corps limité à 8 Ko ; illisible ou trop gros → None, refusé après l'authentification.
-    let bytes = to_bytes(body, MAX_BODY).await.ok();
-    match st
-        .service
-        .create(&meta(&method, &uri), auth(&headers), bytes.as_deref())
-        .await
-    {
-        Ok(c) => created(c),
-        Err(e) => failure(e),
+/// Les pipelines que les workflows peuvent lancer, avec leurs entrées.
+async fn pipelines(State(st): State<GatewayState>, headers: HeaderMap) -> Response {
+    if let Err(r) = claims(&st, &headers).await {
+        return r;
+    }
+    Json(json!(st.runs.github_pipelines())).into_response()
+}
+
+async fn submit(State(st): State<GatewayState>, headers: HeaderMap, body: Bytes) -> Response {
+    let cl = match claims(&st, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let req: TaskBody = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "demande_invalide",
+                "corps JSON invalide (attendu {\"pipeline\": …, \"params\": …})",
+            )
+        }
+    };
+    match st.runs.submit_github(&req.pipeline, cl, req.params).await {
+        Ok(id) => accepted(&req.pipeline, &id),
+        Err(e) => task_error(e),
     }
 }
 
 async fn read(
     State(st): State<GatewayState>,
-    method: Method,
-    uri: Uri,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    match st
-        .service
-        .get(&meta(&method, &uri), auth(&headers), &id)
-        .await
-    {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => failure(e),
+    let cl = match claims(&st, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match own_run(&st, &cl, &id).await {
+        Ok(run) => Json(json!(run)).into_response(),
+        Err(r) => r,
     }
 }
 
-async fn rollback(
+async fn result(
     State(st): State<GatewayState>,
-    method: Method,
-    uri: Uri,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    match st
-        .service
-        .rollback(&meta(&method, &uri), auth(&headers), &id)
-        .await
-    {
-        Ok(c) => created(c),
-        Err(e) => failure(e),
+    let cl = match claims(&st, &headers).await {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    match own_run(&st, &cl, &id).await {
+        Ok(run) => {
+            let own = st.runs.result_for_caller(&run, &cl);
+            result_response(&run, own)
+        }
+        Err(r) => r,
     }
 }

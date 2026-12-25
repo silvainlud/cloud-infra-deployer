@@ -130,6 +130,28 @@ async fn call(
     cookie: Option<&str>,
     post_header: bool,
 ) -> (StatusCode, serde_json::Value) {
+    call_body(app, method, uri, cookie, post_header, None).await
+}
+
+/// Soumet une tâche (`POST /api/tasks`) sans paramètres.
+async fn task(
+    app: &axum::Router,
+    pipeline: &str,
+    cookie: Option<&str>,
+    post_header: bool,
+) -> (StatusCode, serde_json::Value) {
+    let body = serde_json::json!({ "pipeline": pipeline }).to_string();
+    call_body(app, "POST", "/api/tasks", cookie, post_header, Some(body)).await
+}
+
+async fn call_body(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    cookie: Option<&str>,
+    post_header: bool,
+    body: Option<String>,
+) -> (StatusCode, serde_json::Value) {
     let mut b = Request::builder().method(method).uri(uri);
     if let Some(c) = cookie {
         b = b.header(header::COOKIE, format!("deployer_session={c}"));
@@ -139,7 +161,7 @@ async fn call(
     }
     let resp = app
         .clone()
-        .oneshot(b.body(Body::empty()).unwrap())
+        .oneshot(b.body(body.map_or_else(Body::empty, Body::from)).unwrap())
         .await
         .unwrap();
     let status = resp.status();
@@ -155,54 +177,36 @@ async fn api_requires_session_and_role() {
     let d = repo_fixture();
     let (app, op, viewer) = app(d.path());
     assert_eq!(
-        call(&app, "GET", "/api/runs", None, false).await.0,
+        call(&app, "GET", "/api/tasks", None, false).await.0,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        call(&app, "GET", "/api/runs", Some("forged"), false)
+        call(&app, "GET", "/api/tasks", Some("forged"), false)
             .await
             .0,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        call(&app, "GET", "/api/runs", Some(&viewer), false).await.0,
+        call(&app, "GET", "/api/tasks", Some(&viewer), false)
+            .await
+            .0,
         StatusCode::OK
     );
     // viewer ne peut pas lancer ; opérateur sans en-tête CSRF non plus.
     assert_eq!(
-        call(
-            &app,
-            "POST",
-            "/api/pipelines/verification-coherence/runs",
-            Some(&viewer),
-            true
-        )
-        .await
-        .0,
+        task(&app, "verification-coherence", Some(&viewer), true)
+            .await
+            .0,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        call(
-            &app,
-            "POST",
-            "/api/pipelines/verification-coherence/runs",
-            Some(&op),
-            false
-        )
-        .await
-        .0,
+        task(&app, "verification-coherence", Some(&op), false)
+            .await
+            .0,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        call(
-            &app,
-            "POST",
-            "/api/pipelines/inconnue/runs",
-            Some(&op),
-            true
-        )
-        .await
-        .0,
+        task(&app, "inconnue", Some(&op), true).await.0,
         StatusCode::NOT_FOUND
     );
 }
@@ -211,19 +215,12 @@ async fn api_requires_session_and_role() {
 async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findings() {
     let d = repo_fixture();
     let (app, op, _) = app(d.path());
-    let (st, body) = call(
-        &app,
-        "POST",
-        "/api/pipelines/verification-coherence/runs",
-        Some(&op),
-        true,
-    )
-    .await;
+    let (st, body) = task(&app, "verification-coherence", Some(&op), true).await;
     assert_eq!(st, StatusCode::ACCEPTED);
     let id = body["id"].as_str().unwrap().to_string();
     let mut run = serde_json::Value::Null;
     for _ in 0..100 {
-        run = call(&app, "GET", &format!("/api/runs/{id}"), Some(&op), false)
+        run = call(&app, "GET", &format!("/api/tasks/{id}"), Some(&op), false)
             .await
             .1;
         if run["status"] != "running" {
@@ -276,7 +273,7 @@ async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findi
         .unwrap()
         .iter()
         .any(|e| e["kind"] == "diagramme-service-inconnu" && e["status"] == "failed"));
-    let (_, list) = call(&app, "GET", "/api/runs", Some(&op), false).await;
+    let (_, list) = call(&app, "GET", "/api/tasks", Some(&op), false).await;
     assert_eq!(list[0]["id"], id.as_str());
     let (_, view) = call(&app, "GET", "/api/diagram", Some(&op), false).await;
     assert_eq!(view["findings_run"], id.as_str());
@@ -341,16 +338,44 @@ async fn depot_freshness_is_readable_and_the_immediate_sync_is_guarded() {
         .contains("DEPLOYER_REPO_GIT_URL"));
     // La synchronisation est la tâche `depot-synchronisation` : CSRF, rôle opérateur, puis refus expliqué dans le résultat.
     assert_eq!(
-        call(&app, "POST", sync, Some(&op), false).await.0,
+        task(&app, "depot-synchronisation", Some(&op), false)
+            .await
+            .0,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        call(&app, "POST", sync, Some(&viewer), true).await.0,
+        task(&app, "depot-synchronisation", Some(&viewer), true)
+            .await
+            .0,
         StatusCode::FORBIDDEN
     );
-    let (st, v) = call(&app, "POST", sync, Some(&op), true).await;
-    assert_eq!(st, StatusCode::CONFLICT);
-    assert_eq!(v["code"], "synchronisation_impossible");
+    let (st, v) = task(&app, "depot-synchronisation", Some(&op), true).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    let v = finished(&app, &op, v["id"].as_str().unwrap()).await;
+    assert_eq!(
+        v["resultat"]["erreur"]["code"],
+        "synchronisation_impossible"
+    );
+    assert_eq!(v["resultat"]["erreur"]["statut"], 409);
+}
+
+/// Attend la fin d'une tâche et renvoie son résultat (`GET /api/tasks/{id}/result`).
+async fn finished(app: &axum::Router, cookie: &str, id: &str) -> serde_json::Value {
+    for _ in 0..100 {
+        let (st, v) = call(
+            app,
+            "GET",
+            &format!("/api/tasks/{id}/result"),
+            Some(cookie),
+            false,
+        )
+        .await;
+        if st == StatusCode::OK {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("la tâche {id} ne se termine pas");
 }
 
 async fn webhook(app: &axum::Router, event: &str, body: &str, sig: Option<String>) -> StatusCode {
@@ -408,7 +433,7 @@ async fn the_push_webhook_needs_a_secret_and_a_valid_signature_but_no_session() 
     // La synchronisation passe par le répartiteur : une exécution `depot-synchronisation` apparaît dans l'historique.
     let mut seen = false;
     for _ in 0..50 {
-        let (st, t) = call(&app, "GET", "/api/runs", Some(&viewer), false).await;
+        let (st, t) = call(&app, "GET", "/api/tasks", Some(&viewer), false).await;
         assert_eq!(st, StatusCode::OK);
         let t = t.to_string();
         if t.contains("depot-synchronisation") && t.contains("github") {
@@ -475,13 +500,13 @@ async fn compliance_reports_missing_links_and_guards_the_draft_and_the_pull_requ
         app.clone().oneshot(put(&op, true)).await.unwrap().status(),
         StatusCode::CONFLICT
     );
-    let pr = "/api/conformite/pull-request";
+    let pr = "conformite-pull-request";
     assert_eq!(
-        call(&app, "POST", pr, Some(&viewer), true).await.0,
+        task(&app, pr, Some(&viewer), true).await.0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(
-        call(&app, "POST", pr, Some(&op), true).await.0,
-        StatusCode::CONFLICT
-    );
+    let (st, v) = task(&app, pr, Some(&op), true).await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    let v = finished(&app, &op, v["id"].as_str().unwrap()).await;
+    assert_eq!(v["resultat"]["erreur"]["statut"], 409);
 }

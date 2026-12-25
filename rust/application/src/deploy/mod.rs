@@ -3,6 +3,7 @@
 mod application_pipeline;
 pub mod diagnostic;
 pub mod fakes;
+pub mod github_pipelines;
 pub mod ports;
 mod service;
 

@@ -2,7 +2,6 @@ use chrono::{Duration, Utc};
 use deployer_application::deploy::fakes::*;
 use deployer_application::deploy::*;
 use deployer_domain::deploy::{Claims, DeployStatus, ResourcesConfig};
-use deployer_domain::RunStatus;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -34,7 +33,6 @@ struct Env {
     coolify: Arc<FakeCoolify>,
     clock: Arc<ManualClock>,
     journal: Arc<MemJournal>,
-    runs: Arc<MemRuns>,
     store: Arc<MemStateStore>,
     verifier: Arc<StaticVerifier>,
 }
@@ -55,7 +53,6 @@ fn env_with(opts: ServiceOptions, store: Arc<MemStateStore>) -> Env {
     let coolify = Arc::new(FakeCoolify::new());
     let clock = Arc::new(ManualClock::new(Utc::now()));
     let journal = Arc::new(MemJournal::default());
-    let runs = Arc::new(MemRuns::default());
     let verifier = Arc::new(StaticVerifier::default().with(TOKEN, claims()));
     let mut map: HashMap<String, Arc<dyn CoolifyDeployer>> = HashMap::new();
     map.insert("project".into(), coolify.clone());
@@ -65,7 +62,6 @@ fn env_with(opts: ServiceOptions, store: Arc<MemStateStore>) -> Env {
         coolify: map,
         clock: clock.clone(),
         state_store: store.clone(),
-        runs: runs.clone(),
         journal: journal.clone(),
         options: opts,
     })
@@ -75,7 +71,6 @@ fn env_with(opts: ServiceOptions, store: Arc<MemStateStore>) -> Env {
         coolify,
         clock,
         journal,
-        runs,
         store,
         verifier,
     }
@@ -95,6 +90,58 @@ fn meta(method: &'static str, path: &str) -> RequestMeta {
     }
 }
 
+/// Le service reçoit des revendications déjà vérifiées : ces aides rejouent la vérification du jeton avant chaque appel.
+trait WithToken {
+    async fn create_t(
+        &self,
+        m: &RequestMeta,
+        a: Option<&str>,
+        b: Option<&[u8]>,
+    ) -> Result<Created, DeployError>;
+    async fn get_t(
+        &self,
+        m: &RequestMeta,
+        a: Option<&str>,
+        id: &str,
+    ) -> Result<DeploymentView, DeployError>;
+    async fn rollback_t(
+        &self,
+        m: &RequestMeta,
+        a: Option<&str>,
+        id: &str,
+    ) -> Result<Created, DeployError>;
+}
+
+impl WithToken for DeploymentService {
+    async fn create_t(
+        &self,
+        m: &RequestMeta,
+        a: Option<&str>,
+        b: Option<&[u8]>,
+    ) -> Result<Created, DeployError> {
+        let cl = self.authenticate(m, a).await?;
+        self.create(m, &cl, b).await
+    }
+    async fn get_t(
+        &self,
+        m: &RequestMeta,
+        a: Option<&str>,
+        id: &str,
+    ) -> Result<DeploymentView, DeployError> {
+        let cl = self.authenticate(m, a).await?;
+        self.get(m, &cl, id).await
+    }
+    async fn rollback_t(
+        &self,
+        m: &RequestMeta,
+        a: Option<&str>,
+        id: &str,
+    ) -> Result<Created, DeployError> {
+        let cl = self.authenticate(m, a).await?;
+        self.rollback(m, &cl, id).await
+    }
+}
+
 fn bearer() -> Option<String> {
     Some(format!("Bearer {TOKEN}"))
 }
@@ -107,7 +154,7 @@ fn body(res: &str, value: &str, key: &str) -> Vec<u8> {
 
 async fn create(e: &Env, res: &str, value: &str, key: &str) -> Result<Created, DeployError> {
     e.svc
-        .create(
+        .create_t(
             &meta("POST", "/v1/deployments"),
             bearer().as_deref(),
             Some(&body(res, value, key)),
@@ -121,7 +168,7 @@ fn json(c: &Created) -> serde_json::Value {
 
 async fn get(e: &Env, id: &str) -> Result<DeploymentView, DeployError> {
     e.svc
-        .get(&meta("GET", "/v1/deployments/x"), bearer().as_deref(), id)
+        .get_t(&meta("GET", "/v1/deployments/x"), bearer().as_deref(), id)
         .await
 }
 
@@ -173,7 +220,10 @@ async fn token_failures_are_uniform_and_the_audit_log_keeps_the_reason() {
         Some("Bearer "),
         Some("Bearer mauvais"),
     ] {
-        let r = e.svc.create(&m, h, Some(&body("api-prod", "1", "k"))).await;
+        let r = e
+            .svc
+            .create_t(&m, h, Some(&body("api-prod", "1", "k")))
+            .await;
         assert_eq!(r.unwrap_err(), DeployError::InvalidToken, "{h:?}");
     }
     let audits = e.journal.audits.lock().unwrap();
@@ -242,7 +292,7 @@ async fn malformed_bodies_are_refused() {
         ("corps illisible", None),
     ];
     for (name, b) in cases {
-        let r = e.svc.create(&m, h.as_deref(), b.as_deref()).await;
+        let r = e.svc.create_t(&m, h.as_deref(), b.as_deref()).await;
         assert_eq!(r.unwrap_err(), DeployError::BadRequest, "{name}");
     }
     assert!(e.coolify.calls().is_empty());
@@ -267,7 +317,7 @@ async fn authorization_and_value_rules_are_enforced_before_touching_coolify() {
     let b = serde_json::json!({"ressource":"api-fixe","valeur":"1","cle_idempotence":"k","rollback":true}).to_string();
     let r = e
         .svc
-        .create(
+        .create_t(
             &meta("POST", "/v1/deployments"),
             bearer().as_deref(),
             Some(b.as_bytes()),
@@ -366,9 +416,6 @@ async fn a_failed_launch_is_a_502_and_the_key_can_be_retried() {
     *e.coolify.fail_deploy.lock().unwrap() = None;
     let ok = create(&e, "api-prod", "1.1.0", "k1").await.unwrap();
     assert!(!ok.replay);
-    // et l'échec figure dans l'historique
-    let runs = e.runs.0.lock().unwrap();
-    assert!(runs.iter().any(|r| r.status == RunStatus::Failed));
 }
 
 #[tokio::test]
@@ -474,7 +521,7 @@ async fn deployments_are_only_visible_to_the_calling_repository() {
         .insert("autre".into(), other);
     let r = e
         .svc
-        .get(&meta("GET", "/v1/deployments/x"), Some("Bearer autre"), &id)
+        .get_t(&meta("GET", "/v1/deployments/x"), Some("Bearer autre"), &id)
         .await;
     assert_eq!(r.unwrap_err(), DeployError::NotFound);
     // même dépôt mais ref non autorisée désormais : 403
@@ -485,7 +532,7 @@ async fn deployments_are_only_visible_to_the_calling_repository() {
     e.verifier.tokens.lock().unwrap().insert("dev".into(), bad);
     let r = e
         .svc
-        .get(&meta("GET", "/v1/deployments/x"), Some("Bearer dev"), &id)
+        .get_t(&meta("GET", "/v1/deployments/x"), Some("Bearer dev"), &id)
         .await;
     assert_eq!(r.unwrap_err(), DeployError::Forbidden);
 }
@@ -506,14 +553,14 @@ async fn rollback_restores_the_previous_value_and_marks_the_parent_restored() {
     // refusé tant que le déploiement est en cours
     let r = e
         .svc
-        .rollback(&meta("POST", "/x"), bearer().as_deref(), &id)
+        .rollback_t(&meta("POST", "/x"), bearer().as_deref(), &id)
         .await
         .unwrap_err();
     assert!(matches!(r, DeployError::Conflict(m) if m.contains("encore en cours")));
     finish_ok(&e, &id).await;
     let rb = e
         .svc
-        .rollback(&meta("POST", "/x"), bearer().as_deref(), &id)
+        .rollback_t(&meta("POST", "/x"), bearer().as_deref(), &id)
         .await
         .unwrap();
     assert!(!rb.replay);
@@ -523,7 +570,7 @@ async fn rollback_restores_the_previous_value_and_marks_the_parent_restored() {
     // rejouer la demande renvoie le même rollback
     let again = e
         .svc
-        .rollback(&meta("POST", "/x"), bearer().as_deref(), &id)
+        .rollback_t(&meta("POST", "/x"), bearer().as_deref(), &id)
         .await
         .unwrap();
     assert!(again.replay);
@@ -531,7 +578,7 @@ async fn rollback_restores_the_previous_value_and_marks_the_parent_restored() {
     // un rollback ne s'annule pas
     let r = e
         .svc
-        .rollback(&meta("POST", "/x"), bearer().as_deref(), &child_id)
+        .rollback_t(&meta("POST", "/x"), bearer().as_deref(), &child_id)
         .await
         .unwrap_err();
     assert!(matches!(r, DeployError::Conflict(m) if m.contains("ne peut pas être annulé")));
@@ -555,7 +602,7 @@ async fn rollback_is_refused_without_a_remembered_value_or_permission() {
     finish_ok(&e, &id).await;
     let r = e
         .svc
-        .rollback(&meta("POST", "/x"), bearer().as_deref(), &id)
+        .rollback_t(&meta("POST", "/x"), bearer().as_deref(), &id)
         .await
         .unwrap_err();
     assert!(matches!(r, DeployError::Conflict(m) if m.contains("aucune ancienne valeur")));
@@ -565,42 +612,14 @@ async fn rollback_is_refused_without_a_remembered_value_or_permission() {
         .to_string();
     let r = e
         .svc
-        .rollback(&meta("POST", "/x"), bearer().as_deref(), &fixe)
+        .rollback_t(&meta("POST", "/x"), bearer().as_deref(), &fixe)
         .await
         .unwrap_err();
     assert!(matches!(r, DeployError::Conflict(m) if m.contains("non autorisé")));
 }
 
 #[tokio::test]
-async fn deployments_are_listed_as_github_runs_with_traces_and_a_report() {
-    let e = env();
-    let id = json(&create(&e, "api-prod", "1.1.0", "k1").await.unwrap())["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    {
-        let runs = e.runs.0.lock().unwrap();
-        let r = runs.iter().find(|r| r.id == id).unwrap();
-        assert_eq!(
-            (
-                r.pipeline.as_str(),
-                r.trigger.kind.as_str(),
-                r.trigger.actor.as_str()
-            ),
-            ("deploiement", "github", "ludwig")
-        );
-        assert_eq!(r.status, RunStatus::Running);
-        assert!(r.events.iter().any(|ev| ev.step == "Demande"));
-    }
-    finish_ok(&e, &id).await;
-    let runs = e.runs.0.lock().unwrap();
-    let r = runs.iter().find(|r| r.id == id).unwrap();
-    assert_eq!(r.status, RunStatus::Succeeded);
-    assert!(r.finished_at.is_some() && r.report.as_ref().unwrap().findings.is_empty());
-}
-
-#[tokio::test]
-async fn neither_the_token_nor_anything_secret_reaches_the_journal_or_the_history() {
+async fn neither_the_token_nor_anything_secret_reaches_the_journal_or_the_state() {
     let e = env();
     let id = json(&create(&e, "api-prod", "1.1.0", "k1").await.unwrap())["id"]
         .as_str()
@@ -609,8 +628,6 @@ async fn neither_the_token_nor_anything_secret_reaches_the_journal_or_the_histor
     e.coolify.set_status("failed", "");
     get(&e, &id).await.unwrap();
     assert!(!e.journal.dump().contains(TOKEN));
-    let runs = format!("{:?}", e.runs.0.lock().unwrap());
-    assert!(!runs.contains(TOKEN));
     assert!(!e.store.0.lock().unwrap().clone().unwrap().contains(TOKEN));
 }
 
@@ -646,7 +663,6 @@ async fn startup_fails_on_a_corrupt_state_or_a_missing_coolify_client() {
         },
         clock: Arc::new(ManualClock::new(Utc::now())),
         state_store: store,
-        runs: Arc::new(MemRuns::default()),
         journal: Arc::new(MemJournal::default()),
         options: ServiceOptions::default(),
     };

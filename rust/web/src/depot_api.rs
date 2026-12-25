@@ -3,23 +3,21 @@
 //! Lecture : tout compte autorisé. Synchroniser : rôle opérateur et en-tête `X-Requested-With: deployer` ; l'action est journalisée
 //! avec l'acteur et l'origine de la cible, jamais l'adresse complète (elle peut porter un jeton).
 
-use crate::routes::{require_header, ApiError, Authed, Shared};
+use crate::routes::{ApiError, Authed, Shared};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_application::depot::{parse_max_age, DepotService};
 use deployer_application::{task_pipelines, InfraRepo, RepoSync, RunService, TaskError};
-use deployer_domain::{Action, Trigger};
+use deployer_domain::Trigger;
 use serde_json::json;
 use std::sync::Arc;
 
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/depot", get(state))
-        .route("/api/depot/synchroniser", post(sync_now))
         .route("/api/depot/webhook", post(webhook))
 }
 
@@ -127,44 +125,6 @@ async fn state(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::
         )
     })?;
     Ok(Json(json!(s)))
-}
-
-async fn sync_now(
-    State(st): State<Shared>,
-    Authed(s): Authed,
-    headers: HeaderMap,
-) -> Result<axum::response::Response, ApiError> {
-    require_header(&headers)?;
-    if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "role_insuffisant",
-            "le rôle opérateur (admin) est requis pour synchroniser le dépôt".into(),
-        ));
-    }
-    let who = if s.identity.name.is_empty() {
-        s.identity.subject.clone()
-    } else {
-        s.identity.name.clone()
-    };
-    service(&st)?;
-    // Passe par la tâche `depot-synchronisation` (tracée dans l'historique) ; la route attend son résultat.
-    Ok(
-        match crate::tasks_api::run_and_wait(
-            &st,
-            deployer_application::task_pipelines::DEPOT_SYNC,
-            who.clone(),
-        )
-        .await
-        {
-            Ok(r) => {
-                tracing::info!(acteur = %who, sha = ?r["sha"], change = ?r["modifie"], "dépôt : synchronisation immédiate demandée");
-                Json(json!({"ok": true, "revision": r["sha"], "change": r["modifie"]}))
-                    .into_response()
-            }
-            Err(resp) => resp,
-        },
-    )
 }
 
 /// Webhook GitHub `push` : signature HMAC-SHA256 obligatoire (`DEPLOYER_REPO_WEBHOOK_SECRET`), pas de session. Répond tout de suite (202) et

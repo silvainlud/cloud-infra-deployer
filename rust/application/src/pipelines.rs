@@ -16,9 +16,15 @@ pub struct RunContext {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) steps: Arc<Mutex<Vec<StepReport>>>,
     pub(crate) params: serde_json::Value,
+    /// Revendications du jeton GitHub quand la tâche vient d'un workflow ; `None` pour l'interface et le minuteur.
+    pub(crate) claims: Option<deployer_domain::deploy::Claims>,
 }
 
 impl RunContext {
+    /// Revendications du workflow GitHub appelant (`None` si la tâche vient de l'interface).
+    pub fn claims(&self) -> Option<&deployer_domain::deploy::Claims> {
+        self.claims.as_ref()
+    }
     /// Paramètres du lancement (`null` si aucun) : la pipeline les relit, ils ne contiennent jamais de secret.
     pub fn params(&self) -> &serde_json::Value {
         &self.params
@@ -173,9 +179,47 @@ impl StepOutcome {
     }
 }
 
+/// Qui peut soumettre une tâche : la session de l'interface, ou un workflow GitHub (jeton OIDC, revendications épinglées).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audience {
+    Interface,
+    Github,
+}
+
 #[async_trait]
 pub trait Pipeline: Send + Sync {
     fn spec(&self) -> PipelineSpec;
+    /// Public de la pipeline : une tâche d'interface n'est pas lançable par un workflow, et inversement.
+    fn audience(&self) -> Audience {
+        Audience::Interface
+    }
+    /// Admission avant la création de l'exécution : droits (revendications GitHub, liste blanche), limitation de débit, puis
+    /// contrôle des entrées. Renvoie les entrées normalisées. Par défaut, seul le contrôle des entrées (`validate`).
+    fn admit(
+        &self,
+        _claims: Option<&deployer_domain::deploy::Claims>,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, crate::runs::TaskError> {
+        self.validate(params)
+            .map_err(crate::runs::TaskError::Invalid)
+    }
+    /// Clé d'exclusion : deux tâches de même clé ne tournent pas ensemble (409). Par défaut, une seule exécution par pipeline.
+    fn concurrency_key(&self, _params: &serde_json::Value) -> String {
+        self.spec().id
+    }
+    /// Entrées telles qu'elles sont enregistrées avec l'exécution (résumé des gros lots, jamais de secret).
+    fn stored_params(&self, params: &serde_json::Value) -> serde_json::Value {
+        params.clone()
+    }
+    /// Résultat rendu au workflow qui a soumis la tâche, quand il diffère de celui de l'historique (ex. URL de ping des crons,
+    /// réservées au dépôt appelant).
+    fn result_for_caller(
+        &self,
+        _run: &Run,
+        _claims: &deployer_domain::deploy::Claims,
+    ) -> Option<serde_json::Value> {
+        None
+    }
     /// Le statut du run est « échec » si le rapport contient une erreur ou si l'exécution échoue.
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError>;
     /// Contrôle des entrées avant la création de l'exécution : une phrase par problème. Renvoie les entrées normalisées
@@ -247,6 +291,14 @@ impl PipelineRegistry {
     }
     pub fn specs(&self) -> Vec<PipelineSpec> {
         self.items.iter().map(|p| p.spec()).collect()
+    }
+    /// Pipelines de l'un des deux publics, avec leurs entrées.
+    pub fn specs_for(&self, audience: Audience) -> Vec<PipelineSpec> {
+        self.items
+            .iter()
+            .filter(|p| p.audience() == audience)
+            .map(|p| p.spec())
+            .collect()
     }
 }
 

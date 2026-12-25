@@ -75,12 +75,13 @@ fn app(
         })
     });
     let ui = Arc::new(BackupsUi::new(Arc::new(source)));
-    let pipelines = PipelineRegistry::default()
-        .with(Arc::new(ConsistencyPipeline {
-            repo: repo.clone(),
-            coolify: Arc::new(NoCoolify),
-        }))
-        .with(Arc::new(BackupsSyncPipeline { ui: ui.clone() }));
+    let mut pipelines = PipelineRegistry::default().with(Arc::new(ConsistencyPipeline {
+        repo: repo.clone(),
+        coolify: Arc::new(NoCoolify),
+    }));
+    if with_backups {
+        pipelines = pipelines.with(Arc::new(BackupsSyncPipeline { ui: ui.clone() }));
+    }
     let runs = RunService::new(
         pipelines,
         Arc::new(MemRunStore::default()),
@@ -140,8 +141,8 @@ async fn volet_inactif_ou_sans_session() {
     let (app, op, viewer) = app(false, None, PathBuf::from("/nonexistent"));
     for (m, u) in [
         ("GET", "/api/sauvegardes"),
-        ("POST", "/api/sauvegardes/sync"),
-        ("GET", "/api/sauvegardes/sync/x"),
+        ("POST", "/api/tasks"),
+        ("GET", "/api/tasks/x"),
     ] {
         assert_eq!(
             call(&app, m, u, None, None).await.0,
@@ -154,15 +155,36 @@ async fn volet_inactif_ou_sans_session() {
         (s, v["code"].as_str()),
         (StatusCode::NOT_FOUND, Some("sauvegardes_inactives"))
     );
-    let (s, _) = call(
-        &app,
+    // Volet inactif : la pipeline n'est pas enregistrée, la tâche est inconnue.
+    let (s, v) = task(&app, &op, json!({"apply": false})).await;
+    assert_eq!(
+        (s, v["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("pipeline_inconnue"))
+    );
+}
+
+/// Soumet la tâche `sauvegardes-sync` (`POST /api/tasks`).
+async fn task(app: &axum::Router, cookie: &str, params: Value) -> (StatusCode, Value) {
+    call(
+        app,
         "POST",
-        "/api/sauvegardes/sync",
-        Some(&op),
-        Some(json!({})),
+        "/api/tasks",
+        Some(cookie),
+        Some(json!({"pipeline": "sauvegardes-sync", "params": params})),
     )
-    .await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
+    .await
+}
+
+/// Attend la fin de la tâche et renvoie son exécution complète.
+async fn finished(app: &axum::Router, cookie: &str, id: &str) -> Value {
+    for _ in 0..200 {
+        let (_, v) = call(app, "GET", &format!("/api/tasks/{id}"), Some(cookie), None).await;
+        if v["status"] != "running" && v["status"] != "pending" {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("la tâche {id} ne se termine pas");
 }
 
 #[tokio::test]
@@ -188,40 +210,23 @@ async fn synchro_reservee_a_l_operateur_et_refusee_si_le_plan_est_invalide() {
         Some("/nonexistent/jobs.yaml".into()),
         PathBuf::from("/nonexistent"),
     );
-    let (s, v) = call(
-        &app,
-        "POST",
-        "/api/sauvegardes/sync",
-        Some(&viewer),
-        Some(json!({"dry_run": true})),
-    )
-    .await;
+    let (s, v) = task(&app, &viewer, json!({"apply": false})).await;
     assert_eq!(
         (s, v["code"].as_str()),
         (StatusCode::FORBIDDEN, Some("role_insuffisant"))
     );
-    let (s, v) = call(
-        &app,
-        "POST",
-        "/api/sauvegardes/sync",
-        Some(&op),
-        Some(json!({})),
-    )
-    .await;
+    // Entrée inconnue : refusée avant toute exécution.
+    let (s, v) = task(&app, &op, json!({"dry_run": true})).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    // jobs.yaml illisible : la tâche démarre puis échoue, avec la raison dans l'exécution.
+    let (s, v) = task(&app, &op, json!({})).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let run = finished(&app, &op, v["id"].as_str().unwrap()).await;
+    assert_eq!(run["status"], "failed", "{run}");
     assert_eq!(
-        (s, v["code"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("demande_invalide"))
-    );
-    assert_eq!(
-        call(
-            &app,
-            "GET",
-            "/api/sauvegardes/sync/inconnu",
-            Some(&viewer),
-            None
-        )
-        .await
-        .0,
+        call(&app, "GET", "/api/tasks/inconnu", Some(&viewer), None)
+            .await
+            .0,
         StatusCode::NOT_FOUND
     );
 }
@@ -250,13 +255,9 @@ async fn vue_reelle_sans_secret_et_simulation_par_defaut() {
             "{secret} dans la vue"
         );
     }
-    // le volet exige des variables d'environnement absentes : 400 explicite (noms seulement), jamais 500
-    let (s, v) = call(&app, "POST", "/api/sauvegardes/sync", Some(&op), None).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
-    assert!(
-        v["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("variables d'environnement absentes")),
-        "{v}"
-    );
+    // Les variables d'environnement absentes sont nommées (noms seulement) dans l'exécution, jamais une erreur 500.
+    let (s, v) = task(&app, &op, json!({})).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let run = finished(&app, &op, v["id"].as_str().unwrap()).await;
+    assert!(run.to_string().contains("variables manquantes"), "{run}");
 }

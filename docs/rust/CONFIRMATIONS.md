@@ -22,7 +22,7 @@ sont pas touchés : la description de la pull request rappelle de relancer `make
 2. `PUT /api/confirmations/decision` enregistre `confirme`, `infirme` ou `attente` dans la table SQLite `confirmation_decisions`
    (migration `0005`), dans la base partagée du deployer. Rôle **opérateur** (groupes `DEPLOYER_OPERATOR_GROUPS`) et en-tête
    `X-Requested-With: deployer`.
-3. `POST /api/confirmations/pull-request` (même rôle) applique les décisions non encore proposées sur le contenu lu, puis, via l'API
+3. la tâche `confirmations-pull-request` (`POST /api/tasks`, même rôle) applique les décisions non encore proposées sur le contenu lu, puis, via l'API
    GitHub : lit la tête de la base, **vérifie que chaque fichier distant est identique à celui lu** (sinon `409`, rien n'est créé),
    crée un arbre et **un commit**, la branche `confirmations/AAAAMMJJ-HHMMSS` et la pull request. Les décisions sont alors rattachées à
    la pull request (lien sur les cartes). En cas d'échec après la création de la branche, elle est supprimée ; le brouillon est conservé.

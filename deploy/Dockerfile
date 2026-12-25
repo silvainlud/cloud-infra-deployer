@@ -28,8 +28,8 @@ ENV DEPLOYER_VERSION=${VERSION} \
 # Base SQLite (runs, traces, état des déploiements, opérations Traefik/crons/sauvegardes), verrou et historique du proxy Traefik :
 # volume à conserver et à sauvegarder (voir docs/rust/SQLITE-CLOUD-INFRA.md). Un seul processus écrit dedans.
 VOLUME /data
-# 8080 : interface web et API (derrière le VPN) ; 8081 : proxy de déploiement /v1/* (exposé à GitHub, actif si
-# DEPLOY_RESSOURCES_FILE est défini ; DEPLOY_LISTEN le déplace), avec /v1/sauvegardes, /v1/traefik et /v1/crons selon la configuration.
+# 8080 : interface web et API (derrière le VPN) ; 8081 : tâches des workflows GitHub, /api/tasks par jeton OIDC (exposé à GitHub, actif si
+# DEPLOY_RESSOURCES_FILE est défini ; DEPLOY_LISTEN le déplace), avec les tâches sauvegardes, traefik et crons selon la configuration.
 # Un seul mode de lancement (DEPLOYER_MODE n'existe plus) : la sonde `sante` suit DEPLOYER_LISTEN (8080).
 EXPOSE 8080 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/deployer-web", "sante"]

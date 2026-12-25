@@ -7,8 +7,7 @@
 use crate::routes::{require_header, ApiError, Authed, Shared};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use deployer_application::compliance::{ChangeSource, ComplianceService, LinksService};
 use deployer_application::{AppError, CoolifyReader, InfraRepo, SystemClock};
@@ -20,7 +19,6 @@ use std::sync::Arc;
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/conformite", get(tracking))
-        .route("/api/conformite/pull-request", post(propose))
         .route("/api/conformite/coolify", get(coolify_overview))
         .route("/api/conformite/coolify/brouillon", put(coolify_draft))
 }
@@ -144,31 +142,4 @@ async fn coolify_draft(
     .map_err(app_err)?;
     tracing::info!(acteur = %who, stack = %body.stack, action = %body.action, "conformité : brouillon .coolify.yaml modifié");
     Ok(Json(json!({"ok": true})))
-}
-
-/// Proposition de pull request : passe par la tâche `COMPLIANCE_PR` (tracée), la route attend son résultat.
-async fn propose(
-    State(st): State<Shared>,
-    Authed(s): Authed,
-    headers: HeaderMap,
-) -> Result<Response, ApiError> {
-    require_header(&headers)?;
-    let who = operator(&s)?;
-    // La configuration doit exister : même 404 qu'avant la migration vers les tâches.
-    st.operations.compliance.as_ref().ok_or_else(inactive)?;
-    Ok(
-        match crate::tasks_api::run_and_wait(
-            &st,
-            deployer_application::task_pipelines::COMPLIANCE_PR,
-            who.clone(),
-        )
-        .await
-        {
-            Ok(pr) => {
-                tracing::info!(acteur = %who, pr = %pr["url"], "conformité : pull request créée");
-                (StatusCode::CREATED, Json(pr)).into_response()
-            }
-            Err(r) => r,
-        },
-    )
 }

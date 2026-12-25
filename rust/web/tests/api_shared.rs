@@ -1,4 +1,4 @@
-//! Interface (mode `ui`) devant la base partagée avec le proxy : `/api/traefik`, `/api/crons` et `/api/runs` montrent ce que l'autre
+//! Interface (mode `ui`) devant la base partagée avec le proxy : `/api/traefik`, `/api/crons` et `/api/tasks` montrent ce que l'autre
 //! processus a écrit, et présentent « interrompue » une opération sans signe de vie.
 
 use axum::body::Body;
@@ -129,7 +129,7 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     );
     let c = get("/api/crons").await;
     assert_eq!(c["operations"][0]["id"], "c1");
-    let r = get("/api/runs").await;
+    let r = get("/api/tasks").await;
     assert!(r
         .as_array()
         .unwrap()
@@ -154,7 +154,7 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     assert!(t["deploye"].is_object());
     assert_eq!(t["operations"][0]["etat"], "echec");
     assert_eq!(t["verrou"]["verrou"], false);
-    let r = get("/api/runs").await;
+    let r = get("/api/tasks").await;
     assert!(r
         .as_array()
         .unwrap()

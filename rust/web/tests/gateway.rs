@@ -1,10 +1,12 @@
-//! Routes `/v1/*` du proxy de déploiement : contrat HTTP (statuts, codes d'erreur, en-têtes) avec des faux en mémoire.
+//! Écoute exposée à GitHub : l'API de tâches (`/api/tasks`) authentifiée par le jeton OIDC de GitHub Actions. Contrat HTTP (statuts, codes
+//! d'erreur, en-têtes) du déploiement et de son retour arrière, avec des faux en mémoire. Les autres volets ont leurs fichiers.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use chrono::Utc;
 use deployer_adapters::{FsInfraRepo, MemRunStore};
 use deployer_application::deploy::fakes::*;
+use deployer_application::deploy::github_pipelines::{DeployPipeline, RollbackPipeline};
 use deployer_application::deploy::*;
 use deployer_application::{PipelineRegistry, QueryService, RunService, SystemClock};
 use deployer_domain::deploy::{Claims, ResourcesConfig};
@@ -12,6 +14,7 @@ use deployer_domain::{Identity, Policy, Role};
 use deployer_web::auth::Session;
 use deployer_web::{gateway_router, router, AppState, AuthMode, GatewayState, Sessions};
 use http_body_util::BodyExt;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tower::ServiceExt;
@@ -26,8 +29,15 @@ ressources:
     depots: [silvainlud/api]
     environnements: [production]
     variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$', rollback: true }
+  autre:
+    serveur: project
+    uuid: "bbbbbbbbbbbbbbbbbbbbbbbb"
+    depots: [silvainlud/autre]
+    environnements: [production]
+    variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$' }
 "#;
 const TOKEN: &str = "jeton-github-de-test";
+const OTHER: &str = "jeton-autre-depot";
 
 struct Env {
     gw: axum::Router,
@@ -35,52 +45,71 @@ struct Env {
     op_cookie: String,
     coolify: Arc<FakeCoolify>,
     verifier: Arc<StaticVerifier>,
+    journal: Arc<MemJournal>,
 }
 
-fn claims() -> Claims {
+fn claims(repo: &str) -> Claims {
     Claims {
-        repository: "silvainlud/api".into(),
+        repository: format!("silvainlud/{repo}"),
         git_ref: "refs/heads/main".into(),
         environment: "production".into(),
         repository_owner_id: "1".into(),
-        job_workflow_ref: "silvainlud/api/.github/workflows/d.yml@refs/heads/main".into(),
+        job_workflow_ref: format!("silvainlud/{repo}/.github/workflows/d.yml@refs/heads/main"),
         actor: "ludwig".into(),
         ..Default::default()
     }
 }
 
 fn env(rate_repo: usize) -> Env {
-    let runs = Arc::new(MemRunStore::default());
+    let store = Arc::new(MemRunStore::default());
     let coolify = Arc::new(FakeCoolify::new());
-    let verifier = Arc::new(StaticVerifier::default().with(TOKEN, claims()));
-    let service = DeploymentService::new(ServiceParts {
-        config: Arc::new(ResourcesConfig::parse(YAML).unwrap()),
-        verifier: verifier.clone(),
-        coolify: HashMap::from([(
-            "project".to_string(),
-            coolify.clone() as Arc<dyn CoolifyDeployer>,
-        )]),
-        clock: Arc::new(ManualClock::new(Utc::now())),
-        state_store: Arc::new(MemStateStore::default()),
-        runs: runs.clone(),
-        journal: Arc::new(MemJournal::default()),
-        options: ServiceOptions {
-            rate_per_repository: rate_repo,
-            ..Default::default()
-        },
-    })
-    .unwrap();
+    let journal = Arc::new(MemJournal::default());
+    let verifier = Arc::new(
+        StaticVerifier::default()
+            .with(TOKEN, claims("api"))
+            .with(OTHER, claims("autre")),
+    );
+    let service = Arc::new(
+        DeploymentService::new(ServiceParts {
+            config: Arc::new(ResourcesConfig::parse(YAML).unwrap()),
+            verifier: verifier.clone(),
+            coolify: HashMap::from([(
+                "project".to_string(),
+                coolify.clone() as Arc<dyn CoolifyDeployer>,
+            )]),
+            clock: Arc::new(ManualClock::new(Utc::now())),
+            state_store: Arc::new(MemStateStore::default()),
+            journal: journal.clone(),
+            options: ServiceOptions {
+                rate_per_repository: rate_repo,
+                ..Default::default()
+            },
+        })
+        .unwrap(),
+    );
+    let mut deploy = DeployPipeline::new(service.clone());
+    deploy.poll = std::time::Duration::from_millis(5);
+    let mut rollback = RollbackPipeline::new(service.clone());
+    rollback.poll = std::time::Duration::from_millis(5);
+    let runs = RunService::new(
+        PipelineRegistry::default()
+            .with(Arc::new(deploy))
+            .with(Arc::new(rollback))
+            .with(Arc::new(deployer_application::ConsistencyPipeline {
+                repo: Arc::new(FsInfraRepo::new("/nonexistent")),
+                coolify: Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
+            })),
+        store,
+        Arc::new(SystemClock),
+    );
     let gw = gateway_router(GatewayState {
-        service: Arc::new(service),
+        service,
+        runs: runs.clone(),
         version: "9.9.9".into(),
-        backups: None,
-        traefik: None,
-        crons: None,
     });
 
-    // Interface sur le même historique de runs.
+    // Interface sur le même répartiteur et le même historique.
     let repo = Arc::new(FsInfraRepo::new("/nonexistent"));
-    let run_service = RunService::new(PipelineRegistry::default(), runs, Arc::new(SystemClock));
     let sessions = Sessions::default();
     let who = Identity {
         subject: "op".into(),
@@ -97,8 +126,8 @@ fn env(rate_repo: usize) -> Env {
             repo.clone(),
             Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
         )),
-        queries: QueryService::new(repo, run_service.clone()),
-        runs: run_service,
+        queries: QueryService::new(repo, runs.clone()),
+        runs,
         auth: AuthMode::Dev(who),
         policy: Policy::default(),
         sessions,
@@ -113,25 +142,31 @@ fn env(rate_repo: usize) -> Env {
         op_cookie,
         coolify,
         verifier,
+        journal,
     }
 }
 
 struct Reply {
     status: StatusCode,
     headers: axum::http::HeaderMap,
-    json: serde_json::Value,
+    json: Value,
 }
 
 async fn send(
     app: &axum::Router,
     method: &str,
     uri: &str,
-    token: Option<&str>,
+    auth: (Option<&str>, Option<&str>),
     body: Option<&str>,
 ) -> Reply {
     let mut b = Request::builder().method(method).uri(uri);
-    if let Some(t) = token {
+    if let Some(t) = auth.0 {
         b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    if let Some(c) = auth.1 {
+        b = b
+            .header(header::COOKIE, format!("deployer_session={c}"))
+            .header("x-requested-with", "deployer");
     }
     let resp = app
         .clone()
@@ -143,18 +178,53 @@ async fn send(
     Reply {
         status,
         headers,
-        json: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        json: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     }
 }
 
-fn demand(res: &str, value: &str, key: &str) -> String {
-    serde_json::json!({"ressource": res, "valeur": value, "cle_idempotence": key}).to_string()
+fn params(res: &str, value: &str, key: &str) -> Value {
+    json!({"ressource": res, "valeur": value, "cle_idempotence": key})
+}
+
+fn task(pipeline: &str, params: &Value) -> String {
+    json!({"pipeline": pipeline, "params": params}).to_string()
+}
+
+/// Soumet une tâche de déploiement avec le jeton du dépôt `api`.
+async fn deploy(e: &Env, res: &str, value: &str, key: &str) -> Reply {
+    send(
+        &e.gw,
+        "POST",
+        "/api/tasks",
+        (Some(TOKEN), None),
+        Some(&task("deploiement", &params(res, value, key))),
+    )
+    .await
+}
+
+/// Relit le résultat jusqu'à la fin de la tâche (200).
+async fn finished(e: &Env, token: &str, id: &str) -> Reply {
+    for _ in 0..1000 {
+        let r = send(
+            &e.gw,
+            "GET",
+            &format!("/api/tasks/{id}/result"),
+            (Some(token), None),
+            None,
+        )
+        .await;
+        if r.status != StatusCode::ACCEPTED {
+            return r;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("tâche {id} non terminée");
 }
 
 #[tokio::test]
 async fn healthz_reports_the_published_version_and_responses_are_never_cached() {
     let e = env(20);
-    let r = send(&e.gw, "GET", "/healthz", None, None).await;
+    let r = send(&e.gw, "GET", "/healthz", (None, None), None).await;
     assert_eq!(
         (
             r.status,
@@ -164,7 +234,7 @@ async fn healthz_reports_the_published_version_and_responses_are_never_cached() 
         (StatusCode::OK, Some("ok"), Some("9.9.9"))
     );
     assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
-    let r = send(&e.gw, "POST", "/v1/deployments", None, Some("{}")).await;
+    let r = send(&e.gw, "POST", "/api/tasks", (None, None), Some("{}")).await;
     assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
 }
 
@@ -175,33 +245,32 @@ async fn a_missing_or_bad_token_is_a_uniform_401() {
         let r = send(
             &e.gw,
             "POST",
-            "/v1/deployments",
-            t,
-            Some(&demand("api-prod", "1", "k")),
+            "/api/tasks",
+            (t, None),
+            Some(&task("deploiement", &params("api-prod", "1", "k"))),
         )
         .await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
         assert_eq!(
             r.json,
-            serde_json::json!({"code": "jeton_invalide", "message": "jeton absent ou invalide"})
+            json!({"code": "jeton_invalide", "message": "jeton absent ou invalide"})
         );
     }
-    let r = send(&e.gw, "GET", "/v1/deployments/dep_x", None, None).await;
-    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    for path in [
+        "/api/tasks/run-x",
+        "/api/tasks/run-x/result",
+        "/api/pipelines",
+    ] {
+        let r = send(&e.gw, "GET", path, (None, None), None).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
 }
 
 #[tokio::test]
 async fn unreachable_github_keys_are_a_retryable_503() {
     let e = env(20);
     *e.verifier.keys_down.lock().unwrap() = true;
-    let r = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "1", "k")),
-    )
-    .await;
+    let r = deploy(&e, "api-prod", "1", "k").await;
     assert_eq!(
         (r.status, r.json["code"].as_str()),
         (
@@ -212,154 +281,153 @@ async fn unreachable_github_keys_are_a_retryable_503() {
 }
 
 #[tokio::test]
-async fn a_full_deployment_over_http_with_replay_polling_and_rollback() {
+async fn a_full_deployment_over_the_task_api_with_replay_conflict_and_rollback() {
     let e = env(20);
     e.coolify
         .set_env_value("aaaaaaaaaaaaaaaaaaaaaaaa", "IMAGE_TAG", "1.0.0");
-    let r = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "2.0.0", "k1")),
-    )
-    .await;
-    assert_eq!(r.status, StatusCode::ACCEPTED);
-    assert_eq!(r.headers[header::CONTENT_TYPE], "application/json");
+    let r = deploy(&e, "api-prod", "2.0.0", "k1").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.json);
     let id = r.json["id"].as_str().unwrap().to_string();
+    assert_eq!(r.json["pipeline"], "deploiement");
+    assert_eq!(r.headers[header::LOCATION], format!("/api/tasks/{id}"));
+    assert_eq!(r.json["resultat"], format!("/api/tasks/{id}/result"));
+
+    // Une autre demande pour la même ressource, tant que la première tourne : 409.
+    let busy = deploy(&e, "api-prod", "3.0.0", "k2").await;
     assert_eq!(
-        (
-            r.json["statut"].as_str(),
-            r.json["ancienne_valeur"].as_str()
-        ),
-        (Some("en_attente"), Some("1.0.0"))
+        (busy.status, busy.json["code"].as_str()),
+        (StatusCode::CONFLICT, Some("deja_en_cours"))
     );
 
-    let replay = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "2.0.0", "k1")),
-    )
-    .await;
-    assert_eq!(
-        (replay.status, &replay.json["id"]),
-        (StatusCode::OK, &r.json["id"])
-    );
-
-    let conflict = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "3.0.0", "k2")),
-    )
-    .await;
-    assert_eq!(
-        (conflict.status, conflict.json["code"].as_str()),
-        (StatusCode::CONFLICT, Some("conflit"))
-    );
-
-    e.coolify.set_status("finished", "running:healthy");
-    let g = send(
+    // Le déploiement Coolify est en attente : le résultat répond 202 tant que la tâche tourne.
+    let running = send(
         &e.gw,
         "GET",
-        &format!("/v1/deployments/{id}"),
-        Some(TOKEN),
+        &format!("/api/tasks/{id}/result"),
+        (Some(TOKEN), None),
         None,
     )
     .await;
-    assert_eq!(g.status, StatusCode::OK);
+    assert_eq!(running.status, StatusCode::ACCEPTED);
+    assert_eq!(running.json["termine"], false);
+
+    e.coolify.set_status("finished", "running:healthy");
+    let done = finished(&e, TOKEN, &id).await;
+    assert_eq!(done.status, StatusCode::OK);
+    assert_eq!(done.json["statut"], "succeeded", "{}", done.json);
+    let res = &done.json["resultat"];
     assert_eq!(
         (
-            g.json["statut"].as_str(),
-            g.json["sante"].as_str(),
-            g.json["ressource"].as_str()
+            res["statut"].as_str(),
+            res["sante"].as_str(),
+            res["ressource"].as_str(),
+            res["ancienne_valeur"].as_str()
         ),
-        (Some("termine"), Some("running:healthy"), Some("api-prod"))
+        (
+            Some("termine"),
+            Some("running:healthy"),
+            Some("api-prod"),
+            Some("1.0.0")
+        )
     );
+    let dep_id = res["deploiement_id"].as_str().unwrap().to_string();
 
+    // Rejeu idempotent : même clé, mêmes entrées, même déploiement, sans rappeler Coolify.
+    let again = deploy(&e, "api-prod", "2.0.0", "k1").await;
+    let again = finished(&e, TOKEN, again.json["id"].as_str().unwrap()).await;
+    assert_eq!(again.json["resultat"]["deploiement_id"], dep_id.as_str());
+
+    // Retour arrière : une tâche à part, qui rétablit l'ancienne valeur.
     let rb = send(
         &e.gw,
         "POST",
-        &format!("/v1/deployments/{id}/rollback"),
-        Some(TOKEN),
-        None,
+        "/api/tasks",
+        (Some(TOKEN), None),
+        Some(&task("deploiement-retour-arriere", &json!({"id": dep_id}))),
     )
     .await;
-    assert_eq!(rb.status, StatusCode::ACCEPTED);
+    assert_eq!(rb.status, StatusCode::ACCEPTED, "{}", rb.json);
+    let rb = finished(&e, TOKEN, rb.json["id"].as_str().unwrap()).await;
+    assert_eq!(rb.json["resultat"]["statut"], "termine", "{}", rb.json);
     assert_eq!(
         e.coolify
             .env("aaaaaaaaaaaaaaaaaaaaaaaa", "IMAGE_TAG")
             .as_deref(),
         Some("1.0.0")
     );
-    let again = send(
-        &e.gw,
-        "POST",
-        &format!("/v1/deployments/{id}/rollback"),
-        Some(TOKEN),
-        None,
-    )
-    .await;
-    assert_eq!(
-        (again.status, &again.json["id"]),
-        (StatusCode::OK, &rb.json["id"])
-    );
 }
 
 #[tokio::test]
-async fn error_contract_of_the_documented_failures() {
+async fn refusals_before_any_execution_keep_the_documented_codes() {
     let e = env(20);
-    let post = |b: String| {
-        let gw = e.gw.clone();
-        async move { send(&gw, "POST", "/v1/deployments", Some(TOKEN), Some(&b)).await }
-    };
-    let r = post(demand("inconnue", "1", "k")).await;
-    assert_eq!(
-        (
-            r.status,
-            r.json["code"].as_str(),
-            r.json["message"].as_str()
-        ),
-        (
-            StatusCode::FORBIDDEN,
-            Some("non_autorise"),
-            Some("non autorisé")
-        )
-    );
-    let r = post(demand("api-prod", "latest", "k")).await;
-    assert_eq!(
-        (r.status, r.json["code"].as_str()),
-        (StatusCode::UNPROCESSABLE_ENTITY, Some("valeur_refusee"))
-    );
-    let r = post(r#"{"ressource":"api-prod","valeur":"1","cle_idempotence":"k","extra":1}"#.into())
-        .await;
+    // Ressource hors liste blanche du dépôt : même réponse que si elle n'existait pas, rien n'est créé.
+    for res in ["autre", "inconnue"] {
+        let r = deploy(&e, res, "1", "k").await;
+        assert_eq!(
+            (
+                r.status,
+                r.json["code"].as_str(),
+                r.json["message"].as_str()
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                Some("non_autorise"),
+                Some("non autorisé")
+            ),
+            "{res}"
+        );
+    }
+    assert!(e.journal.decisions().contains(&("refus", 403)));
+    // Valeur hors du motif, entrées inconnues ou manquantes : 422 avec la liste des problèmes.
+    let r = deploy(&e, "api-prod", "pas-un-tag", "k").await;
     assert_eq!(
         (r.status, r.json["code"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("requete_invalide"))
-    );
-    let big = format!(
-        r#"{{"ressource":"api-prod","valeur":"{}","cle_idempotence":"k"}}"#,
-        "1".repeat(9000)
-    );
-    let r = post(big).await;
-    assert_eq!(
-        (r.status, r.json["code"].as_str()),
-        (StatusCode::BAD_REQUEST, Some("requete_invalide"))
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("entrees_invalides"))
     );
     let r = send(
         &e.gw,
-        "GET",
-        "/v1/deployments/dep_inconnu",
-        Some(TOKEN),
-        None,
+        "POST",
+        "/api/tasks",
+        (Some(TOKEN), None),
+        Some(&task(
+            "deploiement",
+            &json!({"ressource": "api-prod", "chemin": "/etc"}),
+        )),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let problems = r.json["erreurs"].to_string();
+    assert!(
+        problems.contains("entrée inconnue : chemin") && problems.contains("valeur"),
+        "{problems}"
+    );
+    // Corps illisible, pipeline inconnue.
+    let r = send(&e.gw, "POST", "/api/tasks", (Some(TOKEN), None), Some("{")).await;
+    assert_eq!(
+        (r.status, r.json["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("demande_invalide"))
+    );
+    let r = send(
+        &e.gw,
+        "POST",
+        "/api/tasks",
+        (Some(TOKEN), None),
+        Some(&task("n-importe-quoi", &Value::Null)),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Une tâche d'interface n'est pas lançable par un workflow.
+    let r = send(
+        &e.gw,
+        "POST",
+        "/api/tasks",
+        (Some(TOKEN), None),
+        Some(&task("verification-coherence", &Value::Null)),
     )
     .await;
     assert_eq!(
         (r.status, r.json["code"].as_str()),
-        (StatusCode::NOT_FOUND, Some("introuvable"))
+        (StatusCode::FORBIDDEN, Some("non_autorise"))
     );
 }
 
@@ -367,25 +435,10 @@ async fn error_contract_of_the_documented_failures() {
 async fn rate_limiting_answers_429_with_retry_after() {
     let e = env(1);
     assert_eq!(
-        send(
-            &e.gw,
-            "POST",
-            "/v1/deployments",
-            Some(TOKEN),
-            Some(&demand("api-prod", "1", "k1"))
-        )
-        .await
-        .status,
+        deploy(&e, "api-prod", "1", "k1").await.status,
         StatusCode::ACCEPTED
     );
-    let r = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "2", "k2")),
-    )
-    .await;
+    let r = deploy(&e, "api-prod", "2", "k2").await;
     assert_eq!(
         (r.status, r.json["code"].as_str()),
         (StatusCode::TOO_MANY_REQUESTS, Some("trop_de_requetes"))
@@ -399,111 +452,142 @@ async fn rate_limiting_answers_429_with_retry_after() {
 }
 
 #[tokio::test]
-async fn coolify_failures_are_a_502_without_internal_detail() {
+async fn coolify_failures_are_a_refusal_in_the_result_without_internal_detail() {
     let e = env(20);
     *e.coolify.fail_deploy.lock().unwrap() =
         Some(CoolifyError::Unavailable("détail interne secret".into()));
-    let r = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "1", "k")),
-    )
-    .await;
+    let r = deploy(&e, "api-prod", "1", "k").await;
+    assert_eq!(r.status, StatusCode::ACCEPTED);
+    let done = finished(&e, TOKEN, r.json["id"].as_str().unwrap()).await;
+    assert_eq!(done.json["statut"], "failed");
+    let err = &done.json["resultat"]["erreur"];
     assert_eq!(
-        (r.status, r.json["code"].as_str()),
-        (StatusCode::BAD_GATEWAY, Some("coolify_indisponible"))
+        (err["code"].as_str(), err["statut"].as_u64()),
+        (Some("coolify_indisponible"), Some(502))
     );
-    let msg = r.json["message"].as_str().unwrap();
+    let msg = err["message"].as_str().unwrap();
     assert!(
         msg.contains("opération dep_") && !msg.contains("secret"),
         "{msg}"
     );
+    assert!(!done.json.to_string().contains("secret"));
 }
 
 #[tokio::test]
-async fn gateway_routes_are_not_served_by_the_ui_session_and_vice_versa() {
+async fn a_repository_only_reads_its_own_tasks() {
     let e = env(20);
-    // l'interface ne sert pas /v1/*, le proxy ne sert pas /api/*
+    let r = deploy(&e, "api-prod", "1", "k").await;
+    let id = r.json["id"].as_str().unwrap();
+    for path in [
+        format!("/api/tasks/{id}"),
+        format!("/api/tasks/{id}/result"),
+    ] {
+        let other = send(&e.gw, "GET", &path, (Some(OTHER), None), None).await;
+        assert_eq!(
+            (other.status, other.json["code"].as_str()),
+            (StatusCode::NOT_FOUND, Some("introuvable")),
+            "{path}"
+        );
+        let own = send(&e.gw, "GET", &path, (Some(TOKEN), None), None).await;
+        assert!(own.status.is_success(), "{path} : {}", own.status);
+    }
+}
+
+#[tokio::test]
+async fn the_list_of_github_pipelines_documents_their_inputs_and_the_ui_does_not_list_them() {
+    let e = env(20);
+    let r = send(&e.gw, "GET", "/api/pipelines", (Some(TOKEN), None), None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let ids: Vec<&str> = r
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["deploiement", "deploiement-retour-arriere"]);
+    let inputs: Vec<&str> = r.json[0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        inputs,
+        ["ressource", "valeur", "cle_idempotence", "rollback"]
+    );
+    // Côté interface : seulement les tâches d'interface, et jamais une tâche réservée aux workflows.
+    let ui = send(
+        &e.ui,
+        "GET",
+        "/api/pipelines",
+        (None, Some(&e.op_cookie)),
+        None,
+    )
+    .await;
+    let ui_ids: Vec<&str> = ui
+        .json
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ui_ids, ["verification-coherence"]);
     let r = send(
         &e.ui,
         "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "1", "k")),
+        "/api/tasks",
+        (None, Some(&e.op_cookie)),
+        Some(&task("deploiement", &params("api-prod", "1", "k"))),
     )
     .await;
-    assert_ne!(r.status, StatusCode::ACCEPTED);
-    let r = send(&e.gw, "GET", "/api/runs", Some(TOKEN), None).await;
-    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        (r.status, r.json["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("non_autorise"))
+    );
 }
 
 #[tokio::test]
-async fn deployments_show_up_in_the_ui_history_as_github_runs() {
+async fn deployments_show_up_in_the_ui_history_as_github_tasks() {
     let e = env(20);
-    let r = send(
-        &e.gw,
-        "POST",
-        "/v1/deployments",
-        Some(TOKEN),
-        Some(&demand("api-prod", "1.0", "k")),
-    )
-    .await;
+    let r = deploy(&e, "api-prod", "1.1.0", "k").await;
     let id = r.json["id"].as_str().unwrap().to_string();
-    let cookie = format!("deployer_session={}", e.op_cookie);
-    let ui_get = |uri: String| {
-        let ui = e.ui.clone();
-        let cookie = cookie.clone();
-        async move {
-            let resp = ui
-                .oneshot(
-                    Request::builder()
-                        .uri(uri)
-                        .header(header::COOKIE, cookie)
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
-        }
-    };
-    let list = ui_get("/api/runs".into()).await;
-    let item = list
+    e.coolify.set_status("finished", "running:healthy");
+    finished(&e, TOKEN, &id).await;
+    let list = send(&e.ui, "GET", "/api/tasks", (None, Some(&e.op_cookie)), None).await;
+    let run = list
+        .json
         .as_array()
         .unwrap()
         .iter()
         .find(|r| r["id"] == id.as_str())
-        .expect("run présent dans l'historique");
-    assert_eq!(item["pipeline"], "deploiement");
-    assert_eq!(
-        item["trigger"],
-        serde_json::json!({"kind": "github", "actor": "ludwig"})
-    );
-    assert_eq!(item["status"], "running");
-    let run = ui_get(format!("/api/runs/{id}")).await;
-    assert!(run["events"]
+        .unwrap_or_else(|| panic!("tâche absente : {}", list.json));
+    assert_eq!(run["pipeline"], "deploiement");
+    assert_eq!(run["trigger"]["kind"], "github");
+    assert_eq!(run["trigger"]["actor"], "silvainlud/api");
+    assert_eq!(run["status"], "succeeded");
+    let full = send(
+        &e.ui,
+        "GET",
+        &format!("/api/tasks/{id}"),
+        (None, Some(&e.op_cookie)),
+        None,
+    )
+    .await;
+    assert!(full.json["events"]
         .as_array()
         .unwrap()
         .iter()
         .any(|ev| ev["step"] == "Demande"));
-    assert_eq!(run["report"]["steps"][0]["name"], "Déclenchement");
+    assert!(!full.json.to_string().contains(TOKEN));
 }
 
 #[tokio::test]
 async fn every_declared_route_is_actually_served() {
     let e = env(20);
     for (method, path) in deployer_web::gateway::ROUTES {
-        if path.starts_with("/v1/sauvegardes")
-            || path.starts_with("/v1/traefik")
-            || path.starts_with("/v1/crons")
-        {
-            continue; // volets optionnels : voir tests/gateway_backups.rs et tests/gateway_traefik.rs
-        }
         let uri = path.replace("{id}", "x");
-        let r = send(&e.gw, method, &uri, None, None).await;
+        let r = send(&e.gw, method, &uri, (None, None), None).await;
         assert!(
             r.status != StatusCode::NOT_FOUND && r.status != StatusCode::METHOD_NOT_ALLOWED,
             "{method} {path} : {}",
@@ -512,7 +596,7 @@ async fn every_declared_route_is_actually_served() {
     }
     for (method, path) in deployer_web::routes::ROUTES {
         let uri = path.replace("{id}", "x");
-        let r = send(&e.ui, method, &uri, None, None).await;
+        let r = send(&e.ui, method, &uri, (None, None), None).await;
         assert!(
             r.status != StatusCode::NOT_FOUND && r.status != StatusCode::METHOD_NOT_ALLOWED,
             "{method} {path} : {}",
