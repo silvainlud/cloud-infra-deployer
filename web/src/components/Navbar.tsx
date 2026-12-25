@@ -70,23 +70,23 @@ function UserMenu({ me }: { me: Me }) {
         </button>
       </span>
       {open && (
-        <div role="menu" className="absolute right-0 mt-2 w-64 z-50 rounded-box border border-base-300 bg-base-100 shadow-lg p-2">
+        <div role="menu" className="absolute right-0 mt-2 w-64 z-50 rounded-box border border-base-content/30 bg-[color-mix(in_oklab,var(--color-base-100),var(--color-base-content)_16%)] shadow-2xl shadow-black/60 ring-1 ring-black/30 p-2">
           <div className="px-3 py-2">
             <div className="font-medium truncate">{name}</div>
             {me.identity.email && <div className="text-xs text-base-content/60 truncate">{me.identity.email}</div>}
             <div className="text-xs text-base-content/60 mt-1">{role.label}</div>
           </div>
-          <div className="border-t border-base-300 my-1" />
+          <div className="border-t border-base-content/15 my-1" />
           <div className="px-3 py-2 flex items-center justify-between gap-3">
             <span className="text-sm">Thème</span>
-            <div className="flex gap-0.5 p-0.5 rounded-lg bg-base-300" role="radiogroup" aria-label="Thème">
+            <div className="flex gap-0.5 p-0.5 rounded-lg bg-base-100/70" role="radiogroup" aria-label="Thème">
               {THEMES.map(({ id, label, icon: Icon }) => (
                 <button key={id} role="radio" aria-checked={choice === id} aria-label={label} title={label} data-theme-choice={id}
                   className={`grid place-items-center size-8 rounded-md transition-colors ${choice === id ? "bg-primary text-primary-content shadow-sm" : "text-base-content/60 hover:text-base-content"}`} onClick={() => set(id)}><Icon size={15} /></button>
               ))}
             </div>
           </div>
-          <div className="border-t border-base-300 my-1" />
+          <div className="border-t border-base-content/15 my-1" />
           <button role="menuitem" className="btn btn-ghost btn-sm w-full justify-start" onClick={async () => { await api.logout(); location.href = "/"; }}><LogOut size={15} /> Se déconnecter</button>
         </div>
       )}
