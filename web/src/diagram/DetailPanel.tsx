@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowRight, ArrowLeftRight, Crosshair, Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
-import { type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, ArrowLeftRight, ChevronRight, Crosshair, Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { fmtDate } from "../format";
 import type { ResourceStatus, Severity } from "../types";
 import { NodeIcon } from "./icons";
@@ -132,7 +132,7 @@ function ContainerPorts({ incoming, outgoing }: { incoming: ResolvedFlow[]; outg
   );
 }
 
-function CoolifyCard({ status, available, only }: { status: StackStatus | undefined; available: boolean; only?: ResourceStatus[] }) {
+function CoolifyCard({ status, available, only, onSelect }: { status: StackStatus | undefined; available: boolean; only?: ResourceStatus[]; onSelect?: (r: ResourceStatus) => void }) {
   if (!status) {
     return (
       <div className="rounded-xl bg-base-200 px-3 py-2.5 text-sm flex items-center gap-2">
@@ -151,6 +151,7 @@ function CoolifyCard({ status, available, only }: { status: StackStatus | undefi
               <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-semibold bg-base-200 ${st.text}`}><StateDot state={r.state} />{st.label}</span>
               <span className="text-xs text-base-content/60 truncate flex-1" title={r.name}>{r.name}</span>
               {r.url && <a className="btn btn-xs btn-primary btn-soft gap-1" href={r.url} target="_blank" rel="noreferrer noopener" title="Ouvrir dans Coolify"><ExternalLink size={12} />Coolify</a>}
+              {onSelect && <button className="btn btn-xs btn-ghost btn-square" title="Détailler cette ressource" onClick={() => onSelect(r)}><ChevronRight size={14} /></button>}
             </div>
             <dl className="grid grid-cols-[5.5rem_1fr] gap-y-0.5 text-xs">
               <dt className="text-base-content/50">Santé</dt><dd>{HEALTH[r.health]}{r.raw_status ? <span className="text-base-content/50"> · {r.raw_status}</span> : null}</dd>
@@ -166,9 +167,9 @@ function CoolifyCard({ status, available, only }: { status: StackStatus | undefi
 }
 
 /** Domaines d'exposition : lien cliquable, badge public/privé, port interne Traefik des flux entrants. */
-function Exposure({ stackStatus, exposed, internal, available, service }: { stackStatus: StackStatus | undefined; exposed: boolean; internal: string[]; available: boolean; service?: string }) {
+function Exposure({ stackStatus, exposed, internal, available, service }: { stackStatus: StackStatus | undefined; exposed: boolean; internal: string[]; available: boolean; service?: string | string[] }) {
   // Vue d'un conteneur : seuls les domaines routés vers ce service (ou sans service connu, s'il est le service visé).
-  const domains = domainsOf(stackStatus).filter((d) => !service || d.service === service);
+  const domains = domainsOf(stackStatus).filter((d) => !service || (Array.isArray(service) ? service.includes(d.service ?? "") : d.service === service));
   return (
     <Section title="Exposition" count={domains.length}>
       {domains.map((d) => (
@@ -249,6 +250,40 @@ function ServerSummary({ model, server, status, onPick }: { model: Model; server
         </button>
       ))}
     </div>
+  );
+}
+
+/** Vue spécialisée d'une ressource Coolify d'une stack : son état, les conteneurs qu'elle porte, leurs domaines. */
+function ResourceView({ model, stack, status, res, coolifyAvailable, onPick, onBack, onClose }: { model: Model; stack: NonNullable<ReturnType<Model["stacks"]["get"]>>; status: StackStatus | undefined; res: ResourceStatus; coolifyAvailable: boolean; onPick: (id: string) => void; onBack: () => void; onClose: () => void }) {
+  const services = model.view.catalog.nodes[res.path]?.own_services ?? [];
+  const containers = stack.containers.filter((c) => services.includes(c.name));
+  const st = STATE_STYLE[res.state];
+  return (
+    <Frame>
+      <Header title={res.name} sub={`Ressource Coolify · ${res.kind}`} icon={<NodeIcon name={stack.name} kind="stack" size={26} />} onClose={onClose} onCenter={() => onPick(stack.id)}
+        crumbs={[{ label: stack.server, onClick: () => onPick(`srv:${stack.server}`) }, { label: stack.name, onClick: onBack }, { label: res.name }]}>
+        <span className={`badge badge-md gap-1.5 bg-base-200 border-0 font-semibold ${st.text}`}><StateDot state={res.state} />{st.label}</span>
+      </Header>
+      <div className="p-4 space-y-3">
+        <Section title="Coolify · ressource"><CoolifyCard status={status} available={coolifyAvailable} only={[res]} /></Section>
+        <Section title="Conteneurs de la ressource" count={containers.length}>
+          <ul className="space-y-0.5">
+            {containers.map((c) => (
+              <li key={c.id}>
+                <button className="flex items-center gap-2.5 w-full text-left text-sm px-1.5 py-1 rounded-lg hover:bg-base-200" onClick={() => onPick(c.id)}>
+                  <span className="grid place-items-center w-7 h-7 rounded-lg bg-white ring-1 ring-base-300 shrink-0"><NodeIcon name={c.name} size={16} /></span>
+                  <span className="truncate flex-1" title={c.name}>{c.name}</span>
+                </button>
+              </li>
+            ))}
+            {!containers.length && <li className="text-sm text-base-content/60">Aucun conteneur propre à cette ressource.</li>}
+          </ul>
+        </Section>
+        {containers.length > 0 && domainsOf(status).some((d) => services.includes(d.service ?? "")) && (
+          <Exposure stackStatus={status} exposed={stack.exposed} available={coolifyAvailable} service={services} internal={[]} />
+        )}
+      </div>
+    </Frame>
   );
 }
 
@@ -373,6 +408,19 @@ function Overview({ model, status, coolifyAvailable, onClose, onPick }: Pick<Pro
 }
 
 export default function DetailPanel({ model, selection, status, coolifyAvailable, onPick, onClose }: Props) {
+  const [subUuid, setSubUuid] = useState<string | null>(null);
+  const selId = selection?.type === "node" ? selection.id : null;
+  useEffect(() => setSubUuid(null), [selId]);
+  // Échap remonte d'un niveau (ressource → stack) avant de désélectionner.
+  useEffect(() => {
+    if (!subUuid) return;
+    const h = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setSubUuid(null); } };
+    document.addEventListener("keydown", h, true);
+    return () => document.removeEventListener("keydown", h, true);
+  }, [subUuid]);
+  const subStack = selId ? model.stacks.get(selId) : undefined;
+  const subRes = subStack ? status.get(subStack.id)?.resources.find((r) => r.uuid === subUuid) : undefined;
+  if (subStack && subRes) return <ResourceView model={model} stack={subStack} status={status.get(subStack.id)} res={subRes} coolifyAvailable={coolifyAvailable} onPick={onPick} onBack={() => setSubUuid(null)} onClose={onClose} />;
   if (!selection) return <Overview model={model} status={status} coolifyAvailable={coolifyAvailable} onClose={onClose} onPick={onPick} />;
   if (selection.type === "edge") {
     return (
@@ -435,7 +483,7 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
             <Section title={container ? (own ? "Coolify · ressource du conteneur" : "Coolify · état de la stack") : `Coolify · stack (${stackStatus?.resources.length ?? 0} ressource${(stackStatus?.resources.length ?? 0) > 1 ? "s" : ""})`}>
               {container && !own && <p className="text-xs text-base-content/55 px-0.5">État par stack : Coolify ne distingue pas les conteneurs d'une stack, l'état affiché est celui de <b>{leaf(container.stack)}</b>.</p>}
               {container && own && <p className="text-xs text-base-content/55 px-0.5">Ressource <b>{own.name}</b> qui contient ce conteneur (<span className="font-mono">{own.path}</span>).</p>}
-              <CoolifyCard status={stackStatus} available={coolifyAvailable} only={own ? [own] : undefined} />
+              <CoolifyCard status={stackStatus} available={coolifyAvailable} only={own ? [own] : undefined} onSelect={stack && (stackStatus?.resources.length ?? 0) > 1 ? (r) => setSubUuid(r.uuid) : undefined} />
             </Section>
           );
         })()}
