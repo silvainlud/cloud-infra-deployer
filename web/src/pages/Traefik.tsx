@@ -1,0 +1,303 @@
+// Page Traefik : routes déclarées dans cloud-infra (par serveur, exposition), fichiers dynamiques parsés, synchronisation (état, historique, comparaison).
+import { ArrowRight, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
+import { ApiError } from "../api";
+import FlowCanvas from "../flow/FlowCanvas";
+import { layoutDag } from "../flow/layout";
+import IconeTooltip from "../components/IconeTooltip";
+import StackIcon from "../components/StackIcon";
+import { fmtDate } from "../format";
+import { useAsync } from "../hooks";
+
+interface TargetResult { etat: string; erreur?: string; resultat?: { ecrits?: string[]; supprimes?: string[]; inchanges?: string[] } }
+interface TraefikOp { id: string; type: string; etat: string; commit?: string; debut: string; fin?: string; cibles: Record<string, TargetResult> }
+interface TraefikConfig { variables: Record<string, boolean>; equipe_coolify: string | null; manquant: string[]; complete: boolean; exemple_env: string }
+interface Route_ { stack: string; service: string | null; domaine: string | null; port: string | null; middlewares: string[]; reseau: "public" | "restreint_vpn"; auth: "aucune" | "oidc_forward_auth"; middlewares_inconnus: string[]; dns_headscale: boolean | null }
+interface DynRouter { nom: string; protocole: string; regle?: string; service?: string; points_entree?: string[]; middlewares?: string[]; tls?: boolean }
+interface DynService { nom: string; protocole: string; serveurs: string[]; transport?: string }
+interface DynMiddleware { nom: string; protocole: string; type: string; parametres: Record<string, unknown> }
+interface DynFile { fichier: string; genre: "yaml" | "autre"; taille: number; erreur?: string; routeurs?: DynRouter[]; services?: DynService[]; middlewares?: DynMiddleware[]; autres?: { section: string; nom: string }[] }
+interface Dynamic { present: boolean; racine: string; note?: string; lots?: { lot: string; fichiers: DynFile[] }[] }
+interface Depot {
+  serveurs: { serveur: string; routes: Route_[] }[];
+  synchronisation: { fichier: string; cibles: string[]; depots?: string[]; refs?: string[]; environnements?: string[]; workflows?: string[]; historique?: number } | null;
+  dynamique?: Dynamic;
+}
+interface Deployed { operation: string; type: string; commit?: string; fin?: string; fichiers: string[]; supprimes: string[] }
+interface View {
+  actif: boolean; cibles?: string[]; verrou?: { verrou: boolean; id?: string; type?: string; bail?: string }; operations: TraefikOp[];
+  configuration?: TraefikConfig; depot?: Depot; deploye?: Record<string, Deployed>; simulation?: { disponible: boolean; raison: string };
+}
+
+const get = <T,>(path: string) =>
+  fetch(path, { credentials: "same-origin", headers: { "X-Requested-With": "deployer" } }).then(async (r) => {
+    if (!r.ok) throw new ApiError(r.status, (await r.json().catch(() => ({}))).message ?? `HTTP ${r.status}`);
+    return r.json() as Promise<T>;
+  });
+
+/** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (icônes + info-bulles). */
+function Acces({ r }: { r: Route_ }) {
+  return (
+    <span className="inline-flex items-center gap-1.5" data-testid="acces" data-reseau={r.reseau} data-auth={r.auth}>
+      {r.reseau === "restreint_vpn"
+        ? <IconeTooltip icon={Lock} tone="ok" label="Accès restreint · VPN requis" detail="réservé au réseau Headscale (middleware private-app)" testId="icone-vpn" />
+        : <IconeTooltip icon={Globe} tone="warn" label="Public" detail="aucun middleware d'accès : joignable depuis Internet" testId="icone-public" />}
+      {r.auth === "oidc_forward_auth" && <IconeTooltip icon={KeyRound} tone="accent" label="Authentification OIDC" detail="un middleware forwardAuth (oauth2-proxy, Keycloak) authentifie l'utilisateur par-dessus" testId="icone-oidc" />}
+      {r.dns_headscale === true && <IconeTooltip icon={Network} tone="info" label="DNS Headscale présent" detail="le domaine figure dans commun/headscale/ips-tailnet.yaml" testId="icone-dns-ok" />}
+      {r.dns_headscale === false && <IconeTooltip icon={TriangleAlert} tone="warn" label="DNS Headscale manquant" detail="un domaine en private-app doit figurer dans commun/headscale/ips-tailnet.yaml, puis make dns" testId="icone-dns-manquant" />}
+      {r.middlewares.length > 0 && <IconeTooltip icon={Layers} label="Middlewares" detail={r.middlewares.join(", ")} />}
+      {r.middlewares_inconnus.map((m) => <IconeTooltip key={m} icon={Puzzle} label={`Middleware non reconnu : ${m}`} detail="affiché tel quel, sans effet sur l'accès" />)}
+    </span>
+  );
+}
+
+const opCls = (s: string) => (s === "reussi" ? "badge-success" : s === "echec" ? "badge-error" : s === "en_cours" ? "badge-info" : "badge-ghost");
+
+/* ---------- Routes ---------- */
+function Routes({ d }: { d: Depot }) {
+  if (!d.serveurs.length) return <div className="alert">Aucun <code>endpoint.md</code> trouvé dans le dépôt.</div>;
+  return (
+    <div className="space-y-6" data-testid="routes">
+      {d.serveurs.map((s) => {
+        const byStack = new Map<string, Route_[]>();
+        s.routes.forEach((r) => byStack.set(r.stack, [...(byStack.get(r.stack) ?? []), r]));
+        return (
+          <section key={s.serveur} className="space-y-3" data-testid={`serveur-${s.serveur}`}>
+            <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="badge badge-sm">{s.routes.length}</span></h2>
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {[...byStack].map(([stack, rs]) => (
+                <div key={stack} className="rounded-box border border-base-300 bg-base-100 p-3 space-y-2" data-testid="carte-stack">
+                  <div className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-medium">{stack}</span></div>
+                                    {rs.map((r, i) => (
+                    <div key={i} className="rounded border border-base-300 px-2 py-1.5 text-sm space-y-0.5">
+                      {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a> : <span className="text-base-content/50">aucun domaine déclaré</span>}
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
+                        {r.service && <span className="badge badge-ghost badge-sm gap-1"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
+                        {r.port && <span>port {r.port}</span>}
+                        <Acces r={r} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- Fichiers dynamiques ---------- */
+type SyncState = "ok" | "absent" | "aucune";
+const syncOf = (file: string, target: string, dep: Record<string, Deployed> | undefined): SyncState => {
+  const d = dep?.[target];
+  if (!d) return "aucune";
+  return d.fichiers.some((f) => f === file || f.endsWith(`/${file}`)) ? "ok" : "absent";
+};
+function SyncChip({ target, st }: { target: string; st: SyncState }) {
+  const m = st === "ok" ? { i: CircleCheck, t: "ok" as const, l: "Synchronisé", d: "présent dans la dernière synchronisation réussie" }
+    : st === "absent" ? { i: CircleX, t: "warn" as const, l: "À synchroniser", d: "absent de la dernière synchronisation réussie de cette cible" }
+    : { i: CircleHelp, t: "muted" as const, l: "Inconnu", d: "aucune synchronisation reçue pour cette cible" };
+  return <span className="inline-flex items-center gap-1 text-xs"><span className="font-mono">{target}</span><IconeTooltip icon={m.i} tone={m.t} label={`${target} : ${m.l}`} detail={m.d} data={{ sync: st }} /></span>;
+}
+
+const KV = ({ o }: { o: Record<string, unknown> }) => (
+  <dl className="text-xs grid grid-cols-[auto_1fr] gap-x-2">{Object.entries(o).map(([k, v]) => <><dt key={`k${k}`} className="text-base-content/60">{k}</dt><dd key={`v${k}`} className="font-mono break-all">{typeof v === "string" ? v : JSON.stringify(v)}</dd></>)}</dl>
+);
+
+function FileCard({ f, targets, dep }: { f: DynFile; targets: string[]; dep?: Record<string, Deployed> }) {
+  const [open, setOpen] = useState(false);
+  const n = (f.routeurs?.length ?? 0) + (f.services?.length ?? 0) + (f.middlewares?.length ?? 0);
+  return (
+    <div className="rounded-box border border-base-300 bg-base-100 p-3 space-y-2" data-testid="fichier-dynamique">
+      <div className="flex flex-wrap items-center gap-2">
+        {f.genre === "yaml" ? <FileCode size={16} className="text-primary" /> : <FileText size={16} className="text-base-content/60" />}
+        <span className="font-mono text-sm font-medium">{f.fichier}</span>
+        <span className="text-xs text-base-content/60">{f.taille} o</span>
+        {f.genre === "yaml" && !f.erreur && <span className="badge badge-ghost badge-sm">{f.routeurs?.length ?? 0} routeur(s) · {f.services?.length ?? 0} service(s) · {f.middlewares?.length ?? 0} middleware(s)</span>}
+        <span className="ml-auto flex flex-wrap gap-1">{targets.map((t) => <SyncChip key={t} target={t} st={syncOf(f.fichier, t, dep)} />)}</span>
+      </div>
+      {f.genre === "autre" && <p className="text-xs text-base-content/60">Fichier non YAML (certificat ou autre) : contenu non affiché, écrit tel quel par la synchronisation.</p>}
+      {f.erreur && <p className="text-sm text-error">YAML illisible : {f.erreur}</p>}
+      {n > 0 && (
+        <>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOpen(!open)}>{open ? "Masquer le détail" : "Voir le détail"}</button>
+          {open && (
+            <div className="grid gap-3 lg:grid-cols-3">
+              <div className="space-y-2">{f.routeurs?.map((r) => (
+                <div key={r.nom} className="rounded border border-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Route size={14} />{r.nom}</div><KV o={{ règle: r.regle ?? "", service: r.service ?? "", entrées: (r.points_entree ?? []).join(", "), middlewares: (r.middlewares ?? []).join(", "), tls: r.tls ? "oui" : "non" }} /></div>
+              ))}</div>
+              <div className="space-y-2">{f.services?.map((s) => (
+                <div key={s.nom} className="rounded border border-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Server size={14} />{s.nom}</div><KV o={{ serveurs: s.serveurs.join(", "), ...(s.transport ? { transport: s.transport } : {}) }} /></div>
+              ))}</div>
+              <div className="space-y-2">{f.middlewares?.map((m) => (
+                <div key={m.nom} className="rounded border border-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><ShieldCheck size={14} />{m.nom} <span className="badge badge-ghost badge-xs">{m.type}</span></div><KV o={m.parametres} /></div>
+              ))}</div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Graphe routeur → service → serveur d'un lot, avec le module de flow partagé. */
+function DynNode({ data }: NodeProps) {
+  const d = data as { kind: "router" | "service" | "upstream"; label: string; sub?: string };
+  const tone = d.kind === "router" ? "border-primary" : d.kind === "service" ? "border-info" : "border-base-300";
+  return (
+    <div className={`h-full w-full rounded-lg border-2 bg-base-100 px-2 py-1 ${tone}`} data-testid="noeud-dynamique">
+      <Handle type="target" position={Position.Left} style={{ opacity: 0 }} isConnectable={false} />
+      <Handle type="source" position={Position.Right} style={{ opacity: 0 }} isConnectable={false} />
+      <div className="text-xs font-medium truncate flex items-center gap-1" title={d.label}>{d.kind !== "upstream" && <StackIcon stack={d.label.split("@")[0]} size={14} />}{d.label}</div>
+      {d.sub && <div className="text-[11px] text-base-content/60 truncate" title={d.sub}>{d.sub}</div>}
+    </div>
+  );
+}
+const dynTypes = { dyn: DynNode };
+function lotGraph(files: DynFile[]) {
+  type N = { id: string; kind: "router" | "service" | "upstream"; label: string; sub?: string };
+  const ns = new Map<string, N>(); const es: [string, string][] = [];
+  for (const f of files) {
+    for (const r of f.routeurs ?? []) ns.set(`r:${r.nom}`, { id: `r:${r.nom}`, kind: "router", label: r.nom, sub: r.regle });
+    for (const s of f.services ?? []) {
+      ns.set(`s:${s.nom}`, { id: `s:${s.nom}`, kind: "service", label: s.nom });
+      for (const u of s.serveurs) { ns.set(`u:${u}`, { id: `u:${u}`, kind: "upstream", label: u }); es.push([`s:${s.nom}`, `u:${u}`]); }
+    }
+    for (const r of f.routeurs ?? []) if (r.service) { const t = r.service.split("@")[0]; if (!ns.has(`s:${t}`)) ns.set(`s:${t}`, { id: `s:${t}`, kind: "service", label: r.service, sub: "défini ailleurs" }); es.push([`r:${r.nom}`, `s:${t}`]); }
+  }
+  const items = [...ns.values()].map((n) => ({ id: n.id, w: 210, h: 46 }));
+  const lay = layoutDag(items, es, { nodesep: 14, ranksep: 70 });
+  const nodes: Node[] = [...ns.values()].map((n) => ({ id: n.id, type: "dyn", position: lay.pos.get(n.id)!, width: 210, height: 46, data: n }));
+  const edges = es.map(([a, b]) => ({ id: `${a}>${b}`, source: a, target: b, type: "smoothstep", markerEnd: { type: MarkerType.ArrowClosed }, style: { strokeWidth: 1.5 } }));
+  return { nodes, edges, height: Math.min(560, Math.max(220, lay.h + 60)) };
+}
+
+function Dynamique({ d, targets, dep }: { d?: Dynamic; targets: string[]; dep?: Record<string, Deployed> }) {
+  const [view, setView] = useState<"fichiers" | "graphe">("fichiers");
+  const [sel, setSel] = useState<string>("");
+  const lots = d?.lots ?? [];
+  const lot = lots.find((l) => l.lot === sel) ?? lots[0];
+  const g = useMemo(() => (lot ? lotGraph(lot.fichiers) : null), [lot]);
+  if (!d?.present) return <div className="alert" data-testid="dynamique-absent">{d?.note ?? "Aucun fichier dynamique Traefik dans le dépôt."}</div>;
+  return (
+    <div className="space-y-4" data-testid="dynamique">
+      <p className="text-sm text-base-content/70">Fichiers de <code>{d.racine}</code>, tels que lus dans le dépôt (lecture seule). Le lot <code>commun</code> vise toutes les cibles ; les autres lots, la cible du même nom. Les valeurs sensibles des middlewares sont masquées.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="tablist" className="tabs tabs-box tabs-sm">{lots.map((l) => <button key={l.lot} role="tab" type="button" className={`tab ${l.lot === lot?.lot ? "tab-active" : ""}`} onClick={() => setSel(l.lot)}>{l.lot} <span className="badge badge-xs ml-1">{l.fichiers.length}</span></button>)}</div>
+        <div className="join ml-auto">
+          <button type="button" className={`btn btn-xs join-item ${view === "fichiers" ? "btn-active" : ""}`} onClick={() => setView("fichiers")}><FileCode size={12} /> Fichiers</button>
+          <button type="button" className={`btn btn-xs join-item ${view === "graphe" ? "btn-active" : ""}`} onClick={() => setView("graphe")}><Workflow size={12} /> Routeurs → services</button>
+        </div>
+      </div>
+      {lot && view === "fichiers" && <div className="space-y-3">{lot.fichiers.map((f) => <FileCard key={f.fichier} f={f} targets={lot.lot === "commun" ? targets : [lot.lot]} dep={dep} />)}</div>}
+      {lot && view === "graphe" && g && (g.nodes.length ? <FlowCanvas nodes={g.nodes} edges={g.edges} nodeTypes={dynTypes} height={g.height} minimap={false} /> : <div className="alert">Aucun routeur ni service dans ce lot.</div>)}
+    </div>
+  );
+}
+
+/* ---------- Synchronisation ---------- */
+function ConfigCard({ c, actif }: { c?: TraefikConfig; actif: boolean }) {
+  if (!c) return null;
+  return (
+    <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-2" data-testid="traefik-config">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-semibold">Synchronisation Traefik</h2>
+        {c.complete && actif ? <span className="badge badge-success">configurée</span> : <span className="badge badge-warning">non configurée</span>}
+      </div>
+      {c.complete ? <p className="text-sm text-base-content/70">Variables réglées{c.equipe_coolify ? ` (équipe Coolify ${c.equipe_coolify})` : ""}.</p> : (
+        <>
+          <p className="text-sm">Il manque : {c.manquant.map((m) => <code key={m} className="badge badge-outline mr-1 font-mono">{m}</code>)}</p>
+          <p className="text-sm text-base-content/70">Exemple pour <code>.env.local</code> (valeurs à remplacer ; ne jamais commiter le jeton) :</p>
+          <pre className="bg-neutral text-neutral-content rounded-box p-3 text-xs overflow-x-auto">{c.exemple_env}</pre>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Sync({ v }: { v: View }) {
+  const sync = v.depot?.synchronisation;
+  const targets = sync?.cibles ?? v.cibles ?? [];
+  return (
+    <div className="space-y-5" data-testid="synchro">
+      <ConfigCard c={v.configuration} actif={v.actif} />
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-2">
+          <h3 className="font-semibold">Cibles</h3>
+          {targets.length === 0 && <p className="text-sm text-base-content/60">Aucune cible connue.</p>}
+          {targets.map((t) => {
+            const d = v.deploye?.[t];
+            return (
+              <div key={t} className="rounded border border-base-300 px-2 py-1.5 text-sm" data-testid="cible">
+                <div className="flex items-center gap-2"><Server size={14} /><span className="font-mono">{t}</span>{d ? <span className="badge badge-success badge-sm">synchronisée</span> : <span className="badge badge-ghost badge-sm">aucune synchronisation reçue</span>}</div>
+                {d && <div className="text-xs text-base-content/70">Dernière réussie : {d.fin ? fmtDate(d.fin) : ""} · commit <code>{d.commit?.slice(0, 7)}</code> · {d.fichiers.length} fichier(s){d.supprimes.length ? ` · ${d.supprimes.length} supprimé(s)` : ""}</div>}
+              </div>
+            );
+          })}
+          <p className="text-xs text-base-content/60">Verrou : {v.verrou?.verrou ? <span className="badge badge-warning badge-sm">{v.verrou.type} {v.verrou.id}</span> : "libre"}</p>
+        </div>
+        <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-2">
+          <h3 className="font-semibold">Prochaine synchronisation</h3>
+          {v.simulation && !v.simulation.disponible && <p className="text-sm" data-testid="simulation">Diff non disponible : {v.simulation.raison}.</p>}
+          {sync && (
+            <div className="text-sm space-y-1">
+              <div>Configuration <code>{sync.fichier}</code></div>
+              {sync.depots && <div>Dépôts : {sync.depots.join(", ")} · refs : {sync.refs?.join(", ")}</div>}
+              {sync.environnements && <div>Environnements GitHub : {sync.environnements.join(", ")}</div>}
+              {sync.workflows && <div className="break-all">Workflows : {sync.workflows.join(", ")}</div>}
+            </div>
+          )}
+        </div>
+      </div>
+      <section className="space-y-2">
+        <h3 className="font-semibold">Historique</h3>
+        {v.operations.length === 0 && <p className="text-sm text-base-content/60">Aucune synchronisation Traefik enregistrée : les opérations apparaissent ici quand le workflow du dépôt appelle le proxy.</p>}
+        <div className="grid gap-2 md:grid-cols-2">
+          {v.operations.map((o) => (
+            <div key={o.id} className="rounded-box border border-base-300 bg-base-100 p-3 space-y-1" data-testid="operation">
+              <div className="flex flex-wrap items-center gap-2"><span className={`badge badge-sm ${opCls(o.etat)}`}>{o.etat}</span><span className="badge badge-ghost badge-sm">{o.type}</span><span className="font-mono text-xs">{o.id}</span></div>
+              <div className="text-xs text-base-content/70">{fmtDate(o.debut)}{o.fin ? ` → ${fmtDate(o.fin)}` : ""}{o.commit ? ` · commit ${o.commit.slice(0, 7)}` : ""}</div>
+              {Object.entries(o.cibles).map(([c, r]) => (
+                <div key={c} className="text-sm flex flex-wrap items-center gap-2"><ArrowRight size={12} /><span className="font-mono">{c}</span><span className={`badge badge-sm ${opCls(r.etat)}`}>{r.etat}</span>
+                  {r.resultat && <span className="text-xs text-base-content/60">{(r.resultat.ecrits?.length ?? 0)} écrit(s) · {(r.resultat.inchanges?.length ?? 0)} inchangé(s) · {(r.resultat.supprimes?.length ?? 0)} supprimé(s)</span>}
+                  {r.erreur && <span className="text-error text-xs">{r.erreur}</span>}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+type Tab = "routes" | "dynamique" | "synchro";
+export default function TraefikPage() {
+  const v = useAsync(() => get<View>("/api/traefik"), [], (d) => (d?.operations.some((o) => o.etat === "en_cours") ? 2000 : null));
+  const [tab, setTab] = useState<Tab>("routes");
+  if (v.error) return <div className="alert alert-error">{v.error.message}</div>;
+  if (!v.data) return <span className="loading loading-spinner" />;
+  const d = v.data;
+  const nRoutes = d.depot?.serveurs.reduce((n, s) => n + s.routes.length, 0) ?? 0;
+  const nFiles = d.depot?.dynamique?.lots?.reduce((n, l) => n + l.fichiers.length, 0) ?? 0;
+  const targets = d.depot?.synchronisation?.cibles ?? d.cibles ?? [];
+  const tabs: [Tab, string, number | null][] = [["routes", "Routes", nRoutes], ["dynamique", "Fichiers dynamiques", nFiles], ["synchro", "Synchronisation", d.operations.length]];
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-semibold">Traefik</h1>
+        {d.actif && d.configuration?.complete
+          ? <IconeTooltip icon={CircleCheck} tone="ok" size={20} label="Synchronisation configurée" detail="les variables DEPLOY_TRAEFIK_* sont réglées" testId="synchro-ok" />
+          : <IconeTooltip icon={TriangleAlert} tone="warn" size={20} label="Synchronisation non configurée" detail="voir l'onglet Synchronisation pour les variables manquantes" testId="synchro-ko" />}
+      </div>
+      <div role="tablist" className="tabs tabs-border">
+        {tabs.map(([k, l, n]) => <button key={k} role="tab" type="button" data-testid={`onglet-${k}`} className={`tab gap-1.5 ${tab === k ? "tab-active" : ""}`} onClick={() => setTab(k)}>{l}{n !== null && <span className="badge badge-sm">{n}</span>}</button>)}
+      </div>
+      {tab === "routes" && (d.depot ? <Routes d={d.depot} /> : <div className="alert">Dépôt cloud-infra non configuré (CLOUD_INFRA_DIR).</div>)}
+      {tab === "dynamique" && <Dynamique d={d.depot?.dynamique} targets={targets} dep={d.deploye} />}
+      {tab === "synchro" && <Sync v={d} />}
+    </div>
+  );
+}

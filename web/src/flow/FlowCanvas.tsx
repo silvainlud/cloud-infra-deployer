@@ -9,7 +9,7 @@ export default function FlowCanvas({ nodes, edges, nodeTypes, onNodeClick, onPan
   return (
     <ReactFlowProvider>
       <div style={{ height }} className="rounded-box border border-base-300 bg-base-100 overflow-hidden" data-testid="flow">
-        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.15 }} minZoom={0.2} maxZoom={1.6}
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }} minZoom={0.2} maxZoom={1.6}
           nodesDraggable={false} nodesConnectable={false} elementsSelectable
           proOptions={{ hideAttribution: true }}
           onNodeClick={(_, n) => onNodeClick?.(n.id)} onPaneClick={onPaneClick}>
