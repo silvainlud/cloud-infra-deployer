@@ -1,16 +1,16 @@
-# SQLite du deployer : texte à reporter dans cloud-infra
+# SQLite du deployer : texte appliqué dans cloud-infra (référence)
 
-Ce fichier est à copier dans le dépôt **cloud-infra** (il ne le modifie pas lui-même). L'interface (`project/deployer-ui`) et le proxy
-(`project/deploy-gateway`, image Rust) partagent **une seule base** : un seul dossier hôte `/app-data/deployer`, monté en lecture-écriture dans
-les deux stacks, donc **un seul volume à sauvegarder, une seule ligne `BACKUPS.md`, un seul job**. Le sidecar d'instantané n'existe que dans la
-stack `project/deployer-ui` (la stack du proxy reste minimale : un échec du sidecar ne doit pas toucher la passerelle de production).
+Ce texte est déjà appliqué dans le dépôt **cloud-infra** (`src/project/deployer`, `BACKUPS.md`, `jobs.yaml`) ; il reste la référence de la conception. L'interface (`project/deployer/ui`) et le proxy
+(`project/deployer/api`, image Rust) partagent **une seule base** : un seul dossier hôte `/app-data/deployer`, monté en lecture-écriture dans
+les deux sous-stacks, donc **un seul volume à sauvegarder, une seule ligne `BACKUPS.md`, un seul job**. Le sidecar d'instantané n'existe que dans la
+sous-stack `project/deployer/ui` (la sous-stack du proxy reste minimale : un échec du sidecar ne doit pas toucher la passerelle de production).
 
 ## 1. Volume partagé par les deux stacks
 
-Les deux stacks sont sur le serveur **project** (même hôte : SQLite en WAL ne tolère ni deux hôtes ni un système de fichiers réseau). Dossier :
+Les deux sous-stacks sont sur le serveur **project** (même hôte : SQLite en WAL ne tolère ni deux hôtes ni un système de fichiers réseau). Dossier :
 `/app-data/deployer`, propriétaire `10001:10001`, jamais monté `:ro` (le WAL écrit `deployer.db-shm`).
 
-Service `deployer-ui` (`src/project/deployer-ui/compose.yaml`) **et** service du proxy (variante Rust de `src/project/deploy-gateway/compose.yaml`) :
+Valeurs communes dans `src/project/deployer/stack.env` (`DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`) ; service `deployer-ui` (`src/project/deployer/ui/compose.yaml`) **et** service du proxy (variante Rust de `src/project/deployer/api/compose.yaml`) :
 
 ```yaml
     environment:
@@ -28,7 +28,7 @@ Service `deployer-ui` (`src/project/deployer-ui/compose.yaml`) **et** service du
   les importe une seule fois si ce dossier est monté en plus sur `DEPLOY_STATE_DIR` (`/state`), puis le laisser en place jusqu'à la vérification.
 - Tant que le proxy Rust n'est pas basculé en production, l'interface ouvre la base seule : elle ne montre que ses propres runs.
 
-## 1bis. Sidecar d'instantané (stack `project/deployer-ui` seulement)
+## 1bis. Sidecar d'instantané (sous-stack `project/deployer/ui` seulement)
 
 Copie cohérente de la base vive avant la sauvegarde de fichiers : l'instantané est écrit à côté, jamais copié pendant l'écriture.
 
@@ -67,11 +67,11 @@ Job `files` correspondant dans `jobs.yaml` (agent distant `project`, comme Heads
 ```yaml
     deployer:
       nom: "Deployer : base SQLite partagée"
-      namespace: infra
+      namespace: silvain-eu-cloud-provider
       agent: project
       avant: sqlite
       sources:
-        - "project/deployer-ui#sqlite-snapshot:/data/sauvegarde"
+        - "project/deployer/ui#sqlite-snapshot:/data/sauvegarde"
       cron: "30 3 * * *"
       check: { slug: files-deployer }
 ```
@@ -86,7 +86,7 @@ sqlite3 /data/deployer.db ".backup /data/sauvegarde/deployer.db"
 # équivalent : sqlite3 /data/deployer.db "VACUUM INTO '/data/sauvegarde/deployer.db'"   (la destination ne doit pas exister)
 ```
 
-Mise en œuvre : le sidecar `sqlite-snapshot` (§1bis, stack `project/deployer-ui` seulement) refait l'instantané toutes les heures ; la source du job est
-`/data/sauvegarde`, jamais `deployer.db` + `-wal` + `-shm` vivants. Restauration : arrêter **les deux stacks** (`deployer-ui` et `deploy-gateway`), remplacer
+Mise en œuvre : le sidecar `sqlite-snapshot` (§1bis, sous-stack `project/deployer/ui` seulement) refait l'instantané toutes les heures ; la source du job est
+`/data/sauvegarde`, jamais `deployer.db` + `-wal` + `-shm` vivants. Restauration : arrêter **les deux sous-stacks** (`deployer/ui` et `deployer/api`), remplacer
 `deployer.db` par la copie, supprimer `deployer.db-wal` et `deployer.db-shm`, redémarrer (les migrations manquantes s'appliquent seules ; un
 binaire plus ancien que la base la refuse avec un message explicite).
