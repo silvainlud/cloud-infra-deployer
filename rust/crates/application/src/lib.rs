@@ -1,0 +1,13 @@
+//! Couche application : ports (traits) et cas d'usage. Dépend du domaine, jamais des adaptateurs.
+
+pub mod error;
+pub mod pipelines;
+pub mod ports;
+pub mod runs;
+pub mod views;
+
+pub use error::AppError;
+pub use pipelines::{ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext};
+pub use ports::{Clock, CoolifyReader, InfraRepo, RunStore, SystemClock};
+pub use runs::RunService;
+pub use views::{DiagramView, QueryService};

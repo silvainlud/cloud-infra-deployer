@@ -1,0 +1,13 @@
+[package]
+name = "deployer-application"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+deployer-domain = { path = "../domain" }
+serde.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
