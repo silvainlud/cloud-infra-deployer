@@ -113,6 +113,13 @@ Tests : `web/tests/modes.rs` (vrai binaire).
 
 ## Configuration
 
+Synchronisation Traefik (mêmes variables que le Go, `build_traefik` dans `rust/web/src/gateway_config.rs`) :
+
+| Variable | Rôle | Défaut / obligation |
+|---|---|---|
+| `DEPLOY_TRAEFIK_FILE` | **chemin** du fichier `traefik.yaml` (projet et environnement Coolify, image du writer, cibles, dépôts et workflows autorisés, historique) ; sa présence **active** `/v1/traefik` | absent = volet désactivé (`/api/traefik` : `actif:false`) ; fichier illisible ou invalide = refus de démarrer. Prod : `/config/traefik.yaml` (monté depuis `src/project/deploy-gateway/config/traefik.yaml`) |
+| `DEPLOY_TRAEFIK_COOLIFY` | nom de la paire `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui voit les deux serveurs) | obligatoire dès que `DEPLOY_TRAEFIK_FILE` est défini ; prod : `INFRA` |
+
 `DEPLOYER_MODE`, `CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
 
 ## Feuille de route
