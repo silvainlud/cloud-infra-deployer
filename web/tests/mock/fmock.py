@@ -1,0 +1,81 @@
+# API simulée du menu Conformité : sert web/dist. Usage : python3 web/tests/mock/fmock.py 8765 [operator|viewer|sans-jeton]
+import http.server, json, os, sys
+DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
+SC=sys.argv[2] if len(sys.argv)>2 else 'operator'
+HUB='version: 1\nserveur: project\ncoolify: projet\nprojet: { nom: Hub, uuid: proj-hub-0001 }\nenvironnement: { nom: production, uuid: env-hub-00001 }\nressources:\n  .: { uuid: uuid-hub-0001, type: application, nom: hub }\n'
+def new(path,uuid,nom,team='projet',srv='project'):
+    return 'version: 1\nserveur: %s\ncoolify: %s\nprojet: { nom: Deployer, uuid: proj-uuid-0001 }\nenvironnement: { nom: production, uuid: env-uuid-00001 }\nressources:\n  .: { uuid: %s, type: application, nom: %s }\n'%(srv,team,uuid,nom)
+def stack(s,srv,etat,**k):
+    d={'stack':s,'serveur':srv,'etat':etat,'fichier':None,'cle':'.','equipe':None,'ressource':None,'anomalies':[],'candidats':[],'proposition':None,'brouillon':None,'pr':None}; d.update(k); return d
+OLD_PEL='version: 1\nserveur: data2\ncoolify: infra\nprojet: { nom: Pelican, uuid: proj-pel-0001 }\nenvironnement: { nom: production, uuid: env-pel-00001 }\nressources:\n  .: { uuid: uuid-pel-0001, type: application, nom: ancien-nom }\n'
+NEW_PEL=OLD_PEL.replace('ancien-nom','pelican')
+S={
+ 'data2/immich':stack('data2/immich','data2','lie',fichier='src/data2/immich/.coolify.yaml',equipe='infra',ressource={'uuid':'nbwg3pgawe6jivmv6zgwuftw','type':'application','nom':'immich'}),
+ 'data2/pelican':stack('data2/pelican','data2','incoherent',fichier='src/data2/pelican/.coolify.yaml',equipe='infra',ressource={'uuid':'uuid-pel-0001','type':'application','nom':'ancien-nom'},
+   anomalies=[{'code':'nom-different','message':'nom « ancien-nom » dans le fichier, « pelican » dans Coolify','gravite':'erreur'},{'code':'base-directory-different','message':'Coolify déploie /src/data2/pelicanx (Base Directory + Docker Compose Location) au lieu de /src/data2/pelican','gravite':'erreur'}],
+   proposition={'fichier':'src/data2/pelican/.coolify.yaml','avant':OLD_PEL,'apres':NEW_PEL,'explication':"aligner l'entrée « . » sur la ressource Coolify « pelican » (uuid-pel-0001)"}),
+ 'project/deployer/api':stack('project/deployer/api','project','lie',fichier='src/project/deployer/api/.coolify.yaml',equipe='projet',ressource={'uuid':'o7vyqephpfmxoacozkntvoph','type':'application','nom':'project-deployer'}),
+ 'project/deployer/ui':stack('project/deployer/ui','project','manquant',anomalies=[{'code':'liaison-manquante','message':'aucun .coolify.yaml ne couvre cette stack','gravite':'erreur'}],
+   candidats=[{'equipe':'projet','uuid':'uuid-ui-00001','nom':'project-deployer-ui','type':'application','score':100,'raison':'Base Directory et Docker Compose Location pointent /src/project/deployer/ui'}],
+   proposition={'fichier':'src/project/deployer/ui/.coolify.yaml','avant':None,'apres':new('project/deployer/ui','uuid-ui-00001','project-deployer-ui'),'explication':'créer le fichier avec la ressource « project-deployer-ui » (application) de l\'équipe projet'}),
+ 'data2/warpgate':stack('data2/warpgate','data2','illisible',fichier='src/data2/warpgate/.coolify.yaml',anomalies=[{'code':'fichier-illisible','message':".coolify.yaml illisible : missing field `projet`",'gravite':'erreur'}]),
+ 'project/hub':stack('project/hub','project','non_verifiable',fichier='src/project/hub/.coolify.yaml',equipe='projet',ressource={'uuid':'uuid-hub-0001','type':'application','nom':'hub'},anomalies=[{'code':'coolify-injoignable','message':'équipe « projet » illisible : équipe non configurée','gravite':'avertissement'}]),
+}
+DRAFT=[]; PR=[None]
+def view():
+    st=list(S.values())
+    for s in st:
+        if s['stack'] in DRAFT: s['brouillon']='en_attente'
+    r=lambda e:sum(1 for s in st if s['etat']==e)
+    return {'stacks':st,'equipes_illisibles':{'projet':'équipe non configurée (variables COOLIFY_<NOM>_URL / _TOKEN)'},'resume':{'total':len(st),'lies':r('lie'),'manquants':r('manquant'),'incoherents':r('incoherent'),'illisibles':r('illisible'),'non_verifiables':r('non_verifiable'),'brouillons':len(DRAFT)}}
+def tracking():
+    ap=[]
+    for k in DRAFT:
+        p=S[k]['proposition']; ap.append({'fichier':p['fichier'],'source':'coolify','diff':'--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-ancien\n+%s'%(p['fichier'],p['fichier'],p['apres'].splitlines()[0])})
+    blocage=None
+    if SC=='sans-jeton': blocage="DEPLOY_GITHUB_TOKEN n'est pas défini : la proposition de pull request est désactivée"
+    elif not DRAFT: blocage='aucun changement en attente : décidez des confirmations ou ajoutez des corrections .coolify.yaml au brouillon'
+    return {'sources':[{'id':'confirmations','libelle':'Confirmations','nombre':0,'erreur':None},{'id':'coolify','libelle':'Liaisons .coolify.yaml','nombre':len(DRAFT),'erreur':None}],'total':len(DRAFT),'apercu':ap,'publication':{'disponible':SC!='sans-jeton','raison':None,'depot':'silvainlud/cloud-infra','base':'main'},'derniere_pr':PR[0],'blocage':blocage}
+CONF={'elements':[],'brouillon':{'total':0,'confirmes':0,'infirmes':0,'en_attente':0,'a_proposer':0,'obsoletes':0},'apercu':[],'apercu_erreur':None,'publication':{'disponible':True,'raison':None,'depot':'silvainlud/cloud-infra','base':'main'}}
+CALLS=[]
+class H(http.server.SimpleHTTPRequestHandler):
+    def __init__(s,*a,**k): super().__init__(*a,directory=DIST,**k)
+    def log_message(s,*a): pass
+    def j(s,o,code=200):
+        b=json.dumps(o).encode(); s.send_response(code); s.send_header('Content-Type','application/json'); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
+    def body(s):
+        n=int(s.headers.get('Content-Length') or 0); return json.loads(s.rfile.read(n) or b'{}')
+    def csrf(s):
+        if s.headers.get('X-Requested-With')!='deployer': s.j({'code':'en_tete_manquant','message':'en-tête requis'},400); return False
+        return True
+    def do_PUT(s):
+        if s.path=='/api/conformite/coolify/brouillon' and s.csrf():
+            b=s.body(); k=b['stack']
+            if SC=='viewer': return s.j({'message':'rôle opérateur requis'},403)
+            if b['action']=='ajouter':
+                if not S[k]['proposition']: return s.j({'message':'aucune correction'},409)
+                if k not in DRAFT: DRAFT.append(k)
+            else:
+                if k in DRAFT: DRAFT.remove(k)
+                S[k]['brouillon']=None
+            CALLS.append(('put',k,b['action'])); return s.j({'ok':True})
+        s.j({'message':'x'},404)
+    def do_POST(s):
+        if s.path=='/api/conformite/pull-request' and s.csrf():
+            if SC=='viewer': return s.j({'message':'rôle opérateur requis'},403)
+            if not DRAFT: return s.j({'message':'aucun changement en attente'},409)
+            PR[0]='https://github.com/silvainlud/cloud-infra/pull/42'
+            for k in list(DRAFT): S[k]['brouillon']='propose'; S[k]['pr']=PR[0]
+            DRAFT.clear(); CALLS.append(('pr',)); return s.j({'url':PR[0],'numero':42,'branche':'conformite/20261225-210000'},201)
+        s.j({'message':'x'},404)
+    def do_GET(s):
+        if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='viewer' else 'operator'})
+        if s.path=='/api/conformite': return s.j(tracking())
+        if s.path=='/api/conformite/coolify': return s.j(view())
+        if s.path=='/api/confirmations': return s.j(CONF)
+        if s.path=='/_calls': return s.j({'calls':CALLS})
+        if s.path=='/api/depot': return s.j({'message':'non configuré'},404)
+        if s.path.startswith('/api/'): return s.j([])
+        if '.' not in s.path.split('/')[-1] and not s.path.startswith('/assets'): s.path='/index.html'
+        return super().do_GET()
+http.server.ThreadingHTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()

@@ -1,11 +1,13 @@
-import { DatabaseBackup, ListChecks, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
-import { BrowserRouter, NavLink, Route, Routes, useLocation } from "react-router-dom";
+import { DatabaseBackup, FileCheck2, LogIn, LogOut, Monitor, Moon, Network, Rocket, Sun, Timer, Waypoints } from "lucide-react";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation, useOutletContext } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
 import Backups from "./pages/Backups";
 import DiagramPage from "./pages/DiagramPage";
 import { CronsPage, TraefikPage } from "./pages/Operations";
 import Confirmations from "./pages/Confirmations";
+import Conformite, { type ConformiteCtx } from "./pages/Conformite";
+import CoolifyLiens from "./pages/CoolifyLiens";
 import Dashboard from "./pages/Dashboard";
 import RunDetail from "./pages/RunDetail";
 import { DepotBandeau, DepotChip, useDepot } from "./components/DepotFraicheur";
@@ -30,6 +32,11 @@ function ThemeToggle() {
   );
 }
 
+function ConfirmationsEmbedded() {
+  const { me, refresh } = useOutletContext<ConformiteCtx>();
+  return <Confirmations me={me} embedded onChange={refresh} />;
+}
+
 function Shell({ me }: { me: Me }) {
   const path = useLocation().pathname;
   const wide = path.startsWith("/diagramme") || path.startsWith("/sauvegardes");
@@ -46,7 +53,7 @@ function Shell({ me }: { me: Me }) {
             <li><NavLink to="/traefik" className={link}><Waypoints size={16} /> Traefik</NavLink></li>
             <li><NavLink to="/crons" className={link}><Timer size={16} /> Crons</NavLink></li>
             <li><NavLink to="/diagramme" className={link}><Network size={16} /> Diagramme</NavLink></li>
-            <li><NavLink to="/confirmations" className={link}><ListChecks size={16} /> Confirmations</NavLink></li>
+            <li><NavLink to="/conformite" className={link}><FileCheck2 size={16} /> Conformité</NavLink></li>
           </ul>
         </div>
         <div className="flex items-center gap-3 text-sm">
@@ -67,6 +74,11 @@ function Shell({ me }: { me: Me }) {
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
+          <Route path="/conformite" element={<Conformite me={me} />}>
+            <Route index element={<Navigate to="coolify" replace />} />
+            <Route path="coolify" element={<CoolifyLiens />} />
+            <Route path="confirmations" element={<ConfirmationsEmbedded />} />
+          </Route>
         </Routes>
       </main>
     </div>

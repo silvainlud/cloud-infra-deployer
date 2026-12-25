@@ -112,7 +112,8 @@ function DraftPanel({ v, isAdmin, onProposed }: { v: ConfirmationsView; isAdmin:
   );
 }
 
-export default function Confirmations({ me }: { me: Me }) {
+/** `embedded` : affiché dans le menu Conformité, dont l'en-tête commun porte le brouillon et le bouton de pull request. */
+export default function Confirmations({ me, embedded = false, onChange }: { me: Me; embedded?: boolean; onChange?: () => void }) {
   const q = useAsync(api.confirmations, []);
   const [filter, setFilter] = useState<Filter>("tous");
   const [text, setText] = useState("");
@@ -125,7 +126,7 @@ export default function Confirmations({ me }: { me: Me }) {
   const v = q.data;
   const decide = async (id: string, d: "confirme" | "infirme" | "attente") => {
     setBusy(id); setErr(undefined);
-    try { await api.decide(id, d); await q.reload(); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
+    try { await api.decide(id, d); await q.reload(); onChange?.(); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
   };
   const needle = text.trim().toLowerCase();
   const shown = v.elements.filter((e) =>
@@ -140,7 +141,7 @@ export default function Confirmations({ me }: { me: Me }) {
         <p className="text-sm text-base-content/70">Éléments « à confirmer » de cloud-infra : flux en pointillés du diagramme et mentions des notes. Vos décisions forment un brouillon partagé, proposé ensuite dans une pull request.</p>
       </div>
       {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent le rôle opérateur.</div>}
-      <DraftPanel v={v} isAdmin={isAdmin} onProposed={q.reload} />
+      {!embedded && <DraftPanel v={v} isAdmin={isAdmin} onProposed={q.reload} />}
       <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
         <div className="flex flex-wrap gap-1">
           {FILTERS.map((f) => (

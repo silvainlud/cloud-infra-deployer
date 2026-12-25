@@ -15,7 +15,7 @@ const noOverflow = (p) => p.evaluate(() => { const w = document.documentElement.
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));
   await p.goto(BASE + '/confirmations'); await p.waitForTimeout(1200);
   chk('thème sombre', (await p.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark');
-  chk('onglet dans le menu', await p.getByRole('link', { name: /Confirmations/ }).isVisible());
+  chk('entrée Conformité dans le menu (les confirmations y vivent)', await p.getByRole('link', { name: /Conformité/ }).isVisible());
   const cards = p.locator('[data-item]');
   const decide = (id, name) => p.locator(`[data-item="${id}"]`).getByRole('button', { name }).click();
   if (SC === 'vide') {

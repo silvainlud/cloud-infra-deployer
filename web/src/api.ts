@@ -1,4 +1,4 @@
-import type { DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
+import type { ConformiteTracking, LiensView, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -29,5 +29,9 @@ export const api = {
   proposePr: () => request<ProposedPr>("/api/confirmations/pull-request", { method: "POST" }),
   depot: () => request<DepotState>("/api/depot"),
   syncDepot: () => request<{ ok: boolean }>("/api/depot/synchroniser", { method: "POST" }),
+  conformite: () => request<ConformiteTracking>("/api/conformite"),
+  conformiteCoolify: () => request<LiensView>("/api/conformite/coolify"),
+  conformiteBrouillon: (stack: string, action: "ajouter" | "retirer") => request<{ ok: boolean }>("/api/conformite/coolify/brouillon", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stack, action }) }),
+  conformitePr: () => request<ProposedPr>("/api/conformite/pull-request", { method: "POST" }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
 };

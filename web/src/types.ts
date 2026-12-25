@@ -108,3 +108,23 @@ export interface DepotState {
   revision: DepotRevision | null; age_secondes: number | null; seuil_secondes: number; perime: boolean;
   synchro: { disponible: boolean; raison: string | null; cible: string | null };
 }
+
+export interface ConformiteSource { id: string; libelle: string; nombre: number; erreur: string | null }
+export interface ConformiteTracking {
+  sources: ConformiteSource[]; total: number; apercu: { fichier: string; source: string; diff: string }[];
+  publication: { disponible: boolean; raison: string | null; depot: string; base: string };
+  derniere_pr: string | null; blocage: string | null;
+}
+export type LienEtat = "lie" | "manquant" | "incoherent" | "illisible" | "non_verifiable";
+export interface LienAnomalie { code: string; message: string; gravite: "erreur" | "avertissement" }
+export interface LienCandidat { equipe: string; uuid: string; nom: string; type: string; score: number; raison: string }
+export interface LienStack {
+  stack: string; serveur: string; etat: LienEtat; fichier: string | null; cle: string; equipe: string | null;
+  ressource: { uuid: string; type: string; nom: string } | null; anomalies: LienAnomalie[]; candidats: LienCandidat[];
+  proposition: { fichier: string; avant: string | null; apres: string; explication: string } | null;
+  brouillon: "en_attente" | "propose" | "obsolete" | null; pr: string | null;
+}
+export interface LiensView {
+  stacks: LienStack[]; equipes_illisibles: Record<string, string>;
+  resume: { total: number; lies: number; manquants: number; incoherents: number; illisibles: number; non_verifiables: number; brouillons: number };
+}
