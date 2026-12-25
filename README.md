@@ -19,7 +19,7 @@ jobs:
     environment: production
     permissions: { id-token: write, deployments: write, contents: read }
     steps:
-      - uses: silvainlud/cloud-infra-deployer@v1   # épingler un tag ou un SHA, jamais main
+      - uses: silvainlud/cloud-infra-deployer/actions/deployer@v1   # épingler un tag ou un SHA, jamais main
         with:
           ressource: riftbound-api
           valeur: ${{ needs.build.outputs.tag }}
@@ -29,7 +29,7 @@ jobs:
           healthcheck_jsonpath: $.version      # facultatif : sans lui, seul le code HTTP est validé
 ```
 
-Entrées, sorties et défauts : voir [`action.yml`](action.yml). Points à connaître :
+Entrées, sorties et défauts : voir [`actions/deployer/action.yml`](actions/deployer/action.yml). Points à connaître :
 
 - `url_proxy` vaut `https://deploy.project.silvain.eu` par défaut (HTTPS obligatoire, sauf `localhost` en test).
 - le **nom de la variable n'est jamais fourni par l'appelant** : il est déclaré dans `ressources.yaml`.
@@ -191,7 +191,7 @@ sauvegardes:
   delai_minutes: 15
 ```
 
-Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/sauvegardes@v1` (`jobs`, `depot`, `appliquer`, `supprimer_orphelins`,
+Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/actions/sauvegardes@v1` (`jobs`, `depot`, `appliquer`, `supprimer_orphelins`,
 `url_proxy`, `audience`) ; le résumé Markdown/JSON est ajouté au résumé du job et déposé en artefact, même en cas d'échec.
 
 ### Jobs `files` (Zerobyte)
@@ -335,7 +335,7 @@ ressources:
 `properties` et `dotenv` remplacent la ligne de la clé (la dernière occurrence) ou l'ajoutent en fin de fichier ; une valeur Spring `${NOM:défaut}` voit seulement son défaut remplacé (la surcharge par variable d'environnement reste possible) ;
 `yaml` remplace en place un scalaire sur une seule ligne, sinon ré-encode le document avec `yaml.v3` (commentaires et ordre conservés ; lignes vides et espaces avant les commentaires normalisés). Le fichier doit exister, rester dans le dépôt (liens symboliques sortants refusés) et faire 1 Mo au plus.
 
-**Action** (`uses: silvainlud/cloud-infra-deployer/crons@v1`, entrées `fichier`, `ressource`, `appliquer` (défaut `false` = simulation), `supprimer_orphelins`, `pr`, `github_token`, `url_proxy`, `audience`, `delai`, `nom-artefact` ; sorties `id`, `summary-dir`, `urls` (masquée), `modifie`, `pr`) :
+**Action** (`uses: silvainlud/cloud-infra-deployer/actions/crons@v1`, entrées `fichier`, `ressource`, `appliquer` (défaut `false` = simulation), `supprimer_orphelins`, `pr`, `github_token`, `url_proxy`, `audience`, `delai`, `nom-artefact` ; sorties `id`, `summary-dir`, `urls` (masquée), `modifie`, `pr`) :
 validation locale, appel de la gateway, puis, si `appliquer: true`, écriture des destinations dans le workspace et, si `pr: true`, **un seul commit sur la branche `cloud-infra/crons` et une pull request** vers la branche du workflow (jamais de push sur cette branche, jamais depuis un tag ni une pull request ; commit limité aux fichiers de destination, HEAD et workspace intacts pour que le build qui suit les embarque).
 Idempotente : branche non repoussée si identique, PR réutilisée, PR fermée avec un commentaire quand la base est à jour. Une PR ouverte avec `GITHUB_TOKEN` ne lance pas la CI (limite de GitHub) ; fournir un jeton d'App ou un PAT fin via `github_token` pour la lancer. Réglage requis : « Allow GitHub Actions to create and approve pull requests ».
 L'URL de ping est une capacité (connaître l'UUID suffit à pinguer ce check) et entre dans l'historique Git : réservez cette fonction à un dépôt **privé** (avertissement si le dépôt est public). Ordre imposé dans le workflow : `crons`, puis build de l'image, puis déploiement.
@@ -344,10 +344,10 @@ L'URL de ping est une capacité (connaître l'UUID suffit à pinguer ce check) e
 permissions: { id-token: write, deployments: write, contents: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: silvainlud/cloud-infra-deployer/crons@v1
+  - uses: silvainlud/cloud-infra-deployer/actions/crons@v1
     with: { appliquer: true }
   - run: ./build-image.sh                 # embarque les fichiers de destination modifiés
-  - uses: silvainlud/cloud-infra-deployer@v1
+  - uses: silvainlud/cloud-infra-deployer/actions/deployer@v1
 ```
 
 Sur une pull request, seule la validation locale (`valider-crons`) peut tourner : les refs de PR n'ont pas d'autorisation OIDC. Rien n'a été exécuté contre un vrai Healthchecks : la mise en pause, la reprise par UUID (`POST /api/v3/checks/<uuid>`), `timeout` et la liste des canaux sont ceux de l'API v3 documentée et du faux `internal/fakehc` (à confirmer sur la v5.0.3 en place).
@@ -435,7 +435,7 @@ construit et publie l'image **privée** `ghcr.io/silvainlud/cloud-infra-deployer
 générées (commits depuis la version précédente + notes GitHub catégorisées par `.github/release.yml`), marquée *prerelease* pour un `-rc`.
 
 Une exécution à la fois (`concurrency`), un tag existant est refusé. Dans cloud-infra, mettre dans le compose le tag **exact** publié
-(`ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z`) ; les dépôts appelants utilisent `silvainlud/cloud-infra-deployer@v1`.
+(`ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z`) ; les dépôts appelants utilisent `silvainlud/cloud-infra-deployer/actions/deployer@v1`.
 
 ## Diagnostic Coolify
 

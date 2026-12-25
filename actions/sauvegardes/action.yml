@@ -41,12 +41,12 @@ runs:
   steps:
     - uses: actions/setup-go@v5
       with:
-        go-version-file: ${{ github.action_path }}/../go.mod
+        go-version-file: ${{ github.action_path }}/../../go.mod
         cache: false
     - id: plan
       name: 🔎 Valider jobs.yaml et résoudre le plan
       shell: bash
-      working-directory: ${{ github.action_path }}/..
+      working-directory: ${{ github.action_path }}/../..
       env:
         JOBS: ${{ inputs.jobs }}
         DEPOT: ${{ inputs.depot }}
@@ -68,7 +68,7 @@ runs:
         COMMIT: ${{ github.sha }}
         SUMMARY_DIR: ${{ runner.temp }}/sauvegardes-sync-summary
         NOM_ARTEFACT: ${{ inputs.nom-artefact }}
-      run: ${{ github.action_path }}/../scripts/sauvegardes-sync.sh
+      run: ${{ github.action_path }}/../../scripts/sauvegardes-sync.sh
     - name: Envoyer le résumé en artefact
       if: ${{ always() && inputs.nom-artefact != '' }}
       uses: actions/upload-artifact@v7

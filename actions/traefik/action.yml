@@ -43,7 +43,7 @@ runs:
         DELAI: ${{ inputs.delai }}
         COMMIT: ${{ github.sha }}
         SUMMARY_DIR: ${{ runner.temp }}/traefik-sync-summary
-      run: ${{ github.action_path }}/../scripts/traefik-sync.sh
+      run: ${{ github.action_path }}/../../scripts/traefik-sync.sh
     - name: Envoyer le résumé en artefact
       if: ${{ always() && inputs.nom-artefact != '' }}
       uses: actions/upload-artifact@v7

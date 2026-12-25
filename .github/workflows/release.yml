@@ -244,7 +244,7 @@ jobs:
         with:
           ref: ${{ needs.preparer.outputs.version }}
       - name: Déployer la nouvelle version
-        uses: ./
+        uses: ./actions/deployer
         with:
           ressource: deploy-gateway
           valeur: ${{ needs.preparer.outputs.version }}

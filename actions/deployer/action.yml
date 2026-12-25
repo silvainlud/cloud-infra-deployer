@@ -105,7 +105,7 @@ runs:
         GH_TOKEN: ${{ inputs.github_token }}
         DEP_RESSOURCE: ${{ inputs.ressource }}
         DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
-      run: '"$GITHUB_ACTION_PATH/scripts/github-deployment.sh" creer'
+      run: '"$GITHUB_ACTION_PATH/../../scripts/github-deployment.sh" creer'
 
     - name: 📦 Déploiement (proxy, attente, healthcheck, rollback)
       id: deployer
@@ -129,7 +129,7 @@ runs:
         HC_DELAI: ${{ inputs.healthcheck_delai }}
         HC_ESSAIS: ${{ inputs.healthcheck_essais }}
         HC_INTERVALLE: ${{ inputs.healthcheck_intervalle }}
-      run: '"$GITHUB_ACTION_PATH/scripts/deployer.sh"'
+      run: '"$GITHUB_ACTION_PATH/../../scripts/deployer.sh"'
 
     - name: 📌 Statut du Deployment et rapport
       if: always() && !cancelled()
@@ -144,7 +144,7 @@ runs:
         COMMENTER: ${{ inputs.commenter }}
         DEP_RESSOURCE: ${{ inputs.ressource }}
         DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
-      run: '"$GITHUB_ACTION_PATH/scripts/finaliser.sh"'
+      run: '"$GITHUB_ACTION_PATH/../../scripts/finaliser.sh"'
 
     - name: 🛑 Statut du Deployment (job annulé)
       if: cancelled()
@@ -154,4 +154,4 @@ runs:
         DEP_GH_ID: ${{ steps.deployment.outputs.deployment_github_id }}
         ANNULE: 'true'
         DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
-      run: '"$GITHUB_ACTION_PATH/scripts/finaliser.sh"'
+      run: '"$GITHUB_ACTION_PATH/../../scripts/finaliser.sh"'

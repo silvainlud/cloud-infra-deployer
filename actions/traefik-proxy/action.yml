@@ -43,7 +43,7 @@ runs:
         DELAI: ${{ inputs.delai }}
         COMMIT: ${{ github.sha }}
         SUMMARY_DIR: ${{ runner.temp }}/traefik-proxy-summary
-      run: ${{ github.action_path }}/../scripts/traefik-proxy.sh
+      run: ${{ github.action_path }}/../../scripts/traefik-proxy.sh
     - name: Envoyer le résumé en artefact
       if: ${{ always() && inputs.nom-artefact != '' }}
       uses: actions/upload-artifact@v7
