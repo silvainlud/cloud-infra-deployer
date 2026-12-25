@@ -37,8 +37,8 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   une séquence en ligne, alias sur le chemin, bloc littéral : refusés.
 - **Pas de test contre un vrai service** : Coolify (services/proxy Traefik), Healthchecks, Databasus, Zerobyte sont testés avec des
   doubles ; l'image Docker n'a pas été construite dans cette session (elle l'est par la CI).
-- **Release** : `release.yml` publie toujours l'image Go ; l'image Rust (`deploy/Dockerfile`) et le writer Rust ne sont construits
-  que par `ci.yml`. À basculer au moment de supprimer le Go.
+- **Release** : `release.yml` publie l'image Go (redéployée automatiquement) et, dans un job séparé, les images Rust `-rs` sans redéploiement (voir `docs/rust/BASCULE.md`) ; `ci.yml` les construit aussi.
+  Rien ne déploie l'image Rust automatiquement : la bascule suit `BASCULE.md`.
 - **`legacy-go/cmd/dev`** (faux Coolify et faux OIDC pour essayer le proxy) : non porté ; remplacé par `DEPLOYER_AUTH_DEV=1` et `.env.local`.
 - **`EtatService`** (Go, Traefik) : non repris, il n'est utilisé par aucune route.
 - **Limitation de débit** : clés propres à chaque volet (`sauvegardes`, `traefik`, `traefik-proxy`, `crons:<alias>`) ; le Go

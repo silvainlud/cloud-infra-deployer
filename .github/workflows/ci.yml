@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -f legacy-go/Dockerfile -t cloud-infra-deployer:ci legacy-go
       - run: docker build -f legacy-go/Dockerfile.writer -t traefik-writer:ci legacy-go
-      # Nouvelle image (Rust + interface web) et son writer : construites et testées ici, pas encore publiées par release.yml.
+      # Nouvelle image (Rust + interface web) et son writer : construites ici ; release.yml les publie sous des noms distincts (-rs), sans redéploiement.
       - run: docker build -f deploy/Dockerfile -t cloud-infra-deployer-rust:ci .
       - run: docker build -f deploy/Dockerfile.writer -t traefik-writer-rust:ci .
 
