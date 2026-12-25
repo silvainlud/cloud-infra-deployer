@@ -58,12 +58,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path=='/api/sauvegardes':
             if os.environ.get('BKDOWN'): return s.j({'code':'x','message':'service indisponible'},502)
             return s.j(bmock.view())
-        if s.path.startswith('/api/sauvegardes/sync/'):
-            o=bmock.get(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
         if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
-        if s.path.startswith('/api/runs?'): return s.j(rmock.RUNS)
-        if s.path.startswith('/api/runs/'):
+        if s.path.startswith('/api/tasks?'): return s.j(rmock.RUNS)
+        if s.path.startswith('/api/tasks/') and s.path.endswith('/result'): return _result(s,s.path.split('/')[3])
+        if s.path.startswith('/api/tasks/'):
             o=rmock.detail(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
         if s.path=='/api/diagram': return s.j(view)
         if s.path=='/api/diagram/status':
@@ -77,14 +76,30 @@ def _put(s):
         n=int(s.headers.get('Content-Length') or 0); c,o=cmock.decide(json.loads(s.rfile.read(n) or b'{}')); return s.j(o,c)
     s.j({'message':'non'},404)
 H.do_PUT=_put
+TASKS={}
+def _result(s,tid):
+    """GET /api/tasks/{id}/result : 202 tant que la tâche tourne, 200 une fois finie (refus d'exécution = resultat.erreur)."""
+    t=TASKS.get(tid)
+    if t:
+        code,o=t
+        res={'erreur':{'code':o.get('code'),'statut':code,'message':o.get('message')}} if code>=400 else o
+        return s.j({'id':tid,'pipeline':'confirmations-pull-request','statut':'failed' if code>=400 else 'succeeded','termine':True,'resultat':res})
+    o=bmock.get(tid)
+    if not o: return s.j({'message':'inconnu'},404)
+    if o['etat']=='en_cours': return s.j({'id':tid,'pipeline':'sauvegardes-sync','statut':'running','termine':False,'resultat':None},202)
+    return s.j({'id':tid,'pipeline':'sauvegardes-sync','statut':'succeeded' if o['etat']=='reussi' else 'failed','termine':True,'resultat':{}})
 def _post(s):
-    if s.path=='/api/confirmations/pull-request':
-        c,o=cmock.propose(); return s.j(o,c)
-    if s.path=='/api/sauvegardes/sync':
+    if s.path=='/api/tasks':
         n=int(s.headers.get('Content-Length') or 0); b=json.loads(s.rfile.read(n) or b'{}')
-        o=bmock.start(bool(b.get('dry_run',True)))
-        if not o: return s.j({'message':'une synchronisation est déjà en cours'},409)
-        return s.j({k:v for k,v in o.items() if not k.startswith('_')})
+        pipe=b.get('pipeline'); par=b.get('params') or {}
+        if os.environ.get('ROLE')=='viewer': return s.j({'code':'role_insuffisant','message':'le rôle opérateur est requis'},403)
+        if pipe=='confirmations-pull-request':
+            tid='task-pr-%d'%(len(TASKS)+1); TASKS[tid]=cmock.propose(); return s.j({'id':tid,'pipeline':pipe,'statut':'running'},202)
+        if pipe=='sauvegardes-sync':
+            o=bmock.start(not par.get('apply',False))
+            if not o: return s.j({'code':'deja_en_cours','message':'une synchronisation est déjà en cours'},409)
+            return s.j({'id':o['id'],'pipeline':pipe,'statut':'running'},202)
+        return s.j({'code':'pipeline_inconnue','message':'pipeline inconnue'},404)
     s.j({'message':'non'},404)
 H.do_POST=_post
 http.server.ThreadingHTTPServer(('127.0.0.1',int(sys.argv[1])),H).serve_forever()

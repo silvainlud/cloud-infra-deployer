@@ -31,7 +31,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path=='/api/diagram': return s.j({'diagram':{'serveurs':{},'proxy':'','bases':{},'externes':{},'flux':[]},'catalog':{'nodes':{},'revision':None},'findings':[],'findings_run':None})
         if s.path=='/api/diagram/status': return s.j({'generated_at':'2026-01-01T00:00:00Z','unreachable':{},'resources':[{'path':'project/api','team':'PROJECT','uuid':'aaaaaaaa','kind':'application','name':'api','state':'running','health':'healthy','raw_status':'running:healthy','updated_at':None,'last_online_at':None,'url':None,'domains':['https://api.example.eu'],'exposures':[{'url':'https://api.example.eu','port':None,'service':None,'source':'coolify'}],'middlewares':[]}]})
         if s.path=='/api/depot': return s.j(DEPOT)
-        if s.path.startswith('/api/runs/'): return s.j({'id':s.path.split('/')[-1],'pipeline':'deploiement-application','trigger':{'kind':'manual','actor':'Dev'},'status':'running','started_at':'2026-01-02T00:00:00Z','finished_at':None,'events':[],'report':None,'params':{'ressource':'api-prod','valeur':'1.5.0'}})
+        if s.path.startswith('/api/tasks/'): return s.j({'id':s.path.split('/')[-1],'pipeline':'deploiement-application','trigger':{'kind':'manual','actor':'Dev'},'status':'running','started_at':'2026-01-02T00:00:00Z','finished_at':None,'events':[],'report':None,'params':{'ressource':'api-prod','valeur':'1.5.0'}})
         if s.path=='/_calls': return s.j(CALLS)
         if s.path.startswith('/api/'): return s.j([],200)
         if '.' not in s.path.split('/')[-1] and not s.path.startswith('/assets'): s.path='/index.html'

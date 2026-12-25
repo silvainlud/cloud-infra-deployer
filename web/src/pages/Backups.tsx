@@ -272,7 +272,7 @@ function SyncDialog({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   useEffect(() => {
     if (!op || op.etat !== "en_cours") return;
     const t = setTimeout(async () => {
-      try { const o = await api.syncOp(op.id); op.dry_run ? setSim(o) : setReal(o); if (o.etat !== "en_cours" && !o.dry_run) onDone(); } catch (e) { setError((e as Error).message); }
+      try { const o = await api.syncOp(op.id, op.dry_run); op.dry_run ? setSim(o) : setReal(o); if (o.etat !== "en_cours" && !o.dry_run) onDone(); } catch (e) { setError((e as Error).message); }
     }, 1000);
     return () => clearTimeout(t);
   }, [op, onDone]);

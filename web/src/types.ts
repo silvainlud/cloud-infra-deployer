@@ -63,7 +63,7 @@ export interface DiagramStatus {
   resources: ResourceStatus[];
 }
 
-// --- Sauvegardes (Databasus, Zerobyte, Healthchecks) : contrat de GET /api/sauvegardes et POST /api/sauvegardes/sync ---
+// --- Sauvegardes (Databasus, Zerobyte, Healthchecks) : contrat de GET /api/sauvegardes et de la tâche sauvegardes-sync (POST /api/tasks) ---
 export type HcState = "up" | "late" | "down" | "new" | "paused" | "unknown";
 export type ToolRunState = "ok" | "echec" | "en_cours" | "unknown";
 export type ToolReach = "ok" | "injoignable" | "non_configure";

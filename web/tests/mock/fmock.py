@@ -38,6 +38,7 @@ def tracking():
     return {'sources':[{'id':'confirmations','libelle':'Confirmations','nombre':0,'erreur':None},{'id':'coolify','libelle':'Liaisons .coolify.yaml','nombre':len(DRAFT),'erreur':None}],'total':len(DRAFT),'apercu':ap,'publication':{'disponible':SC!='sans-jeton','raison':None,'depot':'silvainlud/cloud-infra','base':'main'},'derniere_pr':PR[0],'blocage':blocage}
 CONF={'elements':[],'brouillon':{'total':0,'confirmes':0,'infirmes':0,'en_attente':0,'a_proposer':0,'obsoletes':0},'apercu':[],'apercu_erreur':None,'publication':{'disponible':True,'raison':None,'depot':'silvainlud/cloud-infra','base':'main'}}
 CALLS=[]
+RES={}
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(s,*a,**k): super().__init__(*a,directory=DIST,**k)
     def log_message(s,*a): pass
@@ -61,14 +62,18 @@ class H(http.server.SimpleHTTPRequestHandler):
             CALLS.append(('put',k,b['action'])); return s.j({'ok':True})
         s.j({'message':'x'},404)
     def do_POST(s):
-        if s.path=='/api/conformite/pull-request' and s.csrf():
-            if SC=='viewer': return s.j({'message':'rôle opérateur requis'},403)
-            if not DRAFT: return s.j({'message':'aucun changement en attente'},409)
+        if s.path=='/api/tasks' and s.csrf():
+            if SC=='viewer': return s.j({'code':'role_insuffisant','message':'rôle opérateur requis'},403)
+            if s.body().get('pipeline')!='conformite-pull-request': return s.j({'code':'pipeline_inconnue','message':'pipeline inconnue'},404)
+            if not DRAFT: RES['t']={'erreur':{'code':'proposition_impossible','statut':409,'message':'aucun changement en attente'}}; return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'running'},202)
             PR[0]='https://github.com/silvainlud/cloud-infra/pull/42'
             for k in list(DRAFT): S[k]['brouillon']='propose'; S[k]['pr']=PR[0]
-            DRAFT.clear(); CALLS.append(('pr',)); return s.j({'url':PR[0],'numero':42,'branche':'conformite/20261225-210000'},201)
+            DRAFT.clear(); CALLS.append(('pr',)); RES['t']={'url':PR[0],'numero':42,'branche':'conformite/20261225-210000'}
+            return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'running'},202)
         s.j({'message':'x'},404)
     def do_GET(s):
+        if s.path=='/api/tasks/task-pr/result':
+            r=RES['t']; return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'failed' if 'erreur' in r else 'succeeded','termine':True,'resultat':r})
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='viewer' else 'operator'})
         if s.path=='/api/conformite': return s.j(tracking())
         if s.path=='/api/conformite/coolify': return s.j(view())
