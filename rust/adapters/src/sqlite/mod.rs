@@ -80,6 +80,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "kc_liens",
         include_str!("../../migrations/0010_kc_liens.sql"),
     ),
+    (
+        11,
+        "kc_lien_drafts",
+        include_str!("../../migrations/0011_kc_lien_drafts.sql"),
+    ),
 ];
 
 /// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.

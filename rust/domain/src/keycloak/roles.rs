@@ -49,7 +49,9 @@ pub fn requirement(pipeline: &str) -> Option<Requirement> {
     }
     Some(match pipeline {
         super::PIPELINE_LECTURE => Requirement::Viewer,
-        super::PIPELINE_LIEN => Requirement::Keycloak(KeycloakRole::Operator),
+        super::PIPELINE_LIEN | super::PIPELINE_LIEN_RETRAIT | super::PIPELINE_LIEN_PR => {
+            Requirement::Keycloak(KeycloakRole::Operator)
+        }
         _ => Requirement::Keycloak(KeycloakRole::Admin),
     })
 }

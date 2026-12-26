@@ -165,9 +165,10 @@ async fn refuses_to_write_the_base_branch_or_a_foreign_prefix() {
 }
 
 #[tokio::test]
-async fn accepts_the_three_allowed_branch_prefixes() {
+async fn accepts_the_four_allowed_branch_prefixes() {
     for b in [
         "liens-coolify/20261226-142301",
+        "liens-keycloak/20261226-142301",
         "confirmations/x",
         "conformite/x",
     ] {

@@ -1,7 +1,7 @@
 //! Clients Keycloak côté web : lecture seule (`GET /api/keycloak/…`) et contrôle des droits des pipelines `keycloak-*`.
 //!
-//! Les lectures de Keycloak et la préparation d'un lien passent par les tâches `keycloak-lecture` et `keycloak-lien-brouillon`
-//! (`POST /api/tasks`). Ces pipelines sont d'audience « interface » : l'écoute exposée à GitHub (8081) ne les lance jamais (voir le
+//! Les lectures de Keycloak et les liens (`keycloak-lien-brouillon`, `keycloak-lien-retrait`, `keycloak-lien-pull-request`) passent
+//! par des tâches (`POST /api/tasks`). Ces pipelines sont d'audience « interface » : l'écoute exposée à GitHub (8081) ne les lance jamais (voir le
 //! test `keycloak_8081`). Les liens client ↔ ressource ne sont pas en base : ils sont déduits des `keycloak.yaml` du dépôt. Les routes
 //! ci-dessous ne lisent que le dernier inventaire gardé en mémoire et le clone du dépôt : elles n'appellent pas Keycloak.
 
@@ -11,9 +11,11 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use deployer_adapters::{FsKeycloakConfig, HttpKeycloak, SqliteDb};
+use deployer_adapters::{FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteLinkDraftStore};
+use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
-    KeycloakLinkPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
+    KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
+    KeycloakReadPipeline, KeycloakReader, KeycloakService,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -26,6 +28,9 @@ type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct KeycloakWeb {
     pub service: Arc<KeycloakService>,
+    /// Brouillon des liens (keycloak.yaml) et suivi de sa pull request.
+    pub brouillon: Arc<KeycloakLinkDrafts>,
+    pub suivi: Arc<ComplianceService>,
     pub policy: KeycloakPolicy,
 }
 
@@ -43,22 +48,42 @@ fn liste(valeur: Option<String>, defaut: &str) -> Vec<String> {
 /// `KEYCLOAK_BASE_URL` et les `KEYCLOAK_ACCES_<REALM>_…` lus par l'adaptateur.
 pub fn build(
     infra_dir: &Path,
-    _db: SqliteDb,
+    db: SqliteDb,
     repo: Arc<dyn InfraRepo>,
     env: EnvLookup,
 ) -> Result<Arc<KeycloakWeb>, String> {
     let mode = Mode::parse(env("DEPLOYER_KEYCLOAK_MODE").as_deref())?;
     let reader: Arc<dyn KeycloakReader> = Arc::new(HttpKeycloak::new(env.clone()));
+    let config = Arc::new(FsKeycloakConfig::new(infra_dir));
     let service = Arc::new(KeycloakService::new(
         mode,
         reader,
-        Arc::new(FsKeycloakConfig::new(infra_dir)),
+        config.clone(),
         repo,
         Arc::new(SystemClock),
         vec![],
     ));
+    let brouillon = Arc::new(KeycloakLinkDrafts::new(
+        service.clone(),
+        Arc::new(SqliteLinkDraftStore::keycloak(db)),
+        config,
+        Arc::new(SystemClock),
+    ));
+    let source: Arc<dyn ChangeSource> = brouillon.clone();
+    let suivi = Arc::new(ComplianceService::new(
+        Portee {
+            branche: "liens-keycloak",
+            titre: "Liens Keycloak",
+            vide: "aucun lien au brouillon : liez au moins un client",
+        },
+        vec![source],
+        Arc::new(crate::confirmations_api::build_publisher(&*env)),
+        Arc::new(SystemClock),
+    ));
     Ok(Arc::new(KeycloakWeb {
         service,
+        brouillon,
+        suivi,
         policy: KeycloakPolicy {
             operator_groups: liste(
                 env("DEPLOYER_KEYCLOAK_OPERATOR_GROUPS"),
@@ -80,7 +105,13 @@ pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistr
             service: kc.service.clone(),
         }))
         .with(Arc::new(KeycloakLinkPipeline {
-            service: kc.service.clone(),
+            drafts: kc.brouillon.clone(),
+        }))
+        .with(Arc::new(KeycloakLinkRemovePipeline {
+            drafts: kc.brouillon.clone(),
+        }))
+        .with(Arc::new(KeycloakLinkPrPipeline {
+            service: kc.suivi.clone(),
         }))
 }
 
@@ -114,6 +145,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/keycloak", get(statut))
         .route("/api/keycloak/inventaire", get(inventaire))
         .route("/api/keycloak/liens", get(liens))
+        .route("/api/keycloak/brouillon", get(brouillon))
 }
 
 fn actif(st: &Shared) -> Result<&Arc<KeycloakWeb>, ApiError> {
@@ -166,4 +198,17 @@ async fn liens(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value
     Ok(Json(
         json!({"liens": liens, "declarations": declarations, "problemes": problemes}),
     ))
+}
+
+/// Suivi du brouillon des liens : nombre, aperçu du diff de la pull request, publication possible ou non, dernière pull request.
+async fn brouillon(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    let kc = actif(&st)?;
+    let t = kc.suivi.tracking().await?;
+    let fichiers: Vec<Value> = kc
+        .brouillon
+        .liste()?
+        .into_iter()
+        .map(|d| json!({"fichier": d.fichier, "liens": d.stacks, "par": d.by, "le": d.at}))
+        .collect();
+    Ok(Json(json!({"suivi": t, "fichiers": fichiers})))
 }

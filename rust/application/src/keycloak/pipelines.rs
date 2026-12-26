@@ -1,9 +1,14 @@
+use super::drafts::KeycloakLinkDrafts;
 use super::service::{KeycloakService, LienError};
+use crate::compliance::ComplianceService;
+use crate::confirmations::ProposeError;
 use crate::pipelines::{parallel_key, Pipeline, RunContext, StepOutcome};
 use crate::task_pipelines::refusal;
 use crate::AppError;
 use async_trait::async_trait;
-use deployer_domain::keycloak::{realm_valide, PIPELINE_LECTURE, PIPELINE_LIEN};
+use deployer_domain::keycloak::{
+    realm_valide, PIPELINE_LECTURE, PIPELINE_LIEN, PIPELINE_LIEN_PR, PIPELINE_LIEN_RETRAIT,
+};
 use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Severity};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -87,11 +92,11 @@ impl Pipeline for KeycloakReadPipeline {
     }
 }
 
-/// Prépare le changement du dépôt qui lie un client non lié à une ressource : **aucune écriture** (ni base, ni Keycloak, ni dépôt).
-/// Le résultat (fichier cible, entrée, contenu, diff) est à proposer en pull request. Réservée à l'opérateur Keycloak (contrôlé à
-/// l'admission web).
+/// Ajoute au brouillon le lien d'un client non lié à une ressource (entrée `mode: observe` du `keycloak.yaml` de la stack). N'écrit ni
+/// Keycloak ni le dépôt : seule la pull request (`keycloak-lien-pull-request`) modifie cloud-infra. Réservée à l'opérateur Keycloak
+/// (contrôlé à l'admission web).
 pub struct KeycloakLinkPipeline {
-    pub service: Arc<KeycloakService>,
+    pub drafts: Arc<KeycloakLinkDrafts>,
 }
 
 #[async_trait]
@@ -99,10 +104,10 @@ impl Pipeline for KeycloakLinkPipeline {
     fn spec(&self) -> PipelineSpec {
         PipelineSpec {
             id: PIPELINE_LIEN.into(),
-            title: "Préparer le lien d'un client Keycloak à une ressource".into(),
-            description: "Prépare l'ajout du client (mode observe) au keycloak.yaml de la stack : fichier cible, contenu et diff. Rien n'est écrit : ni Keycloak, ni la base, ni le dépôt ; un client système, géré ou à examiner est refusé.".into(),
+            title: "Ajouter un lien client Keycloak au brouillon".into(),
+            description: "Ajoute au brouillon l'entrée mode observe du client dans le keycloak.yaml de la stack. Rien n'est écrit dans Keycloak ni dans le dépôt (seule la pull request le modifie) ; un client système, géré, à examiner ou déjà déclaré est refusé.".into(),
             launchable: true,
-            read_only: true,
+            read_only: false,
             inputs: vec![
                 InputSpec::new("realm", "string", true, "Realm du client."),
                 InputSpec::new("client_id", "string", true, "clientId Keycloak."),
@@ -137,11 +142,12 @@ impl Pipeline for KeycloakLinkPipeline {
         let champ = |n: &str| p.get(n).and_then(Value::as_str).unwrap_or("").to_string();
         let (realm, client_id, ressource) =
             (champ("realm"), champ("client_id"), champ("ressource"));
+        let par = ctx.actor();
         let r: Result<_, LienError> = ctx
-            .step_with("Préparation du lien", async {
+            .step_with("Ajout au brouillon", async {
                 match self
-                    .service
-                    .preparer_lien(&realm, &client_id, &ressource)
+                    .drafts
+                    .ajouter(&realm, &client_id, &ressource, &par)
                     .await
                 {
                     Ok(l) => {
@@ -164,5 +170,113 @@ impl Pipeline for KeycloakLinkPipeline {
             },
             Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
         })
+    }
+}
+
+/// Retire du brouillon tous les liens en attente d'un `keycloak.yaml`.
+pub struct KeycloakLinkRemovePipeline {
+    pub drafts: Arc<KeycloakLinkDrafts>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakLinkRemovePipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: PIPELINE_LIEN_RETRAIT.into(),
+            title: "Retirer un fichier du brouillon des liens Keycloak".into(),
+            description: "Retire du brouillon les liens en attente d'un keycloak.yaml. Rien n'est écrit dans Keycloak ni dans le dépôt.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![InputSpec::new("fichier", "string", true, "Chemin du keycloak.yaml (src/<serveur>/<stack>/keycloak.yaml).")],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
+        let f = v.get("fichier").and_then(Value::as_str).unwrap_or("");
+        let p: Vec<&str> = f.split('/').collect();
+        let ok = p.len() == 4
+            && p[0] == "src"
+            && p[3] == "keycloak.yaml"
+            && p[1..3].iter().all(|c| {
+                !c.is_empty()
+                    && !c.starts_with('.')
+                    && c.chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+            });
+        if ok {
+            Ok(v)
+        } else {
+            Err(vec!["fichier : chemin non admis".into()])
+        }
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let f = ctx
+            .params()
+            .get("fichier")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        ctx.step_with("Retrait du brouillon", async {
+            Ok(((), StepOutcome::ok(f.clone())))
+        })
+        .await?;
+        self.drafts.retirer(&f)?;
+        Ok(Report {
+            summary: format!("brouillon de {f} retiré"),
+            steps: ctx.steps.lock().unwrap().clone(),
+            findings: vec![],
+            result: json!({"fichier": f}),
+        })
+    }
+}
+
+/// Propose en une pull request (branche `liens-keycloak/…`) les liens du brouillon. Seule voie d'écriture vers cloud-infra.
+pub struct KeycloakLinkPrPipeline {
+    pub service: Arc<ComplianceService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakLinkPrPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: PIPELINE_LIEN_PR.into(),
+            title: "Pull request des liens Keycloak".into(),
+            description: "Propose en une pull request (branche liens-keycloak/…) les liens client Keycloak du brouillon (keycloak.yaml). Aucune écriture dans Keycloak.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let by = ctx.actor();
+        let r = self.service.propose(&by).await;
+        ctx.step_with("Pull request des liens Keycloak", async {
+            let o = match &r {
+                Ok(pr) => StepOutcome::ok(format!("pull request #{} : {}", pr.number, pr.url)),
+                Err(ProposeError::Refused(m)) | Err(ProposeError::Remote(m)) => {
+                    StepOutcome::failed(m.clone())
+                }
+                Err(ProposeError::App(e)) => StepOutcome::failed(e.to_string()),
+            };
+            Ok(((), o))
+        })
+        .await?;
+        match r {
+            Ok(pr) => Ok(Report {
+                summary: format!("pull request #{} créée : {}", pr.number, pr.url),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"url": pr.url, "numero": pr.number, "branche": pr.branch}),
+            }),
+            Err(ProposeError::Refused(m)) => Ok(refusal(ctx, "proposition_impossible", 409, m)),
+            Err(ProposeError::Remote(m)) => Ok(refusal(ctx, "github_indisponible", 502, m)),
+            Err(ProposeError::App(e)) => Err(e),
+        }
     }
 }

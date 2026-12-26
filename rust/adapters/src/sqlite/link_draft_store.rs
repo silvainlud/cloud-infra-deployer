@@ -6,11 +6,23 @@ use deployer_application::AppError;
 #[derive(Clone)]
 pub struct SqliteLinkDraftStore {
     db: SqliteDb,
+    /// Table du brouillon (noms fixes du code, jamais une saisie).
+    table: &'static str,
 }
 
 impl SqliteLinkDraftStore {
     pub fn new(db: SqliteDb) -> Self {
-        Self { db }
+        Self {
+            db,
+            table: "coolify_link_drafts",
+        }
+    }
+    /// Brouillon des liens Keycloak (`keycloak.yaml`), même forme, autre table.
+    pub fn keycloak(db: SqliteDb) -> Self {
+        Self {
+            db,
+            table: "kc_lien_drafts",
+        }
     }
 }
 
@@ -25,7 +37,7 @@ impl LinkDraftStore for SqliteLinkDraftStore {
     fn list(&self) -> Result<Vec<LinkDraft>, AppError> {
         let conn = self.db.lock();
         let mut st = conn
-            .prepare("SELECT fichier, stacks, base, content, explications, decided_by, decided_at, pr_url FROM coolify_link_drafts ORDER BY fichier")
+            .prepare(&format!("SELECT fichier, stacks, base, content, explications, decided_by, decided_at, pr_url FROM {} ORDER BY fichier", self.table))
             .map_err(se)?;
         let rows = st
             .query_map([], |r| {
@@ -63,9 +75,9 @@ impl LinkDraftStore for SqliteLinkDraftStore {
         self.db
             .lock()
             .execute(
-                "INSERT INTO coolify_link_drafts (fichier, stacks, base, content, explications, decided_by, decided_at, pr_url)
+                &format!("INSERT INTO {} (fichier, stacks, base, content, explications, decided_by, decided_at, pr_url)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)
-                 ON CONFLICT (fichier) DO UPDATE SET stacks = ?2, base = ?3, content = ?4, explications = ?5, decided_by = ?6, decided_at = ?7, pr_url = NULL",
+                 ON CONFLICT (fichier) DO UPDATE SET stacks = ?2, base = ?3, content = ?4, explications = ?5, decided_by = ?6, decided_at = ?7, pr_url = NULL", self.table),
                 rusqlite::params![d.fichier, d.stacks.join("\n"), d.base, d.content, d.explications.join("\n"), d.by, ts(d.at)],
             )
             .map(|_| ())
@@ -76,7 +88,7 @@ impl LinkDraftStore for SqliteLinkDraftStore {
         self.db
             .lock()
             .execute(
-                "DELETE FROM coolify_link_drafts WHERE fichier = ?1",
+                &format!("DELETE FROM {} WHERE fichier = ?1", self.table),
                 [fichier],
             )
             .map(|_| ())
@@ -90,7 +102,7 @@ impl LinkDraftStore for SqliteLinkDraftStore {
             .map_err(se)?;
         for f in fichiers {
             tx.execute(
-                "UPDATE coolify_link_drafts SET pr_url = ?2 WHERE fichier = ?1",
+                &format!("UPDATE {} SET pr_url = ?2 WHERE fichier = ?1", self.table),
                 rusqlite::params![f, pr_url],
             )
             .map_err(se)?;

@@ -95,23 +95,46 @@ fn env(mode: Mode) -> Env {
         "Silvain.Eu",
         vec![client("account"), client("bield"), dozzle],
     ));
+    let config = Arc::new(FakeConfigSource::new(KeycloakConfig {
+        central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
+        stacks: vec![StackDeclaration {
+            fichier: "src/data2/dozzle/keycloak.yaml".into(),
+            contenu: StackFile::from_yaml(STACK).unwrap(),
+        }],
+        problemes: vec![],
+    }));
     let service = Arc::new(KeycloakService::new(
         mode,
         kc.clone(),
-        Arc::new(FakeConfigSource::new(KeycloakConfig {
-            central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
-            stacks: vec![StackDeclaration {
-                fichier: "src/data2/dozzle/keycloak.yaml".into(),
-                contenu: StackFile::from_yaml(STACK).unwrap(),
-            }],
-            problemes: vec![],
-        })),
+        config.clone(),
         Arc::new(Repo),
         Arc::new(SystemClock),
         vec![],
     ));
+    let dir = tempfile::tempdir().unwrap();
+    let db = deployer_adapters::SqliteDb::open(dir.path().join("d.db")).unwrap();
+    std::mem::forget(dir);
+    let brouillon = Arc::new(KeycloakLinkDrafts::new(
+        service.clone(),
+        Arc::new(deployer_adapters::SqliteLinkDraftStore::keycloak(db)),
+        config,
+        Arc::new(SystemClock),
+    ));
+    let source: Arc<dyn deployer_application::compliance::ChangeSource> = brouillon.clone();
+    let suivi = Arc::new(deployer_application::compliance::ComplianceService::new(
+        deployer_application::compliance::Portee {
+            branche: "liens-keycloak",
+            titre: "Liens Keycloak",
+            vide: "aucun lien au brouillon",
+        },
+        vec![source],
+        Arc::new(deployer_web::confirmations_api::build_publisher(&|_| None)),
+        Arc::new(SystemClock),
+    ));
     let kcweb = Arc::new(KeycloakWeb {
         service,
+        brouillon,
+        suivi,
         policy: KeycloakPolicy {
             operator_groups: vec!["deployer-keycloak".into()],
             admin_groups: vec!["deployer-keycloak-admin".into()],
@@ -280,6 +303,8 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
     for p in [
         "keycloak-lecture",
         "keycloak-lien-brouillon",
+        "keycloak-lien-retrait",
+        "keycloak-lien-pull-request",
         "keycloak-plan",
         "keycloak-application",
         "keycloak-suppression",
@@ -387,6 +412,50 @@ async fn le_lien_exige_le_droit_keycloak_pas_le_role_operateur() {
         .as_str()
         .unwrap()
         .contains("mode: observe"));
+    // le brouillon porte le lien, sans pull request possible sans jeton GitHub (rien n'est publié)
+    let (_, b) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/brouillon",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(b["suivi"]["total"], 1, "{b}");
+    assert_eq!(b["fichiers"][0]["liens"][0], "Silvain.Eu/bield");
+    assert!(b["suivi"]["apercu"][0]["diff"]
+        .as_str()
+        .unwrap()
+        .contains("+  - id: bield"));
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-lien-pull-request", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["erreur"]["code"], "proposition_impossible");
+    // retrait du brouillon
+    let (s, _) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-lien-retrait",
+        json!({"fichier": "src/project/bield/keycloak.yaml"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, b) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/brouillon",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(b["suivi"]["total"], 0);
+    let (s, _) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-lien-retrait",
+        json!({"fichier": "../x"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, l) = envoyer(
         &e.ui,
         "GET",

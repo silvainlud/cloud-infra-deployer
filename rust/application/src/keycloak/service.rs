@@ -332,6 +332,7 @@ impl KeycloakService {
             entree,
             contenu,
             diff,
+            base: avant,
         })
     }
 }
@@ -352,6 +353,9 @@ pub struct LienPrepare {
     /// Contenu complet du fichier après le changement.
     pub contenu: String,
     pub diff: String,
+    /// Texte du fichier lu dans le dépôt (`None` : à créer), base du brouillon.
+    #[serde(skip)]
+    pub base: Option<String>,
 }
 
 /// Ressource d'une déclaration : champ `ressource`, première cible d'injection, sinon la stack du fichier (`src/<serveur>/<stack>/`).
@@ -434,7 +438,7 @@ fn scalaire(t: &str) -> String {
 
 /// Ajoute `entree` à la liste `clients:` du fichier (ou crée le fichier). Les commentaires et le reste du texte sont conservés ;
 /// si `clients:` n'est pas la dernière clé du fichier, le texte n'est pas modifié automatiquement.
-fn ajouter_entree(
+pub(crate) fn ajouter_entree(
     fichier: &str,
     ressource: &str,
     avant: Option<&str>,

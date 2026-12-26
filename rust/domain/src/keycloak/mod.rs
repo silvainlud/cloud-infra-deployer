@@ -26,8 +26,12 @@ pub use stack_file::{
 
 /// Noms de pipelines Keycloak (toutes réservées à l'interface, jamais à un workflow GitHub).
 pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
-/// Prépare le changement du dépôt qui lie un client à une ressource (aucune écriture : ni base, ni Keycloak, ni dépôt).
+/// Ajoute le lien d'un client à une ressource au brouillon (entrée `mode: observe` du keycloak.yaml) : aucune écriture dans Keycloak ni dans le dépôt.
 pub const PIPELINE_LIEN: &str = "keycloak-lien-brouillon";
+/// Retire le brouillon d'un fichier.
+pub const PIPELINE_LIEN_RETRAIT: &str = "keycloak-lien-retrait";
+/// Propose les liens du brouillon en une pull request cloud-infra (branche `liens-keycloak/…`).
+pub const PIPELINE_LIEN_PR: &str = "keycloak-lien-pull-request";
 
 /// Mode d'écriture du service (`DEPLOYER_KEYCLOAK_MODE`, réglé dans Coolify, jamais dans le dépôt).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
