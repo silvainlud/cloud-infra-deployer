@@ -54,6 +54,68 @@ impl From<TaskError> for AppError {
     }
 }
 
+/// Plafond de lignes parcourues par une recherche (la rétention de 90 jours reste en dessous pour l'usage normal).
+const SEARCH_SCAN: usize = 10_000;
+
+/// Critère de tri d'une recherche de tâches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RunSort {
+    #[default]
+    Start,
+    End,
+    Pipeline,
+    Status,
+}
+
+/// Recherche de tâches (`GET /api/tasks`) : tous les critères renseignés se cumulent (ET) ; une liste (`pipelines`, `statuses`) est un OU.
+#[derive(Debug, Clone, Default)]
+pub struct RunQuery {
+    pub pipelines: Vec<String>,
+    /// Types de tâche écartés (par exemple les lectures périodiques de l'état courant, qui encombreraient un historique).
+    pub exclude_pipelines: Vec<String>,
+    pub statuses: Vec<RunStatus>,
+    /// Entrée `ressource` de la tâche (alias de ressources.yaml, y compris `plan.ressource` des synchronisations de crons).
+    pub resource: Option<String>,
+    /// Type de déclencheur : `manual`, `github`, `webhook`…
+    pub origin: Option<String>,
+    pub actor: Option<String>,
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+    pub sort: RunSort,
+    pub ascending: bool,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+/// Une page de résultats et le nombre total de tâches qui correspondent (avant pagination).
+#[derive(Debug, Clone)]
+pub struct RunPage {
+    pub total: usize,
+    pub items: Vec<Run>,
+}
+
+impl RunQuery {
+    fn matches(&self, r: &Run) -> bool {
+        let resource = || {
+            r.params
+                .get("ressource")
+                .or_else(|| r.params.pointer("/plan/ressource"))
+                .and_then(|v| v.as_str())
+        };
+        (self.pipelines.is_empty() || self.pipelines.contains(&r.pipeline))
+            && !self.exclude_pipelines.contains(&r.pipeline)
+            && (self.statuses.is_empty() || self.statuses.contains(&r.status))
+            && self
+                .resource
+                .as_deref()
+                .is_none_or(|x| resource() == Some(x))
+            && self.origin.as_deref().is_none_or(|x| r.trigger.kind == x)
+            && self.actor.as_deref().is_none_or(|x| r.trigger.actor == x)
+            && self.since.is_none_or(|t| r.started_at >= t)
+            && self.until.is_none_or(|t| r.started_at < t)
+    }
+}
+
 /// Lancement et suivi des exécutions. Les runs en cours restent en mémoire (lecture en direct) puis sont persistés.
 /// Exécution en cours (partagée avec ses observateurs) et sa clé d'exclusion.
 type LiveRun = (Arc<Mutex<Run>>, String);
@@ -260,6 +322,13 @@ impl RunService {
         }
     }
 
+    /// La pipeline est une lecture seule que le rôle lecteur peut lancer.
+    pub fn open_to_viewers(&self, pipeline: &str) -> bool {
+        self.pipelines
+            .get(pipeline)
+            .is_some_and(|p| p.open_to_viewers())
+    }
+
     pub async fn get(&self, id: &str) -> Result<Run, AppError> {
         if let Some((r, _)) = self.live.lock().unwrap().get(id) {
             return Ok(r.lock().unwrap().clone());
@@ -268,6 +337,46 @@ impl RunService {
             .get(id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("run {id}")))
+    }
+
+    /// Recherche filtrée, triée et paginée (en mémoire sur les `SEARCH_SCAN` exécutions les plus récentes, en cours comprises).
+    pub async fn search(&self, q: &RunQuery) -> Result<RunPage, AppError> {
+        let mut found: Vec<Run> = self
+            .list(SEARCH_SCAN)
+            .await?
+            .into_iter()
+            .filter(|r| q.matches(r))
+            .collect();
+        let status_rank = |r: &Run| match r.status {
+            RunStatus::Running => 0,
+            RunStatus::Failed => 1,
+            RunStatus::Succeeded => 2,
+        };
+        match q.sort {
+            RunSort::Start => {
+                found.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)))
+            }
+            // Les tâches en cours (sans fin) passent après les terminées en ordre croissant.
+            RunSort::End => found.sort_by(|a, b| {
+                (a.finished_at.is_none(), a.finished_at, &a.id).cmp(&(
+                    b.finished_at.is_none(),
+                    b.finished_at,
+                    &b.id,
+                ))
+            }),
+            RunSort::Pipeline => found.sort_by(|a, b| {
+                (&a.pipeline, a.started_at, &a.id).cmp(&(&b.pipeline, b.started_at, &b.id))
+            }),
+            RunSort::Status => found.sort_by(|a, b| {
+                (status_rank(a), a.started_at, &a.id).cmp(&(status_rank(b), b.started_at, &b.id))
+            }),
+        }
+        if !q.ascending {
+            found.reverse();
+        }
+        let total = found.len();
+        let items = found.into_iter().skip(q.offset).take(q.limit).collect();
+        Ok(RunPage { total, items })
     }
 
     pub async fn list(&self, limit: usize) -> Result<Vec<Run>, AppError> {

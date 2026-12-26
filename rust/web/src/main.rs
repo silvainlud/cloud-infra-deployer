@@ -202,7 +202,6 @@ async fn start_gateway(
         depot: None,
         compliance: None,
         deployments: None,
-        deployments_problem: None,
     };
     Ok(GatewayParts {
         listener,
@@ -336,10 +335,16 @@ async fn serve() {
                 ))),
             )
             .await
-            .unwrap_or_else(|e| fail(&e)),
-        )
-    } else {
-        None
+        }
+        .await;
+        match started {
+            Ok(g) => (Some(g), None),
+            Err(e) => {
+                tracing::warn!(erreur = %e, "proxy de déploiement inactif");
+                eprintln!("AVERTISSEMENT : proxy de déploiement inactif : {e}");
+                (None, Some(e))
+            }
+        }
     };
     // Services des actions de l'interface : construits avant le répartiteur, qui en enregistre les pipelines.
     let confirmations =
@@ -369,10 +374,25 @@ async fn serve() {
             service: compliance.tracking.clone(),
         }));
     if let Some(ui) = &backups_ui {
-        pipelines = pipelines.with(Arc::new(
-            deployer_application::backups::overview::BackupsSyncPipeline { ui: ui.clone() },
-        ));
+        pipelines = pipelines
+            .with(Arc::new(
+                deployer_application::backups::overview::BackupsSyncPipeline { ui: ui.clone() },
+            ))
+            .with(Arc::new(
+                deployer_application::backups::overview::BackupsReadPipeline { ui: ui.clone() },
+            ));
     }
+    // Lecture des applications (page Applications) : toujours enregistrée ; sans `ressources.yaml` valide, elle dit pourquoi.
+    pipelines = pipelines.with(Arc::new(
+        deployer_application::deploy::ReadApplicationsPipeline {
+            service: gateway.as_ref().map(|g| g.service.clone()),
+            problem: gateway_problem.clone(),
+            coolify_urls: deployer_web::run_links::RunLinks::from_env(&process_env)
+                .coolify
+                .into_iter()
+                .collect(),
+        },
+    ));
     if let Some(g) = &gateway {
         use deployer_application::deploy::github_pipelines as gh;
         // Déploiement depuis la page Applications (session de l'interface) ; l'identique pour les workflows GitHub plus bas.
@@ -500,7 +520,6 @@ async fn serve() {
 async fn healthcheck() -> i32 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listen = std::env::var("DEPLOYER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
-    state.operations.deployments_problem = gateway_problem;
     let port = listen.rsplit(':').next().unwrap_or("8080");
     let Ok(mut s) = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}")).await else {
         return 1;

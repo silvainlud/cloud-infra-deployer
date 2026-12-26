@@ -18,12 +18,13 @@ use deployer_domain::{
     InputSpec, PipelineSpec, Report as RunReport, StepElement, StepStatus, Trigger,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const PIPELINE_ID: &str = "sauvegardes-sync";
+pub const READ_PIPELINE_ID: &str = "sauvegardes-lecture";
 const KEPT: usize = 20;
 const CACHE: Duration = Duration::from_secs(15);
 const SYNC_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -152,6 +153,8 @@ pub struct BackupsView {
     pub orphans: Vec<OrphanView>,
     #[serde(rename = "avertissements")]
     pub warnings: Vec<String>,
+    /// État interne des synchronisations ; non exposé : l'historique se lit dans la recherche de tâches (`pipeline=sauvegardes-sync`).
+    #[serde(skip)]
     pub sync: SyncState,
     /// `jobs.yaml` illisible ou invalide : la vue est vide et ce motif (sans secret) l'explique.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1103,13 +1106,76 @@ impl Pipeline for BackupsSyncPipeline {
         report.sink = None;
         self.ui.log.finish(&id, error, report);
         self.ui.forget();
-        res?;
+        // Le résultat porte l'opération (éléments, avertissements, échecs) : l'historique de la page se lit dans les tâches.
+        let result = json!(self.ui.sync_op(&id));
         let steps = ctx.steps.lock().unwrap().clone();
+        if let Err(e) = res {
+            let why = e.to_string();
+            return Ok(RunReport {
+                summary: format!("échec : {why}"),
+                steps,
+                findings: vec![deployer_domain::Finding::new(
+                    "operation-echec",
+                    deployer_domain::Severity::Error,
+                    "",
+                    why,
+                )],
+                result,
+            });
+        }
         Ok(RunReport {
             summary: format!("synchronisation ({mode}) terminée : {counts:?}"),
             steps,
             findings: vec![],
-            result: Value::Null,
+            result,
+        })
+    }
+}
+
+/// Pipeline de lecture `sauvegardes-lecture` : jobs de `jobs.yaml`, état Databasus/Zerobyte, checks Healthchecks, orphelins. Un outil
+/// injoignable donne une entrée `indisponible`, jamais un échec. Remplace l'ancienne route `GET /api/sauvegardes` ; l'historique des
+/// synchronisations est celui de la pipeline `sauvegardes-sync` (`GET /api/tasks?pipeline=sauvegardes-sync&avec=resultat`).
+pub struct BackupsReadPipeline {
+    pub ui: Arc<BackupsUi>,
+}
+
+#[async_trait]
+impl Pipeline for BackupsReadPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: READ_PIPELINE_ID.into(),
+            title: "Lecture de l'état des sauvegardes".into(),
+            description: "Lit jobs.yaml et l'état courant des outils de sauvegarde. Lecture seule, ouverte au rôle lecteur.".into(),
+            launchable: true,
+            read_only: true,
+            inputs: vec![],
+        }
+    }
+
+    fn open_to_viewers(&self) -> bool {
+        true
+    }
+
+    fn concurrency_key(&self, _params: &Value) -> String {
+        crate::pipelines::parallel_key(READ_PIPELINE_ID)
+    }
+
+    async fn execute(&self, ctx: &RunContext) -> Result<RunReport, AppError> {
+        let timer = ctx.begin_step("Lecture des outils");
+        let view = self.ui.view().await;
+        let down = view.indisponible.len();
+        ctx.end_step(
+            timer,
+            StepOutcome::ok(format!(
+                "{} job(s), {down} outil(s) injoignable(s)",
+                view.jobs.len()
+            )),
+        );
+        Ok(RunReport {
+            summary: format!("{} job(s) lu(s)", view.jobs.len()),
+            steps: ctx.steps.lock().unwrap().clone(),
+            findings: vec![],
+            result: json!(view),
         })
     }
 }

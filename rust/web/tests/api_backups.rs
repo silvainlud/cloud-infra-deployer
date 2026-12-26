@@ -1,10 +1,13 @@
-//! `/api/sauvegardes*` : session et rôle, volet inactif, vue sans secret (jobs de `jobs.yaml`), simulation par défaut, un seul lancement.
+//! Sauvegardes par tâches (`POST /api/tasks`) : lecture `sauvegardes-lecture` (ouverte au lecteur), volet inactif, vue sans secret (jobs de
+//! `jobs.yaml`), synchronisation `sauvegardes-sync` (simulation par défaut, opérateur) et son historique dans la recherche de tâches.
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use deployer_adapters::{FsInfraRepo, MemRunStore};
 use deployer_application::backups::fakes::{FakeDatabasus, FakeHealthchecks};
-use deployer_application::backups::overview::{BackupsSyncPipeline, BackupsUi};
+use deployer_application::backups::overview::{
+    BackupsReadPipeline, BackupsSyncPipeline, BackupsUi,
+};
 use deployer_application::backups::{EnvFn, SyncDeps};
 use deployer_application::{
     ConsistencyPipeline, CoolifyReader, PipelineRegistry, QueryService, RunService, SystemClock,
@@ -80,7 +83,9 @@ fn app(
         coolify: Arc::new(NoCoolify),
     }));
     if with_backups {
-        pipelines = pipelines.with(Arc::new(BackupsSyncPipeline { ui: ui.clone() }));
+        pipelines = pipelines
+            .with(Arc::new(BackupsSyncPipeline { ui: ui.clone() }))
+            .with(Arc::new(BackupsReadPipeline { ui: ui.clone() }));
     }
     let runs = RunService::new(
         pipelines,
@@ -140,8 +145,8 @@ async fn call(
 async fn volet_inactif_ou_sans_session() {
     let (app, op, viewer) = app(false, None, PathBuf::from("/nonexistent"));
     for (m, u) in [
-        ("GET", "/api/sauvegardes"),
         ("POST", "/api/tasks"),
+        ("GET", "/api/tasks"),
         ("GET", "/api/tasks/x"),
     ] {
         assert_eq!(
@@ -150,10 +155,24 @@ async fn volet_inactif_ou_sans_session() {
             "{m} {u}"
         );
     }
-    let (s, v) = call(&app, "GET", "/api/sauvegardes", Some(&viewer), None).await;
+    // Volet inactif : la lecture n'est pas enregistrée non plus.
+    let (s, v) = call(
+        &app,
+        "POST",
+        "/api/tasks",
+        Some(&op),
+        Some(json!({"pipeline": "sauvegardes-lecture"})),
+    )
+    .await;
     assert_eq!(
         (s, v["code"].as_str()),
-        (StatusCode::NOT_FOUND, Some("sauvegardes_inactives"))
+        (StatusCode::NOT_FOUND, Some("pipeline_inconnue"))
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/sauvegardes", Some(&viewer), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
     );
     // Volet inactif : la pipeline n'est pas enregistrée, la tâche est inconnue.
     let (s, v) = task(&app, &op, json!({"apply": false})).await;
@@ -175,6 +194,22 @@ async fn task(app: &axum::Router, cookie: &str, params: Value) -> (StatusCode, V
     .await
 }
 
+/// Lit l'état des sauvegardes par la tâche `sauvegardes-lecture` (ouverte au rôle lecteur) et renvoie son résultat.
+async fn read(app: &axum::Router, cookie: &str) -> (StatusCode, Value) {
+    let (s, v) = call(
+        app,
+        "POST",
+        "/api/tasks",
+        Some(cookie),
+        Some(json!({"pipeline": "sauvegardes-lecture"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{v}");
+    let run = finished(app, cookie, v["id"].as_str().unwrap()).await;
+    assert_eq!(run["status"], "succeeded", "{run}");
+    (StatusCode::OK, run["report"]["result"].clone())
+}
+
 /// Attend la fin de la tâche et renvoie son exécution complète.
 async fn finished(app: &axum::Router, cookie: &str, id: &str) -> Value {
     for _ in 0..200 {
@@ -194,13 +229,16 @@ async fn jobs_yaml_invalide_donne_une_vue_vide_avec_erreur_sans_planter() {
         Some("/nonexistent/jobs.yaml".into()),
         PathBuf::from("/nonexistent"),
     );
-    let (s, v) = call(&app, "GET", "/api/sauvegardes", Some(&viewer), None).await;
+    let (s, v) = read(&app, &viewer).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["jobs"].as_array().map(Vec::len), Some(0));
     assert!(v["jobs_error"]
         .as_str()
         .is_some_and(|e| e.contains("jobs.yaml")));
-    assert_eq!(v["sync"]["running"], json!(false));
+    assert!(
+        v.get("sync").is_none(),
+        "l'historique se lit dans les tâches"
+    );
 }
 
 #[tokio::test]
@@ -237,7 +275,7 @@ async fn vue_reelle_sans_secret_et_simulation_par_defaut() {
         return;
     };
     let (app, op, viewer) = app(true, Some(jobs), depot);
-    let (s, v) = call(&app, "GET", "/api/sauvegardes", Some(&viewer), None).await;
+    let (s, v) = read(&app, &viewer).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert!(v.get("jobs_error").is_none(), "{v}");
     let jobs = v["jobs"].as_array().unwrap();
@@ -260,4 +298,17 @@ async fn vue_reelle_sans_secret_et_simulation_par_defaut() {
     assert_eq!(s, StatusCode::ACCEPTED, "{v}");
     let run = finished(&app, &op, v["id"].as_str().unwrap()).await;
     assert!(run.to_string().contains("variables manquantes"), "{run}");
+    // L'historique des synchronisations se lit dans la recherche de tâches (résultat joint).
+    let (s, v) = call(
+        &app,
+        "GET",
+        "/api/tasks?pipeline=sauvegardes-sync&avec=resultat",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["total"], 1, "{v}");
+    assert_eq!(v["taches"][0]["resultat"]["id"], v["taches"][0]["id"]);
+    assert_eq!(v["taches"][0]["resultat"]["dry_run"], true);
 }

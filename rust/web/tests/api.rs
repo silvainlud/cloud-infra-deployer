@@ -274,7 +274,7 @@ async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findi
         .iter()
         .any(|e| e["kind"] == "diagramme-service-inconnu" && e["status"] == "failed"));
     let (_, list) = call(&app, "GET", "/api/tasks", Some(&op), false).await;
-    assert_eq!(list[0]["id"], id.as_str());
+    assert_eq!(list["taches"][0]["id"], id.as_str());
     let (_, view) = call(&app, "GET", "/api/diagram", Some(&op), false).await;
     assert_eq!(view["findings_run"], id.as_str());
     assert_eq!(view["diagram"]["flux"].as_array().unwrap().len(), 2);
@@ -298,10 +298,10 @@ async fn diagram_status_is_authenticated_and_never_fails_without_coolify() {
 }
 
 #[tokio::test]
-async fn traefik_and_crons_views_need_a_session_and_are_inactive_by_default() {
+async fn traefik_view_needs_a_session_and_is_inactive_by_default() {
     let d = repo_fixture();
     let (app, _op, viewer) = app(d.path());
-    for uri in ["/api/traefik", "/api/crons"] {
+    for uri in ["/api/traefik"] {
         assert_eq!(
             call(&app, "GET", uri, None, false).await.0,
             StatusCode::UNAUTHORIZED

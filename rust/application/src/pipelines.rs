@@ -179,6 +179,15 @@ impl StepOutcome {
     }
 }
 
+/// Clé d'exclusion unique pour une pipeline de lecture : plusieurs lectures peuvent tourner ensemble (aucune n'écrit).
+pub fn parallel_key(id: &str) -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!(
+        "{id}#{}",
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )
+}
+
 /// Qui peut soumettre une tâche : la session de l'interface, ou un workflow GitHub (jeton OIDC, revendications épinglées).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
@@ -202,6 +211,10 @@ pub trait Pipeline: Send + Sync {
     ) -> Result<serde_json::Value, crate::runs::TaskError> {
         self.validate(params)
             .map_err(crate::runs::TaskError::Invalid)
+    }
+    /// Ouverte au rôle lecteur : réservé aux pipelines qui ne font que lire l'état courant (aucune écriture, aucun effet de bord).
+    fn open_to_viewers(&self) -> bool {
+        false
     }
     /// Clé d'exclusion : deux tâches de même clé ne tournent pas ensemble (409). Par défaut, une seule exécution par pipeline.
     fn concurrency_key(&self, _params: &serde_json::Value) -> String {

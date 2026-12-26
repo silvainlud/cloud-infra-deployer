@@ -309,6 +309,15 @@ async fn dry_run_by_default_then_apply_with_ping_urls_for_the_owner_only() {
         "{}",
         full.json
     );
+    // Le rapport par cron (sans URL) est enregistré : la page Crons le lit avec `GET /api/tasks?pipeline=…&avec=resultat`.
+    assert_eq!(
+        full.json["report"]["result"]["rapport"]["elements"]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "{}",
+        full.json
+    );
     for tok in ["autre-depot"] {
         for path in [
             format!("/api/tasks/{id}"),

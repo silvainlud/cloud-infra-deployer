@@ -1,4 +1,4 @@
-//! Interface (mode `ui`) devant la base partagée avec le proxy : `/api/traefik`, `/api/crons` et `/api/tasks` montrent ce que l'autre
+//! Interface (mode `ui`) devant la base partagée avec le proxy : `/api/traefik` et `/api/tasks` montrent ce que l'autre
 //! processus a écrit, et présentent « interrompue » une opération sans signe de vie.
 
 use axum::body::Body;
@@ -28,10 +28,9 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     let gateway_db = SqliteDb::open(&path).unwrap().with_instance("gateway");
     let ui_db = SqliteDb::open(&path).unwrap().with_instance("ui");
 
-    // Écrit par le « proxy » : une opération Traefik en cours, une opération crons terminée, un déploiement en cours.
+    // Écrit par le « proxy » : une opération Traefik en cours, un déploiement en cours.
     let g_ops = SqliteOperationStore::new(gateway_db.clone());
     g_ops.save("traefik", "t1", Utc::now(), &op_json("t1", "en_cours"));
-    g_ops.save("crons", "c1", Utc::now(), &op_json("c1", "reussi"));
     SqliteRunStore::new(gateway_db.clone())
         .save(&Run::new(
             "dep-1".into(),
@@ -127,10 +126,8 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         t["depot"]["serveurs"][0]["routes"][0]["domaine"],
         "https://hub.example.test"
     );
-    let c = get("/api/crons").await;
-    assert_eq!(c["operations"][0]["id"], "c1");
     let r = get("/api/tasks").await;
-    assert!(r
+    assert!(r["taches"]
         .as_array()
         .unwrap()
         .iter()
@@ -155,7 +152,7 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     assert_eq!(t["operations"][0]["etat"], "echec");
     assert_eq!(t["verrou"]["verrou"], false);
     let r = get("/api/tasks").await;
-    assert!(r
+    assert!(r["taches"]
         .as_array()
         .unwrap()
         .iter()

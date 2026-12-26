@@ -14,7 +14,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use deployer_application::TaskError;
+use deployer_application::{RunQuery, RunSort, TaskError};
 use deployer_domain::{Action, RunStatus, Trigger};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -124,7 +124,6 @@ async fn submit(
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
     require_header(&headers)?;
-    let actor = require_operator(&s)?;
     let req: TaskBody = serde_json::from_slice(&body).map_err(|e| {
         ApiError(
             StatusCode::BAD_REQUEST,
@@ -132,6 +131,14 @@ async fn submit(
             format!("corps JSON invalide (attendu {{\"pipeline\": …, \"params\": …}}) : {e}"),
         )
     })?;
+    // Une pipeline de lecture de l'état courant est ouverte au rôle lecteur ; toute autre demande le rôle opérateur.
+    let actor = if st.runs.open_to_viewers(&req.pipeline)
+        && s.role.is_some_and(|r| r.allows(Action::View))
+    {
+        actor_of(&s)
+    } else {
+        require_operator(&s)?
+    };
     tracing::info!(pipeline = %req.pipeline, acteur = %actor, "tâche demandée");
     let trigger = Trigger {
         kind: "manual".into(),
@@ -145,44 +152,143 @@ async fn submit(
     )
 }
 
+/// Critères de `GET /api/tasks` (voir openapi.json). Les listes sont séparées par des virgules.
 #[derive(Deserialize)]
 struct ListQuery {
-    limit: Option<usize>,
+    /// Type de tâche (id de pipeline), un ou plusieurs.
     pipeline: Option<String>,
+    /// Types de tâche écartés, séparés par des virgules.
+    exclure: Option<String>,
+    /// `running`, `succeeded`, `failed`, un ou plusieurs.
     statut: Option<String>,
+    /// Alias de ressources.yaml (entrée `ressource` de la tâche).
+    ressource: Option<String>,
+    /// Origine : `manual`, `github`, `webhook`…
+    origine: Option<String>,
+    acteur: Option<String>,
+    /// Début de la tâche, RFC 3339 : `depuis` inclus, `avant` exclu.
+    depuis: Option<String>,
+    avant: Option<String>,
+    /// `debut` (défaut), `fin`, `pipeline` ou `statut`.
+    tri: Option<String>,
+    /// `desc` (défaut) ou `asc`.
+    ordre: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+    /// `resultat` : joint le résultat de chaque tâche (plus lourd).
+    avec: Option<String>,
 }
 
+fn bad_filter(m: String) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, "filtre_invalide", m)
+}
+
+fn csv(v: &Option<String>) -> Vec<String> {
+    v.as_deref()
+        .map(|s| {
+            s.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn instant(
+    name: &str,
+    v: &Option<String>,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, ApiError> {
+    v.as_deref()
+        .map(|s| {
+            chrono::DateTime::parse_from_rfc3339(s)
+                .map(|d| d.with_timezone(&chrono::Utc))
+                .map_err(|_| {
+                    bad_filter(format!(
+                        "{name} : date RFC 3339 attendue (ex. 2026-12-25T00:00:00Z)"
+                    ))
+                })
+        })
+        .transpose()
+}
+
+impl ListQuery {
+    fn parse(&self) -> Result<(RunQuery, bool), ApiError> {
+        let statuses = csv(&self.statut)
+            .into_iter()
+            .map(|s| match s.as_str() {
+                "running" => Ok(RunStatus::Running),
+                "succeeded" => Ok(RunStatus::Succeeded),
+                "failed" => Ok(RunStatus::Failed),
+                x => Err(bad_filter(format!(
+                    "statut : {x} inconnu (running, succeeded, failed)"
+                ))),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let sort = match self.tri.as_deref().unwrap_or("debut") {
+            "debut" => RunSort::Start,
+            "fin" => RunSort::End,
+            "pipeline" => RunSort::Pipeline,
+            "statut" => RunSort::Status,
+            x => {
+                return Err(bad_filter(format!(
+                    "tri : {x} inconnu (debut, fin, pipeline, statut)"
+                )))
+            }
+        };
+        let ascending = match self.ordre.as_deref().unwrap_or("desc") {
+            "desc" => false,
+            "asc" => true,
+            x => return Err(bad_filter(format!("ordre : {x} inconnu (asc, desc)"))),
+        };
+        let with_result = match self.avec.as_deref() {
+            None | Some("") => false,
+            Some("resultat") => true,
+            Some(x) => return Err(bad_filter(format!("avec : {x} inconnu (resultat)"))),
+        };
+        let non_empty = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
+        Ok((
+            RunQuery {
+                pipelines: csv(&self.pipeline),
+                exclude_pipelines: csv(&self.exclure),
+                statuses,
+                resource: non_empty(&self.ressource),
+                origin: non_empty(&self.origine),
+                actor: non_empty(&self.acteur),
+                since: instant("depuis", &self.depuis)?,
+                until: instant("avant", &self.avant)?,
+                sort,
+                ascending,
+                limit: self.limit.unwrap_or(50).clamp(1, 200),
+                offset: self.offset.unwrap_or(0),
+            },
+            with_result,
+        ))
+    }
+}
+
+/// Recherche de tâches : filtres, tri et pagination. Sans le résultat ni les traces (légère) ; `avec=resultat` joint le résultat.
 async fn list(
     State(st): State<Shared>,
     _a: Authed,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = q.limit.unwrap_or(50).min(200);
-    // Filtrer après lecture : on lit large pour que le filtre ne vide pas la page.
-    let wide = if q.pipeline.is_some() || q.statut.is_some() {
-        200
-    } else {
-        limit
-    };
-    let light: Vec<_> = st
-        .runs
-        .list(wide)
-        .await?
-        .into_iter()
-        .filter(|r| q.pipeline.as_deref().is_none_or(|p| r.pipeline == p))
-        .filter(|r| {
-            q.statut
-                .as_deref()
-                .is_none_or(|s| json!(r.status).as_str() == Some(s))
-        })
-        .take(limit)
-        // Liste : sans les traces détaillées, pour rester légère.
+    let (query, with_result) = q.parse()?;
+    let page = st.runs.search(&query).await?;
+    let items: Vec<Value> = page
+        .items
+        .iter()
         .map(|r| {
-            json!({"id": r.id, "pipeline": r.pipeline, "trigger": r.trigger, "status": r.status, "started_at": r.started_at,
-                   "finished_at": r.finished_at, "summary": r.report.as_ref().map(|x| x.summary.clone())})
+            let mut v = json!({"id": r.id, "pipeline": r.pipeline, "trigger": r.trigger, "status": r.status, "started_at": r.started_at,
+                   "finished_at": r.finished_at, "summary": r.report.as_ref().map(|x| x.summary.clone()), "params": r.params});
+            if with_result {
+                v["resultat"] = r.report.as_ref().map_or(Value::Null, |x| x.result.clone());
+            }
+            v
         })
         .collect();
-    Ok(Json(json!(light)))
+    Ok(Json(
+        json!({"total": page.total, "limit": query.limit, "offset": query.offset, "taches": items}),
+    ))
 }
 
 /// Exécution complète : entrées, traces (info, avertissements, erreurs), rapport, étapes (le workflow) et constats.

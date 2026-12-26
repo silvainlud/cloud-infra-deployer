@@ -55,11 +55,18 @@ mod tests {
         let mut ids = BTreeSet::new();
         for (path, ops) in v["paths"].as_object().unwrap() {
             for (m, op) in ops.as_object().unwrap() {
-                let etiquettes = op["tags"].as_array().unwrap_or_else(|| panic!("{m} {path} sans tags"));
+                let etiquettes = op["tags"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{m} {path} sans tags"));
                 for t in etiquettes {
-                    assert!(tags.contains(&t.as_str().unwrap()), "{m} {path} : étiquette inconnue {t}");
+                    assert!(
+                        tags.contains(&t.as_str().unwrap()),
+                        "{m} {path} : étiquette inconnue {t}"
+                    );
                 }
-                let id = op["operationId"].as_str().unwrap_or_else(|| panic!("{m} {path} sans operationId"));
+                let id = op["operationId"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{m} {path} sans operationId"));
                 assert!(ids.insert(id.to_string()), "operationId en double : {id}");
             }
         }

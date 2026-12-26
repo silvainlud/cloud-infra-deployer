@@ -555,8 +555,7 @@ async fn deployments_show_up_in_the_ui_history_as_github_tasks() {
     e.coolify.set_status("finished", "running:healthy");
     finished(&e, TOKEN, &id).await;
     let list = send(&e.ui, "GET", "/api/tasks", (None, Some(&e.op_cookie)), None).await;
-    let run = list
-        .json
+    let run = list.json["taches"]
         .as_array()
         .unwrap()
         .iter()

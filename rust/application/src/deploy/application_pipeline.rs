@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const DEPLOY_APPLICATION: &str = "deploiement-application";
+pub const READ_APPLICATIONS: &str = "applications-lecture";
 
 /// Échecs consécutifs de lecture de Coolify tolérés pendant le suivi avant d'abandonner.
 const MAX_READ_FAILURES: u32 = 5;
@@ -215,6 +216,85 @@ impl Pipeline for DeployApplicationPipeline {
                 )]
             },
             result,
+        })
+    }
+}
+
+/// Pipeline de lecture `applications-lecture` : applications déployables (ressources de `ressources.yaml`) avec la valeur courante lue
+/// dans Coolify, les liens Coolify et GitHub. Remplace l'ancienne route `GET /api/applications` ; l'historique des changements de
+/// version se lit dans la recherche de tâches (`GET /api/tasks?pipeline=deploiement-application`).
+pub struct ReadApplicationsPipeline {
+    /// Absent quand `ressources.yaml` manque ou est invalide : la lecture réussit alors avec `actif: false` et la raison.
+    pub service: Option<Arc<DeploymentService>>,
+    /// Pourquoi le service de déploiement est absent (affiché sur la page Applications).
+    pub problem: Option<String>,
+    /// Paire Coolify (majuscules) → adresse de l'interface, pour le lien vers la ressource.
+    pub coolify_urls: std::collections::BTreeMap<String, String>,
+}
+
+#[async_trait]
+impl Pipeline for ReadApplicationsPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: READ_APPLICATIONS.into(),
+            title: "Lecture des applications".into(),
+            description: "Lit les applications déployables et la version courante de chacune dans Coolify. Lecture seule, ouverte au rôle lecteur."
+                .into(),
+            launchable: true,
+            read_only: true,
+            inputs: vec![],
+        }
+    }
+
+    fn open_to_viewers(&self) -> bool {
+        true
+    }
+
+    fn concurrency_key(&self, _params: &Value) -> String {
+        crate::pipelines::parallel_key(READ_APPLICATIONS)
+    }
+
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let Some(service) = &self.service else {
+            let reason = self.problem.clone().unwrap_or_else(|| {
+                "ressources.yaml est absent du dépôt cloud-infra lu par ce service".into()
+            });
+            return Ok(Report {
+                summary: "aucune application : volet inactif".into(),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"actif": false, "raison": reason, "applications": []}),
+            });
+        };
+        let timer = ctx.begin_step("Lecture de Coolify");
+        let apps = service.applications().await;
+        let unreadable = apps.iter().filter(|a| a.erreur.is_some()).count();
+        let list: Vec<Value> = apps
+            .iter()
+            .map(|a| {
+                let depots: Vec<Value> = a
+                    .depots
+                    .iter()
+                    .map(|d| json!({"nom": d, "url": format!("https://github.com/{d}")}))
+                    .collect();
+                let mut v = json!(a);
+                v["depots"] = json!(depots);
+                v["coolify_url"] = json!(self.coolify_urls.get(&a.coolify));
+                v
+            })
+            .collect();
+        ctx.end_step(
+            timer,
+            StepOutcome::ok(format!(
+                "{} application(s), {unreadable} illisible(s)",
+                list.len()
+            )),
+        );
+        Ok(Report {
+            summary: format!("{} application(s) lue(s)", list.len()),
+            steps: ctx.steps.lock().unwrap().clone(),
+            findings: vec![],
+            result: json!({"actif": true, "applications": list}),
         })
     }
 }

@@ -1289,6 +1289,15 @@ impl Pipeline for CronsPipeline {
             },
         );
         // Résultat enregistré : sans les URL de ping (propres au dépôt appelant, relues par `result_for_caller`).
+        let mut report = done["rapport"].clone();
+        if let Some(els) = report["elements"].as_array_mut() {
+            for e in els {
+                if let Some(o) = e.as_object_mut() {
+                    o.remove("url_ping");
+                }
+            }
+        }
+        // Le rapport (éléments, avertissements, échecs) sert à la page Crons, qui lit l'historique dans les tâches.
         let safe = json!({
             "operation": op.id,
             "etat": done["etat"],
@@ -1296,6 +1305,7 @@ impl Pipeline for CronsPipeline {
             "ressource": done["ressource"],
             "commit": done["commit"],
             "erreur": done["erreur"],
+            "rapport": report,
         });
         Ok(operation_report(ctx, "crons", done, safe))
     }

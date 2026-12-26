@@ -554,6 +554,91 @@
             }
           }
         }
+      },
+      "TacheRecherche": {
+        "type": "object",
+        "required": [
+          "total",
+          "limit",
+          "offset",
+          "taches"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "description": "Tâches qui correspondent aux critères, avant pagination."
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "taches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "pipeline",
+                "trigger",
+                "status",
+                "started_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "pipeline": {
+                  "type": "string",
+                  "description": "Type de la tâche."
+                },
+                "trigger": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "succeeded",
+                    "failed"
+                  ]
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "finished_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time"
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "params": {
+                  "description": "Entrées enregistrées de la tâche (jamais de secret) ; absentes si la pipeline n'en prend pas."
+                },
+                "resultat": {
+                  "description": "Résultat de la pipeline (seulement avec `avec=resultat`) ; `null` tant que la tâche tourne."
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -601,7 +686,7 @@
         ],
         "operationId": "lancerTache",
         "summary": "Lancer une tâche",
-        "description": "Lance une tâche (point d'entrée unique) : droits, limitation de débit, validation des entrées, ligne d'exécution, réponse 202 ; exécution asynchrone.\n\nSession : rôle opérateur et en-tête `X-Requested-With`. Jeton GitHub : revendications vérifiées par pipeline (dépôt, environnement, branche, liste blanche de la ressource ou du volet). Les entrées inconnues sont refusées (422), jamais ignorées. Une tâche de même clé d'exclusion déjà en cours donne 409 `deja_en_cours` (les trois pipelines Traefik partagent un verrou, un déploiement l'a par ressource). Le résultat conserve le corps de l'ancienne opération sous `resultat` (par exemple `etat`, `cibles`, `rapport`).",
+        "description": "Lance une tâche (point d'entrée unique) : droits, limitation de débit, validation des entrées, ligne d'exécution, réponse 202 ; exécution asynchrone.\n\nSession : rôle opérateur et en-tête `X-Requested-With` (les pipelines de lecture de l'état courant, `applications-lecture` et `sauvegardes-lecture`, sont ouvertes au rôle lecteur). Jeton GitHub : revendications vérifiées par pipeline (dépôt, environnement, branche, liste blanche de la ressource ou du volet). Les entrées inconnues sont refusées (422), jamais ignorées. Une tâche de même clé d'exclusion déjà en cours donne 409 `deja_en_cours` (les trois pipelines Traefik partagent un verrou, un déploiement l'a par ressource). Le résultat conserve le corps de l'ancienne opération sous `resultat` (par exemple `etat`, `cibles`, `rapport`).",
         "parameters": [
           {
             "name": "X-Requested-With",
@@ -762,6 +847,20 @@
                     "pipeline": "confirmations-pull-request",
                     "params": {}
                   }
+                },
+                "applications-lecture": {
+                  "summary": "Lecture des applications et de leur version courante (interface, rôle lecteur)",
+                  "value": {
+                    "pipeline": "applications-lecture",
+                    "params": {}
+                  }
+                },
+                "sauvegardes-lecture": {
+                  "summary": "Lecture de l'état des sauvegardes (interface, rôle lecteur)",
+                  "value": {
+                    "pipeline": "sauvegardes-lecture",
+                    "params": {}
+                  }
                 }
               }
             }
@@ -858,27 +957,30 @@
         ],
         "operationId": "rechercherTaches",
         "summary": "Rechercher des tâches",
-        "description": "Dernières tâches (sans traces détaillées)",
+        "description": "Recherche dans les exécutions (en cours comprises) : c'est la source de tout historique de l'interface. Les pages Applications, Crons et Sauvegardes n'ont plus de route d'état : elles filtrent ici par type de tâche (`pipeline`) et lisent l'état courant par les tâches de lecture (`applications-lecture`, `sauvegardes-lecture`).\n\nLes critères se cumulent (ET) ; une liste séparée par des virgules est un OU. Sans `avec=resultat`, la réponse est légère (ni traces, ni résultat) ; les traces d'une tâche sont dans `GET /api/tasks/{id}`. Les 10 000 exécutions les plus récentes sont parcourues (la rétention est de 90 jours par défaut). Un critère invalide donne 400 `filtre_invalide`.\n\nExemples : `?pipeline=deploiement-application&ressource=api-prod&limit=1&avec=resultat` (dernier changement de version d'une application) ; `?pipeline=crons-synchronisation&avec=resultat` (historique des crons, avec le rapport par cron) ; `?pipeline=sauvegardes-sync&limit=10&avec=resultat` (dernières synchronisations des sauvegardes) ; `?statut=running` (tâches en cours) ; `?origine=github&statut=failed&depuis=2026-12-01T00:00:00Z` (échecs des workflows depuis le 1er décembre).",
         "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "schema": {
-              "type": "integer",
-              "default": 50,
-              "maximum": 200
-            }
-          },
           {
             "name": "pipeline",
             "in": "query",
+            "description": "Type de tâche (identifiant de pipeline, voir `GET /api/pipelines`) ; plusieurs séparés par des virgules.",
             "schema": {
               "type": "string"
-            }
+            },
+            "example": "deploiement-application,deploiement"
+          },
+          {
+            "name": "exclure",
+            "in": "query",
+            "description": "Types de tâche à écarter ; plusieurs séparés par des virgules. Sert à masquer les lectures périodiques de l'état courant (`applications-lecture`, `sauvegardes-lecture`) dans un historique.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "applications-lecture,sauvegardes-lecture"
           },
           {
             "name": "statut",
             "in": "query",
+            "description": "État de la tâche ; plusieurs séparés par des virgules.",
             "schema": {
               "type": "string",
               "enum": [
@@ -886,25 +988,171 @@
                 "succeeded",
                 "failed"
               ]
+            },
+            "example": "failed"
+          },
+          {
+            "name": "ressource",
+            "in": "query",
+            "description": "Alias de `ressources.yaml` : entrée `ressource` de la tâche (déploiement, changement de version), ou `plan.ressource` d'une synchronisation de crons.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "api-prod"
+          },
+          {
+            "name": "origine",
+            "in": "query",
+            "description": "Origine de la tâche : `manual` (interface), `github` (workflow), `webhook`…",
+            "schema": {
+              "type": "string"
+            },
+            "example": "github"
+          },
+          {
+            "name": "acteur",
+            "in": "query",
+            "description": "Auteur : nom de la session, ou dépôt GitHub pour un workflow.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "silvainlud/api"
+          },
+          {
+            "name": "depuis",
+            "in": "query",
+            "description": "Début de la tâche à partir de (inclus), RFC 3339.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2026-12-01T00:00:00Z"
+          },
+          {
+            "name": "avant",
+            "in": "query",
+            "description": "Début de la tâche avant (exclu), RFC 3339.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "tri",
+            "in": "query",
+            "description": "Critère de tri.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "debut",
+                "fin",
+                "pipeline",
+                "statut"
+              ],
+              "default": "debut"
+            }
+          },
+          {
+            "name": "ordre",
+            "in": "query",
+            "description": "Sens du tri (`desc` : les plus récentes d'abord).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "desc",
+                "asc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Taille de la page.",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Nombre de tâches à sauter (pagination).",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "avec",
+            "in": "query",
+            "description": "`resultat` : joint le résultat de chaque tâche (champ `resultat`).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "resultat"
+              ]
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "Liste",
+            "description": "Page de tâches ; `total` compte toutes celles qui correspondent, avant pagination",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Libre"
-                  }
+                  "$ref": "#/components/schemas/TacheRecherche"
+                },
+                "example": {
+                  "total": 1,
+                  "limit": 1,
+                  "offset": 0,
+                  "taches": [
+                    {
+                      "id": "run-20261225-235500-001",
+                      "pipeline": "deploiement-application",
+                      "trigger": {
+                        "kind": "manual",
+                        "actor": "Ludwig"
+                      },
+                      "status": "succeeded",
+                      "started_at": "2026-12-25T23:55:00Z",
+                      "finished_at": "2026-12-25T23:55:42Z",
+                      "summary": "api-prod : 1.4.1 → 1.4.2",
+                      "params": {
+                        "ressource": "api-prod",
+                        "valeur": "1.4.2"
+                      },
+                      "resultat": {
+                        "ressource": "api-prod",
+                        "ancienne_valeur": "1.4.1",
+                        "valeur": "1.4.2"
+                      }
+                    }
+                  ]
                 }
               }
             }
           },
           "401": {
             "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "400": {
+            "description": "Critère invalide (`filtre_invalide`) : statut, tri, ordre, date ou `avec` inconnu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Erreur"
+                },
+                "example": {
+                  "code": "filtre_invalide",
+                  "message": "statut : nope inconnu (running, succeeded, failed)"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -1251,59 +1499,6 @@
         }
       }
     },
-    "/api/applications": {
-      "get": {
-        "tags": [
-          "Applications"
-        ],
-        "operationId": "listerApplications",
-        "summary": "Lister les applications déployables",
-        "description": "Applications déployables (ressources.yaml) : valeur courante, liens, dernier déploiement lancé depuis l'interface.\n\nChanger la version = tâche `deploiement-application` (`POST /api/tasks`, entrées `ressource` et `valeur`, rôle opérateur).",
-        "responses": {
-          "200": {
-            "description": "`actif: false` sans DEPLOY_RESSOURCES_FILE ; sinon `applications` (alias, variable, motif, valeur_courante ou erreur, depots, coolify_url, dernier) et `peut_deployer`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/sauvegardes": {
-      "get": {
-        "tags": [
-          "Sauvegardes"
-        ],
-        "operationId": "lireSauvegardes",
-        "summary": "État des sauvegardes",
-        "description": "État des sauvegardes : jobs de jobs.yaml, état Healthchecks, joignabilité des outils, synchronisations.",
-        "responses": {
-          "200": {
-            "description": "Un outil injoignable donne un état inconnu, jamais une erreur ; `jobs_error` si jobs.yaml est invalide",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          },
-          "404": {
-            "description": "Volet sauvegardes non configuré"
-          }
-        }
-      }
-    },
     "/api/traefik": {
       "get": {
         "tags": [
@@ -1314,32 +1509,7 @@
         "description": "Synchronisations Traefik : cibles, verrou global et dernières opérations (lecture seule)",
         "responses": {
           "200": {
-            "description": "`actif: false` si DEPLOY_TRAEFIK_FILE n'est pas défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret). Toujours : `configuration` (variables manquantes), `depot` (routes par serveur avec exposition, `synchronisation`, `dynamique` : fichiers Traefik dynamiques parsés, valeurs secrètes masquées), `deploye` (dernière synchronisation réussie par cible, noms de fichiers) et `simulation` (non disponible, avec la raison)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Libre"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/NonAuthentifie"
-          }
-        }
-      }
-    },
-    "/api/crons": {
-      "get": {
-        "tags": [
-          "Crons"
-        ],
-        "operationId": "lireCrons",
-        "summary": "État des synchronisations de crons",
-        "description": "Synchronisations de crons : dernières opérations, sans URL de ping (lecture seule)",
-        "responses": {
-          "200": {
-            "description": "`actif: false` si aucune ressource n'a de bloc crons ; sinon les opérations avec leurs rapports",
+            "description": "`actif: false` si traefik.yaml est absent du dépôt lu ou DEPLOY_TRAEFIK_COOLIFY non défini ; sinon cibles, verrou et opérations (rapports par cible, sans secret). Toujours : `configuration` (variables manquantes), `depot` (routes par serveur avec exposition, `synchronisation`, `dynamique` : fichiers Traefik dynamiques parsés, valeurs secrètes masquées), `deploye` (dernière synchronisation réussie par cible, noms de fichiers) et `simulation` (non disponible, avec la raison)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1621,7 +1791,7 @@
     },
     {
       "name": "Pipelines",
-      "description": "Une **pipeline** est le type d'une tâche. `GET /api/pipelines` donne celles que l'appelant peut lancer, avec leurs entrées ; les entrées inconnues sont refusées (422). Deux écouteurs, deux jeux de pipelines : une session ne lance pas une pipeline de workflow, ni l'inverse (403 `non_autorise`).\n\n## Pipelines de l'interface\n\nSession, rôle opérateur et en-tête `X-Requested-With: deployer`.\n\n### `depot-synchronisation` — Synchronisation du dépôt cloud-infra\n\nMet à jour le clone lu par le service (lecture seule côté dépôt). Bouton « Synchroniser maintenant ».\n\nAucune entrée (`params` absent ou `{}`).\n\n### `verification-coherence` — Vérification de cohérence\n\nCompare les stacks du dépôt, le diagramme réseau et les ressources Coolify (lecture seule).\n\nAucune entrée (`params` absent ou `{}`).\n\n### `deploiement-application` — Déploiement d'une application\n\nChange la version d'une application enregistrée (variable de tag dans Coolify), déclenche le déploiement et suit sa santé.\n\n| Entrée | Type | Obligatoire | Rôle |\n|---|---|---|---|\n| `ressource` | string | oui | Alias de l'application dans `ressources.yaml`. |\n| `valeur` | string | oui | Nouvelle valeur de la variable (tag de l'image), conforme au motif de la ressource. |\n\n### `sauvegardes-sync` — Synchronisation des sauvegardes\n\nAligne Databasus, Zerobyte et Healthchecks sur `jobs.yaml`. Simulation par défaut ; l'application demande le rôle opérateur.\n\n| Entrée | Type | Obligatoire | Rôle |\n|---|---|---|---|\n| `apply` | boolean | non | Appliquer les changements (simulation si absent ou faux). |\n| `delete_orphans` | boolean | non | Supprimer les éléments gérés absents de `jobs.yaml`. |\n\n### `confirmations-pull-request` — Pull request des confirmations\n\nPropose les décisions « à confirmer » du brouillon dans une pull request.\n\nAucune entrée (`params` absent ou `{}`).\n\n### `conformite-pull-request` — Pull request de conformité\n\nPropose dans une pull request les changements en attente du menu Conformité.\n\nAucune entrée (`params` absent ou `{}`).\n\n## Pipelines des workflows GitHub\n\nJeton OIDC GitHub Actions (`Authorization: Bearer`) sur le port `DEPLOY_LISTEN`. Entrées : schéma indiqué.\n\n### `deploiement` — Déploiement d'une ressource\n\nChange la variable déclarée d'une ressource et déclenche le déploiement. Réservée aux workflows de la liste blanche de la ressource.\n\nEntrées : schéma `DeploiementDemande`.\n\n### `deploiement-retour-arriere` — Retour arrière d'un déploiement\n\nRétablit l'ancienne valeur mémorisée par un déploiement lancé avec `rollback`.\n\nEntrées : schéma `RetourArriereDemande`.\n\n### `sauvegardes-synchronisation` — Synchronisation des sauvegardes\n\nAligne Databasus, Zerobyte et Healthchecks sur le plan résolu de `jobs.yaml`. Simulation par défaut.\n\nEntrées : schéma `SauvegardesDemande`.\n\n### `traefik-synchronisation` — Synchronisation Traefik\n\nPose les fichiers de configuration dynamique sur les serveurs Coolify, avec sauvegarde préalable. Une opération Traefik à la fois.\n\nEntrées : schéma `TraefikDemande`.\n\n### `traefik-restauration` — Restauration Traefik\n\nRestaure une entrée de l'historique d'une cible Traefik.\n\nEntrées : schéma `TraefikRestauration`.\n\n### `traefik-proxy` — Mise à jour du conteneur Traefik\n\nRemplace le compose du conteneur Traefik, vérifie sa santé et revient en arrière si elle échoue.\n\nEntrées : schéma `TraefikProxyDemande`.\n\n### `crons-synchronisation` — Synchronisation des crons\n\nCrée, met à jour et purge les checks Healthchecks d'une ressource d'après son plan de crons.\n\nEntrées : schéma `CronsDemande`.\n"
+      "description": "Une **pipeline** est le type d'une tâche. `GET /api/pipelines` donne celles que l'appelant peut lancer, avec leurs entrées ; les entrées inconnues sont refusées (422). Deux écouteurs, deux jeux de pipelines : une session ne lance pas une pipeline de workflow, ni l'inverse (403 `non_autorise`).\n\n## Pipelines de l'interface\n\nSession et en-tête `X-Requested-With: deployer` ; rôle opérateur, sauf les deux pipelines de lecture, ouvertes au rôle lecteur.\n\n### `depot-synchronisation` — Synchronisation du dépôt cloud-infra\n\nMet à jour le clone lu par le service (lecture seule côté dépôt). Bouton « Synchroniser maintenant ».\n\nAucune entrée (`params` absent ou `{}`).\n\n### `verification-coherence` — Vérification de cohérence\n\nCompare les stacks du dépôt, le diagramme réseau et les ressources Coolify (lecture seule).\n\nAucune entrée (`params` absent ou `{}`).\n\n### `applications-lecture` — Lecture des applications\n\nApplications déployables (`ressources.yaml`) avec la version courante lue dans Coolify, le lien Coolify et les dépôts GitHub. Rôle lecteur. Plusieurs lectures peuvent tourner ensemble. Résultat : `{applications: [{alias, uuid, serveur, variable, motif, rollback, depots: [{nom, url}], url_sante?, valeur_courante, erreur?, coolify_url}]}`. Le dernier changement de version d'une application se lit dans la recherche : `GET /api/tasks?pipeline=deploiement-application&ressource=<alias>&limit=1&avec=resultat`.\n\nAucune entrée (`params` absent ou `{}`).\n\n### `deploiement-application` — Déploiement d'une application\n\nChange la version d'une application enregistrée (variable de tag dans Coolify), déclenche le déploiement et suit sa santé.\n\n| Entrée | Type | Obligatoire | Rôle |\n|---|---|---|---|\n| `ressource` | string | oui | Alias de l'application dans `ressources.yaml`. |\n| `valeur` | string | oui | Nouvelle valeur de la variable (tag de l'image), conforme au motif de la ressource. |\n\n### `sauvegardes-sync` — Synchronisation des sauvegardes\n\nAligne Databasus, Zerobyte et Healthchecks sur `jobs.yaml`. Simulation par défaut ; l'application demande le rôle opérateur. Le résultat est l'opération : `{id, etat, dry_run, debut, fin?, erreur?, rapport: {elements, echecs, avertissements}}`.\n\n| Entrée | Type | Obligatoire | Rôle |\n|---|---|---|---|\n| `apply` | boolean | non | Appliquer les changements (simulation si absent ou faux). |\n| `delete_orphans` | boolean | non | Supprimer les éléments gérés absents de `jobs.yaml`. |\n\n### `sauvegardes-lecture` — Lecture de l'état des sauvegardes\n\nJobs de `jobs.yaml`, état Databasus et Zerobyte, checks Healthchecks, orphelins ; un outil injoignable donne une entrée `indisponible`, jamais un échec. Rôle lecteur. Résultat : `{generated_at, namespaces, tools, indisponible, jobs, orphelins, avertissements, jobs_error?}`. L'historique des synchronisations est celui de `sauvegardes-sync` : `GET /api/tasks?pipeline=sauvegardes-sync&limit=10&avec=resultat`.\n\nAucune entrée (`params` absent ou `{}`).\n\n### `confirmations-pull-request` — Pull request des confirmations\n\nPropose les décisions « à confirmer » du brouillon dans une pull request.\n\nAucune entrée (`params` absent ou `{}`).\n\n### `conformite-pull-request` — Pull request de conformité\n\nPropose dans une pull request les changements en attente du menu Conformité.\n\nAucune entrée (`params` absent ou `{}`).\n\n## Pipelines des workflows GitHub\n\nJeton OIDC GitHub Actions (`Authorization: Bearer`) sur le port `DEPLOY_LISTEN`. Entrées : schéma indiqué.\n\n### `deploiement` — Déploiement d'une ressource\n\nChange la variable déclarée d'une ressource et déclenche le déploiement. Réservée aux workflows de la liste blanche de la ressource.\n\nEntrées : schéma `DeploiementDemande`.\n\n### `deploiement-retour-arriere` — Retour arrière d'un déploiement\n\nRétablit l'ancienne valeur mémorisée par un déploiement lancé avec `rollback`.\n\nEntrées : schéma `RetourArriereDemande`.\n\n### `sauvegardes-synchronisation` — Synchronisation des sauvegardes\n\nAligne Databasus, Zerobyte et Healthchecks sur le plan résolu de `jobs.yaml`. Simulation par défaut.\n\nEntrées : schéma `SauvegardesDemande`.\n\n### `traefik-synchronisation` — Synchronisation Traefik\n\nPose les fichiers de configuration dynamique sur les serveurs Coolify, avec sauvegarde préalable. Une opération Traefik à la fois.\n\nEntrées : schéma `TraefikDemande`.\n\n### `traefik-restauration` — Restauration Traefik\n\nRestaure une entrée de l'historique d'une cible Traefik.\n\nEntrées : schéma `TraefikRestauration`.\n\n### `traefik-proxy` — Mise à jour du conteneur Traefik\n\nRemplace le compose du conteneur Traefik, vérifie sa santé et revient en arrière si elle échoue.\n\nEntrées : schéma `TraefikProxyDemande`.\n\n### `crons-synchronisation` — Synchronisation des crons\n\nCrée, met à jour et purge les checks Healthchecks d'une ressource d'après son plan de crons. Le résultat enregistré porte `rapport` (`elements` : type, clé, slug, état, détail ; `avertissements` ; `echecs`), sans URL de ping : la page Crons lit son historique avec `GET /api/tasks?pipeline=crons-synchronisation&avec=resultat`.\n\nEntrées : schéma `CronsDemande`.\n"
     },
     {
       "name": "Dépôt cloud-infra",
@@ -1632,20 +1802,8 @@
       "description": "Diagramme réseau (`reseau.yaml`) et état des stacks dans Coolify. Lecture seule."
     },
     {
-      "name": "Applications",
-      "description": "Applications déployables déclarées dans `ressources.yaml`. Le changement de version est la tâche `deploiement-application`."
-    },
-    {
-      "name": "Sauvegardes",
-      "description": "État des sauvegardes (Databasus, Zerobyte, Healthchecks). La synchronisation est la tâche `sauvegardes-sync`."
-    },
-    {
       "name": "Traefik",
       "description": "État des synchronisations Traefik. Les opérations sont les tâches `traefik-*`."
-    },
-    {
-      "name": "Crons",
-      "description": "État des synchronisations de crons. L'opération est la tâche `crons-synchronisation`."
     },
     {
       "name": "Conformité",

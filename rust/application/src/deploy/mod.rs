@@ -7,7 +7,9 @@ pub mod github_pipelines;
 pub mod ports;
 mod service;
 
-pub use application_pipeline::{DeployApplicationPipeline, DEPLOY_APPLICATION};
+pub use application_pipeline::{
+    DeployApplicationPipeline, ReadApplicationsPipeline, DEPLOY_APPLICATION, READ_APPLICATIONS,
+};
 pub use diagnostic::diagnose_resource;
 pub use ports::{
     AuditEntry, CoolifyDeployer, CoolifyDeployment, CoolifyError, DeployStateStore, Journal,
