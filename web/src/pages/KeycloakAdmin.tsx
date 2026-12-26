@@ -77,7 +77,7 @@ export default function KeycloakAdmin({ cible, onFermer, onFait }: { cible: Cibl
             </label>
           )}
           {erreur && (
-            <div role="alert" className="alert alert-warning text-sm items-start" data-testid="admin-erreur">
+            <div role="alert" className="alerte-ambre text-sm items-start" data-testid="admin-erreur">
               <TriangleAlert size={16} className="mt-0.5" /><span className="flex-1">{erreur.message}</span>
               {erreur.reauth && <a className="btn btn-sm" href={`/auth/login?reauth=1&next=${encodeURIComponent(window.location.pathname)}`} data-testid="se-reconnecter">Se reconnecter</a>}
             </div>

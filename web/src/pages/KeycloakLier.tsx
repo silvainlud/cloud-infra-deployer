@@ -40,7 +40,7 @@ function CarteChoix({ nom, valeur, coche, onChoisir, children, testId }: { nom: 
 }
 
 function Verif({ niveau, children }: { niveau: "ok" | "warn" | "error" | "info"; children: React.ReactNode }) {
-  const [Icone, ton] = { ok: [CircleCheck, "text-success"], warn: [TriangleAlert, "text-warning"], error: [CircleX, "text-error"], info: [Info, "text-info"] }[niveau] as [typeof Info, string];
+  const [Icone, ton] = { ok: [CircleCheck, "text-success"], warn: [TriangleAlert, "text-ambre"], error: [CircleX, "text-error"], info: [Info, "text-info"] }[niveau] as [typeof Info, string];
   return <li className="flex items-start gap-2 text-sm" data-niveau={niveau}><Icone size={16} className={`mt-0.5 shrink-0 ${ton}`} /><span>{children}</span></li>;
 }
 

@@ -66,7 +66,7 @@ function CarteRealm({ r, onOuvrir }: { r: InventaireRealm; onOuvrir: () => void 
       </div>
       {r.erreur
         ? <p className="flex items-start gap-2 text-sm text-error"><TriangleAlert size={15} className="mt-0.5 shrink-0" />Accès refusé : ouvrir pour voir la cause.</p>
-        : <div className="flex flex-wrap gap-2"><Compteur icone={ShieldCheck} n={n("gere")} label="liés" ton="text-success" /><Compteur icone={Unlink} n={n("non_lie")} label="non liés" ton="text-info" />{n("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={n("a_examiner")} label="à examiner" ton="text-warning" />}<Compteur icone={Lock} n={n("systeme")} label="système" ton="text-base-content/70" /></div>}
+        : <div className="flex flex-wrap gap-2"><Compteur icone={ShieldCheck} n={n("gere")} label="liés" ton="text-success" /><Compteur icone={Unlink} n={n("non_lie")} label="non liés" ton="text-info" />{n("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={n("a_examiner")} label="à examiner" ton="text-ambre" />}<Compteur icone={Lock} n={n("systeme")} label="système" ton="text-base-content/70" /></div>}
       <AccesKeycloak r={r} />
     </button>
   );
@@ -80,7 +80,7 @@ function Derive() {
   const par = new Map<string, number>();
   for (const l of d.data.lignes) par.set(l.realm, (par.get(l.realm) ?? 0) + 1);
   return (
-    <div role="status" className="alert alert-warning text-sm items-start" data-testid="derive">
+    <div role="status" className="alerte-ambre text-sm items-start" data-testid="derive">
       <TriangleAlert size={16} className="mt-0.5" />
       <div className="flex-1">
         <strong>{d.data.ecarts} écart{d.data.ecarts > 1 ? "s" : ""} avec le dépôt</strong>
@@ -124,7 +124,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
   return (
     <section className="space-y-4" data-testid={`realm-${r.realm}`}>
       {aReprendre > 0 && (
-        <div role="status" className="alert alert-warning text-sm items-center" data-testid="variables-divergentes">
+        <div role="status" className="alerte-ambre text-sm items-center" data-testid="variables-divergentes">
           <TriangleAlert size={16} /><span className="flex-1">{aReprendre} variable(s) injectée(s) absente(s) ou divergente(s) dans Coolify.{reprise && <> {reprise}</>}</span>
           {mode === "ecriture" && peutLier
             ? <button className="btn btn-sm" onClick={() => void reprendre()} data-testid="reprendre-injection">Reprendre</button>
@@ -141,7 +141,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
           <div className="flex flex-wrap items-center gap-2 ml-auto">
             <Compteur icone={ShieldCheck} n={tous("gere")} label="liés" ton="text-success" />
             <Compteur icone={Unlink} n={tous("non_lie")} label="non liés" ton="text-info" />
-            {tous("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={tous("a_examiner")} label="à examiner" ton="text-warning" />}
+            {tous("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={tous("a_examiner")} label="à examiner" ton="text-ambre" />}
             <Compteur icone={Lock} n={tous("systeme")} label="système" ton="text-base-content/70" />
             <AccesKeycloak r={r} />
           </div>
@@ -161,7 +161,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
         : (
           <div className="space-y-5">
             {montre("a_examiner") && examiner.length > 0 && (
-              <Section id="a-examiner" icone={ShieldAlert} titre="À examiner" n={examiner.length} ton="text-warning">
+              <Section id="a-examiner" icone={ShieldAlert} titre="À examiner" n={examiner.length} ton="text-ambre">
                 <p className="text-xs text-base-content/60">Aucune écriture tant que l'ambiguïté n'est pas résolue (déclarer le client, ou corriger l'attribut dans Keycloak).</p>
                 <div className={GRILLE}>{examiner.map(carte)}</div>
               </Section>
@@ -269,7 +269,7 @@ export default function Keycloak() {
       </header>
       {s.mode === "off" && <div className="alert text-sm" data-testid="mode-off">La fonctionnalité est désactivée (<code>DEPLOYER_KEYCLOAK_MODE=off</code>) : aucun appel n'est fait à Keycloak.</div>}
       {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lecture">{erreur}</div>}
-      {inventaire?.problemes.map((p) => <div key={p} className="alert alert-warning text-sm" data-testid="probleme"><TriangleAlert size={15} />{p}</div>)}
+      {inventaire?.problemes.map((p) => <div key={p} className="alerte-ambre text-sm" data-testid="probleme"><TriangleAlert size={15} />{p}</div>)}
       {!inventaire ? (
         s.mode !== "off" && (lecture || inv.loading
           ? <SqueletteCartes n={3} />

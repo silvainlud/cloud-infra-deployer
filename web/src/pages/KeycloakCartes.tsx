@@ -99,7 +99,7 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [], admi
             ))}
           </ul>
         )}
-        {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-warning" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
+        {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-ambre" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
         {admin && (
           <div className="flex justify-end pt-2 border-t border-base-300/70">
             <span className={admin.actif ? "" : "tooltip tooltip-left"} data-tip={admin.actif ? undefined : admin.explication}>
