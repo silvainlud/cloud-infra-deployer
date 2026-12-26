@@ -124,7 +124,9 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, droit, ge
   const actionAdmin = (l: LigneClient): ActionAdminCarte | undefined => {
     const adoptable = l.classe.classe === "non_lie" && geree(r.realm, l.client.client_id);
     const orphelin = l.classe.classe === "a_examiner" && l.classe.raison.includes("absent de tout keycloak.yaml");
-    if (!adoptable && !orphelin) return undefined;
+    // Client libre : non lié (aucune ressource), non déclaré, non système : supprimable sur décision de l'administrateur.
+    const libre = l.classe.classe === "non_lie" && !adoptable && !l.ressource;
+    if (!adoptable && !orphelin && !libre) return undefined;
     const action = adoptable ? "adopter" : "supprimer";
     const explication = !estAdmin ? `Réservé à l'administrateur Keycloak (votre droit : ${droit})` : mode !== "ecriture" ? "Mode écriture requis (DEPLOYER_KEYCLOAK_MODE=ecriture)" : "";
     return { action, actif: estAdmin && mode === "ecriture", explication, onClick: () => onAdmin({ action, realm: r.realm, ligne: l }) };

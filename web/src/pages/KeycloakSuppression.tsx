@@ -38,7 +38,7 @@ export default function KeycloakSuppression({ cible, onFermer, onFait }: { cible
       </header>
       <KeycloakEtapes etapes={ETAPES} courante={fait ? 2 : etape} libelle="Étapes de la suppression" terminee={fait} />
       <div className="rounded-box border border-base-300 p-3 font-mono text-sm break-all">{realm} / {id}</div>
-      {etape === 0 && !fait && <Impact realm={realm} id={id} onSuite={() => setEtape(1)} onAnnuler={onFermer} />}
+      {etape === 0 && !fait && <Impact manuel={ligne.classe.classe === "non_lie"} realm={realm} id={id} onSuite={() => setEtape(1)} onAnnuler={onFermer} />}
       {etape === 1 && !fait && <Confirmer realm={realm} id={id} onRetour={() => setEtape(0)} onFait={() => { setFait(true); onFait(); }} onAnnuler={onFermer} />}
       {fait && (
         <div className="space-y-3" data-testid="admin-resultat">
@@ -51,7 +51,7 @@ export default function KeycloakSuppression({ cible, onFermer, onFait }: { cible
   );
 }
 
-function Impact({ realm, id, onSuite, onAnnuler }: { realm: string; id: string; onSuite: () => void; onAnnuler: () => void }) {
+function Impact({ manuel, realm, id, onSuite, onAnnuler }: { manuel: boolean; realm: string; id: string; onSuite: () => void; onAnnuler: () => void }) {
   const q = useAsync(() => keycloakApi.preparerSuppression(realm, id), [realm, id]);
   if (q.loading) return <div className="space-y-2" aria-busy data-testid="impact-chargement"><p className="text-sm flex items-center gap-2"><Loader2 size={14} className="animate-spin" />Vérification de l'éligibilité et calcul de l'impact…</p><div className="skeleton h-16 w-full" /><div className="skeleton h-24 w-full" /></div>;
   if (q.error || !q.data) {
@@ -63,10 +63,10 @@ function Impact({ realm, id, onSuite, onAnnuler }: { realm: string; id: string; 
       </div>
     );
   }
-  return <ImpactVue i={q.data} onSuite={onSuite} onAnnuler={onAnnuler} />;
+  return <ImpactVue manuel={manuel} i={q.data} onSuite={onSuite} onAnnuler={onAnnuler} />;
 }
 
-function ImpactVue({ i, onSuite, onAnnuler }: { i: ImpactSuppression; onSuite: () => void; onAnnuler: () => void }) {
+function ImpactVue({ manuel, i, onSuite, onAnnuler }: { manuel: boolean; i: ImpactSuppression; onSuite: () => void; onAnnuler: () => void }) {
   const entree = i.fiche.lue ? entreesAjoutees(i.fiche.entree.split("\n").map((x) => `+${x}`).join("\n"))[0] : undefined;
   return (
     <div className="space-y-4" data-testid="impact">
@@ -74,7 +74,8 @@ function ImpactVue({ i, onSuite, onAnnuler }: { i: ImpactSuppression; onSuite: (
         <ShieldAlert size={18} className="mt-0.5 shrink-0" />
         <div className="space-y-1">
           <p className="font-semibold">Suppression irréversible</p>
-          <p>Le secret et toute la configuration du client sont perdus définitivement. Les applications qui l'utilisent cesseront de s'authentifier. Seul un client créé par le deployer et retiré de tout keycloak.yaml peut être supprimé.</p>
+          <p>Le secret et toute la configuration du client sont perdus définitivement. Les applications qui l'utilisent cesseront de s'authentifier. Seul un client non système et absent de tout keycloak.yaml peut être supprimé.</p>
+          {manuel && <p className="font-semibold" data-testid="avertissement-non-cree">Ce client n'a pas été créé par le deployer : il a été créé à la main ou par un autre outil. Vérifiez qu'aucune application ne l'utilise avant de continuer.</p>}
         </div>
       </div>
       <section className="keycloak-fiche-bloc"><h4>Client</h4>
@@ -88,7 +89,7 @@ function ImpactVue({ i, onSuite, onAnnuler }: { i: ImpactSuppression; onSuite: (
         <p className="text-xs text-base-content/60">Elles ne sont pas effacées : elles deviennent des « secrets orphelins ».</p>
       </section>
       {entree ? <FicheEntree e={entree} seulement={["roles", "mappers", "avance"]} /> : <p className="text-xs text-base-content/70 rounded-box border border-base-300 p-2">Rôles et mappers non lus{i.fiche.rapport[0] ? ` : ${i.fiche.rapport[0].detail}` : ""}.</p>}
-      <p className="text-xs text-base-content/60 flex items-start gap-1.5"><CircleAlert size={13} className="mt-0.5 shrink-0" />État de liaison : client marqué deployer.managed, absent de tout keycloak.yaml. Dernière activité : non disponible via l'API d'administration.</p>
+      <p className="text-xs text-base-content/60 flex items-start gap-1.5"><CircleAlert size={13} className="mt-0.5 shrink-0" />État de liaison : {manuel ? "client non lié, non marqué deployer.managed" : "client marqué deployer.managed"}, absent de tout keycloak.yaml. Dernière activité : non disponible via l'API d'administration.</p>
       <div className="flex gap-2"><button className="btn btn-error" onClick={onSuite} data-testid="impact-continuer">Continuer vers la confirmation<ArrowRight size={16} /></button><button className="btn btn-ghost" onClick={onAnnuler}>Annuler</button></div>
     </div>
   );

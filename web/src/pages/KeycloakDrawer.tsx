@@ -119,6 +119,11 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
             </Bloc>
           )}
         </div>
+        {!admin && (famille === "systeme" || famille === "gere" || !!l.ressource) && (
+          <p className="text-xs text-base-content/70 px-4 pb-3" data-testid="suppression-impossible">
+            Suppression impossible depuis le deployer : {famille === "systeme" ? "client système protégé (jamais supprimable ici)." : "ce client est déclaré dans un keycloak.yaml. Retirez d'abord son entrée (assistant de liens puis pull request), attendez que le dépôt soit à jour, puis il pourra être supprimé."}
+          </p>
+        )}
         {(admin || (famille === "non_lie" && !l.ressource)) && (
           <footer className="keycloak-drawer-pied">
             {famille === "non_lie" && !l.ressource && (peutLier
