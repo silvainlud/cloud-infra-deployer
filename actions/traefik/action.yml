@@ -9,6 +9,9 @@ inputs:
   url_proxy:
     description: URL de la gateway
     default: https://api.deploy.project.silvain.eu
+  url_ui:
+    description: URL publique de l'interface du deployer (lien vers la page du run)
+    default: https://deploy.project.silvain.eu
   cibles:
     description: Cibles séparées par des virgules (vide = toutes)
     default: ''
@@ -38,6 +41,7 @@ runs:
       env:
         DOSSIER: ${{ inputs.dossier }}
         URL_PROXY: ${{ inputs.url_proxy }}
+        DEP_URL_UI: ${{ inputs.url_ui }}
         CIBLES: ${{ inputs.cibles }}
         AUDIENCE: ${{ inputs.audience }}
         DELAI: ${{ inputs.delai }}

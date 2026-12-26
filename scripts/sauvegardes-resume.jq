@@ -13,7 +13,7 @@ def codes($l): $l | map("`\(.)`") | join(", ");
      (if ($e.run_url // "") != "" then "[exécution](\($e.run_url))" else empty end),
      (if ($e.workflow // "") != "" then $e.workflow else empty end),
      (if $e.version_databasus then "Databasus \($e.version_databasus)" else empty end),
-     (if $e.operation then "opération `\($e.operation)` (à chercher dans les logs de la gateway)" else empty end) ] | join(" · ")),
+     (if ($e.run_deployer_url // "") != "" then "[run deployer \($e.operation)](\($e.run_deployer_url))" elif $e.operation then "run deployer `\($e.operation)` (à chercher dans les logs de la gateway)" else empty end) ] | join(" · ")),
   # --- À traiter
   (if ($v.a_traiter | length) > 0 or ($v.avertissements | length) > 0 then
      "", "## 🛠️ À traiter",
@@ -21,7 +21,7 @@ def codes($l): $l | map("`\(.)`") | join(", ");
         (if (.elements | length) > 0 then "- Concerné : \(codes(.elements))" else empty end),
         "- **Que faire** : \(.conseil)",
         (if .exemple != "" then "- Message : `\(.exemple | gsub("`"; "'"))`" else empty end),
-        (if $e.operation then "- Logs de la gateway : opération `\($e.operation)`" else empty end)),
+        (if $e.operation then "- Logs de la gateway : run deployer `\($e.operation)`" else empty end)),
      ($v.avertissements[] | "", "#### ⚠️ \(.titre) — \(.resume)", (if .detail != "" then "- \(.detail)" else empty end))
    else empty end),
   # --- Par namespace

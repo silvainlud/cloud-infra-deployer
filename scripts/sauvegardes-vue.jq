@@ -142,7 +142,7 @@ def ret:
       entete: { verdict: $verdict, mode: (if $R == {} then "—" elif $sim then "🧪 simulation (appliquer: false) : rien n'a été modifié" else "✍️ appliqué" end),
                 jobs_total: ($vj | length), jobs_ok: $nok, jobs_echec: $nko,
                 duree: ($S.duree_s | duree), commit: ($S.commit // "")[0:7], operation: $S.operation,
-                version_databasus: $R.version_databasus, run_url: $S.run_url, workflow: $S.workflow },
+                version_databasus: $R.version_databasus, run_url: $S.run_url, run_deployer_url: $S.run_deployer_url, workflow: $S.workflow },
       par_namespace: [ ($P.namespaces // [])[] | . as $ns
           | ($vjd | map(select(.namespace == $ns.cle))) as $jn
           | ($vf | map(select(.namespace == $ns.cle))) as $fn

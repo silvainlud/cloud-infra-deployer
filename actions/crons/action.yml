@@ -28,6 +28,9 @@ inputs:
   url_proxy:
     description: URL de la gateway
     default: https://api.deploy.project.silvain.eu
+  url_ui:
+    description: URL publique de l'interface du deployer (lien vers la page du run)
+    default: https://deploy.project.silvain.eu
   audience:
     description: Audience du jeton OIDC
     default: deploy-gateway
@@ -81,6 +84,7 @@ runs:
         PLAN: ${{ runner.temp }}/crons-plan.json
         REPONSE: ${{ runner.temp }}/crons-reponse.json
         URL_PROXY: ${{ inputs.url_proxy }}
+        DEP_URL_UI: ${{ inputs.url_ui }}
         AUDIENCE: ${{ inputs.audience }}
         DELAI: ${{ inputs.delai }}
         APPLIQUER: ${{ inputs.appliquer }}

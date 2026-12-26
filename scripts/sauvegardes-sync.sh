@@ -13,6 +13,7 @@ SUMMARY_DIR="${SUMMARY_DIR:-${RUNNER_TEMP:-/tmp}/sauvegardes-sync-summary}"
 mkdir -p "$SUMMARY_DIR"
 echo "summary-dir=$SUMMARY_DIR" >>"${GITHUB_OUTPUT:-/dev/null}"
 RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-inconnu}/actions/runs/${GITHUB_RUN_ID:-0}"
+DEP_URL_UI="${DEP_URL_UI:-https://deploy.project.silvain.eu}"; DEP_URL_UI="${DEP_URL_UI%/}"   # interface du deployer : lien vers la page du run
 
 id=""
 etape="préparation"
@@ -26,13 +27,15 @@ EMOJI='def emoji: if . == "simulation" then "📝" elif . == "cree" or . == "mis
 ecrire_resume() {
   local code=$1 etat
   [ "$code" = 0 ] && etat=reussi || etat=echec
+  local run_dep=""
+  [ -z "$id" ] || run_dep="$DEP_URL_UI/runs/$id"
   local base='{}'
   if [ -n "$reponse" ] && [ -s "$reponse" ]; then base="$(cat "$reponse")"; fi
   local brut="$SUMMARY_DIR/.resume-brut.json" plan="${PLAN:-}"
   [ -s "${plan:-}" ] || { plan="$SUMMARY_DIR/.plan-vide.json"; echo '{}' >"$plan"; }
-  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" \
+  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" --arg ru "$run_dep" \
     --arg e "$etape" --arg m "$message" --arg s "$etat" --argjson d "$SECONDS" \
-    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u, duree_s: $d}
+    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u, run_deployer_url: (if $ru == "" then null else $ru end), duree_s: $d}
      + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$brut"
   # Vue groupée (par namespace, par type d'avertissement, par action) et Markdown : scripts/sauvegardes-resume.sh
   "$(dirname "${BASH_SOURCE[0]}")/sauvegardes-resume.sh" "$brut" "$plan" "$SUMMARY_DIR/sauvegardes-sync-summary.json" "$SUMMARY_DIR/sauvegardes-sync-summary.md"

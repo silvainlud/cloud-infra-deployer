@@ -17,6 +17,7 @@ REPONSE="${REPONSE:-${RUNNER_TEMP:-/tmp}/crons-reponse.json}"
 mkdir -p "$SUMMARY_DIR"
 echo "summary-dir=$SUMMARY_DIR" >>"${GITHUB_OUTPUT:-/dev/null}"
 RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-inconnu}/actions/runs/${GITHUB_RUN_ID:-0}"
+DEP_URL_UI="${DEP_URL_UI:-https://deploy.project.silvain.eu}"; DEP_URL_UI="${DEP_URL_UI%/}"   # interface du deployer : lien vers la page du run
 
 id=""
 etape="préparation"
@@ -31,12 +32,14 @@ masquer() { printf '::add-mask::%s\n' "$1"; }
 ecrire_resume() {
   local code=$1 etat base='{}' brut
   [ "$code" = 0 ] && etat=reussi || etat=echec
+  local run_dep=""
+  [ -z "$id" ] || run_dep="$DEP_URL_UI/runs/$id"
   # Jamais d'URL de ping dans le résumé (ni dans l'artefact) : url_ping est retiré, comme tout ce qui ressemble à un uuid de ping.
   if [ -n "$final" ] && [ -s "$final" ]; then base="$(jq -c 'del(.. | .url_ping?)' "$final")"; fi
   brut="$SUMMARY_DIR/.resume-brut.json"
-  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" \
+  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" --arg ru "$run_dep" \
     --arg e "$etape" --arg m "$message" --arg s "$etat" --argjson d "$SECONDS" \
-    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u, duree_s: $d}
+    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u, run_deployer_url: (if $ru == "" then null else $ru end), duree_s: $d}
      + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$SUMMARY_DIR/crons-sync-summary.json"
   rm -f "$brut"
   jq -r '
@@ -45,7 +48,7 @@ ecrire_resume() {
     "## Crons Healthchecks · " + (if .etat == "reussi" then "✅ réussi" else "❌ échec" end),
     "",
     "- ressource : `\(.rapport.ressource // "?")` · mode : \(if (.rapport.dry_run // true) then "simulation (appliquer: false)" else "application" end)",
-    "- commit `\((.commit // "")[0:7])` · opération `\(.operation // "-")` · [exécution](\(.run_url))",
+    "- commit `\((.commit // "")[0:7])` · opération `\(.operation // "-")` · [exécution](\(.run_url))" + (if .run_deployer_url then " · [run deployer \(.operation)](\(.run_deployer_url))" else "" end),
     (if (.erreur // "") != "" then "- erreur : \(.erreur)" elif (.message // "") != "" then "- \(.message)" else empty end),
     "",
     (if ((.rapport.elements // []) | length) > 0 then

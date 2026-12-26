@@ -18,6 +18,7 @@ SUMMARY_DIR="${SUMMARY_DIR:-${RUNNER_TEMP:-/tmp}/traefik-sync-summary}"
 mkdir -p "$SUMMARY_DIR"
 echo "summary-dir=$SUMMARY_DIR" >>"${GITHUB_OUTPUT:-/dev/null}"
 RUN_URL="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-inconnu}/actions/runs/${GITHUB_RUN_ID:-0}"
+DEP_URL_UI="${DEP_URL_UI:-https://deploy.project.silvain.eu}"; DEP_URL_UI="${DEP_URL_UI%/}"   # interface du deployer : lien vers la page du run
 
 id=""
 etape="préparation"
@@ -32,18 +33,20 @@ EMOJI='def emoji: if . == "reussi" then "✅" elif . == "echec" or . == "erreur"
 ecrire_resume() {
   local code=$1 etat
   [ "$code" = 0 ] && etat=reussi || etat=echec
+  local run_dep=""
+  [ -z "$id" ] || run_dep="$DEP_URL_UI/runs/$id"
   local base
   if [ -n "$reponse" ] && [ -s "$reponse" ]; then base="$(cat "$reponse")"; else base='{}'; fi
-  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" \
+  jq -n --argjson r "$base" --arg id "$id" --arg c "$COMMIT" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" --arg ru "$run_dep" \
     --arg e "$etape" --arg m "$message" --arg s "$etat" \
-    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u}
+    '$r + {operation: (if $id == "" then null else $id end), commit: $c, workflow: $w, run_url: $u, run_deployer_url: (if $ru == "" then null else $ru end)}
      + (if ($r.etat // "") == "" then {etat: $s, etape: $e, message: $m} else {} end)' >"$SUMMARY_DIR/traefik-sync-summary.json"
   {
     jq -r "$EMOJI"'
       (if .etat == "reussi" then "✅" else "❌" end) as $i
       | "### \($i) Synchronisation Traefik" + (if .operation then " `\(.operation)`" else "" end) + " : \(.etat)",
         "",
-        "Commit `\(.commit[0:7])` · [exécution](\(.run_url))" + (if .workflow != "" then " · \(.workflow)" else "" end),
+        "Commit `\(.commit[0:7])` · [exécution](\(.run_url))" + (if .run_deployer_url then " · [run deployer \(.operation)](\(.run_deployer_url))" else "" end) + (if .workflow != "" then " · \(.workflow)" else "" end),
         (if .cibles then
           "", "| Cible | État | ✏️ Écrits | 🗑️ Supprimés | ⏸️ Inchangés | 💾 Sauvegarde |", "|---|---|---|---|---|---|",
           (.cibles | to_entries[] | "| \(.key) | \(.value.etat | emoji) \(.value.etat) | \((.value.resultat.ecrits // []) | join(", ")) | \((.value.resultat.supprimes // []) | join(", ")) | \((.value.resultat.inchanges // []) | length) | \(.value.resultat.sauvegarde // "-") |"),
