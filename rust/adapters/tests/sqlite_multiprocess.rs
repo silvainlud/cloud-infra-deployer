@@ -47,7 +47,7 @@ fn concurrent_opens_migrate_once_and_all_succeed() {
         })
         .collect();
     for h in handles {
-        assert_eq!(h.join().unwrap(), 9);
+        assert_eq!(h.join().unwrap(), 10);
     }
 }
 
