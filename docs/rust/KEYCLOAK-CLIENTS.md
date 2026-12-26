@@ -150,7 +150,7 @@ clients:
     urls:
       racine: https://dozzle.silvain.eu
       redirections: [/api/auth/callback]   # chemin relatif : résolu contre racine
-      deconnexion:  [{racine}/login]       # placeholder {racine} équivalent à /login
+      deconnexion:  ["{racine}/login"]     # placeholder {racine} équivalent à /login ; entre guillemets obligatoires en YAML
       # origines : défaut = origine de racine (schéma + hôte + port, sans chemin)
       # hotes_supplementaires: [autre.silvain.eu]   # seulement si une URL absolue sort de l'hôte de racine
     injection:                    # variables Coolify alimentées (détail §6.6) ; liste de cibles
@@ -189,7 +189,7 @@ clients:
 
 **URL racine implicite** (bloc `urls`) :
 1. `racine` est la **seule URL absolue obligatoire** (`https://`, sans paramètre ni fragment).
-2. `redirections` et `deconnexion` acceptent des **chemins relatifs** (`/api/auth/callback`) résolus contre `racine`, ou le placeholder `{racine}` (`{racine}/login`). Une URL absolue reste permise, mais ne peut sortir de l'hôte de `racine` que si cet hôte figure dans la clé explicite `hotes_supplementaires` ; sinon la validation la refuse.
+2. `redirections` et `deconnexion` acceptent des **chemins relatifs** (`/api/auth/callback`) résolus contre `racine`, ou le placeholder `{racine}` (`"{racine}/login"`). En YAML, le placeholder `{racine}` doit toujours être écrit entre guillemets (sinon `{` ouvre une table en style flux). Une URL absolue reste permise, mais ne peut sortir de l'hôte de `racine` que si cet hôte figure dans la clé explicite `hotes_supplementaires` ; sinon la validation la refuse.
 3. `origines` : par défaut, l'origine de `racine` (schéma + hôte + port, sans chemin).
 4. `deconnexion` : par défaut, `racine`.
 5. Root URL, Home URL et Admin URL du client Keycloak valent `racine`.
