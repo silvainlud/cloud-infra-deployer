@@ -1,4 +1,5 @@
-import { LogIn, Rocket } from "lucide-react";
+import { LogIn } from "lucide-react";
+import Logo from "./components/Logo";
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useOutletContext } from "react-router-dom";
 import { api, ApiError } from "./api";
@@ -70,7 +71,7 @@ export default function App() {
       <div className="min-h-screen grid place-items-center bg-base-200">
         <div className="card bg-base-100 border border-base-300 w-96">
           <div className="card-body items-center text-center">
-            <Rocket size={32} />
+            <Logo size={48} />
             <h1 className="card-title">Deployer</h1>
             <p className="text-base-content/70">Accès réservé, via le VPN, avec votre compte Keycloak.</p>
             <a className="btn btn-primary" href="/auth/login"><LogIn size={16} /> Se connecter</a>

@@ -1,3 +1,4 @@
+import Logo from "./Logo";
 import { ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
@@ -203,7 +204,7 @@ export function Sidebar({ me, depot, drawer, onClose }: { me: Me; depot: ReturnT
       aria-label="Barre latérale" data-testid="sidebar" data-collapsed={collapsed ? "oui" : "non"}>
       <div className={`flex items-center h-14 shrink-0 border-b border-base-300 ${collapsed ? "justify-center" : "px-4 justify-between"}`}>
         <NavLink to="/" onClick={nav} className="flex items-center gap-2 font-semibold tracking-tight min-w-0" aria-label="Deployer, accueil">
-          <span className="grid place-items-center size-8 rounded-lg bg-primary text-primary-content shrink-0"><Rocket size={16} /></span>
+          <Logo size={32} />
           {!collapsed && <span className="truncate">Deployer</span>}
         </NavLink>
         {!desktop && <button className="btn btn-ghost btn-square btn-sm" aria-label="Fermer le menu" onClick={onClose}><X size={18} /></button>}
@@ -235,7 +236,7 @@ export function BarreMobile({ onOpen, drawer }: { onOpen: () => void; drawer: bo
     <header className="lg:hidden sticky top-0 z-30 flex items-center h-14 px-3 gap-2 bg-base-100 border-b border-base-300">
       <button className="btn btn-ghost btn-square btn-sm" aria-label="Menu" aria-expanded={drawer} onClick={onOpen}><Menu size={18} /></button>
       <NavLink to="/" className="flex items-center gap-2 font-semibold tracking-tight" aria-label="Deployer, accueil">
-        <span className="grid place-items-center size-7 rounded-lg bg-primary text-primary-content"><Rocket size={15} /></span>
+        <Logo size={28} />
         <span>Deployer</span>
       </NavLink>
     </header>
