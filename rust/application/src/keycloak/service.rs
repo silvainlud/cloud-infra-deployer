@@ -30,8 +30,14 @@ pub enum LienError {
     DejaGere,
     #[error("client à examiner ({0}) : résoudre d'abord l'ambiguïté dans Keycloak ou dans keycloak.yaml")]
     AExaminer(String),
-    #[error("client déjà déclaré dans {0} : modifier ce fichier (ou le retirer) plutôt que d'en ajouter une seconde déclaration")]
+    #[error("client déjà déclaré dans le DÉPÔT ({0}) : modifier ce fichier (ou le retirer) plutôt que d'en ajouter une seconde déclaration")]
     DejaDeclare(String),
+    #[error("client déjà au BROUILLON dans {fichier} (ajouté par {par} le {le}) : retirez ce brouillon (bouton « Retirer le brouillon » ou page de validation du brouillon) puis recommencez")]
+    DejaAuBrouillon {
+        fichier: String,
+        par: String,
+        le: String,
+    },
     #[error("{0}")]
     FichierNonModifiable(String),
     #[error("l'écriture exige DEPLOYER_KEYCLOAK_MODE=ecriture (mode lecture par défaut)")]
@@ -83,6 +89,7 @@ impl LienError {
             LienError::DejaGere => "deja_gere",
             LienError::AExaminer(_) => "a_examiner",
             LienError::DejaDeclare(_) => "deja_declare",
+            LienError::DejaAuBrouillon { .. } => "deja_au_brouillon",
             LienError::Invalide(_) => "configuration_invalide",
             LienError::ModeNonEcriture => "mode_ecriture_requis",
             LienError::PlanAbsent => "plan_absent",
@@ -107,6 +114,7 @@ impl LienError {
             | LienError::DejaGere
             | LienError::AExaminer(_)
             | LienError::DejaDeclare(_)
+            | LienError::DejaAuBrouillon { .. }
             | LienError::Invalide(_)
             | LienError::ModeNonEcriture
             | LienError::PlanAbsent
@@ -1745,5 +1753,34 @@ mod tests_ressource {
                 "{fichier}"
             );
         }
+    }
+
+    #[test]
+    fn le_message_dit_si_la_declaration_vient_du_depot_ou_du_brouillon() {
+        let depot = LienError::DejaDeclare("src/data2/pelican/keycloak.yaml".into());
+        assert_eq!(depot.code(), "deja_declare");
+        assert!(
+            depot.to_string().contains("DÉPÔT")
+                && depot
+                    .to_string()
+                    .contains("src/data2/pelican/keycloak.yaml")
+        );
+        let brouillon = LienError::DejaAuBrouillon {
+            fichier: "src/data2/pelican/keycloak.yaml".into(),
+            par: "ludwig".into(),
+            le: "26/12/2026 19:00 UTC".into(),
+        };
+        assert_eq!(
+            (brouillon.code(), brouillon.status()),
+            ("deja_au_brouillon", 409)
+        );
+        let m = brouillon.to_string();
+        assert!(
+            m.contains("BROUILLON")
+                && m.contains("ludwig")
+                && m.contains("26/12/2026")
+                && m.contains("Retirer le brouillon")
+        );
+        assert!(!m.contains("DÉPÔT"));
     }
 }

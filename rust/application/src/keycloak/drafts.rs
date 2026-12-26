@@ -59,10 +59,11 @@ impl KeycloakLinkDrafts {
         let (base, content) = match existant {
             Some(d) if d.pr_url.is_none() => {
                 if d.stacks.contains(&etiquette) {
-                    return Err(LienError::DejaDeclare(format!(
-                        "{} (au brouillon)",
-                        prep.fichier
-                    )));
+                    return Err(LienError::DejaAuBrouillon {
+                        fichier: prep.fichier.clone(),
+                        par: d.by.clone(),
+                        le: d.at.format("%d/%m/%Y %H:%M UTC").to_string(),
+                    });
                 }
                 // Le brouillon doit encore partir du texte actuel du dépôt, sinon il est obsolète : à retirer d'abord.
                 if d.base != prep.base {

@@ -46,6 +46,24 @@ function Verif({ niveau, children }: { niveau: "ok" | "warn" | "error" | "info";
   return <li className="flex items-start gap-2 text-sm" data-niveau={niveau}><Icone size={16} className={`mt-0.5 shrink-0 ${ton}`} /><span>{children}</span></li>;
 }
 
+/** Brouillon périmé ou oublié qui bloque l'ajout : retrait en deux clics (confirmation simple, sans modale), puis nouvel essai possible. */
+function RetraitBrouillon({ message, onRetire }: { message: string; onRetire: () => void }) {
+  const fichier = /src\/\S+?keycloak\.yaml/.exec(message)?.[0];
+  const [confirme, setConfirme] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  if (!fichier) return null;
+  const retirer = async () => { setBusy(true); setErr(undefined); try { await keycloakApi.retirerBrouillon(fichier); onRetire(); } catch (e) { setErr((e as Error).message); setConfirme(false); } finally { setBusy(false); } };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="retrait-brouillon">
+      {!confirme
+        ? <button type="button" className="btn btn-sm btn-soft" onClick={() => setConfirme(true)}>Retirer le brouillon de ce fichier</button>
+        : <><span>Tous les liens en attente de <code className="font-mono">{fichier}</code> seront abandonnés.</span><button type="button" className="btn btn-sm btn-error" disabled={busy} onClick={() => void retirer()} data-testid="confirmer-retrait-brouillon">{busy ? <span className="loading loading-spinner loading-xs" /> : null}Confirmer le retrait</button><button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirme(false)}>Annuler</button></>}
+      {err && <span role="alert" className="text-error">{err}</span>}
+    </div>
+  );
+}
+
 export default function KeycloakLier({ inventaire, ressources, realm, initial, peutLier, mode, onFermer, onAjoute }: {
   inventaire: InventaireKeycloak; ressources: string[]; realm?: string; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void; onAjoute: () => void;
 }) {
@@ -58,6 +76,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
   const [q2, setQ2] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string>();
+  const [codeErreur, setCodeErreur] = useState<string>();
   const [fait, setFait] = useState<LienPrepare>();
   const [copie, setCopie] = useState<string>();
   const [apercu, setApercu] = useState<{ lien?: LienPrepare; erreur?: string; chargement: boolean }>({ chargement: false });
@@ -100,7 +119,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
     if (!choix || !cible) return;
     setEnvoi(true); setErreur(undefined);
     try { setFait(await keycloakApi.ajouterAuBrouillon(choix.realm, choix.ligne.client.client_id, cible)); onAjoute(); }
-    catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); }
+    catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); setCodeErreur(e instanceof ApiError ? e.code : undefined); }
     finally { setEnvoi(false); }
   };
   const copier = async (nom: string, texte: string) => { try { await navigator.clipboard.writeText(texte); setCopie(nom); setTimeout(() => setCopie(undefined), 2000); } catch { setErreur("Copie impossible : sélectionne le texte et copie-le à la main."); } };
@@ -215,6 +234,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
             {apercu.erreur && <div role="alert" className="alert alert-error text-sm"><CircleX size={16} />{apercu.erreur}</div>}
             {apercu.lien && <KeycloakApercuEntree lien={apercu.lien} />}
             {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lien"><CircleX size={16} />{erreur}</div>}
+            {erreur && codeErreur === "deja_au_brouillon" && <RetraitBrouillon message={erreur} onRetire={() => { setErreur(undefined); setCodeErreur(undefined); onAjoute(); }} />}
           </div>
         )}
       </div>
