@@ -220,7 +220,7 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
             {groupes.some((g) => g.ligne?.action === "adoption_requise") && <li className="flex items-start gap-2"><CircleAlert size={16} className="mt-0.5 text-warning" /><span>Des clients attendent une adoption : hors de ce plan (assistant d'adoption, administrateur, connexion de moins de 10 minutes).</span></li>}
             {vars.some((v) => v.etat === "non_verifiable" || v.etat === "illisible") && <li className="flex items-start gap-2"><CircleAlert size={16} className="mt-0.5 text-warning" /><span>Certaines variables ne sont pas vérifiables (secret non lu, valeur masquée) : elles ne sont pas réécrites.</span></li>}
           </ul>
-          {bloquants.map((b) => <div key={b} role="alert" className="alert alert-warning text-sm"><TriangleAlert size={16} />{b}</div>)}
+          {bloquants.map((b) => <div key={b} role="alert" className="alert alert-outline alert-warning text-sm text-base-content"><TriangleAlert size={16} className="text-warning shrink-0" />{b}</div>)}
           <div className="flex gap-2"><button className="btn btn-ghost" onClick={() => setEtape(0)}><ArrowLeft size={16} />Retour</button>{expire && <button className="btn" onClick={() => void charger()}><RotateCcw size={16} />Recalculer</button>}<button className="btn btn-primary" disabled={expire} onClick={() => setEtape(2)} data-testid="suivant">Récapitulatif<ArrowRight size={16} /></button></div>
         </div>
       )}
@@ -241,7 +241,7 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
           </label>
           {grand && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="checkbox checkbox-sm checkbox-primary" checked={forte} onChange={(e) => setForte(e.target.checked)} data-testid="plan-forte" />Confirmation forte : seuil de changements ou plafond journalier dépassé</label>}
           <div className="flex gap-2"><button className="btn btn-ghost" onClick={() => setEtape(1)}><ArrowLeft size={16} />Retour</button>
-            <button className="btn btn-warning" disabled={!ecriture || !peut || expire || encours || saisie !== plan.empreinte.slice(0, 8) || (grand && !forte)} onClick={() => void appliquer()} data-testid="appliquer-plan">{encours ? <span className="loading loading-spinner loading-sm" /> : <Check size={16} />}Appliquer la sélection</button></div>
+            <button className="btn btn-primary" disabled={!ecriture || !peut || expire || encours || saisie !== plan.empreinte.slice(0, 8) || (grand && !forte)} onClick={() => void appliquer()} data-testid="appliquer-plan">{encours ? <span className="loading loading-spinner loading-sm" /> : <Check size={16} />}Appliquer la sélection</button></div>
         </div>
       )}
 
