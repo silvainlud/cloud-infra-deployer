@@ -44,7 +44,7 @@
             "properties": {
               "ressource": { "type": "string" },
               "ressources": { "type": "array", "items": { "type": "string" } },
-              "variables": { "type": "object", "additionalProperties": { "enum": ["secret", "client_id", "issuer", "realm", "url_realm"] } }
+              "variables": { "type": "object", "additionalProperties": { "enum": ["secret", "client_id", "issuer", "realm", "url_discovery", "url_jwks", "url_token", "url_userinfo", "url_auth", "redirection", "jwt_audience"] } }
             }
           }
         },

@@ -29,7 +29,19 @@ const INTERDITS: &[&str] = &[
 ];
 
 /// Informations de Keycloak qu'une variable d'injection peut recevoir.
-const INFORMATIONS: &[&str] = &["secret", "client_id", "issuer", "realm", "url_realm"];
+pub const INFORMATIONS: &[&str] = &[
+    "secret",
+    "client_id",
+    "issuer",
+    "realm",
+    "url_discovery",
+    "url_jwks",
+    "url_token",
+    "url_userinfo",
+    "url_auth",
+    "redirection",
+    "jwt_audience",
+];
 
 /// Valide l'ensemble des déclarations. `ressources` : catalogue des ressources (`serveur/stack`), `None` si inconnu (contrôle ignoré).
 pub fn valider_depot(

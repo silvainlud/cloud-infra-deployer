@@ -7,6 +7,7 @@ mod audit;
 mod central;
 mod classify;
 mod ecriture;
+mod injection;
 mod observed;
 mod plan;
 mod roles;
@@ -21,6 +22,7 @@ pub use classify::{
     BUILTIN_CLIENTS, DEPLOYER_UI_CLIENT, REALM_MASTER,
 };
 pub use ecriture::{a_creer, ClientACreer};
+pub use injection::{cibles, valeur_information, VariableCible};
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
 };
@@ -32,7 +34,7 @@ pub use secret::Secret;
 pub use stack_file::{
     ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil, RolesDecl, StackFile, Urls,
 };
-pub use validation::{valider_depot, Niveau, Probleme};
+pub use validation::{valider_depot, Niveau, Probleme, INFORMATIONS};
 
 /// Noms de pipelines Keycloak (toutes réservées à l'interface, jamais à un workflow GitHub).
 pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
