@@ -57,7 +57,19 @@ fn client(realm: &str, client_id: &str) -> ClientObserve {
 struct Env {
     service: KeycloakService,
     kc: Arc<FakeKeycloak>,
-    liens: Arc<MemLinkStore>,
+    config: Arc<FakeConfigSource>,
+}
+
+impl Env {
+    /// Ajoute des `keycloak.yaml` de stack au dépôt simulé.
+    fn service_config_stacks(&self, fichiers: Vec<(&str, &str)>) {
+        for (f, t) in fichiers {
+            self.config.0.lock().unwrap().stacks.push(StackDeclaration {
+                fichier: f.into(),
+                contenu: StackFile::from_yaml(t).unwrap(),
+            });
+        }
+    }
 }
 
 fn env(mode: Mode) -> Env {
@@ -83,25 +95,34 @@ fn env(mode: Mode) -> Env {
         "riftbound",
         Err(KeycloakError::Injoignable("connexion refusée".into())),
     );
-    let config = Arc::new(FakeConfigSource::new(KeycloakConfig {
-        central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
-        stacks: vec![StackDeclaration {
-            fichier: "src/data2/dozzle/keycloak.yaml".into(),
-            contenu: StackFile::from_yaml(STACK).unwrap(),
-        }],
-        problemes: vec![],
-    }));
-    let liens = Arc::new(MemLinkStore::default());
+    let config = Arc::new(
+        FakeConfigSource::new(KeycloakConfig {
+            central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
+            stacks: vec![StackDeclaration {
+                fichier: "src/data2/dozzle/keycloak.yaml".into(),
+                contenu: StackFile::from_yaml(STACK).unwrap(),
+            }],
+            problemes: vec![],
+        })
+        .avec_fichier("src/data2/dozzle/keycloak.yaml", STACK)
+        .avec_fichier(
+            "src/project/vide/keycloak.yaml",
+            "version: 1\nclients: []\n",
+        ),
+    );
     let service = KeycloakService::new(
         mode,
         kc.clone(),
-        config,
-        liens.clone(),
-        Arc::new(Repo(vec!["project/bield", "data2/dozzle"])),
+        config.clone(),
+        Arc::new(Repo(vec!["project/bield", "project/vide", "data2/dozzle"])),
         Arc::new(SystemClock),
         vec![],
     );
-    Env { service, kc, liens }
+    Env {
+        service,
+        kc,
+        config,
+    }
 }
 
 fn classe(inv: &Inventaire, realm: &str, id: &str) -> String {
@@ -153,7 +174,7 @@ async fn mode_off_n_appelle_pas_keycloak() {
     );
     assert_eq!(
         e.service
-            .lier("Silvain.Eu", "bield", "project/bield", "x")
+            .preparer_lien("Silvain.Eu", "bield", "project/bield")
             .await
             .unwrap_err(),
         LienError::ModeOff
@@ -162,38 +183,68 @@ async fn mode_off_n_appelle_pas_keycloak() {
 }
 
 #[tokio::test]
-async fn lier_un_client_non_lie_puis_l_afficher() {
+async fn preparer_un_lien_ne_modifie_rien_et_donne_le_changement_du_depot() {
     let e = env(Mode::Lecture);
-    let l = e
+    let p = e
         .service
-        .lier("Silvain.Eu", "bield", "project/bield", "ludwig")
+        .preparer_lien("Silvain.Eu", "bield", "project/bield")
         .await
         .unwrap();
-    assert_eq!(
-        (
-            l.client_id.as_str(),
-            l.ressource.as_str(),
-            l.cree_par.as_str()
-        ),
-        ("bield", "project/bield", "ludwig")
-    );
+    assert_eq!(p.fichier, "src/project/bield/keycloak.yaml");
+    assert!(p.nouveau && p.id == "bield");
+    assert!(p.contenu.contains("mode: observe") && p.contenu.contains("clients:\n  - id: bield"));
+    assert!(p.diff.contains("+  - id: bield"));
+    // le texte produit est relu par le deployer lui-même et déclare bien le client
+    let f = StackFile::from_yaml(&p.contenu).unwrap();
+    assert!(f.clients[0].observe() && f.clients[0].profil.is_none());
+    // fichier existant (liste vide) : l'entrée est ajoutée, le reste conservé
+    let q = e
+        .service
+        .preparer_lien("Silvain.Eu", "bield", "project/vide")
+        .await
+        .unwrap();
+    assert!(!q.nouveau && q.fichier == "src/project/vide/keycloak.yaml");
+    assert_eq!(StackFile::from_yaml(&q.contenu).unwrap().clients.len(), 1);
+    // lecture seule : un seul appel à Keycloak par préparation, rien d'autre
+    assert!(e.kc.appels().iter().all(|a| a.starts_with("lire ")));
+}
+
+#[tokio::test]
+async fn un_client_declare_en_observe_est_lie_par_le_depot() {
+    let e = env(Mode::Lecture);
+    let observe = "version: 1\nclients:\n  - {id: bield, realm: Silvain.Eu, client_id: bield, mode: observe}\n";
+    e.service_config_stacks(vec![("src/project/bield/keycloak.yaml", observe)]);
     let inv = e.service.inventaire().await.unwrap();
     let b = inv.realms[0]
         .clients
         .iter()
         .find(|c| c.client.client_id == "bield")
         .unwrap();
+    assert_eq!(
+        b.classe.nom(),
+        "non_lie",
+        "la classe reste la fonction pure"
+    );
     assert_eq!(b.ressource.as_deref(), Some("project/bield"));
-    assert_eq!(b.classe.nom(), "non_lie");
-    assert_eq!(e.liens.list().unwrap().len(), 1);
+    let (liens, _, _) = e.service.liens().await;
+    let l = liens.iter().find(|l| l.client_id == "bield").unwrap();
+    assert!(l.observe && l.fichier == "src/project/bield/keycloak.yaml");
+    // déjà déclaré : pas de seconde déclaration
+    assert!(matches!(
+        e.service
+            .preparer_lien("Silvain.Eu", "bield", "project/bield")
+            .await
+            .unwrap_err(),
+        LienError::DejaDeclare(_)
+    ));
 }
 
 #[tokio::test]
-async fn lier_refuse_systeme_gere_a_examiner_et_entrees_inconnues() {
+async fn preparer_refuse_systeme_gere_a_examiner_et_entrees_inconnues() {
     let e = env(Mode::Ecriture);
     let l = |r: &'static str, c: &'static str, res: &'static str| {
         let s = &e.service;
-        async move { s.lier(r, c, res, "x").await.unwrap_err() }
+        async move { s.preparer_lien(r, c, res).await.unwrap_err() }
     };
     for sys in ["account", "deployer-acces", "deployer", "authentik-prod"] {
         let err = l("Silvain.Eu", sys, "project/bield").await;
@@ -202,16 +253,22 @@ async fn lier_refuse_systeme_gere_a_examiner_et_entrees_inconnues() {
     }
     assert_eq!(
         l("Silvain.Eu", "dozzle", "project/bield").await,
-        LienError::DejaGere
+        // déjà déclaré dans le dépôt : refusé avant même de relire Keycloak
+        LienError::DejaDeclare("src/data2/dozzle/keycloak.yaml".into())
     );
     assert!(matches!(
         l("Silvain.Eu", "orphelin", "project/bield").await,
         LienError::AExaminer(_)
     ));
-    assert!(matches!(
-        l("Silvain.Eu", "bield", "project/inconnue").await,
-        LienError::RessourceInconnue(_)
-    ));
+    for res in ["project/inconnue", "../x", "project/bield/../.."] {
+        assert!(
+            matches!(
+                l("Silvain.Eu", "bield", res).await,
+                LienError::RessourceInconnue(_)
+            ),
+            "{res}"
+        );
+    }
     assert!(matches!(
         l("Silvain.Eu", "absent", "project/bield").await,
         LienError::ClientIntrouvable(_)
@@ -224,10 +281,6 @@ async fn lier_refuse_systeme_gere_a_examiner_et_entrees_inconnues() {
         l("../x", "bield", "project/bield").await,
         LienError::RealmNonCouvert(_)
     ));
-    assert!(
-        e.liens.list().unwrap().is_empty(),
-        "aucun lien créé par un refus"
-    );
 }
 
 #[tokio::test]
@@ -240,7 +293,6 @@ async fn fichier_central_absent_ne_couvre_aucun_realm() {
             problemes: vec!["absent".into()],
             ..Default::default()
         })),
-        Arc::new(MemLinkStore::default()),
         Arc::new(Repo(vec![])),
         Arc::new(SystemClock),
         vec![],

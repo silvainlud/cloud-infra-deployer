@@ -87,7 +87,9 @@ impl Pipeline for KeycloakReadPipeline {
     }
 }
 
-/// Lie un client non lié à une ressource (écriture SQLite seulement). Réservée à l'opérateur Keycloak (contrôlé à l'admission web).
+/// Prépare le changement du dépôt qui lie un client non lié à une ressource : **aucune écriture** (ni base, ni Keycloak, ni dépôt).
+/// Le résultat (fichier cible, entrée, contenu, diff) est à proposer en pull request. Réservée à l'opérateur Keycloak (contrôlé à
+/// l'admission web).
 pub struct KeycloakLinkPipeline {
     pub service: Arc<KeycloakService>,
 }
@@ -97,10 +99,10 @@ impl Pipeline for KeycloakLinkPipeline {
     fn spec(&self) -> PipelineSpec {
         PipelineSpec {
             id: PIPELINE_LIEN.into(),
-            title: "Lier un client Keycloak à une ressource".into(),
-            description: "Associe un client non lié à une ressource du catalogue (mode observe). Aucune écriture dans Keycloak ; un client système est refusé.".into(),
+            title: "Préparer le lien d'un client Keycloak à une ressource".into(),
+            description: "Prépare l'ajout du client (mode observe) au keycloak.yaml de la stack : fichier cible, contenu et diff. Rien n'est écrit : ni Keycloak, ni la base, ni le dépôt ; un client système, géré ou à examiner est refusé.".into(),
             launchable: true,
-            read_only: false,
+            read_only: true,
             inputs: vec![
                 InputSpec::new("realm", "string", true, "Realm du client."),
                 InputSpec::new("client_id", "string", true, "clientId Keycloak."),
@@ -135,16 +137,15 @@ impl Pipeline for KeycloakLinkPipeline {
         let champ = |n: &str| p.get(n).and_then(Value::as_str).unwrap_or("").to_string();
         let (realm, client_id, ressource) =
             (champ("realm"), champ("client_id"), champ("ressource"));
-        let par = ctx.actor();
         let r: Result<_, LienError> = ctx
-            .step_with("Lien du client", async {
+            .step_with("Préparation du lien", async {
                 match self
                     .service
-                    .lier(&realm, &client_id, &ressource, &par)
+                    .preparer_lien(&realm, &client_id, &ressource)
                     .await
                 {
                     Ok(l) => {
-                        let d = format!("{realm}/{client_id} lié à {ressource}");
+                        let d = format!("{realm}/{client_id} → {}", l.fichier);
                         Ok((Ok(l), StepOutcome::ok(d)))
                     }
                     Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
@@ -153,7 +154,10 @@ impl Pipeline for KeycloakLinkPipeline {
             .await?;
         Ok(match r {
             Ok(l) => Report {
-                summary: format!("{}/{} lié à {}", l.realm, l.client_id, l.ressource),
+                summary: format!(
+                    "{}/{} : changement prêt dans {}",
+                    l.realm, l.client_id, l.fichier
+                ),
                 steps: ctx.steps.lock().unwrap().clone(),
                 findings: vec![],
                 result: json!({"lien": l}),

@@ -104,6 +104,24 @@ impl ConfigSource for FsKeycloakConfig {
                 ..Default::default()
             })
     }
+    async fn lire_fichier(&self, chemin: &str) -> Result<Option<String>, String> {
+        if !relatif_sur(chemin) {
+            return Err("chemin non admis".into());
+        }
+        let p = self.root.join(chemin);
+        tokio::task::spawn_blocking(move || lire(&p))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+}
+
+/// Chemin relatif sûr : composants ordinaires, sans `..` ni chemin absolu.
+fn relatif_sur(chemin: &str) -> bool {
+    !chemin.is_empty()
+        && !chemin.starts_with('/')
+        && chemin
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains('\\'))
 }
 
 #[cfg(test)]
@@ -149,5 +167,25 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let cfg = FsKeycloakConfig::new(d.path()).load().await;
         assert!(cfg.central.is_none() && cfg.problemes[0].contains("absent"));
+    }
+
+    #[tokio::test]
+    async fn lire_fichier_borne_au_depot() {
+        let d = tempfile::tempdir().unwrap();
+        ecrire(d.path(), "src/a/b/keycloak.yaml", "version: 1\n");
+        let fs = FsKeycloakConfig::new(d.path());
+        assert_eq!(
+            fs.lire_fichier("src/a/b/keycloak.yaml")
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("version: 1\n")
+        );
+        assert_eq!(
+            fs.lire_fichier("src/a/c/keycloak.yaml").await.unwrap(),
+            None
+        );
+        assert!(fs.lire_fichier("../x").await.is_err());
+        assert!(fs.lire_fichier("/etc/passwd").await.is_err());
     }
 }

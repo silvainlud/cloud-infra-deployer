@@ -72,7 +72,6 @@ struct Env {
     gw: axum::Router,
     ui: axum::Router,
     kc: Arc<FakeKeycloak>,
-    liens: Arc<MemLinkStore>,
     lecteur: String,
     op_deployer: String,
     op_keycloak: String,
@@ -96,7 +95,6 @@ fn env(mode: Mode) -> Env {
         "Silvain.Eu",
         vec![client("account"), client("bield"), dozzle],
     ));
-    let liens = Arc::new(MemLinkStore::default());
     let service = Arc::new(KeycloakService::new(
         mode,
         kc.clone(),
@@ -108,7 +106,6 @@ fn env(mode: Mode) -> Env {
             }],
             problemes: vec![],
         })),
-        liens.clone(),
         Arc::new(Repo),
         Arc::new(SystemClock),
         vec![],
@@ -208,7 +205,6 @@ fn env(mode: Mode) -> Env {
         gw,
         ui: router(state),
         kc,
-        liens,
         lecteur,
         op_deployer,
         op_keycloak,
@@ -283,7 +279,7 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
     let e = env(Mode::Ecriture);
     for p in [
         "keycloak-lecture",
-        "keycloak-lien",
+        "keycloak-lien-brouillon",
         "keycloak-plan",
         "keycloak-application",
         "keycloak-suppression",
@@ -326,7 +322,6 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
     }
     // aucune lecture ni écriture n'a eu lieu
     assert!(e.kc.appels().is_empty());
-    assert!(e.liens.list().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -380,14 +375,18 @@ async fn le_lien_exige_le_droit_keycloak_pas_le_role_operateur() {
     let e = env(Mode::Lecture);
     let params = json!({"realm": "Silvain.Eu", "client_id": "bield", "ressource": "project/bield"});
     for cookie in [&e.lecteur, &e.op_deployer] {
-        let (s, v) = lancer(&e, cookie, "keycloak-lien", params.clone()).await;
+        let (s, v) = lancer(&e, cookie, "keycloak-lien-brouillon", params.clone()).await;
         assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
         assert_eq!(v["code"], "role_keycloak_insuffisant");
     }
-    assert!(e.liens.list().unwrap().is_empty());
-    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-lien", params).await;
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-lien-brouillon", params).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["lien"]["ressource"], "project/bield");
+    assert_eq!(r["lien"]["fichier"], "src/project/bield/keycloak.yaml");
+    assert!(r["lien"]["contenu"]
+        .as_str()
+        .unwrap()
+        .contains("mode: observe"));
     let (_, l) = envoyer(
         &e.ui,
         "GET",
@@ -396,8 +395,10 @@ async fn le_lien_exige_le_droit_keycloak_pas_le_role_operateur() {
         None,
     )
     .await;
-    assert_eq!(l["liens"][0]["client_id"], "bield");
-    assert_eq!(l["liens"][0]["cree_par"], "kc");
+    // rien n'a été écrit : seul le keycloak.yaml du dépôt déclare un lien (dozzle, géré)
+    assert_eq!(l["liens"].as_array().unwrap().len(), 1);
+    assert_eq!(l["liens"][0]["client_id"], "dozzle");
+    assert_eq!(l["declarations"][0]["mode"], "gere");
 }
 
 #[tokio::test]
@@ -406,19 +407,18 @@ async fn un_client_systeme_ne_se_lie_pas_meme_a_la_main() {
     let (s, r) = lancer(
         &e,
         &e.op_keycloak,
-        "keycloak-lien",
+        "keycloak-lien-brouillon",
         json!({"realm": "Silvain.Eu", "client_id": "account", "ressource": "project/bield"}),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(r["erreur"]["code"], "systeme_protege");
     assert_eq!(r["erreur"]["statut"], 403);
-    assert!(e.liens.list().unwrap().is_empty());
     // entrées invalides : refusées avant toute exécution
     let (s, _) = lancer(
         &e,
         &e.op_keycloak,
-        "keycloak-lien",
+        "keycloak-lien-brouillon",
         json!({"realm": "../x", "client_id": "a", "ressource": "r"}),
     )
     .await;

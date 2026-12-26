@@ -90,7 +90,7 @@ mod tests {
         assert_eq!(requirement("deploiement"), None);
         assert_eq!(requirement("keycloak-lecture"), Some(Requirement::Viewer));
         assert_eq!(
-            requirement("keycloak-lien"),
+            requirement("keycloak-lien-brouillon"),
             Some(Requirement::Keycloak(KeycloakRole::Operator))
         );
         assert_eq!(

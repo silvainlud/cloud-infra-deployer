@@ -1,8 +1,9 @@
 //! Clients Keycloak côté web : lecture seule (`GET /api/keycloak/…`) et contrôle des droits des pipelines `keycloak-*`.
 //!
-//! Les lectures de Keycloak et les liens passent par les tâches `keycloak-lecture` et `keycloak-lien` (`POST /api/tasks`). Ces pipelines
-//! sont d'audience « interface » : l'écoute exposée à GitHub (8081) ne les lance jamais (voir le test `keycloak_8081`). Les routes
-//! ci-dessous ne lisent que le dernier inventaire gardé en mémoire et la table des liens : elles n'appellent pas Keycloak.
+//! Les lectures de Keycloak et la préparation d'un lien passent par les tâches `keycloak-lecture` et `keycloak-lien-brouillon`
+//! (`POST /api/tasks`). Ces pipelines sont d'audience « interface » : l'écoute exposée à GitHub (8081) ne les lance jamais (voir le
+//! test `keycloak_8081`). Les liens client ↔ ressource ne sont pas en base : ils sont déduits des `keycloak.yaml` du dépôt. Les routes
+//! ci-dessous ne lisent que le dernier inventaire gardé en mémoire et le clone du dépôt : elles n'appellent pas Keycloak.
 
 use crate::auth::Session;
 use crate::routes::{ApiError, Authed, Shared};
@@ -10,7 +11,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use deployer_adapters::{FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteKcLinkStore};
+use deployer_adapters::{FsKeycloakConfig, HttpKeycloak, SqliteDb};
 use deployer_application::keycloak::{
     KeycloakLinkPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
 };
@@ -42,7 +43,7 @@ fn liste(valeur: Option<String>, defaut: &str) -> Vec<String> {
 /// `KEYCLOAK_BASE_URL` et les `KEYCLOAK_ACCES_<REALM>_…` lus par l'adaptateur.
 pub fn build(
     infra_dir: &Path,
-    db: SqliteDb,
+    _db: SqliteDb,
     repo: Arc<dyn InfraRepo>,
     env: EnvLookup,
 ) -> Result<Arc<KeycloakWeb>, String> {
@@ -52,7 +53,6 @@ pub fn build(
         mode,
         reader,
         Arc::new(FsKeycloakConfig::new(infra_dir)),
-        Arc::new(SqliteKcLinkStore::new(db)),
         repo,
         Arc::new(SystemClock),
         vec![],
@@ -148,6 +148,22 @@ async fn inventaire(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<
 
 async fn liens(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
     let kc = actif(&st)?;
-    let l = kc.service.liens()?;
-    Ok(Json(json!({"liens": l})))
+    let (liens, stacks, problemes) = kc.service.liens().await;
+    let declarations: Vec<Value> = stacks
+        .iter()
+        .flat_map(|s| {
+            s.contenu.clients.iter().map(|c| {
+                json!({
+                    "fichier": s.fichier, "id": c.id, "realm": c.realm, "client_id": c.client_id,
+                    "nom": c.nom, "mode": if c.observe() { "observe" } else { "gere" },
+                    "profil": c.profil.map(|p| format!("{p:?}")),
+                    "ressource": c.ressource,
+                    "racine": c.urls.as_ref().map(|u| u.racine.clone()),
+                })
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({"liens": liens, "declarations": declarations, "problemes": problemes}),
+    ))
 }

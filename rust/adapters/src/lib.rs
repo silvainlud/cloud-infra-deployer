@@ -40,8 +40,8 @@ pub use keycloak_fs::FsKeycloakConfig;
 pub use keycloak_http::HttpKeycloak;
 pub use repo_fs::FsInfraRepo;
 pub use sqlite::{
-    import_json, SqliteDb, SqliteDeployStateStore, SqliteDraftStore, SqliteKcLinkStore,
-    SqliteLinkDraftStore, SqliteOperationStore, SqliteRunStore,
+    import_json, SqliteDb, SqliteDeployStateStore, SqliteDraftStore, SqliteLinkDraftStore,
+    SqliteOperationStore, SqliteRunStore,
 };
 pub use store_mem::MemRunStore;
 pub use writer_fs::FsWriter;

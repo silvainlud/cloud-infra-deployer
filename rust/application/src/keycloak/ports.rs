@@ -1,6 +1,4 @@
-use crate::AppError;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use deployer_domain::keycloak::{CentralConfig, ClientObserve, StackFile};
 use serde::Serialize;
 use thiserror::Error;
@@ -53,22 +51,18 @@ pub struct StackDeclaration {
 #[async_trait]
 pub trait ConfigSource: Send + Sync {
     async fn load(&self) -> KeycloakConfig;
+    /// Texte brut d'un fichier du dépôt lu (chemin relatif) ; `None` s'il n'existe pas.
+    async fn lire_fichier(&self, chemin: &str) -> Result<Option<String>, String>;
 }
 
-/// Lien manuel d'un client non lié vers une ressource du catalogue (sans effet sur Keycloak).
+/// Lien client Keycloak ↔ ressource, **déduit** d'un `keycloak.yaml` du dépôt (aucune base : le dépôt est la source de vérité).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Lien {
     pub realm: String,
     pub client_id: String,
-    pub ressource: String,
-    pub cree_par: String,
-    pub cree_a: DateTime<Utc>,
-}
-
-pub trait LinkStore: Send + Sync {
-    fn list(&self) -> Result<Vec<Lien>, AppError>;
-    /// Crée ou remplace le lien de ce client.
-    fn put(&self, lien: &Lien) -> Result<(), AppError>;
-    /// Supprime le lien (sans erreur s'il n'existe pas).
-    fn remove(&self, realm: &str, client_id: &str) -> Result<(), AppError>;
+    pub ressource: Option<String>,
+    /// `keycloak.yaml` qui déclare le client (chemin relatif à la racine du dépôt).
+    pub fichier: String,
+    /// `true` : simple lien (`mode: observe`) ; `false` : client géré à terme par le deployer.
+    pub observe: bool,
 }

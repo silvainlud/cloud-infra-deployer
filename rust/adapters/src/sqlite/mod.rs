@@ -14,7 +14,6 @@
 
 mod confirmation_store;
 mod import;
-mod kc_link_store;
 mod link_draft_store;
 mod operation_store;
 mod run_store;
@@ -22,7 +21,6 @@ mod state_store;
 
 pub use confirmation_store::SqliteDraftStore;
 pub use import::{import_json, ImportReport};
-pub use kc_link_store::SqliteKcLinkStore;
 pub use link_draft_store::SqliteLinkDraftStore;
 pub use operation_store::SqliteOperationStore;
 pub use run_store::SqliteRunStore;

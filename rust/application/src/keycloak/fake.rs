@@ -1,7 +1,6 @@
 //! Doublures en mémoire (tests de l'application, du web et de l'adaptateur).
 
 use super::ports::*;
-use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::ClientObserve;
 use std::collections::BTreeMap;
@@ -45,11 +44,19 @@ impl KeycloakReader for FakeKeycloak {
     }
 }
 
-pub struct FakeConfigSource(pub Mutex<KeycloakConfig>);
+pub struct FakeConfigSource(
+    pub Mutex<KeycloakConfig>,
+    pub Mutex<BTreeMap<String, String>>,
+);
 
 impl FakeConfigSource {
     pub fn new(c: KeycloakConfig) -> Self {
-        FakeConfigSource(Mutex::new(c))
+        FakeConfigSource(Mutex::new(c), Mutex::new(BTreeMap::new()))
+    }
+    /// Texte brut d'un fichier du dépôt simulé.
+    pub fn avec_fichier(self, chemin: &str, texte: &str) -> Self {
+        self.1.lock().unwrap().insert(chemin.into(), texte.into());
+        self
     }
 }
 
@@ -58,26 +65,7 @@ impl ConfigSource for FakeConfigSource {
     async fn load(&self) -> KeycloakConfig {
         self.0.lock().unwrap().clone()
     }
-}
-
-#[derive(Default)]
-pub struct MemLinkStore(pub Mutex<Vec<Lien>>);
-
-impl LinkStore for MemLinkStore {
-    fn list(&self) -> Result<Vec<Lien>, AppError> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-    fn put(&self, l: &Lien) -> Result<(), AppError> {
-        let mut v = self.0.lock().unwrap();
-        v.retain(|x| !(x.realm == l.realm && x.client_id == l.client_id));
-        v.push(l.clone());
-        Ok(())
-    }
-    fn remove(&self, realm: &str, client_id: &str) -> Result<(), AppError> {
-        self.0
-            .lock()
-            .unwrap()
-            .retain(|x| !(x.realm == realm && x.client_id == client_id));
-        Ok(())
+    async fn lire_fichier(&self, chemin: &str) -> Result<Option<String>, String> {
+        Ok(self.1.lock().unwrap().get(chemin).cloned())
     }
 }

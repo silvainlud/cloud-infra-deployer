@@ -437,26 +437,3 @@ fn link_drafts_roundtrip_and_are_marked_proposed() {
     store.remove("src/a/.coolify.yaml").unwrap();
     assert!(store.list().unwrap().is_empty());
 }
-
-#[test]
-fn kc_liens_creer_remplacer_lister_supprimer() {
-    use deployer_adapters::sqlite::SqliteKcLinkStore;
-    use deployer_application::keycloak::{Lien, LinkStore};
-    let dir = tempfile::tempdir().unwrap();
-    let store = SqliteKcLinkStore::new(SqliteDb::open(dir.path().join("d.db")).unwrap());
-    let l = |res: &str| Lien {
-        realm: "Silvain.Eu".into(),
-        client_id: "bield".into(),
-        ressource: res.into(),
-        cree_par: "ludwig".into(),
-        cree_a: chrono::Utc::now(),
-    };
-    store.put(&l("project/bield")).unwrap();
-    store.put(&l("project/autre")).unwrap();
-    let v = store.list().unwrap();
-    assert_eq!(v.len(), 1);
-    assert_eq!(v[0].ressource, "project/autre");
-    store.remove("Silvain.Eu", "bield").unwrap();
-    store.remove("Silvain.Eu", "bield").unwrap();
-    assert!(store.list().unwrap().is_empty());
-}

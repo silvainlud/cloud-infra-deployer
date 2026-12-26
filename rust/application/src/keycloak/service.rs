@@ -1,9 +1,10 @@
 use super::ports::*;
 use crate::ports::{Clock, InfraRepo};
+use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
 };
-use deployer_domain::keycloak::{realm_valide, ClientObserve};
+use deployer_domain::keycloak::{realm_valide, ClientDecl, ClientObserve, StackFile};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +25,10 @@ pub enum LienError {
     DejaGere,
     #[error("client à examiner ({0}) : résoudre d'abord l'ambiguïté dans Keycloak ou dans keycloak.yaml")]
     AExaminer(String),
+    #[error("client déjà déclaré dans {0} : modifier ce fichier (ou le retirer) plutôt que d'en ajouter une seconde déclaration")]
+    DejaDeclare(String),
+    #[error("{0}")]
+    FichierNonModifiable(String),
     #[error("{0}")]
     Keycloak(String),
     #[error("{0}")]
@@ -40,13 +45,19 @@ impl LienError {
             LienError::Systeme(_) => "systeme_protege",
             LienError::DejaGere => "deja_gere",
             LienError::AExaminer(_) => "a_examiner",
+            LienError::DejaDeclare(_) => "deja_declare",
+            LienError::FichierNonModifiable(_) => "fichier_non_modifiable",
             LienError::Keycloak(_) => "keycloak_indisponible",
             LienError::Interne(_) => "erreur_interne",
         }
     }
     pub fn status(&self) -> u16 {
         match self {
-            LienError::ModeOff | LienError::DejaGere | LienError::AExaminer(_) => 409,
+            LienError::ModeOff
+            | LienError::DejaGere
+            | LienError::AExaminer(_)
+            | LienError::DejaDeclare(_)
+            | LienError::FichierNonModifiable(_) => 409,
             LienError::RealmNonCouvert(_) | LienError::RessourceInconnue(_) => 422,
             LienError::ClientIntrouvable(_) => 404,
             LienError::Systeme(_) => 403,
@@ -60,7 +71,6 @@ pub struct KeycloakService {
     pub mode: Mode,
     reader: Arc<dyn KeycloakReader>,
     config: Arc<dyn ConfigSource>,
-    links: Arc<dyn LinkStore>,
     repo: Arc<dyn InfraRepo>,
     clock: Arc<dyn Clock>,
     acces_supplementaires: Vec<String>,
@@ -72,7 +82,6 @@ impl KeycloakService {
         mode: Mode,
         reader: Arc<dyn KeycloakReader>,
         config: Arc<dyn ConfigSource>,
-        links: Arc<dyn LinkStore>,
         repo: Arc<dyn InfraRepo>,
         clock: Arc<dyn Clock>,
         acces_supplementaires: Vec<String>,
@@ -81,7 +90,6 @@ impl KeycloakService {
             mode,
             reader,
             config,
-            links,
             repo,
             clock,
             acces_supplementaires,
@@ -94,8 +102,10 @@ impl KeycloakService {
         self.dernier.lock().unwrap().clone()
     }
 
-    pub fn liens(&self) -> Result<Vec<Lien>, crate::AppError> {
-        self.links.list()
+    /// Liens déduits des `keycloak.yaml` du dépôt (clone existant), avec les problèmes de lecture éventuels.
+    pub async fn liens(&self) -> (Vec<Lien>, Vec<StackDeclaration>, Vec<String>) {
+        let cfg = self.config.load().await;
+        (liens_de(&cfg.stacks), cfg.stacks, cfg.problemes)
     }
 
     /// Fichiers de configuration + protections + déclarations (sans les doublons observés, ajoutés par realm).
@@ -126,13 +136,7 @@ impl KeycloakService {
                         ));
                     }
                 }
-                let ressource = c.ressource.clone().or_else(|| {
-                    c.injection.iter().find_map(|i| {
-                        i.ressource
-                            .clone()
-                            .or_else(|| i.ressources.first().cloned())
-                    })
-                });
+                let ressource = ressource_de(&s.fichier, c);
                 declares.push(deployer_domain::keycloak::Declare {
                     realm: c.realm.clone(),
                     id: c.id.clone(),
@@ -187,7 +191,7 @@ impl KeycloakService {
                     liens
                         .iter()
                         .find(|l| l.realm == c.realm && l.client_id == c.client_id)
-                        .map(|l| l.ressource.clone())
+                        .and_then(|l| l.ressource.clone())
                 });
                 LigneClient {
                     client: c,
@@ -211,10 +215,7 @@ impl KeycloakService {
             return Err(LienError::ModeOff);
         }
         let (cfg, decls, prot, mut problemes) = self.contexte().await;
-        let liens = self
-            .links
-            .list()
-            .map_err(|e| LienError::Interne(e.to_string()))?;
+        let liens = liens_de(&cfg.stacks);
         let mut realms = vec![];
         match &cfg.central {
             None => problemes.push(
@@ -251,15 +252,15 @@ impl KeycloakService {
         Ok(inv)
     }
 
-    /// Lie un client **non lié** à une ressource du catalogue (mode observe : rien n'est écrit dans Keycloak). Le client est relu
-    /// et reclassé à l'instant du lien : un client système, géré ou à examiner est refusé.
-    pub async fn lier(
+    /// Prépare le changement du dépôt qui relie un client **non lié** à une ressource : ajout d'une entrée `mode: observe` dans le
+    /// `keycloak.yaml` de la stack. **Rien n'est écrit** (ni base, ni Keycloak, ni dépôt) : le résultat est un texte et un diff, à
+    /// proposer en pull request. Le client est relu et reclassé à cet instant : système, géré ou à examiner sont refusés.
+    pub async fn preparer_lien(
         &self,
         realm: &str,
         client_id: &str,
         ressource: &str,
-        par: &str,
-    ) -> Result<Lien, LienError> {
+    ) -> Result<LienPrepare, LienError> {
         if self.mode == Mode::Off {
             return Err(LienError::ModeOff);
         }
@@ -277,8 +278,14 @@ impl KeycloakService {
             .catalog()
             .await
             .map_err(|e| LienError::Interne(e.to_string()))?;
-        if !catalogue.nodes.contains_key(ressource) {
+        if !catalogue.nodes.contains_key(ressource) || !chemin_ressource_valide(ressource) {
             return Err(LienError::RessourceInconnue(ressource.into()));
+        }
+        if let Some(l) = liens_de(&cfg.stacks)
+            .iter()
+            .find(|l| l.realm == realm && l.client_id == client_id)
+        {
+            return Err(LienError::DejaDeclare(l.fichier.clone()));
         }
         let clients = self
             .reader
@@ -295,16 +302,221 @@ impl KeycloakService {
             Classe::Gere(_) => return Err(LienError::DejaGere),
             Classe::AExaminer { raison } => return Err(LienError::AExaminer(raison)),
         }
-        let lien = Lien {
+        let fichier = format!("src/{ressource}/keycloak.yaml");
+        let avant = self
+            .config
+            .lire_fichier(&fichier)
+            .await
+            .map_err(|e| LienError::Interne(format!("{fichier} : {e}")))?;
+        let ids: BTreeSet<&str> = decls.declares().iter().map(|d| d.id.as_str()).collect();
+        let id = id_logique(client_id, realm, &ids);
+        let entree = format!(
+            "  - id: {}\n    realm: {}\n    client_id: {}\n    mode: observe\n",
+            scalaire(&id),
+            scalaire(realm),
+            scalaire(client_id)
+        );
+        let contenu = ajouter_entree(&fichier, ressource, avant.as_deref(), &entree)
+            .map_err(LienError::FichierNonModifiable)?;
+        // Le résultat doit rester lisible par le deployer lui-même.
+        StackFile::from_yaml(&contenu)
+            .map_err(|e| LienError::FichierNonModifiable(format!("{fichier} : {e}")))?;
+        let diff = unified_diff(&fichier, avant.as_deref().unwrap_or(""), &contenu);
+        Ok(LienPrepare {
             realm: realm.into(),
             client_id: client_id.into(),
             ressource: ressource.into(),
-            cree_par: par.into(),
-            cree_a: self.clock.now(),
-        };
-        self.links
-            .put(&lien)
-            .map_err(|e| LienError::Interne(e.to_string()))?;
-        Ok(lien)
+            id,
+            fichier,
+            nouveau: avant.is_none(),
+            entree,
+            contenu,
+            diff,
+        })
+    }
+}
+
+/// Changement du dépôt qui lie un client : fichier cible, entrée ajoutée, contenu complet et diff.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LienPrepare {
+    pub realm: String,
+    pub client_id: String,
+    pub ressource: String,
+    /// Identifiant logique de la nouvelle entrée.
+    pub id: String,
+    pub fichier: String,
+    /// Le fichier n'existe pas : il serait créé.
+    pub nouveau: bool,
+    /// Texte de l'entrée seule (à coller dans `clients:`).
+    pub entree: String,
+    /// Contenu complet du fichier après le changement.
+    pub contenu: String,
+    pub diff: String,
+}
+
+/// Ressource d'une déclaration : champ `ressource`, première cible d'injection, sinon la stack du fichier (`src/<serveur>/<stack>/`).
+fn ressource_de(fichier: &str, c: &ClientDecl) -> Option<String> {
+    c.ressource
+        .clone()
+        .or_else(|| {
+            c.injection.iter().find_map(|i| {
+                i.ressource
+                    .clone()
+                    .or_else(|| i.ressources.first().cloned())
+            })
+        })
+        .or_else(|| {
+            let mut p = fichier.strip_prefix("src/")?.split('/');
+            let (a, b) = (p.next()?, p.next()?);
+            (p.next() == Some("keycloak.yaml")).then(|| format!("{a}/{b}"))
+        })
+}
+
+fn liens_de(stacks: &[StackDeclaration]) -> Vec<Lien> {
+    stacks
+        .iter()
+        .flat_map(|s| {
+            s.contenu.clients.iter().map(|c| Lien {
+                realm: c.realm.clone(),
+                client_id: c.client_id.clone(),
+                ressource: ressource_de(&s.fichier, c),
+                fichier: s.fichier.clone(),
+                observe: c.observe(),
+            })
+        })
+        .collect()
+}
+
+/// `serveur/stack`, composants simples : le chemin du fichier cible ne sort jamais de `src/`.
+fn chemin_ressource_valide(r: &str) -> bool {
+    let p: Vec<&str> = r.split('/').collect();
+    p.len() == 2
+        && p.iter().all(|c| {
+            !c.is_empty()
+                && !c.starts_with('.')
+                && c.chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        })
+}
+
+/// Identifiant logique stable, unique dans le dépôt : `client_id` assaini, suffixé par le realm en cas de collision.
+fn id_logique(client_id: &str, realm: &str, pris: &BTreeSet<&str>) -> String {
+    let slug = |t: &str| {
+        let s: String = t
+            .to_ascii_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        s.trim_matches('-').to_string()
+    };
+    let base = match slug(client_id) {
+        s if s.is_empty() => "client".to_string(),
+        s => s,
+    };
+    let mut id = base.clone();
+    if pris.contains(id.as_str()) {
+        id = format!("{base}-{}", slug(realm));
+    }
+    let mut n = 2;
+    while pris.contains(id.as_str()) {
+        id = format!("{base}-{}-{n}", slug(realm));
+        n += 1;
+    }
+    id
+}
+
+/// Scalaire YAML (guillemets seulement si nécessaire).
+fn scalaire(t: &str) -> String {
+    serde_yaml::to_string(t)
+        .map(|s| s.trim_end().to_string())
+        .unwrap_or_else(|_| format!("{t:?}"))
+}
+
+/// Ajoute `entree` à la liste `clients:` du fichier (ou crée le fichier). Les commentaires et le reste du texte sont conservés ;
+/// si `clients:` n'est pas la dernière clé du fichier, le texte n'est pas modifié automatiquement.
+fn ajouter_entree(
+    fichier: &str,
+    ressource: &str,
+    avant: Option<&str>,
+    entree: &str,
+) -> Result<String, String> {
+    let Some(texte) = avant else {
+        return Ok(format!(
+            "# Clients Keycloak de {ressource} (schéma : cloud-infra-deployer, docs/rust/KEYCLOAK-CLIENTS.md). Aucun secret ici.\nversion: 1\nclients:\n{entree}"
+        ));
+    };
+    let lignes: Vec<&str> = texte.lines().collect();
+    let cles: Vec<usize> = lignes
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| {
+            l.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let derniere = cles.last().map(|&i| lignes[i].trim_end());
+    let ambigu = || {
+        format!("{fichier} : `clients:` n'est pas la dernière clé du fichier ; ajouter l'entrée à la main")
+    };
+    match derniere {
+        Some("clients:") => {
+            let mut t = texte.trim_end_matches('\n').to_string();
+            t.push('\n');
+            t.push_str(entree);
+            Ok(t)
+        }
+        Some(l) if l.starts_with("clients:") && l.replace(' ', "") == "clients:[]" => {
+            let i = *cles.last().unwrap();
+            let mut v: Vec<String> = lignes.iter().map(|l| l.to_string()).collect();
+            v[i] = "clients:".into();
+            Ok(format!("{}\n{entree}", v.join("\n")))
+        }
+        _ => Err(ambigu()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ajoute_a_un_fichier_existant_sans_toucher_au_reste() {
+        let avant = "# en-tête\nversion: 1\nclients:\n  - {id: a, realm: R, client_id: a, profil: service}\n";
+        let e = "  - id: b\n    realm: R\n    client_id: b\n    mode: observe\n";
+        let apres = ajouter_entree("f", "x/y", Some(avant), e).unwrap();
+        assert!(apres.starts_with(avant));
+        assert!(apres.ends_with(e));
+        assert!(StackFile::from_yaml(&apres).is_ok());
+    }
+
+    #[test]
+    fn liste_vide_en_ligne_et_cle_suivante_et_creation() {
+        let e = "  - id: b\n    realm: R\n    client_id: b\n    mode: observe\n";
+        let vide = ajouter_entree("f", "x/y", Some("version: 1\nclients: []\n"), e).unwrap();
+        assert_eq!(StackFile::from_yaml(&vide).unwrap().clients.len(), 1);
+        assert!(ajouter_entree(
+            "f",
+            "x/y",
+            Some("version: 1\nclients:\n  - {id: a}\nautre: 1\n"),
+            e
+        )
+        .is_err());
+        let neuf = ajouter_entree("f", "x/y", None, e).unwrap();
+        assert!(neuf.contains("version: 1\nclients:\n  - id: b"));
+        assert_eq!(StackFile::from_yaml(&neuf).unwrap().clients.len(), 1);
+    }
+
+    #[test]
+    fn identifiant_logique_unique_et_chemin_borne() {
+        let pris = BTreeSet::from(["hub"]);
+        assert_eq!(id_logique("Hub Git", "R", &BTreeSet::new()), "hub-git");
+        assert_eq!(id_logique("hub", "Silvain.Eu", &pris), "hub-silvain-eu");
+        assert!(chemin_ressource_valide("data2/dozzle"));
+        for ko in ["a", "a/b/c", "../x", "a/..", "a/b c", "/a"] {
+            assert!(!chemin_ressource_valide(ko), "{ko}");
+        }
+        assert_eq!(scalaire("hub-git"), "hub-git");
     }
 }

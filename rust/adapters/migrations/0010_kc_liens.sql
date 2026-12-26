@@ -1,5 +1,7 @@
--- Liens manuels client Keycloak -> ressource du catalogue (étape 2 de l'étude des clients Keycloak). Sans effet sur Keycloak.
--- Aucun secret. Un client n'a qu'un lien : le refaire remplace le précédent.
+-- INUTILISÉE : les liens client Keycloak -> ressource ne sont plus en base. Ils vivent dans le dépôt cloud-infra (entrée
+-- `mode: observe` du keycloak.yaml de la stack) et sont déduits à la lecture. La table est conservée vide et sans lecteur :
+-- supprimer la migration ferait refuser par le binaire une base locale qui l'aurait déjà appliquée (« base plus récente que
+-- le binaire »). Ne pas y écrire.
 CREATE TABLE kc_liens (
     realm     TEXT NOT NULL,
     client_id TEXT NOT NULL,

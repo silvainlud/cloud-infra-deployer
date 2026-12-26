@@ -25,7 +25,12 @@ pub struct ClientDecl {
     /// Ressource du catalogue liée sans injection (`project/deployer`).
     #[serde(default)]
     pub ressource: Option<String>,
-    pub profil: Profil,
+    /// Obligatoire pour un client géré ; facultatif en mode `observe` (simple lien, rien n'est écrit dans Keycloak).
+    #[serde(default)]
+    pub profil: Option<Profil>,
+    /// `observe` : le client existe dans Keycloak, le fichier ne fait que le relier à sa ressource. Absent : client géré.
+    #[serde(default)]
+    pub mode: Option<ModeLien>,
     #[serde(default)]
     pub urls: Option<Urls>,
     #[serde(default)]
@@ -43,6 +48,19 @@ pub struct ClientDecl {
     /// Fragment brut de `ClientRepresentation` (filtré par liste blanche à l'étape 3).
     #[serde(default)]
     pub representation: Option<serde_yaml::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModeLien {
+    Observe,
+}
+
+impl ClientDecl {
+    /// Déclaration de simple lien (client non géré par le deployer).
+    pub fn observe(&self) -> bool {
+        self.mode == Some(ModeLien::Observe)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -123,6 +141,14 @@ impl StackFile {
                 f.version
             ));
         }
+        for c in &f.clients {
+            if c.profil.is_none() && !c.observe() {
+                return Err(format!(
+                    "client {} : `profil` est obligatoire (sauf avec `mode: observe`)",
+                    c.id
+                ));
+            }
+        }
         Ok(f)
     }
 }
@@ -162,13 +188,23 @@ clients:
     fn lit_l_exemple_de_l_etude() {
         let f = StackFile::from_yaml(EXEMPLE).unwrap();
         assert_eq!(f.clients.len(), 2);
-        assert_eq!(f.clients[0].profil, Profil::WebConfidentiel);
+        assert_eq!(f.clients[0].profil, Some(Profil::WebConfidentiel));
         assert!(matches!(f.clients[0].mappers[0], Mapper::RolesClient(_)));
         assert!(matches!(f.clients[0].mappers[2], Mapper::Complet(_)));
         assert_eq!(
             f.clients[1].prerequis.as_ref().unwrap().roles_realm,
             vec!["bield-admin"]
         );
+    }
+
+    #[test]
+    fn mode_observe_dispense_du_profil_sinon_il_est_obligatoire() {
+        let ok = "version: 1\nclients:\n  - {id: hub, realm: Silvain.Eu, client_id: hub, mode: observe}\n";
+        let f = StackFile::from_yaml(ok).unwrap();
+        assert!(f.clients[0].observe() && f.clients[0].profil.is_none());
+        let ko = "version: 1\nclients:\n  - {id: hub, realm: Silvain.Eu, client_id: hub}\n";
+        assert!(StackFile::from_yaml(ko).unwrap_err().contains("profil"));
+        assert!(StackFile::from_yaml(&ok.replace("observe", "gere")).is_err());
     }
 
     #[test]
