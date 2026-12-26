@@ -1,15 +1,16 @@
 // Liaisons stack ↔ Coolify : état de chaque .coolify.yaml contre ce que Coolify déclare (lecture seule), correction proposée, brouillon.
-import { CircleCheck, CloudOff, ExternalLink, FileQuestion, FileX, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
+import { CircleCheck, CloudOff, ExternalLink, Link2, FileQuestion, FileX, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import DiffView, { lineDiff } from "../components/DiffView";
 import IconeTooltip from "../components/IconeTooltip";
 import StackIcon from "../components/StackIcon";
 import { equipeLabel } from "../format";
 import AssistantLiaison from "../components/AssistantLiaison";
-import type { LienEtat, LienStack } from "../types";
-import type { ConformiteCtx } from "./Conformite";
+import type { LienEtat, LienStack, Me } from "../types";
+import EnTete, { type Pastille } from "../components/EnTete";
+import { useAsync } from "../hooks";
 
 const ETAT: Record<LienEtat, { label: string; detail: string; icon: typeof CircleCheck; tone: "ok" | "warn" | "bad" | "muted"; border: string }> = {
   lie: { label: "Lié", detail: "le .coolify.yaml correspond à la ressource Coolify", icon: CircleCheck, tone: "ok", border: "border-base-300" },
@@ -91,8 +92,10 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
 
 type EtatEquipe = "en_cours" | "ok" | "erreur";
 
-export default function CoolifyLiens() {
-  const { me, refresh, version } = useOutletContext<ConformiteCtx>();
+export default function CoolifyLiens({ me }: { me: Me }) {
+  const suivi = useAsync(api.conformite, [], () => 30000);
+  const refresh = suivi.reload;
+  const version = 0;
   const [toutes, setToutes] = useState<string[]>([]);
   const [file, setFile] = useState<LienStack[]>();
   const [stacks, setStacks] = useState<LienStack[]>();
@@ -178,27 +181,33 @@ export default function CoolifyLiens() {
   const n = (e: LienEtat) => done.filter((s) => s.etat === e).length;
   const enCours = stacks.length - done.length;
   const count = (f: Filter) => stacks.filter((s) => f === "tous" || (f === "lies" ? !pending(s) && s.etat === "lie" : isFix(s))).length;
+  const brouillon = suivi.data?.sources.find((x) => x.id === "coolify")?.nombre ?? 0;
+  const pastilles: Pastille[] = [
+    { id: "liees", label: "liées", valeur: n("lie"), ton: "ok", testId: "resume-liens" },
+    ...(n("manquant") > 0 ? [{ id: "manquantes", label: "manquantes", valeur: n("manquant"), ton: "warn" as const }] : []),
+    ...(n("incoherent") > 0 ? [{ id: "incoherentes", label: "incohérentes", valeur: n("incoherent"), ton: "bad" as const }] : []),
+    ...(n("illisible") > 0 ? [{ id: "illisibles", label: "illisibles", valeur: n("illisible"), ton: "bad" as const }] : []),
+    ...(n("non_verifiable") > 0 ? [{ id: "non-verifiables", label: "non vérifiables", valeur: n("non_verifiable") }] : []),
+    ...(enCours > 0 ? [{ id: "en-cours", label: "en lecture", valeur: enCours, ton: "info" as const, chargement: true, testId: "resume-en-cours" }] : []),
+    { id: "coolify", label: "au brouillon", valeur: brouillon, ton: brouillon > 0 ? "info" as const : "muted" as const, testId: "pastille-brouillon", data: { source: "coolify", nombre: brouillon } },
+  ];
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-base-content/70">Chaque stack déployable doit avoir une entrée <code>.coolify.yaml</code> qui la relie à sa ressource Coolify. L'état est comparé à Coolify en <strong>lecture seule</strong> ; la correction proposée n'est écrite dans cloud-infra que par la pull request.</p>
-      <div className="flex flex-wrap items-center gap-2" data-testid="resume-liens">
-        <span className="badge badge-success badge-soft">{n("lie")} liées</span>
-        {n("manquant") > 0 && <span className="badge badge-warning badge-soft">{n("manquant")} manquantes</span>}
-        {n("incoherent") > 0 && <span className="badge badge-error badge-soft">{n("incoherent")} incohérentes</span>}
-        {n("illisible") > 0 && <span className="badge badge-error badge-soft">{n("illisible")} illisibles</span>}
-        {n("non_verifiable") > 0 && <span className="badge badge-ghost">{n("non_verifiable")} non vérifiables</span>}
-        {enCours > 0 && <span className="badge badge-info badge-soft gap-1" data-testid="resume-en-cours"><span className="loading loading-spinner loading-xs" /> {enCours} en cours de lecture</span>}
-      </div>
-      {Object.keys(equipes).length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="equipes-chargement" aria-live="polite">
-          <span className="text-base-content/60">Coolify :</span>
-          {Object.entries(equipes).map(([t, e]) => (
-            <span key={t} className={`badge badge-sm gap-1 ${e === "erreur" ? "badge-error badge-soft" : e === "ok" && !illisibles[t] ? "badge-success badge-soft" : e === "ok" ? "badge-warning badge-soft" : "badge-ghost"}`} data-testid="equipe-etat" data-equipe={t} data-etat={e === "ok" && illisibles[t] ? "illisible" : e}>
-              {e === "en_cours" && <span className="loading loading-spinner loading-xs" />}{equipeLabel(t)}
-            </span>
-          ))}
-        </div>
-      )}
+    <div className="space-y-3">
+      <EnTete icon={Link2} titre="Liens Coolify" pastilles={pastilles} testId="entete-liens"
+        actions={<Link to="/confirmations" className="btn btn-ghost btn-xs gap-1" data-testid="vers-confirmations"><GitPullRequest size={13} /> Brouillon{brouillon > 0 ? ` (${brouillon})` : ""} et pull request</Link>}>
+        <p className="text-base-content/70">Chaque stack déployable doit avoir une entrée <code>.coolify.yaml</code> qui la relie à sa ressource Coolify. L'état est comparé à Coolify en <strong>lecture seule</strong> ; la correction n'est écrite dans cloud-infra que par la pull request (page Confirmations).</p>
+        {Object.keys(equipes).length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="equipes-chargement" aria-live="polite">
+            <span className="text-base-content/60">Équipes Coolify :</span>
+            {Object.entries(equipes).map(([t, e]) => (
+              <span key={t} className={`badge badge-sm gap-1 ${e === "erreur" ? "badge-error badge-soft" : e === "ok" && !illisibles[t] ? "badge-success badge-soft" : e === "ok" ? "badge-warning badge-soft" : "badge-ghost"}`} data-testid="equipe-etat" data-equipe={t} data-etat={e === "ok" && illisibles[t] ? "illisible" : e}>
+                {e === "en_cours" && <span className="loading loading-spinner loading-xs" />}{equipeLabel(t)}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="text-xs text-base-content/60">{suivi.data ? `Dépôt ${suivi.data.publication.depot}, base ${suivi.data.publication.base}` : ""}{suivi.data?.derniere_pr && <> · <a className="link" href={suivi.data.derniere_pr} target="_blank" rel="noreferrer">dernière pull request <ExternalLink size={11} className="inline" /></a></>}</div>
+      </EnTete>
       {Object.entries(illisibles).map(([t, m]) => (
         <div key={t} role="note" className="alert alert-soft text-sm" data-testid="equipe-illisible"><CloudOff size={16} /> Équipe Coolify « {equipeLabel(t)} » illisible : {m}. Seuls les contrôles locaux ont été faits pour ses stacks.</div>
       ))}
