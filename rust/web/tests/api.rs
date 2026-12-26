@@ -451,10 +451,10 @@ async fn compliance_reports_missing_links_and_guards_the_draft_and_the_pull_requ
     let d = repo_fixture();
     let (app, op, viewer) = app(d.path());
     assert_eq!(
-        call(&app, "GET", "/api/conformite", None, false).await.0,
+        call(&app, "GET", "/api/conformite/coolify/suivi", None, false).await.0,
         StatusCode::UNAUTHORIZED
     );
-    let (st, t) = call(&app, "GET", "/api/conformite", Some(&viewer), false).await;
+    let (st, t) = call(&app, "GET", "/api/conformite/coolify/suivi", Some(&viewer), false).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(t["total"], 0);
     assert!(t["blocage"]
@@ -501,7 +501,7 @@ async fn compliance_reports_missing_links_and_guards_the_draft_and_the_pull_requ
         app.clone().oneshot(put(&op, true)).await.unwrap().status(),
         StatusCode::CONFLICT
     );
-    let pr = "conformite-pull-request";
+    let pr = "liens-coolify-pull-request";
     assert_eq!(
         task(&app, pr, Some(&viewer), true).await.0,
         StatusCode::FORBIDDEN

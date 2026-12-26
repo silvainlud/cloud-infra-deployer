@@ -21,9 +21,25 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/confirmations", get(overview))
         .route("/api/confirmations/decision", put(decide))
+        .route("/api/confirmations/suivi", get(suivi))
 }
 
-/// Publieur GitHub commun à la page Confirmations et au menu Conformité (mêmes variables `DEPLOY_GITHUB_*`).
+/// Suivi du brouillon des confirmations seules : décisions comptées, diff, dernière pull request, blocage éventuel.
+async fn suivi(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
+    let t = st
+        .operations
+        .compliance
+        .as_ref()
+        .and_then(|c| c.confirmations_tracking.as_ref())
+        .ok_or(ApiError(
+            StatusCode::NOT_FOUND,
+            "confirmations_inactives",
+            "les confirmations ne sont pas configurées".into(),
+        ))?;
+    Ok(Json(json!(t.tracking().await.map_err(app_err)?)))
+}
+
+/// Publieur GitHub des deux pages du menu Conformité (mêmes variables `DEPLOY_GITHUB_*`).
 pub fn build_publisher(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> deployer_adapters::GithubPullRequests {

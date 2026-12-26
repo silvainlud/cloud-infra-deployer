@@ -40,7 +40,7 @@ registre de `main.rs`. Les pipelines actuelles :
 | `sauvegardes-sync` | Databasus, Zerobyte, Healthchecks alignés sur `jobs.yaml` | `apply`, `delete_orphans` (booléens ; simulation par défaut) |
 | `depot-synchronisation` | met à jour le clone cloud-infra lu (`DepotService::sync_now`) | aucune |
 | `confirmations-pull-request` | pull request des décisions « à confirmer » | aucune |
-| `conformite-pull-request` | pull request unique du menu Conformité | aucune |
+| `liens-coolify-pull-request` | pull request des liaisons `.coolify.yaml` (page Liens Coolify) | aucune |
 | `deploiement` | **pipeline unique de déploiement** : change la version d'une application de `ressources.yaml` (écrit la variable dans Coolify, déclenche le déploiement, suit la santé) ; lancée par la page Applications (session opérateur) et par l'action `deployer` (jeton OIDC) | `ressource`, `valeur` (obligatoires, `valeur` contrôlée par le motif de la variable) ; `cle_idempotence` (obligatoire pour un workflow, refusée à l'interface), `rollback` (workflow seulement) |
 
 Page **Applications** : un changement de version est la tâche `deploiement` (entrées contrôlées avant la ligne : alias connu, valeur conforme au motif). La pipeline `deploiement-application` a été fusionnée dans `deploiement` : la migration SQLite 9 rattache l'historique existant au nouveau nom ; `trigger.kind` (`manual` ou `github`) distingue l'origine.
@@ -49,7 +49,7 @@ santé ; le déploiement n'a pas de seconde ligne d'historique (ses traces sont 
 Le service de déploiement est donc construit avant le répartiteur (`main.rs`), l'écoute GitHub n'étant servie qu'ensuite.
 
 **Tout ce qui s'exécute est une tâche**, une pipeline par action, y compris ce que lancent les workflows GitHub (voir la section suivante) : il n'existe plus
-d'endpoint d'exécution à part (`/v1/*`, `/api/sauvegardes/sync`, `/api/confirmations/pull-request`, `/api/conformite/pull-request`, `/api/depot/synchroniser`,
+d'endpoint d'exécution à part (`/v1/*`, `/api/sauvegardes/sync`, `/api/confirmations/pull-request`, `/api/depot/synchroniser`,
 `/api/pipelines/{id}/runs`, `/api/runs*`). Seuls restent directs : la décision de confirmation (`PUT /api/confirmations/decision`) et le brouillon `.coolify`
 (`PUT /api/conformite/coolify/brouillon`), qui ne font qu'écrire un choix de l'utilisateur dans la base sans effet de bord externe, et `POST /api/depot/webhook`,
 appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-même que soumettre la tâche `depot-synchronisation`. Les lectures (`GET`) restent des vues.

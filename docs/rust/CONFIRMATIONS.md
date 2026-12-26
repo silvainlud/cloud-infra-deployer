@@ -48,7 +48,7 @@ avec « mettez le clone à jour (git pull) ».
 - `domain::confirmations` : repérage, décisions, édition du texte et diff unifié (pur, sans E/S).
 - `application::confirmations` : ports `ConfigSource`, `DraftStore`, `PullRequestPublisher` ; `ConfirmationService` ; doubles `fakes`.
 - `adapters` : `FsConfigSource` (lecture), `SqliteDraftStore`, `GithubPullRequests` (REST, un seul commit).
-- `web::confirmations_api` : routes ; `web/src/pages/Confirmations.tsx` : cartes, aperçu du diff, bouton « Proposer une pull request ».
+- `web::confirmations_api` : routes ; `web/src/pages/Confirmations.tsx` : cartes, aperçu du diff, assistant « Valider le brouillon » (récapitulatif, diffs, vérifications, création, résultat), propre à cette page.
 
 ## Tests
 

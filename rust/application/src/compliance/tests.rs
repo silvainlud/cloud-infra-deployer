@@ -108,6 +108,7 @@ struct World {
     repo: Arc<Repo>,
     prs: Arc<FakePullRequests>,
     compliance: ComplianceService,
+    compliance_conf: ComplianceService,
 }
 
 fn world(prs: FakePullRequests) -> World {
@@ -134,7 +135,22 @@ fn world(prs: FakePullRequests) -> World {
         Arc::new(SystemClock),
     ));
     let compliance = ComplianceService::new(
-        vec![conf.clone(), links.clone()],
+        Portee {
+            branche: "liens-coolify",
+            titre: "Liens Coolify",
+            vide: "aucune liaison au brouillon",
+        },
+        vec![links.clone()],
+        prs.clone(),
+        Arc::new(SystemClock),
+    );
+    let compliance_conf = ComplianceService::new(
+        Portee {
+            branche: "confirmations",
+            titre: "Confirmations",
+            vide: "aucune décision au brouillon",
+        },
+        vec![conf.clone()],
         prs.clone(),
         Arc::new(SystemClock),
     );
@@ -144,6 +160,7 @@ fn world(prs: FakePullRequests) -> World {
         repo,
         prs,
         compliance,
+        compliance_conf,
     }
 }
 
@@ -169,7 +186,7 @@ async fn the_overview_marks_the_missing_link_and_proposes_nothing_until_asked() 
 }
 
 #[tokio::test]
-async fn one_pull_request_carries_every_source_and_marks_them_proposed() {
+async fn each_page_has_its_own_draft_and_its_own_pull_request() {
     let w = world(FakePullRequests::default());
     w.links
         .draft_add("project/deployer/ui", "alice", None)
@@ -184,27 +201,27 @@ async fn one_pull_request_carries_every_source_and_marks_them_proposed() {
         )
         .await
         .unwrap();
+    // deux suivis séparés : chacun ne voit que son brouillon
     let t = w.compliance.tracking().await.unwrap();
-    assert_eq!(t.total, 2);
-    assert_eq!(
-        t.sources.iter().map(|s| s.nombre).collect::<Vec<_>>(),
-        [1, 1]
-    );
-    assert!(t.blocage.is_none() && t.apercu.len() == 2);
-    assert!(t
-        .apercu
-        .iter()
-        .any(|d| d.fichier == "src/project/deployer/ui/.coolify.yaml"
-            && d.diff.contains("+  .: { uuid: uuid-ui-00001")));
+    assert_eq!((t.total, t.sources.len(), t.apercu.len()), (1, 1, 1));
+    assert!(t.apercu[0].fichier.ends_with(".coolify.yaml") && t.apercu[0].diff.contains("+  .: { uuid: uuid-ui-00001"));
+    let c = w.compliance_conf.tracking().await.unwrap();
+    assert_eq!((c.total, c.sources.len(), c.apercu.len()), (1, 1, 1));
+    assert_eq!(c.apercu[0].fichier, "diagrammes/reseau.yaml");
+    // la PR des liens ne contient que les liens
     let pr = w.compliance.propose("alice").await.unwrap();
-    assert!(pr.branch.starts_with("conformite/"));
-    let sent = w.prs.proposals.lock().unwrap().clone();
-    assert_eq!(sent.len(), 1, "une seule pull request");
-    assert_eq!(sent[0].changes.len(), 2);
-    assert!(
-        sent[0].body.contains("Liaisons .coolify.yaml")
-            && sent[0].body.contains("## Confirmations")
-    );
+    assert!(pr.branch.starts_with("liens-coolify/"));
+    {
+        let sent = w.prs.proposals.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].changes.len(), 1);
+        assert!(sent[0].changes[0].path.ends_with(".coolify.yaml"));
+        assert!(sent[0].body.contains("Liaisons .coolify.yaml") && !sent[0].body.contains("Confirmations"));
+    }
+    // les confirmations restent au brouillon, sans PR liée
+    let c = w.compliance_conf.tracking().await.unwrap();
+    assert_eq!(c.total, 1);
+    assert!(c.derniere_pr.is_none());
     let after = w.compliance.tracking().await.unwrap();
     assert_eq!(after.total, 0);
     assert_eq!(after.derniere_pr.as_deref(), Some(pr.url.as_str()));
@@ -216,6 +233,11 @@ async fn one_pull_request_carries_every_source_and_marks_them_proposed() {
         .unwrap();
     assert_eq!(ui.brouillon, Some(DraftState::Propose));
     assert_eq!(ui.pr.as_deref(), Some(pr.url.as_str()));
+    // la PR des confirmations est une autre pull request
+    let pr2 = w.conf.propose("alice").await.unwrap();
+    assert!(pr2.branch.starts_with("confirmations/") && pr2.url != pr.url);
+    let sent = w.prs.proposals.lock().unwrap();
+    assert!(sent[1].changes.iter().all(|c| c.path == "diagrammes/reseau.yaml"));
 }
 
 #[tokio::test]
@@ -267,7 +289,7 @@ async fn a_merged_draft_disappears_and_a_changed_file_makes_it_obsolete() {
 async fn nothing_pending_or_no_token_blocks_the_proposal_with_a_reason() {
     let w = world(FakePullRequests::default());
     assert!(
-        matches!(w.compliance.propose("a").await, Err(ProposeError::Refused(m)) if m.contains("aucun changement"))
+        matches!(w.compliance.propose("a").await, Err(ProposeError::Refused(m)) if m.contains("aucune liaison"))
     );
     let w = world(FakePullRequests::unavailable());
     w.links

@@ -23,7 +23,7 @@ pub struct FileDiffView {
     pub diff: String,
 }
 
-/// En-tête de suivi commun aux pages du menu Conformité.
+/// Suivi d'un brouillon (celui d'une seule page : liaisons `.coolify.yaml` ou confirmations).
 #[derive(Debug, Clone, Serialize)]
 pub struct Tracking {
     pub sources: Vec<SourceTracking>,
@@ -37,7 +37,16 @@ pub struct Tracking {
     pub blocage: Option<String>,
 }
 
+/// Identité d'un brouillon : préfixe de branche, nom dans les titres, message quand il est vide.
+#[derive(Debug, Clone, Copy)]
+pub struct Portee {
+    pub branche: &'static str,
+    pub titre: &'static str,
+    pub vide: &'static str,
+}
+
 pub struct ComplianceService {
+    portee: Portee,
     sources: Vec<Arc<dyn ChangeSource>>,
     publisher: Arc<dyn PullRequestPublisher>,
     clock: Arc<dyn Clock>,
@@ -50,11 +59,13 @@ struct Gathered {
 
 impl ComplianceService {
     pub fn new(
+        portee: Portee,
         sources: Vec<Arc<dyn ChangeSource>>,
         publisher: Arc<dyn PullRequestPublisher>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            portee,
             sources,
             publisher,
             clock,
@@ -111,7 +122,7 @@ impl ComplianceService {
         } else if let Some(e) = tracking.sources.iter().find_map(|s| s.erreur.clone()) {
             Some(e)
         } else if tracking.total == 0 {
-            Some("aucun changement en attente : décidez des confirmations ou ajoutez des corrections .coolify.yaml au brouillon".into())
+            Some(self.portee.vide.into())
         } else {
             None
         };
@@ -125,7 +136,7 @@ impl ComplianceService {
         Ok(self.gather().await?.tracking)
     }
 
-    /// Une seule pull request pour toutes les sources prêtes (branche `conformite/…`, un commit).
+    /// Une pull request pour les sources de ce brouillon seulement (branche `<portée>/…`, un commit).
     pub async fn propose(&self, by: &str) -> Result<ProposedPullRequest, ProposeError> {
         let g = self.gather().await?;
         if let Some(b) = g.tracking.blocage {
@@ -134,7 +145,7 @@ impl ComplianceService {
         let now = self.clock.now();
         let mut changes = vec![];
         let mut body =
-            format!("Pull request proposée depuis le menu « Conformité » du deployer par {by}.\n");
+            format!("Pull request « {} » proposée depuis le deployer par {by}.\n", self.portee.titre);
         let mut resume = vec![];
         for (_, libelle, p) in &g.proposal_parts {
             if p.nombre == 0 {
@@ -145,15 +156,16 @@ impl ComplianceService {
             changes.extend(p.changes.clone());
         }
         let proposal = Proposal {
-            branch: format!("conformite/{}", now.format("%Y%m%d-%H%M%S")),
+            branch: format!("{}/{}", self.portee.branche, now.format("%Y%m%d-%H%M%S")),
             title: format!(
-                "Conformité : {} changement{} ({})",
+                "{} : {} changement{} ({})",
+                self.portee.titre,
                 g.tracking.total,
                 if g.tracking.total > 1 { "s" } else { "" },
                 resume.join(", ")
             ),
             body,
-            commit_message: format!("chore: conformité cloud-infra ({})", resume.join(", ")),
+            commit_message: format!("chore: {} cloud-infra ({})", self.portee.titre.to_lowercase(), resume.join(", ")),
             changes,
         };
         let pr = self

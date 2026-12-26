@@ -1,16 +1,31 @@
 # Menu « Conformité »
 
-Regroupe ce qui peut modifier cloud-infra : les **liaisons `.coolify.yaml`** et les **confirmations** (voir `CONFIRMATIONS.md`). Un **en-tête de suivi commun**
-affiche, par source, le nombre de changements en attente, l'aperçu du diff global, la dernière pull request proposée et le bouton unique
-« Proposer une pull request ».
+Regroupe, dans **un sous-menu de la barre latérale**, deux pages qui peuvent modifier cloud-infra : **Liens Coolify** (`/liens-coolify`, fichiers `.coolify.yaml`)
+et **Confirmations** (`/confirmations`, voir `CONFIRMATIONS.md`). Les anciennes adresses `/conformite`, `/conformite/coolify` et `/conformite/confirmations`
+redirigent vers ces pages.
 
-## Choix : une seule pull request
+## Deux pages, deux brouillons, deux pull requests
 
-Toutes les sources prêtes partent dans **une** pull request (branche `conformite/AAAAMMJJ-HHMMSS`, un commit), avec une section par source dans le corps.
-Les deux sources partagent le même adaptateur GitHub (`DEPLOY_GITHUB_*`) ; chacune garde son brouillon (SQLite) et est marquée « proposée » avec le lien.
-La page Confirmations garde son propre bouton (route `/confirmations`) : il propose une pull request limitée à cette source (branche `confirmations/…`).
-Deux sources ne peuvent pas modifier le même fichier dans la même proposition (refus expliqué). Le menu Traefik reste une page de consultation (aucune
-modification à proposer).
+Rien n'est partagé entre les deux pages : ni lien de navigation, ni compteur, ni composant d'état.
+- **Brouillons distincts** : `coolify_link_drafts` (liens) et les décisions de confirmations (tables propres) ; aucune migration n'a été nécessaire, les deux
+  étaient déjà séparés en base.
+- **Suivi distinct** : `GET /api/conformite/coolify/suivi` (liens) et `GET /api/confirmations/suivi` (confirmations) : compte, aperçu du diff, dernière pull
+  request, raison d'un éventuel blocage. Chacun est un `ComplianceService` à une seule source (`Portee` : préfixe de branche, titre, message « vide »).
+- **Pull request distincte** : pipeline `liens-coolify-pull-request` (branche `liens-coolify/AAAAMMJJ-HHMMSS`) et `confirmations-pull-request` (branche
+  `confirmations/…`). Chaque PR ne contient que son brouillon. L'ancienne pipeline unique `conformite-pull-request` et `GET /api/conformite` n'existent plus.
+- Les deux pages partagent seulement l'adaptateur GitHub (`DEPLOY_GITHUB_*`). Le menu Traefik reste une page de consultation.
+
+## Interface
+
+En-tête discret sur une ligne (`EnTete`) : titre, pastilles de comptage (dont « au brouillon »), bouton « Ouvrir la PR » dès qu'une pull request existe, chevron pour
+déplier le détail. Dès qu'un élément est au brouillon, une **barre fixe en bas** affiche « Valider le brouillon (N) » ; elle ouvre l'**assistant de validation**
+(`ValidationBrouillon`, même composant des deux côtés, chacun avec SON brouillon) en cinq étapes, fil cliquable en arrière, clavier, Échap pour fermer :
+1. **Récapitulatif** des éléments, avec « Retirer » ; 2. **Diffs** fichier par fichier ; 3. **Vérifications** (rôle, brouillon non vide et applicable, publication
+GitHub disponible, nombre de fichiers) : une erreur bloque la suite ; 4. **Création** (titre et dépôt pré-remplis, progression, « Réessayer » en cas d'échec) ;
+5. **Résultat** avec « Ouvrir la PR ». Sur Liens Coolify, ajouter une stack affiche seulement une confirmation simple.
+
+La barre latérale est en sections repliables (Déploiement, Infrastructure, Conformité) : état mémorisé, section de la page active ouverte d'office, ↑/↓/Début/Fin,
+→ ouvre, ← ou Échap ferme.
 
 ## Liaisons `.coolify.yaml`
 
@@ -48,6 +63,5 @@ dans `coolify:` des `.coolify.yaml` existants reste `projet` : il n'est jamais r
 
 ## API
 
-`GET /api/conformite` (suivi), la tâche `conformite-pull-request` (`POST /api/tasks`, opérateur), `GET /api/conformite/coolify`, `GET /api/conformite/coolify/ressources` (liste de choix), `GET /api/conformite/coolify/apercu?stack&equipe&uuid`, `PUT /api/conformite/coolify/brouillon` (opérateur ; `ressource: {equipe, uuid}` optionnel pour un choix manuel).
-Tests : `cargo test -p deployer-domain coolify_link`, `-p deployer-application compliance`, `-p deployer-web --test api` ; Playwright
-`web/tests/conformite.e2e.cjs` avec `web/tests/mock/fmock.py` (scénarios `operator`, `viewer`, `sans-jeton`).
+`GET /api/conformite/coolify/suivi` et `GET /api/confirmations/suivi` (suivis), les tâches `liens-coolify-pull-request` et `confirmations-pull-request` (`POST /api/tasks`, opérateur), `GET /api/conformite/coolify`, `GET /api/conformite/coolify/ressources` (liste de choix), `GET /api/conformite/coolify/apercu?stack&equipe&uuid`, `PUT /api/conformite/coolify/brouillon` (opérateur ; `ressource: {equipe, uuid}` optionnel pour un choix manuel).
+Tests : `cargo test -p deployer-domain coolify_link`, `-p deployer-application compliance`, `-p deployer-web --test api` ; Playwright : `cd web && npm run test:e2e` (voir `web/tests/README.md`).

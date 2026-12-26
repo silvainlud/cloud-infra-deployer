@@ -1,5 +1,5 @@
-//! Menu « Conformité » : plusieurs sources de modifications de cloud-infra (confirmations, `.coolify.yaml`) partagent un suivi commun
-//! (brouillon par source, aperçu du diff global, dernière pull request) et **une seule pull request** qui les regroupe.
+//! Menu « Conformité » : deux brouillons **distincts**, chacun avec son suivi (compte, aperçu du diff, dernière pull request) et sa
+//! propre pull request : les liaisons `.coolify.yaml` et les confirmations. Aucun changement de l'un n'entre dans la PR de l'autre.
 //!
 //! cloud-infra n'est jamais écrit directement : les sources produisent des `FileChange` (avant/après) et seul le port
 //! `PullRequestPublisher` les publie, sur une branche `conformite/…`.
@@ -11,7 +11,7 @@ pub use links::{
     DraftState, LinkDraft, LinkDraftStore, LinksLocal, LinksOverview, LinksService, LinksStep,
     LinksSummary, StackView,
 };
-pub use tracking::{ComplianceService, FileDiffView, SourceTracking, Tracking};
+pub use tracking::{ComplianceService, FileDiffView, Portee, SourceTracking, Tracking};
 
 use crate::confirmations::{ConfirmationService, FileChange};
 use crate::AppError;

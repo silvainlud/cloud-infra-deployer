@@ -1,5 +1,5 @@
 //! Pipelines des actions d'exécution de l'interface autres que les vérifications et les sauvegardes : synchroniser le clone lu,
-//! proposer la pull request des confirmations, proposer la pull request de conformité. Elles passent toutes par `POST /api/tasks`
+//! proposer la pull request des confirmations, proposer la pull request des liens Coolify. Elles passent toutes par `POST /api/tasks`
 //! (traces, rapport, résultat) ; seules les actions d'édition de l'interface (décision, brouillon) restent directes.
 //!
 //! Un refus attendu (rien à proposer, jeton absent, GitHub injoignable) n'est pas une panne du service : le run échoue avec un constat
@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 pub const DEPOT_SYNC: &str = "depot-synchronisation";
 pub const CONFIRMATIONS_PR: &str = "confirmations-pull-request";
-pub const COMPLIANCE_PR: &str = "conformite-pull-request";
+pub const COMPLIANCE_PR: &str = "liens-coolify-pull-request";
 
 /// Rapport d'un refus attendu : le run échoue (constat d'erreur) et le résultat porte le code HTTP historique.
 pub(crate) fn refusal(ctx: &RunContext, code: &str, status: u16, message: String) -> Report {
@@ -145,7 +145,7 @@ impl Pipeline for ConfirmationsPrPipeline {
     }
 }
 
-/// Propose en une seule pull request tous les changements prêts du menu Conformité.
+/// Propose la pull request des seules liaisons `.coolify.yaml` du brouillon (celle des confirmations a sa propre pipeline).
 pub struct CompliancePrPipeline {
     pub service: Arc<ComplianceService>,
 }
@@ -155,8 +155,8 @@ impl Pipeline for CompliancePrPipeline {
     fn spec(&self) -> PipelineSpec {
         PipelineSpec {
             id: COMPLIANCE_PR.into(),
-            title: "Pull request de conformité".into(),
-            description: "Propose en une pull request unique (branche conformite/…) les changements prêts : confirmations et liaisons .coolify.yaml.".into(),
+            title: "Pull request des liens Coolify".into(),
+            description: "Propose en une pull request (branche liens-coolify/…) les liaisons .coolify.yaml du brouillon ; les confirmations ont leur propre pull request.".into(),
             launchable: true,
             read_only: false,
             inputs: vec![],
@@ -166,7 +166,7 @@ impl Pipeline for CompliancePrPipeline {
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
         let by = ctx.actor();
         let r = self.service.propose(&by).await;
-        ctx.step_with("Pull request de conformité", async {
+        ctx.step_with("Pull request des liens Coolify", async {
             let o = match &r {
                 Ok(pr) => StepOutcome::ok(format!("pull request #{} : {}", pr.number, pr.url)),
                 Err(ProposeError::Refused(m)) | Err(ProposeError::Remote(m)) => {

@@ -1,5 +1,6 @@
-//! Menu « Conformité » : en-tête de suivi commun (brouillon par source, diff global, dernière pull request), pull request unique, et page
-//! des liaisons `.coolify.yaml`.
+//! Menu « Conformité » : deux pages au brouillon, au suivi et à la pull request distincts. Ici, la page des liaisons `.coolify.yaml`
+//! (suivi `GET /api/conformite/coolify/suivi`, pipeline `liens-coolify-pull-request`) ; les confirmations ont les leurs
+//! (`GET /api/confirmations/suivi`, pipeline `confirmations-pull-request`).
 //!
 //! Lecture : tout compte autorisé. Écrire le brouillon et proposer : rôle opérateur et en-tête `X-Requested-With: deployer`.
 //! cloud-infra n'est jamais écrit sur disque : seule la pull request (branche `conformite/…`) le modifie. Coolify n'est lu qu'en lecture.
@@ -9,7 +10,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use deployer_application::compliance::{ChangeSource, ComplianceService, LinksService};
+use deployer_application::compliance::{ChangeSource, ComplianceService, LinksService, Portee};
 use deployer_application::{AppError, CoolifyReader, InfraRepo, SystemClock};
 use deployer_domain::Action;
 use serde::Deserialize;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/conformite", get(tracking))
+        .route("/api/conformite/coolify/suivi", get(tracking))
         .route("/api/conformite/coolify", get(coolify_overview))
         .route("/api/conformite/coolify/local", get(coolify_local))
         .route("/api/conformite/coolify/etape", get(coolify_step))
@@ -28,7 +29,10 @@ pub fn routes() -> Router<Shared> {
 }
 
 pub struct Compliance {
+    /// Suivi et pull request des liaisons `.coolify.yaml` seules.
     pub tracking: Arc<ComplianceService>,
+    /// Suivi des confirmations seules (leur pull request passe par `ConfirmationService`).
+    pub confirmations_tracking: Option<Arc<ComplianceService>>,
     pub links: Arc<LinksService>,
 }
 
@@ -46,18 +50,32 @@ pub fn build(
         Arc::new(deployer_adapters::SqliteLinkDraftStore::new(db)),
         Arc::new(SystemClock),
     ));
-    let mut sources: Vec<Arc<dyn ChangeSource>> = vec![];
-    if let Some(c) = confirmations {
-        sources.push(c);
-    }
-    sources.push(links.clone());
     let publisher = Arc::new(crate::confirmations_api::build_publisher(env));
+    let confirmations_tracking = confirmations.map(|c| {
+        let source: Arc<dyn ChangeSource> = c;
+        Arc::new(ComplianceService::new(
+            Portee {
+                branche: "confirmations",
+                titre: "Confirmations",
+                vide: "aucune décision au brouillon : confirmez ou infirmez au moins un élément",
+            },
+            vec![source],
+            publisher.clone(),
+            Arc::new(SystemClock),
+        ))
+    });
     Compliance {
         tracking: Arc::new(ComplianceService::new(
-            sources,
+            Portee {
+                branche: "liens-coolify",
+                titre: "Liens Coolify",
+                vide: "aucune liaison au brouillon : ajoutez au moins une stack",
+            },
+            vec![links.clone()],
             publisher,
             Arc::new(SystemClock),
         )),
+        confirmations_tracking,
         links,
     }
 }
