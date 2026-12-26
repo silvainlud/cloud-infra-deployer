@@ -443,7 +443,7 @@ fn kc_liens_creer_remplacer_lister_supprimer() {
     use deployer_adapters::sqlite::SqliteKcLinkStore;
     use deployer_application::keycloak::{Lien, LinkStore};
     let dir = tempfile::tempdir().unwrap();
-    let store = SqliteKcLinkStore::new(SqliteDb::open(&dir.path().join("d.db")).unwrap());
+    let store = SqliteKcLinkStore::new(SqliteDb::open(dir.path().join("d.db")).unwrap());
     let l = |res: &str| Lien {
         realm: "Silvain.Eu".into(),
         client_id: "bield".into(),

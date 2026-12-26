@@ -106,8 +106,8 @@ async fn liste_toutes_les_pages_sans_jamais_lire_les_secrets() {
     assert_eq!(v[0].client_id, "client-000");
     assert_eq!(v[0].attribut("deployer.id"), Some("id-0"));
     assert!(
-        v[0].attributs.get("autre").is_none()
-            && v[0].attributs.get("pkce.code.challenge.method").is_none()
+        !v[0].attributs.contains_key("autre")
+            && !v[0].attributs.contains_key("pkce.code.challenge.method")
     );
     assert!(v[0].public && !v[1].public);
     assert_eq!(
