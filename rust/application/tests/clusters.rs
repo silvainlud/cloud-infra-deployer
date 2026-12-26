@@ -1,0 +1,957 @@
+//! Redémarrage de clusters sur doublures (spec `docs/rust/CLUSTERS-REDEMARRAGE.md` §15) : déroulement nominal, invariant « jamais plus de
+//! `max_indisponibles` membres hors service », échecs à chaque phase, arrêt au premier échec, reprise, conflits, audit chaîné.
+//! Le temps est celui de `tokio::time` (en pause) : aucune attente réelle.
+
+use async_trait::async_trait;
+use deployer_application::cluster::*;
+use deployer_application::deploy::fakes::MemRuns;
+use deployer_application::keycloak::{AuditStore, MemAudit};
+use deployer_application::{
+    AppError, Pipeline, PipelineRegistry, RunContext, RunService, SystemClock, TaskError,
+};
+use deployer_domain::cluster::{Cluster, ModeEcriture};
+use deployer_domain::{Report, Run, RunStatus, Severity, Trigger};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+const KEYCLOAK: &str = include_str!("../../../docs/rust/exemples/clusters/keycloak.yaml");
+const TROIS: &str = r#"
+version: 1
+cluster: grappe
+titre: Grappe de test
+modes: [redemarrer, redeployer]
+max_indisponibles: 1
+droits: { lancer: [deployer-admins] }
+exclusions: [grappe]
+membres:
+  a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/a/web, role: service }, { stack: srv/a/db, role: donnees, optionnelle: true, impact: ecriture } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.1:80/" } ] }
+  b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/b/web, role: service } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.2:80/" } ] }
+  c: { titre: C, hote: 100.64.0.3, ressources: [ { stack: srv/c/web, role: service } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.3:80/" } ] }
+ordre: { redemarrer: [c, b, a], redeployer: [a, b, c] }
+groupe: { controle: { type: metrique, url: "http://{hote}:9/metrics", nom: taille, valeur: taille_groupe } }
+delais: { coolify: 120, sante: 120, convergence: 60, stabilisation: 10, total: 3600 }
+"#;
+
+fn def(nom: &str, t: &str) -> Cluster {
+    Cluster::depuis_yaml(nom, t, &[]).unwrap()
+}
+
+const KC_DATA2: &str = "u-data2/keycloak/keycloak";
+const KC_PROJECT: &str = "u-project/keycloak/keycloak";
+
+struct Env {
+    runs: Arc<RunService>,
+    monde: Monde,
+    depot: Arc<FakeDepotClusters>,
+    audit: Arc<MemAudit>,
+    store: Arc<MemRuns>,
+    svc: Arc<ClusterService>,
+}
+
+/// Dummy bloquant : une pipeline d'un identifiant donné, qui attend d'être libérée, pour éprouver les conflits.
+struct Bloquante {
+    id: &'static str,
+    conflits: Vec<String>,
+    porte: Arc<tokio::sync::Notify>,
+}
+#[async_trait]
+impl Pipeline for Bloquante {
+    fn spec(&self) -> deployer_domain::PipelineSpec {
+        deployer_domain::PipelineSpec {
+            id: self.id.into(),
+            title: self.id.into(),
+            description: String::new(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![],
+        }
+    }
+    fn conflicts_with(&self, _p: &Value) -> Vec<String> {
+        self.conflits.clone()
+    }
+    async fn execute(&self, _ctx: &RunContext) -> Result<Report, AppError> {
+        self.porte.notified().await;
+        Ok(Report {
+            summary: "ok".into(),
+            steps: vec![],
+            findings: vec![],
+            result: Value::Null,
+        })
+    }
+}
+
+fn env(defs: Vec<Cluster>, mode: ModeEcriture, extra: Vec<Arc<dyn Pipeline>>) -> Env {
+    let monde = Monde::default();
+    for (u, h) in [
+        (KC_DATA2, "100.64.0.14"),
+        (KC_PROJECT, "100.64.0.12"),
+        ("u-srv/a/web", "100.64.0.1"),
+        ("u-srv/a/db", "100.64.0.11"),
+        ("u-srv/b/web", "100.64.0.2"),
+        ("u-srv/c/web", "100.64.0.3"),
+    ] {
+        monde.membre(u, h);
+        monde.groupe(
+            u,
+            if u.contains("keycloak") {
+                "keycloak"
+            } else {
+                "grappe"
+            },
+            u != "u-srv/a/db",
+        );
+    }
+    let depot = Arc::new(FakeDepotClusters::new(defs));
+    let audit = Arc::new(MemAudit::default());
+    let store = Arc::new(MemRuns::default());
+    let svc = ClusterService::new(
+        depot.clone(),
+        Arc::new(FakeCoolifyCluster(monde.clone())),
+        Arc::new(FakeControles(monde.clone())),
+        audit.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        ConfigCluster {
+            mode,
+            modes: Default::default(),
+        },
+    );
+    let mut reg = PipelineRegistry::default()
+        .with(Arc::new(ClusterReadPipeline {
+            service: svc.clone(),
+        }))
+        .with(Arc::new(ClusterRestartPipeline {
+            service: svc.clone(),
+        }));
+    for p in extra {
+        reg = reg.with(p);
+    }
+    Env {
+        runs: RunService::new(reg, store.clone(), Arc::new(SystemClock)),
+        monde,
+        depot,
+        audit,
+        store,
+        svc,
+    }
+}
+
+async fn charger(e: &Env) {
+    e.svc.rafraichir().await;
+}
+
+fn params(cluster: &str, extra: Value) -> Value {
+    let mut p = json!({"cluster": cluster, "confirmation": "redemarrer"});
+    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+        p[k] = v;
+    }
+    if p["mode"] == "redeployer" {
+        p["confirmation"] = "redeployer".into();
+    }
+    p
+}
+
+async fn lancer(e: &Env, p: Value) -> Run {
+    charger(e).await;
+    let id = e
+        .runs
+        .submit(
+            "cluster-redemarrage",
+            Trigger {
+                kind: "manual".into(),
+                actor: "ludwig".into(),
+            },
+            p,
+        )
+        .await
+        .unwrap_or_else(|x| panic!("refus : {x}"));
+    e.runs
+        .wait_finished(&id, Duration::from_secs(36_000))
+        .await
+        .unwrap()
+}
+
+fn etape<'a>(r: &'a Run, nom: &str) -> &'a deployer_domain::StepReport {
+    r.report
+        .as_ref()
+        .unwrap()
+        .steps
+        .iter()
+        .find(|s| s.name == nom)
+        .unwrap_or_else(|| {
+            panic!(
+                "étape {nom} absente : {:?}",
+                r.report
+                    .as_ref()
+                    .unwrap()
+                    .steps
+                    .iter()
+                    .map(|s| &s.name)
+                    .collect::<Vec<_>>()
+            )
+        })
+}
+
+fn actions(e: &Env) -> Vec<String> {
+    e.monde
+        .commandes()
+        .into_iter()
+        .map(|c| format!("{}:{}", c.uuid, c.action))
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn redemarrage_nominal_keycloak_secondaire_d_abord() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    let r = lancer(&e, params("keycloak", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    assert_eq!(
+        actions(&e),
+        [
+            format!("{KC_PROJECT}:redemarrer"),
+            format!("{KC_DATA2}:redemarrer")
+        ]
+    );
+    assert!(e.monde.max_hors_simultanes() <= 1);
+    let res = &r.report.unwrap().result;
+    assert_eq!(res["membres"].as_array().unwrap().len(), 2);
+    assert_eq!(res["membres"][0]["id"], "project");
+    // Audit : intention, membre (tentative puis ok) ×2, fin ; chaîne intacte, domaine cluster, tâche liée.
+    let v = e.audit.dernieres(50).unwrap();
+    let actions: Vec<String> = v
+        .iter()
+        .rev()
+        .map(|x| format!("{}:{}", x.entree.action, x.entree.resultat))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "cluster.demarrage:tentative",
+            "cluster.membre:tentative",
+            "cluster.membre:ok",
+            "cluster.membre:tentative",
+            "cluster.membre:ok",
+            "cluster.fin:ok"
+        ]
+    );
+    assert!(v.iter().all(|x| x.entree.domaine == "cluster"
+        && x.entree.run_id.as_deref() == Some(r.id.as_str())
+        && x.entree.plan == r.id));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn redeploiement_trois_membres_meme_commit_et_ordre_historique() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let r = lancer(&e, params("grappe", json!({"mode": "redeployer"}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    assert_eq!(
+        actions(&e),
+        [
+            "u-srv/a/web:deployer",
+            "u-srv/b/web:deployer",
+            "u-srv/c/web:deployer"
+        ]
+    );
+    assert!(e.monde.max_hors_simultanes() <= 1);
+    let rapport = r.report.unwrap();
+    assert!(rapport
+        .findings
+        .iter()
+        .all(|f| f.severity != Severity::Error));
+    assert_eq!(rapport.result["commit"], "bbbbbbb");
+}
+
+#[tokio::test(start_paused = true)]
+async fn commits_differents_entre_membres_avertissement_fort() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.monde.commit_apres("u-srv/c/web", "ccccccc");
+    let r = lancer(&e, params("grappe", json!({"mode": "redeployer"}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded);
+    assert!(r
+        .report
+        .unwrap()
+        .findings
+        .iter()
+        .any(|f| f.message.contains("même commit")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn optionnelles_apres_les_ressources_de_service() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let r = lancer(&e, params("grappe", json!({"avec_optionnelles": true}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    let a = actions(&e);
+    let (web, db) = (
+        a.iter()
+            .position(|x| x == "u-srv/a/web:redemarrer")
+            .unwrap(),
+        a.iter().position(|x| x == "u-srv/a/db:redemarrer").unwrap(),
+    );
+    assert!(web < db);
+    // Sans l'option, la base n'est jamais touchée.
+    let e2 = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    lancer(&e2, params("grappe", json!({}))).await;
+    assert!(!actions(&e2).iter().any(|x| x.contains("/db")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn invariant_jamais_plus_de_max_indisponibles_sur_latences_aleatoires() {
+    use rand::{Rng, SeedableRng};
+    for seed in 0..25u64 {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+        let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+        for (u, h) in [
+            ("u-srv/a/web", "a"),
+            ("u-srv/b/web", "b"),
+            ("u-srv/c/web", "c"),
+        ] {
+            let _ = h;
+            e.monde.arret(u, Duration::from_secs(rng.gen_range(1..90)));
+            e.monde
+                .groupe_apres(u, Duration::from_secs(rng.gen_range(0..40)));
+        }
+        let mode = if seed % 2 == 0 {
+            "redemarrer"
+        } else {
+            "redeployer"
+        };
+        let r = lancer(&e, params("grappe", json!({"mode": mode}))).await;
+        assert_eq!(
+            r.status,
+            RunStatus::Succeeded,
+            "seed {seed} : {:?}",
+            r.report.map(|x| x.summary)
+        );
+        assert!(e.monde.max_hors_simultanes() <= 1, "seed {seed}");
+        assert_eq!(e.monde.commandes().len(), 3);
+    }
+}
+
+async fn echec(comportement: ComportementMonde, uuid: &str, mode: &str) -> (Env, Run) {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.monde.comportement(uuid, comportement);
+    let r = lancer(&e, params("grappe", json!({"mode": mode}))).await;
+    (e, r)
+}
+
+#[tokio::test(start_paused = true)]
+async fn restart_refuse_arrete_avant_tout_autre_membre_et_sans_fuite() {
+    let (e, r) = echec(ComportementMonde::RefusRestart, "u-srv/b/web", "redemarrer").await;
+    assert_eq!(r.status, RunStatus::Failed);
+    // Ordre c, b, a : c fait, b refusé, a jamais appelé.
+    assert_eq!(
+        actions(&e),
+        ["u-srv/c/web:redemarrer", "u-srv/b/web:redemarrer"]
+    );
+    assert_eq!(
+        etape(&r, "Membre b : action Coolify").status,
+        deployer_domain::StepStatus::Failed
+    );
+    let tout = serde_json::to_string(&r).unwrap();
+    assert!(
+        !tout.contains("jeton"),
+        "le message brut de Coolify ne doit pas fuiter"
+    );
+    assert!(tout.contains("HTTP 403"));
+    assert!(tout.contains("membre a non touché"));
+    // Audit : l'échec est consigné, la chaîne reste intacte.
+    let v = e.audit.dernieres(50).unwrap();
+    assert!(v
+        .iter()
+        .any(|x| x.entree.action == "cluster.membre" && x.entree.resultat.starts_with("echec")));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn deploiement_failed_arrete_la_tache() {
+    let (e, r) = echec(
+        ComportementMonde::DeploiementEchoue,
+        "u-srv/a/web",
+        "redeployer",
+    )
+    .await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(actions(&e), ["u-srv/a/web:deployer"]);
+    assert!(r.report.unwrap().summary.contains("failed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn jamais_sain_une_seule_relance_puis_arret() {
+    let (e, r) = echec(ComportementMonde::NeJamaisSain, "u-srv/b/web", "redemarrer").await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(
+        e.monde.appels("u-srv/b/web"),
+        2,
+        "un appel + une relance, jamais de boucle"
+    );
+    assert_eq!(
+        e.monde.appels("u-srv/a/web"),
+        0,
+        "le membre suivant n'est jamais appelé"
+    );
+    assert!(r
+        .events
+        .iter()
+        .any(|x| x.message.contains("Nouvelle tentative")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn une_relance_suffit_quand_le_membre_revient() {
+    let (e, r) = echec(
+        ComportementMonde::SainApresRelance,
+        "u-srv/b/web",
+        "redemarrer",
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        r.report.map(|x| x.summary)
+    );
+    assert_eq!(e.monde.appels("u-srv/b/web"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn controle_qui_oscille_ne_donne_jamais_un_membre_sain() {
+    // Deux contrôles HTTP sur c : une sonde sur deux échoue, ils ne sont donc jamais Ok ensemble.
+    let t = TROIS.replace(
+        "{ type: http, url: \"http://100.64.0.3:80/\" }",
+        "{ type: http, url: \"http://100.64.0.3:80/\" }, { type: http, url: \"http://100.64.0.3:81/\" }",
+    );
+    let e = env(vec![def("grappe", &t)], ModeEcriture::Ecriture, vec![]);
+    e.monde
+        .comportement("u-srv/c/web", ComportementMonde::Oscille);
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(
+        etape(&r, "Membre c : contrôles du membre").status,
+        deployer_domain::StepStatus::Failed
+    );
+    assert_eq!(e.monde.appels("u-srv/b/web"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn groupe_qui_ne_converge_pas() {
+    let (e, r) = echec(
+        ComportementMonde::GroupeNeConverge,
+        "u-srv/c/web",
+        "redemarrer",
+    )
+    .await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(
+        etape(&r, "Membre c : convergence du groupe").status,
+        deployer_domain::StepStatus::Failed
+    );
+    assert_eq!(e.monde.appels("u-srv/b/web"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sonde_injoignable_distinguee_de_membre_malade() {
+    let (_e, r) = echec(
+        ComportementMonde::SondeInjoignable,
+        "u-srv/c/web",
+        "redemarrer",
+    )
+    .await;
+    // Dès l'état initial, le cluster n'est pas complet : refusé avant toute action, cause « connexion impossible ».
+    assert_eq!(r.status, RunStatus::Failed);
+    let s = serde_json::to_string(&r).unwrap();
+    assert!(s.contains("connexion impossible depuis le deployer"), "{s}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn membre_qui_retombe_pendant_la_stabilisation() {
+    let (e, r) = echec(ComportementMonde::RetombeApres, "u-srv/c/web", "redemarrer").await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(
+        etape(&r, "Membre c : stabilisation").status,
+        deployer_domain::StepStatus::Failed
+    );
+    assert_eq!(e.monde.appels("u-srv/b/web"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn delai_total_est_un_arret_dur() {
+    let court = TROIS
+        .replace("total: 3600", "total: 200")
+        .replace("sante: 120", "sante: 1000");
+    let e = env(vec![def("grappe", &court)], ModeEcriture::Ecriture, vec![]);
+    e.monde
+        .comportement("u-srv/c/web", ComportementMonde::NeJamaisSain);
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("délai total"));
+    assert_eq!(e.monde.appels("u-srv/b/web"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn prealables_file_coolify_auto_deploy_et_cluster_incomplet() {
+    // File non vide.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.monde.file("u-srv/b/web", 1);
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(actions(&e).is_empty());
+    // « Automatic Deploy » actif.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.monde.deploiement_auto("u-srv/a/web", Some(true));
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("Automatic Deploy"));
+    assert!(actions(&e).is_empty());
+    // Non vérifiable : avertissement, la tâche continue.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    for u in ["u-srv/a/web", "u-srv/b/web", "u-srv/c/web"] {
+        e.monde.deploiement_auto(u, None);
+    }
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded);
+    assert!(r
+        .report
+        .unwrap()
+        .findings
+        .iter()
+        .any(|f| f.message.contains("Automatic Deploy")));
+    // Cluster incomplet : redémarrage général refusé.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.monde.panne("u-srv/b/web");
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("pas complet"));
+    assert!(actions(&e).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn reparation_d_un_membre_en_panne_et_jamais_du_dernier_sain() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    e.monde.panne(KC_DATA2);
+    let r = lancer(&e, params("keycloak", json!({"membres": ["data2"]}))).await;
+    assert_eq!(
+        r.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        r.report.map(|x| x.summary)
+    );
+    assert_eq!(actions(&e), [format!("{KC_DATA2}:redemarrer")]);
+    // Toucher le seul membre sain pour réparer l'autre : refusé.
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    e.monde.panne(KC_DATA2);
+    let r = lancer(&e, params("keycloak", json!({"membres": ["project"]}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(actions(&e).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn echec_puis_reprise_saute_les_membres_termines_et_rejoue_les_prealables() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.monde
+        .comportement("u-srv/b/web", ComportementMonde::NeJamaisSain);
+    let r1 = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r1.status, RunStatus::Failed);
+    assert_eq!(e.monde.appels("u-srv/c/web"), 1);
+    // Reprise sans avoir réparé b : les préalables sur l'état réel refusent (b est hors service, a sain, c sain → réparation de b et a).
+    e.monde.reparer("u-srv/b/web");
+    let r2 = lancer(&e, params("grappe", json!({"reprise_de": r1.id}))).await;
+    assert_eq!(
+        r2.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        r2.report.map(|x| x.summary)
+    );
+    assert_eq!(
+        e.monde.appels("u-srv/c/web"),
+        1,
+        "c, terminé avant la reprise, n'est pas rappelé"
+    );
+    assert_eq!(
+        e.monde.appels("u-srv/b/web"),
+        3,
+        "b : deux appels de la première tâche (relance comprise), un de la reprise"
+    );
+    assert_eq!(e.monde.appels("u-srv/a/web"), 1);
+    // Une reprise ne vise qu'une tâche en échec ou interrompue du même cluster.
+    let r3 = lancer(&e, params("grappe", json!({"reprise_de": r2.id}))).await;
+    assert_eq!(r3.status, RunStatus::Failed);
+    assert!(r3.report.unwrap().summary.contains("rien à reprendre"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn apercu_et_modes_off_lecture() {
+    // Aperçu : plan et préalables, rien écrit, pas de confirmation requise, aucun audit.
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Lecture,
+        vec![],
+    );
+    let r = lancer(&e, json!({"cluster": "keycloak", "apercu": true})).await;
+    assert_eq!(
+        r.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        r.report.map(|x| x.summary)
+    );
+    assert!(actions(&e).is_empty());
+    assert!(e.audit.dernieres(5).unwrap().is_empty());
+    assert!(r.report.unwrap().summary.starts_with("aperçu"));
+    // Mode lecture : le redémarrage est refusé par le service lui-même.
+    let r = lancer(&e, params("keycloak", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("mode lecture"));
+    assert!(actions(&e).is_empty());
+    // Mode off : tout est refusé, aperçu compris.
+    let e = env(vec![def("keycloak", KEYCLOAK)], ModeEcriture::Off, vec![]);
+    let r = lancer(&e, json!({"cluster": "keycloak", "apercu": true})).await;
+    assert_eq!(r.status, RunStatus::Failed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn entrees_validees_avant_la_ligne_d_execution() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    charger(&e).await;
+    let t = |p: Value| {
+        let runs = e.runs.clone();
+        async move {
+            runs.submit(
+                "cluster-redemarrage",
+                Trigger {
+                    kind: "manual".into(),
+                    actor: "x".into(),
+                },
+                p,
+            )
+            .await
+        }
+    };
+    for (p, attendu) in [
+        (
+            json!({"cluster": "inconnu", "confirmation": "redemarrer"}),
+            "inconnu",
+        ),
+        (json!({"cluster": "keycloak"}), "confirmation"),
+        (
+            json!({"cluster": "keycloak", "confirmation": "oui"}),
+            "confirmation",
+        ),
+        (
+            json!({"cluster": "keycloak", "confirmation": "redeployer"}),
+            "confirmation",
+        ),
+        (
+            json!({"cluster": "keycloak", "mode": "detruire", "confirmation": "redemarrer"}),
+            "mode",
+        ),
+        (
+            json!({"cluster": "keycloak", "membres": ["zzz"], "confirmation": "redemarrer"}),
+            "inconnu",
+        ),
+        (
+            json!({"cluster": "keycloak", "membres": "data2", "confirmation": "redemarrer"}),
+            "membres",
+        ),
+        (
+            json!({"cluster": "keycloak", "avec_optionnelles": true, "confirmation": "redemarrer"}),
+            "optionnelle",
+        ),
+        (
+            json!({"cluster": "keycloak", "confirmation": "redemarrer", "uuid": "x"}),
+            "entrée inconnue",
+        ),
+        (
+            json!({"cluster": "../etc", "confirmation": "redemarrer"}),
+            "nom non admis",
+        ),
+    ] {
+        match t(p.clone()).await {
+            Err(TaskError::Invalid(l)) => assert!(l.join(" ").contains(attendu), "{p} → {l:?}"),
+            autre => panic!("{p} : {autre:?}"),
+        }
+    }
+    assert!(actions(&e).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn liaison_manquante_refuse_le_plan() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    e.depot
+        .sans_liaison
+        .lock()
+        .unwrap()
+        .push("project/keycloak/keycloak".into());
+    let r = lancer(&e, params("keycloak", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("sans liaison Coolify"));
+    assert!(actions(&e).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn redeploiement_refuse_si_la_mineure_differe() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    *e.depot.version_cible.lock().unwrap() = Some("26.9.0".into());
+    let r = lancer(&e, params("keycloak", json!({"mode": "redeployer"}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("incompatibles"));
+    assert!(actions(&e).is_empty());
+    // Un correctif passe.
+    *e.depot.version_cible.lock().unwrap() = Some("26.8.9".into());
+    let r = lancer(&e, params("keycloak", json!({"mode": "redeployer"}))).await;
+    assert_eq!(
+        r.status,
+        RunStatus::Succeeded,
+        "{:?}",
+        r.report.map(|x| x.summary)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn convergence_non_mesuree_est_un_avertissement() {
+    let sans_groupe: String = TROIS
+        .lines()
+        .filter(|l| !l.starts_with("groupe:"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let e = env(
+        vec![def("grappe", &sans_groupe)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded);
+    assert!(r
+        .report
+        .unwrap()
+        .findings
+        .iter()
+        .any(|f| f.message.contains("convergence non mesurée")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn lecture_d_etat_cartes_et_alerte_apres_echec() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let v = e.svc.lire("grappe").await.unwrap();
+    assert!(v.complet);
+    assert_eq!(v.membres.len(), 3);
+    assert!(v.alerte.is_none());
+    assert!(e.svc.lire("inconnu").await.is_err());
+    e.monde
+        .comportement("u-srv/b/web", ComportementMonde::NeJamaisSain);
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    let v = e.svc.lire("grappe").await.unwrap();
+    assert!(!v.complet);
+    assert!(v.alerte.as_deref().unwrap().contains("état intermédiaire"));
+    assert_eq!(v.derniere_operation.unwrap().run_id, r.id);
+    assert_eq!(v.operations_24h, 1);
+    // La pipeline de lecture rapporte le membre malade.
+    let id = e
+        .runs
+        .submit(
+            "cluster-lecture",
+            Trigger {
+                kind: "manual".into(),
+                actor: "x".into(),
+            },
+            json!({"cluster": "grappe"}),
+        )
+        .await
+        .unwrap();
+    let r = e
+        .runs
+        .wait_finished(&id, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded);
+    assert!(r
+        .report
+        .unwrap()
+        .findings
+        .iter()
+        .any(|f| f.code == "cluster-membre-malade"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn seuil_quotidien_et_confirmation_forte() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    charger(&e).await;
+    let d = Demande::depuis(&json!({"cluster": "grappe"})).unwrap();
+    assert!(!e.svc.confirmation_forte_requise(&d).await);
+    for _ in 0..3 {
+        lancer(&e, params("grappe", json!({}))).await;
+    }
+    assert!(
+        e.svc.confirmation_forte_requise(&d).await,
+        "3 opérations dans la journée : seuil atteint"
+    );
+    // Une ressource à impact incluse l'exige toujours.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    charger(&e).await;
+    let d = Demande::depuis(&json!({"cluster": "grappe", "avec_optionnelles": true})).unwrap();
+    assert!(e.svc.confirmation_forte_requise(&d).await);
+    assert_eq!(e.store.0.lock().unwrap().len(), 0);
+}
+
+// ---- conflits et exclusions (§9) ----
+
+async fn soumettre(e: &Env, id: &str, p: Value) -> Result<String, TaskError> {
+    charger(e).await;
+    e.runs
+        .submit(
+            id,
+            Trigger {
+                kind: "manual".into(),
+                actor: "ludwig".into(),
+            },
+            p,
+        )
+        .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn conflits_dans_les_deux_sens_et_familles() {
+    let porte = Arc::new(tokio::sync::Notify::new());
+    let bloque = |id: &'static str, conflits: Vec<String>| -> Arc<dyn Pipeline> {
+        Arc::new(Bloquante {
+            id,
+            conflits,
+            porte: porte.clone(),
+        })
+    };
+    let extra = vec![
+        bloque("traefik-synchronisation", vec![]),
+        bloque("keycloak-application", vec![]),
+        bloque("sauvegardes-sync", vec![]),
+        bloque("depot-synchronisation", vec![]),
+        // Une pipeline qui déclare un conflit avec la famille du cluster (sens inverse : le cluster ne déclare rien de ce nom).
+        bloque("autre-ecriture", vec!["cluster-redemarrage".into()]),
+    ];
+    let e = env(
+        vec![def("keycloak", KEYCLOAK), def("grappe", TROIS)],
+        ModeEcriture::Ecriture,
+        extra,
+    );
+    async fn go(e: &Env) -> Result<String, TaskError> {
+        soumettre(e, "cluster-redemarrage", params("keycloak", json!({}))).await
+    }
+    async fn lib(porte: &tokio::sync::Notify) {
+        porte.notify_waiters();
+        // laisse les tâches bloquantes se terminer
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    // 1. Traefik en cours : le redémarrage est en conflit (409 en_conflit, message qui nomme la tâche).
+    let t = soumettre(&e, "traefik-synchronisation", Value::Null)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    match go(&e).await {
+        Err(TaskError::Conflict(m)) => assert!(
+            m.contains(&t) && m.contains("traefik-synchronisation"),
+            "{m}"
+        ),
+        autre => panic!("{autre:?}"),
+    }
+    lib(&porte).await;
+    // 2. Écriture de client Keycloak en cours (famille keycloak) : refus ; autre cluster (grappe, sans la famille) accepté.
+    soumettre(&e, "keycloak-application", Value::Null)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(matches!(go(&e).await, Err(TaskError::Conflict(_))));
+    let g = soumettre(&e, "cluster-redemarrage", params("grappe", json!({}))).await;
+    assert!(g.is_ok(), "{g:?}");
+    // 3. Sens inverse : le cluster tourne, une pipeline qui le déclare est refusée (et la famille keycloak aussi).
+    assert!(matches!(
+        soumettre(&e, "autre-ecriture", Value::Null).await,
+        Err(TaskError::Conflict(_))
+    ));
+    assert!(matches!(
+        soumettre(&e, "traefik-synchronisation", Value::Null).await,
+        Err(TaskError::Conflict(_))
+    ));
+    lib(&porte).await;
+    e.runs
+        .wait_finished(&g.unwrap(), Duration::from_secs(36_000))
+        .await
+        .unwrap();
+    // 4. Sauvegardes : en conflit seulement avec des ressources à impact ; dépôt : toujours autorisé.
+    soumettre(&e, "sauvegardes-sync", Value::Null)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(
+        soumettre(&e, "cluster-redemarrage", params("grappe", json!({})))
+            .await
+            .is_ok(),
+        "sans impact : autorisé"
+    );
+    lib(&porte).await;
+    e.runs
+        .wait_finished(
+            &soumettre(&e, "depot-synchronisation", Value::Null)
+                .await
+                .unwrap(),
+            Duration::from_secs(10),
+        )
+        .await
+        .ok();
+}
+
+#[tokio::test(start_paused = true)]
+async fn un_seul_redemarrage_par_cluster_mais_deux_clusters_en_parallele() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK), def("grappe", TROIS)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    let a = soumettre(&e, "cluster-redemarrage", params("keycloak", json!({})))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(matches!(
+        soumettre(&e, "cluster-redemarrage", params("keycloak", json!({}))).await,
+        Err(TaskError::Busy(_))
+    ));
+    let b = soumettre(&e, "cluster-redemarrage", params("grappe", json!({})))
+        .await
+        .unwrap();
+    // Les lectures et les aperçus restent parallèles.
+    assert!(
+        soumettre(&e, "cluster-lecture", json!({"cluster": "keycloak"}))
+            .await
+            .is_ok()
+    );
+    for id in [a, b] {
+        let r = e
+            .runs
+            .wait_finished(&id, Duration::from_secs(36_000))
+            .await
+            .unwrap();
+        assert_eq!(r.status, RunStatus::Succeeded);
+    }
+}

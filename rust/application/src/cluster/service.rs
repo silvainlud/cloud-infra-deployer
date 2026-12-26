@@ -1231,6 +1231,10 @@ impl ClusterService {
             .await
             .map_err(|e| ko(PHASE_ACTION, e.to_string()))?;
         drop(deploiements);
+        // Laisse à Coolify le temps de refléter le redémarrage avant de lire la santé (sinon l'ancien état « healthy » serait lu).
+        if d.mode == Mode::Redemarrer {
+            tokio::time::sleep(TOUR).await;
+        }
         // Santé, avec une seule relance automatique.
         let nom = nom_etape(id, PHASE_SANTE);
         let sante = |c: &Cluster| {

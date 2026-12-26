@@ -44,6 +44,10 @@ pub struct CommandeMonde {
 
 struct Sim {
     hote: String,
+    /// Groupe (cluster) auquel le membre appartient : la métrique de taille ne compte que les membres du même groupe.
+    groupe: String,
+    /// Les ressources annexes (base de données d'un membre) ne comptent pas dans le groupe.
+    compte: bool,
     comportement: ComportementMonde,
     /// Intervalles hors service : (début, fin) ; fin absente = jamais revenu.
     hors: Vec<(Instant, Option<Instant>)>,
@@ -86,6 +90,8 @@ impl Monde {
             uuid.into(),
             Sim {
                 hote: hote.into(),
+                groupe: String::new(),
+                compte: true,
                 comportement: ComportementMonde::Normal,
                 hors: vec![],
                 arret: Duration::from_secs(40),
@@ -111,6 +117,14 @@ impl Monde {
             .membres
             .get_mut(uuid)
             .expect("membre simulé"))
+    }
+    /// Rattache le membre à un groupe ; `compte = false` pour une ressource annexe qui ne fait pas partie de la taille du groupe.
+    pub fn groupe(&self, uuid: &str, groupe: &str, compte: bool) -> &Self {
+        self.avec(uuid, |m| {
+            m.groupe = groupe.into();
+            m.compte = compte;
+        });
+        self
     }
     pub fn comportement(&self, uuid: &str, c: ComportementMonde) -> &Self {
         self.avec(uuid, |m| m.comportement = c);
@@ -139,6 +153,18 @@ impl Monde {
     /// Met un membre hors service dès maintenant, sans fin (panne initiale).
     pub fn panne(&self, uuid: &str) -> &Self {
         self.avec(uuid, |m| m.hors.push((Instant::now(), None)));
+        self
+    }
+    /// Le membre est réparé : comportement normal, intervalle ouvert refermé (panne de départ ou échec d'une opération précédente).
+    pub fn reparer(&self, uuid: &str) -> &Self {
+        self.avec(uuid, |m| {
+            m.comportement = ComportementMonde::Normal;
+            m.redemarrages = 0;
+            let now = Instant::now();
+            for h in m.hors.iter_mut().filter(|h| h.1.is_none()) {
+                h.1 = Some(now);
+            }
+        });
         self
     }
     /// Variante rapide : le groupe met `d` à converger après le retour d'un membre.
@@ -234,6 +260,10 @@ impl FakeCoolifyCluster {
             });
         }
         m.redemarrages += 1;
+        // Un redémarrage répare d'abord un conteneur tombé (intervalle ouvert) avant de le remettre hors service le temps du redémarrage.
+        for h in m.hors.iter_mut().filter(|h| h.1.is_none()) {
+            h.1 = Some(now);
+        }
         // Un redémarrage met le membre hors service : il revient après `arret`, sauf comportement contraire.
         match m.comportement {
             ComportementMonde::NeJamaisSain => m.hors.push((now, None)),
@@ -248,7 +278,7 @@ impl FakeCoolifyCluster {
             }
             ComportementMonde::RetombeApres => {
                 m.hors.push((now, Some(now + m.arret)));
-                m.retombe_a = Some(now + m.arret + Duration::from_secs(5));
+                m.retombe_a = Some(now + m.arret + Duration::from_secs(15));
             }
             _ => m.hors.push((now, Some(now + m.arret))),
         }
@@ -350,7 +380,7 @@ impl Controles for FakeControles {
                             "connexion impossible depuis le deployer".into(),
                         )
                     }
-                    ComportementMonde::Oscille if m.sondes % 2 == 0 => {
+                    ComportementMonde::Oscille if m.redemarrages > 0 && m.sondes % 2 == 0 => {
                         return EtatControle::Ko("réponse 503".into())
                     }
                     _ => {}
@@ -374,6 +404,7 @@ impl Controles for FakeControles {
                 let vus = g
                     .membres
                     .values()
+                    .filter(|x| x.compte && x.groupe == m.groupe)
                     .filter(|x| {
                         Monde::sain_a(x, now)
                             && Monde::revenu_a(x, now).is_none_or(|r| now >= r + x.groupe_apres)
