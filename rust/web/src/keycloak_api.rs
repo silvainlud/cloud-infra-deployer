@@ -20,7 +20,7 @@ use deployer_application::keycloak::{
     AuditStore, KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
     KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
     KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
-    KeycloakSuppressionPipeline,
+    KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -140,6 +140,9 @@ pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistr
         .with(Arc::new(KeycloakSuppressionPipeline {
             service: kc.service.clone(),
         }))
+        .with(Arc::new(KeycloakSuppressionPreparationPipeline {
+            service: kc.service.clone(),
+        }))
         .with(Arc::new(KeycloakInjectionPipeline {
             service: kc.service.clone(),
         }))
@@ -177,8 +180,13 @@ pub(crate) fn exiger_reauth(
     headers: &axum::http::HeaderMap,
     pipeline: &str,
 ) -> Result<(), ApiError> {
-    use deployer_domain::keycloak::{PIPELINE_ADOPTION, PIPELINE_SUPPRESSION};
-    if pipeline != PIPELINE_ADOPTION && pipeline != PIPELINE_SUPPRESSION {
+    use deployer_domain::keycloak::{
+        PIPELINE_ADOPTION, PIPELINE_SUPPRESSION, PIPELINE_SUPPRESSION_PREPARATION,
+    };
+    if pipeline != PIPELINE_ADOPTION
+        && pipeline != PIPELINE_SUPPRESSION
+        && pipeline != PIPELINE_SUPPRESSION_PREPARATION
+    {
         return Ok(());
     }
     let Some(kc) = st.operations.keycloak.as_ref() else {

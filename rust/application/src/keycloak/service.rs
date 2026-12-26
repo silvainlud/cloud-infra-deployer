@@ -3,8 +3,9 @@ use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
     a_adopter, a_creer, a_supprimer, cibles, entree_minimale, planifier, realm_valide, reprendre,
-    souhaite, valeur_information, valider_depot, Action, ClientDecl, ClientObserve, LignePlan,
-    LigneRapport, Niveau, NouvelleEntree, Origine, Plan, Secret, StackFile, VariableCible,
+    souhaite, valeur_information, valider_depot, Action, ClientASupprimer, ClientDecl,
+    ClientObserve, LignePlan, LigneRapport, Niveau, NouvelleEntree, Origine, Plan, Secret,
+    StackFile, VariableCible,
 };
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
@@ -47,6 +48,14 @@ pub enum LienError {
     ConfirmationRequise { n: usize, seuil: usize },
     #[error("sélection invalide : {0}")]
     SelectionInvalide(String),
+    #[error("confirmation insuffisante : {0}")]
+    ConfirmationInsuffisante(String),
+    #[error(
+        "confirmation trop rapide : attendez encore {0} s après l'ouverture de l'étape finale"
+    )]
+    ConfirmationTropTot(u64),
+    #[error("suppression refusée : {0}")]
+    SuppressionRefusee(String),
     #[error("{deja} écriture(s) sur 24 h + {n} dépassent le plafond de {plafond} : confirmation forte requise")]
     PlafondJournalier {
         deja: usize,
@@ -83,6 +92,9 @@ impl LienError {
             LienError::ConfirmationRequise { .. } => "confirmation_requise",
             LienError::PlafondJournalier { .. } => "plafond_journalier",
             LienError::SelectionInvalide(_) => "selection_invalide",
+            LienError::ConfirmationInsuffisante(_) => "confirmation_insuffisante",
+            LienError::ConfirmationTropTot(_) => "confirmation_trop_tot",
+            LienError::SuppressionRefusee(_) => "suppression_refusee",
             LienError::EcritureEchouee { .. } => "ecriture_echouee",
             LienError::FichierNonModifiable(_) => "fichier_non_modifiable",
             LienError::Keycloak(_) => "keycloak_indisponible",
@@ -103,6 +115,9 @@ impl LienError {
             | LienError::PlanPerime
             | LienError::ConfirmationRequise { .. }
             | LienError::PlafondJournalier { .. }
+            | LienError::ConfirmationInsuffisante(_)
+            | LienError::ConfirmationTropTot(_)
+            | LienError::SuppressionRefusee(_)
             | LienError::FichierNonModifiable(_) => 409,
             LienError::SelectionInvalide(_) => 400,
             LienError::RealmNonCouvert(_) | LienError::RessourceInconnue(_) => 422,
@@ -130,6 +145,37 @@ pub struct KeycloakService {
     plans: Option<Arc<dyn PlanStore>>,
     /// Délai de base entre deux essais d'écriture d'une variable (croissant) ; nul dans les tests.
     pub delai_reprise: std::time::Duration,
+    /// Délai minimal entre l'ouverture de l'étape finale d'une suppression et son exécution (non contournable : vérifié ici).
+    pub delai_suppression: std::time::Duration,
+    /// Ouvertures de l'étape finale d'une suppression : `realm/client_id` → instant de l'ouverture.
+    ouvertures: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+}
+
+/// Durée de validité d'une ouverture de l'étape finale de suppression.
+const OUVERTURE_VALIDE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Confirmation forte d'une suppression : tout est revérifié côté serveur (jamais confiance à l'interface).
+#[derive(Debug, Clone, Default)]
+pub struct ConfirmationSuppression {
+    pub client_id: String,
+    pub realm: String,
+    /// Case « je comprends que c'est irréversible » cochée.
+    pub comprend: bool,
+}
+
+/// Impact d'une suppression, calculé à l'ouverture de l'étape finale (aucun secret).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ImpactSuppression {
+    pub realm: String,
+    pub client_id: String,
+    pub nom: Option<String>,
+    pub actif: bool,
+    pub redirections: Vec<String>,
+    pub fiche: FicheClient,
+    /// Variables d'environnement Coolify encore liées à ce client (état connu, sans valeur).
+    pub variables: Vec<String>,
+    pub delai_minimal_s: u64,
+    pub valide_minutes: u64,
 }
 
 impl KeycloakService {
@@ -155,6 +201,8 @@ impl KeycloakService {
             injection: None,
             plans: None,
             delai_reprise: std::time::Duration::from_secs(2),
+            delai_suppression: std::time::Duration::from_secs(5),
+            ouvertures: Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -1226,18 +1274,118 @@ impl KeycloakService {
         }
     }
 
-    /// Supprime un client orphelin créé par le deployer (administrateur Keycloak, confirmation = `client_id` tapé).
+    /// Vérifie qu'un client peut être supprimé (hors confirmation) et dit pourquoi sinon, avec la marche à suivre.
+    fn eligible_suppression(
+        vivant: &ClientObserve,
+        decls: &Declarations,
+        prot: &Protections,
+    ) -> Result<ClientASupprimer, LienError> {
+        a_supprimer(vivant, decls, prot, &vivant.client_id).map_err(|m| {
+            LienError::SuppressionRefusee(if m.contains("encore déclaré") {
+                format!("{m}. Pour le délier : retirez l'entrée du keycloak.yaml (assistant de liens puis pull request), attendez que le dépôt soit à jour, puis revenez ici.")
+            } else {
+                m
+            })
+        })
+    }
+
+    /// Ouvre l'étape finale d'une suppression : revérifie l'éligibilité, calcule l'impact (aucun secret) et enregistre l'ouverture
+    /// (le délai minimal court à partir d'ici). Journalisé dans l'audit.
+    pub async fn preparer_suppression(
+        &self,
+        realm: &str,
+        client_id: &str,
+        acteur: &str,
+        role: &str,
+    ) -> Result<ImpactSuppression, LienError> {
+        let (vivant, decls, prot, _) = self.client_vivant(realm, client_id).await?;
+        Self::eligible_suppression(&vivant, &decls, &prot)?;
+        let fiche = self.fiche_client(realm, client_id).await?;
+        let variables = match self.etat_variables().await {
+            Ok(v) => v
+                .into_iter()
+                .filter(|x| x.realm == realm && x.client_id == client_id)
+                .map(|x| format!("{}:{}", x.ressource, x.variable))
+                .collect(),
+            Err(_) => vec![],
+        };
+        self.ouvertures
+            .lock()
+            .unwrap()
+            .insert(format!("{realm}/{client_id}"), std::time::Instant::now());
+        if let Some((_, audit)) = self.ecriture.as_ref() {
+            audit
+                .ajouter(&self.entree(
+                    acteur,
+                    role,
+                    "supprimer",
+                    realm,
+                    client_id,
+                    "ouverture de l'étape finale de suppression",
+                    "ouverture",
+                ))
+                .map_err(|e| LienError::Interne(e.to_string()))?;
+        }
+        Ok(ImpactSuppression {
+            realm: realm.into(),
+            client_id: client_id.into(),
+            nom: vivant.nom.clone(),
+            actif: vivant.actif,
+            redirections: vivant.redirections.clone(),
+            fiche,
+            variables,
+            delai_minimal_s: self.delai_suppression.as_secs(),
+            valide_minutes: OUVERTURE_VALIDE.as_secs() / 60,
+        })
+    }
+
+    /// Supprime un client orphelin créé par le deployer (administrateur Keycloak). Confirmation forte revérifiée ici : `client_id` ET
+    /// realm retapés, case cochée, étape finale ouverte (préparation) depuis au moins `delai_suppression` et au plus 15 minutes.
     pub async fn supprimer(
         &self,
         realm: &str,
         client_id: &str,
-        confirmation: &str,
+        conf: &ConfirmationSuppression,
         acteur: &str,
         role: &str,
     ) -> Result<(), LienError> {
         let (vivant, decls, prot, _) = self.client_vivant(realm, client_id).await?;
-        let cible =
-            a_supprimer(&vivant, &decls, &prot, confirmation).map_err(LienError::Interne)?;
+        let cible = Self::eligible_suppression(&vivant, &decls, &prot)?;
+        if conf.client_id != client_id {
+            return Err(LienError::ConfirmationInsuffisante(
+                "retapez le client_id exact".into(),
+            ));
+        }
+        if conf.realm != realm {
+            return Err(LienError::ConfirmationInsuffisante(
+                "retapez le nom exact du realm".into(),
+            ));
+        }
+        if !conf.comprend {
+            return Err(LienError::ConfirmationInsuffisante(
+                "cochez la case de confirmation d'irréversibilité".into(),
+            ));
+        }
+        let cle = format!("{realm}/{client_id}");
+        let ouverte = self.ouvertures.lock().unwrap().get(&cle).copied();
+        let Some(ouverte) = ouverte else {
+            return Err(LienError::ConfirmationInsuffisante(
+                "étape finale non ouverte : relancez la préparation de la suppression".into(),
+            ));
+        };
+        let ecoule = ouverte.elapsed();
+        if ecoule > OUVERTURE_VALIDE {
+            self.ouvertures.lock().unwrap().remove(&cle);
+            return Err(LienError::ConfirmationInsuffisante(
+                "étape finale expirée (15 minutes) : recommencez".into(),
+            ));
+        }
+        if ecoule < self.delai_suppression {
+            return Err(LienError::ConfirmationTropTot(
+                (self.delai_suppression - ecoule).as_secs() + 1,
+            ));
+        }
+        self.ouvertures.lock().unwrap().remove(&cle);
         let (writer, audit) = self.ecriture.as_ref().expect("vérifié");
         let interne = |e: crate::AppError| LienError::Interne(e.to_string());
         let diff = "suppression du client".to_string();

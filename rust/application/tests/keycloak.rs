@@ -634,7 +634,7 @@ async fn adoption_et_suppression_exigent_le_mode_ecriture_les_bons_clients_et_so
     );
     assert_eq!(
         e.service
-            .supprimer("Silvain.Eu", "orphelin", "orphelin", "a", "adm")
+            .supprimer("Silvain.Eu", "orphelin", &conf_ok("orphelin"), "a", "adm")
             .await
             .unwrap_err(),
         LienError::ModeNonEcriture
@@ -668,14 +668,30 @@ async fn adoption_et_suppression_exigent_le_mode_ecriture_les_bons_clients_et_so
     assert_eq!(e.writer.appels(), vec!["adopter Silvain.Eu/bield"]);
 
     // suppression : mauvaise confirmation, client encore déclaré, client non marqué, puis orphelin confirmé
+    let mut e = e;
+    e.service.delai_suppression = std::time::Duration::ZERO;
     for (id, conf) in [
         ("orphelin", "autre"),
         ("dozzle", "dozzle"),
         ("authentik-prod", "authentik-prod"),
     ] {
+        let _ = e
+            .service
+            .preparer_suppression("Silvain.Eu", id, "a", "adm")
+            .await;
         assert!(
             e.service
-                .supprimer("Silvain.Eu", id, conf, "a", "adm")
+                .supprimer(
+                    "Silvain.Eu",
+                    id,
+                    &ConfirmationSuppression {
+                        client_id: conf.into(),
+                        realm: "Silvain.Eu".into(),
+                        comprend: true
+                    },
+                    "a",
+                    "adm"
+                )
                 .await
                 .is_err(),
             "{id}"
@@ -683,15 +699,116 @@ async fn adoption_et_suppression_exigent_le_mode_ecriture_les_bons_clients_et_so
     }
     assert_eq!(e.writer.appels().len(), 1);
     e.service
-        .supprimer("Silvain.Eu", "orphelin", "orphelin", "ludwig", "adm")
+        .preparer_suppression("Silvain.Eu", "orphelin", "ludwig", "adm")
+        .await
+        .unwrap();
+    e.service
+        .supprimer(
+            "Silvain.Eu",
+            "orphelin",
+            &conf_ok("orphelin"),
+            "ludwig",
+            "adm",
+        )
         .await
         .unwrap();
     assert_eq!(e.writer.appels()[1], "supprimer Silvain.Eu/orphelin");
     let a = e.audit.dernieres(20).unwrap();
-    assert_eq!(a.len(), 4);
+    assert_eq!(a.len(), 6);
     assert!(a
         .iter()
         .all(|x| x.entree.acteur == "ludwig" || x.entree.acteur == "a"));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+}
+
+fn conf_ok(id: &str) -> ConfirmationSuppression {
+    ConfirmationSuppression {
+        client_id: id.into(),
+        realm: "Silvain.Eu".into(),
+        comprend: true,
+    }
+}
+
+#[tokio::test]
+async fn la_suppression_exige_une_confirmation_forte_revérifiee_par_le_serveur() {
+    let mut e = prepare(Mode::Ecriture);
+    e.service.delai_suppression = std::time::Duration::from_secs(3600);
+    let code = |r: Result<(), LienError>| r.unwrap_err().code();
+    // sans ouverture de l'étape finale
+    assert_eq!(
+        code(
+            e.service
+                .supprimer("Silvain.Eu", "orphelin", &conf_ok("orphelin"), "a", "adm")
+                .await
+        ),
+        "confirmation_insuffisante"
+    );
+    // ouverture : l'impact ne contient aucun secret ; la suppression est trop rapide
+    let impact = e
+        .service
+        .preparer_suppression("Silvain.Eu", "orphelin", "a", "adm")
+        .await
+        .unwrap();
+    assert_eq!(impact.client_id, "orphelin");
+    assert_eq!(impact.delai_minimal_s, 3600);
+    assert!(!serde_json::to_string(&impact)
+        .unwrap()
+        .to_lowercase()
+        .contains("secret\":\""));
+    assert_eq!(
+        code(
+            e.service
+                .supprimer("Silvain.Eu", "orphelin", &conf_ok("orphelin"), "a", "adm")
+                .await
+        ),
+        "confirmation_trop_tot"
+    );
+    // sans ressaisie du realm, sans case, mauvais client_id : refus avec le bon code
+    e.service.delai_suppression = std::time::Duration::ZERO;
+    for conf in [
+        ConfirmationSuppression {
+            realm: "autre".into(),
+            ..conf_ok("orphelin")
+        },
+        ConfirmationSuppression {
+            comprend: false,
+            ..conf_ok("orphelin")
+        },
+        conf_ok("orphelinx"),
+    ] {
+        assert_eq!(
+            code(
+                e.service
+                    .supprimer("Silvain.Eu", "orphelin", &conf, "a", "adm")
+                    .await
+            ),
+            "confirmation_insuffisante"
+        );
+    }
+    assert_eq!(e.writer.appels().len(), 0, "rien n'a été écrit");
+    // client système, client lié dans un keycloak.yaml : refusés dès la préparation, avec la marche à suivre
+    for id in ["account", "authentik-prod"] {
+        let err = e
+            .service
+            .preparer_suppression("Silvain.Eu", id, "a", "adm")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "suppression_refusee", "{id}");
+    }
+    // succès, puis l'ouverture est consommée : une seconde suppression exige une nouvelle ouverture
+    e.service
+        .supprimer("Silvain.Eu", "orphelin", &conf_ok("orphelin"), "a", "adm")
+        .await
+        .unwrap();
+    assert_eq!(e.writer.appels(), vec!["supprimer Silvain.Eu/orphelin"]);
+    assert_eq!(
+        code(
+            e.service
+                .supprimer("Silvain.Eu", "orphelin", &conf_ok("orphelin"), "a", "adm")
+                .await
+        ),
+        "confirmation_insuffisante"
+    );
     assert_eq!(e.audit.verifier().unwrap(), Ok(()));
 }
 

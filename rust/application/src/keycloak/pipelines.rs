@@ -1,5 +1,5 @@
 use super::drafts::KeycloakLinkDrafts;
-use super::service::{KeycloakService, LienError};
+use super::service::{ConfirmationSuppression, ImpactSuppression, KeycloakService, LienError};
 use crate::compliance::ComplianceService;
 use crate::confirmations::ProposeError;
 use crate::pipelines::{parallel_key, Pipeline, RunContext, StepOutcome};
@@ -531,7 +531,6 @@ impl Pipeline for KeycloakAdoptionPipeline {
         let p = ctx.params().clone();
         let texte = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (realm, client_id) = (texte("realm"), texte("client_id"));
-        let _ = &texte("confirmation");
         let par = ctx.actor();
         let r: Result<(), LienError> = ctx
             .step_with("Adopter un client Keycloak", async {
@@ -567,10 +566,10 @@ impl Pipeline for KeycloakSuppressionPipeline {
         PipelineSpec {
             id: deployer_domain::keycloak::PIPELINE_SUPPRESSION.into(),
             title: "Supprimer un client Keycloak".into(),
-            description: "Supprime un client créé par le deployer et retiré de tout keycloak.yaml. Administrateur Keycloak ; mode ecriture ; confirmation = client_id tapé.".into(),
+            description: "Supprime un client créé par le deployer et retiré de tout keycloak.yaml. Administrateur Keycloak ; mode ecriture ; connexion récente ; confirmation forte (client_id et realm retapés, case cochée, étape finale ouverte par keycloak-suppression-preparation depuis au moins quelques secondes).".into(),
             launchable: true,
             read_only: false,
-            inputs: vec![InputSpec::new("realm", "string", true, "Realm du client."), InputSpec::new("client_id", "string", true, "client_id Keycloak."), InputSpec::new("confirmation", "string", true, "Retapez le client_id pour confirmer.")],
+            inputs: vec![InputSpec::new("realm", "string", true, "Realm du client."), InputSpec::new("client_id", "string", true, "client_id Keycloak."), InputSpec::new("confirmation", "string", true, "Retapez le client_id pour confirmer."), InputSpec::new("confirmation_realm", "string", true, "Retapez le nom du realm pour confirmer."), InputSpec::new("comprend", "boolean", true, "Case cochée : la suppression est irréversible.")],
         }
     }
     fn concurrency_key(&self, _p: &Value) -> String {
@@ -583,19 +582,17 @@ impl Pipeline for KeycloakSuppressionPipeline {
         let p = ctx.params().clone();
         let texte = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (realm, client_id) = (texte("realm"), texte("client_id"));
-        let _ = &texte("confirmation");
+        let conf = ConfirmationSuppression {
+            client_id: texte("confirmation"),
+            realm: texte("confirmation_realm"),
+            comprend: p.get("comprend").and_then(Value::as_bool).unwrap_or(false),
+        };
         let par = ctx.actor();
         let r: Result<(), LienError> = ctx
             .step_with("Supprimer un client Keycloak", async {
                 match self
                     .service
-                    .supprimer(
-                        &realm,
-                        &client_id,
-                        &texte("confirmation"),
-                        &par,
-                        "administrateur-keycloak",
-                    )
+                    .supprimer(&realm, &client_id, &conf, &par, "administrateur-keycloak")
                     .await
                 {
                     Ok(()) => Ok((Ok(()), StepOutcome::ok(format!("{realm}/{client_id}")))),
@@ -609,6 +606,58 @@ impl Pipeline for KeycloakSuppressionPipeline {
                 steps: ctx.steps.lock().unwrap().clone(),
                 findings: vec![],
                 result: json!({"realm": realm, "client_id": client_id}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}
+
+/// Ouvre l'étape finale d'une suppression (administrateur Keycloak, connexion récente) : impact, sans aucune écriture dans Keycloak.
+pub struct KeycloakSuppressionPreparationPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakSuppressionPreparationPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_SUPPRESSION_PREPARATION.into(),
+            title: "Préparer la suppression d'un client Keycloak".into(),
+            description: "Revérifie qu'un client peut être supprimé, calcule l'impact (redirections, rôles, mappers, variables) et démarre le délai minimal avant la suppression. N'écrit rien dans Keycloak.".into(),
+            launchable: true,
+            read_only: true,
+            inputs: vec![InputSpec::new("realm", "string", true, "Realm du client."), InputSpec::new("client_id", "string", true, "client_id Keycloak.")],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        crate::pipelines::validate_inputs(&self.spec().inputs, params)
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let p = ctx.params().clone();
+        let texte = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (realm, client_id) = (texte("realm"), texte("client_id"));
+        let par = ctx.actor();
+        let r: Result<ImpactSuppression, LienError> = ctx
+            .step_with("Calculer l'impact de la suppression", async {
+                match self
+                    .service
+                    .preparer_suppression(&realm, &client_id, &par, "administrateur-keycloak")
+                    .await
+                {
+                    Ok(i) => Ok((Ok(i), StepOutcome::ok(format!("{realm}/{client_id}")))),
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(i) => Report {
+                summary: format!("suppression préparée : {realm}/{client_id}"),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({ "impact": i }),
             },
             Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
         })

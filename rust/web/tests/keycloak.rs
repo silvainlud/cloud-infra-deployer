@@ -321,6 +321,7 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
         "keycloak-plan",
         "keycloak-application",
         "keycloak-suppression",
+        "keycloak-suppression-preparation",
     ] {
         let (s, v) = envoyer(
             &e.gw,
@@ -542,7 +543,11 @@ async fn l_application_exige_le_droit_keycloak_le_mode_ecriture_et_l_audit_est_r
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["erreur"]["code"], "mode_ecriture_requis");
     // adoption et suppression : administrateur seulement (l'opérateur est refusé)
-    for p in ["keycloak-adoption", "keycloak-suppression"] {
+    for p in [
+        "keycloak-adoption",
+        "keycloak-suppression",
+        "keycloak-suppression-preparation",
+    ] {
         let (s, _) = lancer(
             &e,
             &e.op_keycloak,
@@ -610,7 +615,11 @@ async fn mode_off_refuse_et_les_routes_exigent_une_session() {
 async fn adoption_et_suppression_exigent_une_connexion_recente() {
     let e = env_avec(Mode::Ecriture, 5);
     std::thread::sleep(std::time::Duration::from_millis(30));
-    for p in ["keycloak-adoption", "keycloak-suppression"] {
+    for p in [
+        "keycloak-adoption",
+        "keycloak-suppression",
+        "keycloak-suppression-preparation",
+    ] {
         let (s, r) = lancer(
             &e,
             &e.admin_keycloak,

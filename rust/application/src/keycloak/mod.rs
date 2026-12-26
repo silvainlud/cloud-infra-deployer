@@ -15,11 +15,14 @@ pub use fake::{
 pub use pipelines::{
     KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
     KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
-    KeycloakReadPipeline, KeycloakSuppressionPipeline,
+    KeycloakReadPipeline, KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
 };
 pub use ports::{
     AuditStore, ConfigSource, Constat, CoolifyVariables, EtatVariable, KeycloakConfig,
     KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, PlanStore,
     RessourceCoolify, StackDeclaration,
 };
-pub use service::{KeycloakService, LienError, LienPrepare, LigneVariable};
+pub use service::{
+    ConfirmationSuppression, FicheClient, ImpactSuppression, KeycloakService, LienError,
+    LienPrepare, LigneVariable,
+};
