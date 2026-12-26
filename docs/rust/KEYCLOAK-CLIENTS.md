@@ -81,16 +81,19 @@ Les protections intégrées au code ne peuvent pas être retirées par un fichie
 | Classe | Définition | Écriture ? |
 |---|---|---|
 | `systeme` | voir §5.2 | **jamais** : aucune route, aucun bouton, aucune méthode du port ne l'accepte |
-| `gere` | attribut `deployer.managed=true` + `deployer.id=<id logique>` valide, unique dans le realm, **et** client déclaré dans un `keycloak.yaml` du clone lu (même `id`, même realm) | oui, uniquement les champs déclarés |
+| `gere` | attribut `deployer.managed=true` + `deployer.id=<id logique>` présents, **et** realm + `id` logique concordant avec un client déclaré dans un `keycloak.yaml` du clone lu, `id` unique | oui, uniquement les champs déclarés |
 | `non_lie` | ni système ni géré | pas de modification ; actions : lier, adopter, supprimer |
-| `a_examiner` | attribut `deployer.managed` présent mais `deployer.id` absent, en double ou invalide, ou `id` déclaré dans un autre realm que celui du client | **aucune** écriture jusqu'à résolution manuelle (corriger ou retirer l'attribut dans Keycloak) |
+| `a_examiner` | attribut `deployer.managed` présent mais client **absent de tout** `keycloak.yaml`, ou `deployer.id` **en double** (ou manquant / déclaré dans un autre realm) | **aucune** écriture jusqu'à résolution manuelle (déclarer le client, ou corriger / retirer l'attribut dans Keycloak) |
+
+**Règle absolue : `systeme` gagne toujours, même si le client porte l'attribut `deployer.managed`.** L'ordre d'évaluation est fixe : système, puis attribut, puis déclaration.
 
 La classification est une **fonction pure du domaine** (`classify(client, declarations, protections) -> Classe`) évaluée à chaque lecture **et de nouveau juste avant chaque écriture** (relecture du client vivant : parade au TOCTOU).
 **Retenue : attribut Keycloak seul.** Compensations de sa faiblesse (n'importe quel détenteur de `manage-clients` peut le poser) :
 - la classe `systeme` est évaluée **avant** l'attribut : poser `deployer.managed` sur un client intégré ou sur un client d'accès ne l'ouvre jamais à l'écriture ;
 - l'attribut seul ne suffit pas : le client doit aussi être **déclaré** dans un `keycloak.yaml` (relu depuis le clone, pipeline interface uniquement) et le plan ne touche que les champs déclarés ;
-- l'attribut n'est posé que par le deployer (action « adopter », confirmée) ; tout changement de cet attribut par un autre acteur est visible dans les Admin Events Keycloak (alerte à prévoir) ;
-- `kc_clients` (§7) n'est plus une source de propriété mais un **cache d'inventaire** reconstruit à chaque lecture : perdre la base ne perd aucune propriété.
+- l'attribut n'est posé que par le deployer, par l'action « adopter », **réservée à l'administrateur Keycloak** et confirmée ; tout attribut apparu hors audit du deployer est signalé par l'inventaire (et visible dans les Admin Events Keycloak) ;
+- première écriture sur un client portant la marque **sans historique dans l'audit du deployer** : plan et confirmation renforcée obligatoires, rien d'automatique ;
+- `kc_clients` (§7) est un **cache d'affichage et de liens**, jamais utilisé pour autoriser une écriture : perdre la base ne perd aucune propriété.
 
 Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, créé uniquement par `classify`) : on ne peut pas écrire sur autre chose, le compilateur l'interdit.
 
@@ -140,12 +143,11 @@ clients:
       redirections: [https://dozzle.silvain.eu/api/auth/callback]
       deconnexion:  [https://dozzle.silvain.eu/login]
       origines:     [https://dozzle.silvain.eu]    # défaut : [racine]
-    secret:                       # absent pour un client public
-      destination:
-        coolify: INFRA            # équipe (paire COOLIFY_<NOM>_URL / _TOKEN)
-        ressource: sauzxqgxemwyjdd0blovklpe   # ou référence au .coolify.yaml de la stack
-        variable: DOZZLE_AUTH_OIDC_CLIENT_SECRET
-      rotation: manuelle          # manuelle (défaut) ; pas de rotation automatique
+    injection:                    # variables Coolify alimentées (détail §6.6) ; absent pour une stack configurée à la main
+      coolify: INFRA
+      ressource: sauzxqgxemwyjdd0blovklpe
+      variables: { client_secret: DOZZLE_AUTH_OIDC_CLIENT_SECRET }
+    rotation: manuelle            # manuelle (défaut) ; pas de rotation automatique
     roles:                        # rôles de CLIENT
       client: [viewer, download, actions, shell, notifications, all]
       supprimer_orphelins: false  # défaut : ne supprime jamais un rôle non déclaré
@@ -158,7 +160,7 @@ clients:
     ressource: project/bield
     profil: web-confidentiel
     urls: { racine: https://bield.silvain.eu, redirections: [https://bield.silvain.eu/auth/oidc/callback] }
-    secret: { destination: { coolify: PROJECT, ressource: <uuid>, variable: BIELD_OIDC_CLIENT_SECRET } }
+    injection: { coolify: PROJECT, ressource: <uuid>, variables: { client_secret: BIELD_OIDC_CLIENT_SECRET } }
     mappers:
       - roles-realm: { claim: roles, multivalue: true, id_token: true }   # « juste un mapper de rôles », rien d'autre
     prerequis:                    # vérifié en lecture seule, jamais créé par le deployer
@@ -212,20 +214,21 @@ Un champ hors liste = erreur de validation avec le chemin fautif (jamais ignoré
 ### 6.5 Validation
 
 - Commande locale `valider-keycloak <fichiers…> [--central f]` (comme `valider-crons`) : schéma, unicité des `id` et `client_id` par realm, realms connus, interdits du §5.3, destinations de secret connues du catalogue, aucun client système visé.
+- Variables d'injection : seules les variables déclarées sont touchées ; `ecrire` vaut `false` par défaut pour les valeurs non secrètes, `true` pour le secret ; `ecrire: false` sur `client_secret` est refusé (sinon le client serait créé sans secret exploitable).
 - La **même validation** s'exécute à la planification, sur ce que le deployer lit **dans son clone** : une validation côté dépôt ne dispense jamais d'une validation côté deployer.
 
 ### 6.6 Variables d'environnement injectées dans les ressources Coolify
 
-Principe : le deployer **n'invente aucun nom de variable**. Chaque variable qu'il écrit est déclarée dans `keycloak.yaml`, doit déjà exister dans le `compose.yaml` de la stack, et seules les variables déclarées sont écrites (liste fermée par client, vérifiée par `valider-keycloak`).
+Principe : le deployer **n'invente aucun nom de variable**. Chaque variable qu'il lit ou écrit est déclarée dans `keycloak.yaml` et doit déjà exister dans le `compose.yaml` de la stack (liste fermée par client, vérifiée par `valider-keycloak`). **Par défaut, seul le secret est écrit** ; les valeurs non secrètes sont seulement **vérifiées** (état `ok` / `divergent`, divergence signalée dans le plan) ; elles ne sont écrites que si la déclaration porte `ecrire: true`. Forme courte `clé: NOM` = `{ nom: NOM }` avec ce défaut (`ecrire` vaut `true` pour `client_secret`, `false` pour les autres).
 
 ```yaml
     injection:                     # absent = rien n'est écrit dans Coolify (le client est créé, la stack est configurée à la main)
       coolify: INFRA               # équipe (paire COOLIFY_<NOM>_URL / _TOKEN)
       ressource: sauzxqgxemwyjdd0blovklpe
       variables:                   # clé = information Keycloak, valeur = nom de la variable Coolify
-        client_secret: DOZZLE_AUTH_OIDC_CLIENT_SECRET   # secret : sensible, voir §10
-        client_id:     DOZZLE_AUTH_OIDC_CLIENT_ID       # non secret
-        issuer:        DOZZLE_AUTH_OIDC_ISSUER          # https://auth.silvain.eu/realms/<realm>
+        client_secret: DOZZLE_AUTH_OIDC_CLIENT_SECRET   # secret : écrit par défaut, voir §10
+        client_id:     { nom: DOZZLE_AUTH_OIDC_CLIENT_ID, ecrire: false }   # non secret : vérifiée seulement (défaut)
+        issuer:        { nom: DOZZLE_AUTH_OIDC_ISSUER, ecrire: true }       # écriture explicitement demandée
 ```
 
 Informations injectables (liste fermée) :
@@ -242,7 +245,7 @@ Informations injectables (liste fermée) :
 
 Règles :
 
-- **Seul `client_secret` est secret** ; les autres sont écrites en clair (non sensibles, affichables).
+- **Seul `client_secret` est secret** ; les autres, non sensibles, sont écrites en clair uniquement avec `ecrire: true`, sinon simplement comparées.
 - Les noms de variables suivent la convention **déjà utilisée par la stack** (ex. `OIDC_CLIENT_SECRET`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, `BIELD_OIDC_CLIENT_SECRET`) : le compose reste la référence, le deployer s'y adapte, pas l'inverse.
 - Une variable absente du compose (nom inconnu) ou déjà gérée par une autre entrée est **refusée à la validation** ; une variable de Coolify non déclarée n'est jamais modifiée ni supprimée.
 - Un client **public** (`spa-public-pkce`) n'a pas de `client_secret` : le déclarer est une erreur.
@@ -257,7 +260,7 @@ Aucun secret, aucune valeur de secret, aucune empreinte de secret.
 | Table | Colonnes principales | Rôle |
 |---|---|---|
 | `kc_realms` | `realm` (PK), `base_url`, `acces_client_id`, `couvert`, `lu_a` | realms connus (venus du fichier central), dernier inventaire |
-| `kc_clients` | `realm`, `uuid_kc` (PK composite), `client_id`, `classe`, `raison_classe`, `id_logique` (nullable), `ressource` (nullable), `mode_lien` (`aucun`/`observe`/`gere`), `hash_declare` (hash des champs déclarés appliqués), `vu_a`, `absent_depuis` | état connu de chaque client (cache d'inventaire reconstructible (la propriété vit dans Keycloak, attribut `deployer.managed`)) |
+| `kc_clients` | `realm`, `uuid_kc` (PK composite), `client_id`, `classe`, `raison_classe`, `id_logique` (nullable), `ressource` (nullable), `mode_lien` (`aucun`/`observe`/`gere`), `vu_a`, `absent_depuis` | cache d'affichage et de liens, reconstructible ; **jamais** utilisé pour autoriser une écriture (la propriété vit dans Keycloak, attribut `deployer.managed`, et la classe est recalculée sur le client vivant) |
 | `kc_liens` | `realm`, `client_id`, `ressource`, `cree_par`, `cree_a` | liens manuels (client non lié → ressource) sans effet sur Keycloak |
 | `kc_roles` | `realm`, `client_id`, `role`, `gere_par_deployer` | rôles de client créés par le deployer (seuls ceux-là sont supprimables avec `supprimer_orphelins`) |
 | `kc_secrets_etat` | `realm`, `client_id`, `etat` (`ok`/`divergent`/`absent`/`inconnu`), `verifie_a`, `ecrit_a`, `cible` (équipe, ressource, variable) | **état seulement** du secret, jamais la valeur |
@@ -398,6 +401,7 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 | T12 | SSRF / injection par le realm ou l'URL | appels vers une cible arbitraire | realms et `base_url` viennent uniquement du fichier central + environnement ; noms de realm validés (liste blanche) ; échappement des segments d'URL |
 | T13 | Dérive du schéma Keycloak (mise à jour 26.x) | écritures incorrectes | adaptateur testé contre un Keycloak réel (conteneur) en CI ; version vérifiée à la lecture (refus d'écrire si version majeure inconnue) |
 | T14 | Écriture involontaire en mode lecture | modification imprévue | `MODE=lecture` : le port d'écriture est une implémentation « refus » injectée à la composition (pas un simple `if`) |
+| T15 | Marque `deployer.managed` posée par quelqu'un d'autre sur un client | prise de contrôle d'un client existant par le deployer, ou fausse impression de propriété | `systeme` prioritaire (aucune marque n'ouvre un client système) ; adoption réservée à l'administrateur Keycloak ; audit de toute écriture ; attribut apparu hors audit du deployer = alerte de l'inventaire ; plan et confirmation avant première écriture sur un client marqué sans historique dans l'audit ; client absent de tout `keycloak.yaml` ou `id` en double = `a_examiner`, aucune écriture |
 
 ## 12. Découpage en étapes (chacune livrable seule)
 
