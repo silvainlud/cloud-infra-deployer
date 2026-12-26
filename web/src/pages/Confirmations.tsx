@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
-import ValidationBrouillon from "../components/ValidationBrouillon";
+import { BarreBrouillon } from "../components/ValidationBrouillon";
 import EnTete, { type Pastille } from "../components/EnTete";
 import type { ConfirmationElement, ConfirmationState, Me } from "../types";
 
@@ -112,9 +112,7 @@ export default function Confirmations({ me }: { me: Me }) {
             {shown.map((e) => <Card key={e.id} e={e} canDecide={isAdmin} busy={busy === e.id} onDecide={(dec) => decide(e.id, dec)} />)}
           </div>
         )}
-      <ValidationBrouillon titre="Confirmations" suivi={d} canEdit={isAdmin}
-        elements={v.elements.filter((e) => e.etat !== "en_attente" && !e.proposee).map((e) => ({ id: e.id, titre: e.title, detail: `${e.etat === "confirme" ? "Confirmé" : "Infirmé"} · ${e.file}:${e.line}` }))}
-        retirer={(id) => decide(id, "attente")} creer={api.proposePr} apresCreation={() => Promise.all([q.reload(), t.reload()])} />
+      <BarreBrouillon titre="Confirmations" nombre={d.total} vers="/confirmations/valider" />
     </div>
   );
 }

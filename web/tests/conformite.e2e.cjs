@@ -33,6 +33,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   else {
     await choisir.click(); await p.waitForTimeout(300);
     const dlg = p.getByTestId('assistant-liaison');
+    chk('assistant en pleine page (adresse /liens-coolify/lier), pas de modale', /\/liens-coolify\/lier\?stack=/.test(p.url()) && (await p.locator('dialog[open], .modal-open').count()) === 0);
     chk('assistant ouvert, aucun <select> natif', (await dlg.count()) === 1 && (await dlg.locator('select').count()) === 0 && (await p.locator('main select').count()) === 0);
     chk('fil d\'étapes : 5 étapes', (await dlg.getByTestId('assistant-fil').locator('li').count()) === 5);
     chk('étape équipe : « project » et « infra », libellé project', (await dlg.getByTestId('assistant-option').count()) === 2 && /project/.test(await dlg.getByTestId('assistant-liste').innerText()) && !/projet/.test(await dlg.getByTestId('assistant-liste').innerText()));
@@ -46,7 +47,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     chk('ressources du projet/environnement, regroupées par type, une grisée ailleurs', (await dlg.getByTestId('assistant-option').count()) >= 1);
     await dlg.locator('[data-etape=projet]').click(); await p.waitForTimeout(200);
     chk('fil cliquable : retour au projet sans saut automatique', (await dlg.getByTestId('assistant-option').count()) === 2);
-    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(900);
     chk('Échap ferme l\'assistant, rien au brouillon', (await p.getByTestId('assistant-liaison').isVisible()) === false && (await p.getByTestId('pastille-brouillon').getAttribute('data-nombre')) === '0');
   }
   const add = p.locator('[data-stack="project/deployer/ui"]').getByTestId('ajouter');
@@ -64,7 +65,8 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     await p.keyboard.press('Enter'); await p.waitForTimeout(400);
     chk('aperçu du fichier avant ajout', (await w.getByTestId('diff-choix').count()) === 1);
     await p.keyboard.press('Enter'); await p.waitForTimeout(600);
-    chk('assistant fermé après ajout', (await p.getByTestId('assistant-liaison').isVisible()) === false);
+    await p.waitForTimeout(600);
+    chk('assistant fermé après ajout : retour à la page Liens Coolify', (await p.getByTestId('assistant-liaison').isVisible()) === false && /\/liens-coolify$/.test(p.url()));
     chk('stack au brouillon', (await p.locator('[data-stack="project/deployer/ui"]').getByTestId('dans-brouillon').count()) === 1);
     await p.locator('[data-stack="data2/pelican"]').getByTestId('ajouter').click(); await p.waitForTimeout(500);
     chk('Liens Coolify : 2 stacks au brouillon, confirmation simple', (await p.getByTestId('pastille-brouillon').getAttribute('data-nombre')) === '2' && (await p.getByTestId('ajoute').count()) === 1 && (await p.locator('main a[href="/confirmations"]').count()) === 0);
@@ -75,19 +77,21 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     chk('barre fixe « Valider le brouillon (1) » bien visible', /Valider le brouillon \(1\)/.test(await p.getByTestId('ouvrir-wizard').innerText()));
     chk('aucun lien ni texte vers la page Confirmations', (await p.locator('main a[href="/confirmations"]').count()) === 0 && !/confirmation/i.test(await p.locator('main').innerText()));
     chk('pas de bouton « Ouvrir la PR » avant création', (await p.getByTestId('ouvrir-pr').count()) === 0);
-    await p.getByTestId('ouvrir-wizard').click(); await p.waitForTimeout(300);
+    await p.getByTestId('ouvrir-wizard').click(); await p.waitForTimeout(700);
     const wz = p.getByTestId('wizard');
+    chk('validation en pleine page (/liens-coolify/valider), pas de modale', /\/liens-coolify\/valider/.test(p.url()) && (await p.locator('dialog[open], .modal-open').count()) === 0);
     chk('assistant ouvert : fil de 5 étapes, étape 1 active', (await wz.locator('[data-testid=wizard-etapes] button').count()) === 5 && (await wz.locator('[data-etape="1"][aria-current=step]').count()) === 1);
     chk('récapitulatif : l\'élément du brouillon, retirable', (await wz.getByTestId('recap-element').count()) === 1 && /project\/deployer\/ui/.test(await wz.getByTestId('recap-element').innerText()) && (await wz.getByTestId('recap-retirer').count()) === 1);
-    chk('étapes suivantes non cliquables avant d\'y être passé', await wz.locator('[data-etape="3"]').isDisabled());
+    chk('résultat non accessible avant la création', await wz.locator('[data-etape="5"]').isDisabled());
     await wz.getByTestId('wizard-suivant').click(); await p.waitForTimeout(200);
     chk('étape 2 : diff du fichier .coolify.yaml avant/après', (await wz.getByTestId('diff-fichier').count()) === 1 && /coolify\.yaml/.test(await wz.getByTestId('diff-fichier').innerText()) && (await wz.getByTestId('diff-global').count()) >= 1);
     await wz.getByTestId('wizard-suivant').click(); await p.waitForTimeout(200);
     chk('étape 3 : vérifications listées', (await wz.getByTestId('verif').count()) >= 4);
     if (SC === 'sans-jeton') {
       chk('sans jeton : erreur bloquante DEPLOY_GITHUB_TOKEN, suite impossible', (await wz.locator('[data-testid=verif][data-niveau=error]').count()) >= 1 && /DEPLOY_GITHUB_TOKEN/.test(await wz.getByTestId('etape-verifs').innerText()) && (await wz.getByTestId('wizard-suivant').isDisabled()));
-      await p.keyboard.press('Escape'); await p.waitForTimeout(500);
-      chk('Échap ferme l\'assistant', (await wz.evaluate((d) => d.open)) === false);
+      chk('l\'étape est dans l\'adresse', /etape=verifs/.test(p.url()));
+      await p.keyboard.press('Escape'); await p.waitForTimeout(700);
+      chk('Échap revient à Liens Coolify', /\/liens-coolify$/.test(p.url()) && (await p.getByTestId('wizard').count()) === 0);
     } else {
       await wz.getByTestId('wizard-suivant').click(); await p.waitForTimeout(200);
       chk('étape 4 : titre pré-rempli', /Liens Coolify : 1 changement/.test(await wz.getByTestId('pr-titre').innerText()));
@@ -97,7 +101,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
       await p.screenshot({ path: C + 'liens-wizard.png' });
       await wz.getByTestId('proposer-pr').click(); await p.waitForTimeout(1500);
       chk('étape 5 : pull request créée #42', /#42/.test(await wz.getByTestId('pr-creee').innerText()) && (await wz.getByTestId('ouvrir-pr-wizard').getAttribute('href')) === 'https://github.com/silvainlud/cloud-infra/pull/42');
-      await wz.getByTestId('wizard-terminer').click(); await p.waitForTimeout(500);
+      await wz.getByTestId('wizard-terminer').click(); await p.waitForTimeout(1200);
       chk('bouton « Ouvrir la PR » dans l\'en-tête, brouillon vidé, barre disparue', (await p.getByTestId('ouvrir-pr').getAttribute('href')) === 'https://github.com/silvainlud/cloud-infra/pull/42' && (await p.getByTestId('pastille-brouillon').getAttribute('data-nombre')) === '0' && (await p.getByTestId('barre-brouillon').count()) === 0);
       chk('cartes proposées avec le lien de la PR', (await p.locator('[data-stack="project/deployer/ui"]').getByTestId('pr-lien').count()) === 1);
     }

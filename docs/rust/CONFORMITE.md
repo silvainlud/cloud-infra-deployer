@@ -18,11 +18,15 @@ Rien n'est partagé entre les deux pages : ni lien de navigation, ni compteur, n
 ## Interface
 
 En-tête discret sur une ligne (`EnTete`) : titre, pastilles de comptage (dont « au brouillon »), bouton « Ouvrir la PR » dès qu'une pull request existe, chevron pour
-déplier le détail. Dès qu'un élément est au brouillon, une **barre fixe en bas** affiche « Valider le brouillon (N) » ; elle ouvre l'**assistant de validation**
-(`ValidationBrouillon`, même composant des deux côtés, chacun avec SON brouillon) en cinq étapes, fil cliquable en arrière, clavier, Échap pour fermer :
+déplier le détail. Dès qu'un élément est au brouillon, une **barre fixe en bas** affiche « Valider le brouillon (N) » ; elle mène à la **page de validation**,
+en pleine page et sans modale (`/liens-coolify/valider`, `/confirmations/valider` ; composant `ValidationWizard`, le même des deux côtés, chacun avec SON brouillon), en cinq étapes
+dont l'adresse garde l'étape (`?etape=recap|diffs|verifs|creation|resultat`), fil cliquable, ← précédent, → ou Entrée suivant, Échap retour à la page d'origine :
 1. **Récapitulatif** des éléments, avec « Retirer » ; 2. **Diffs** fichier par fichier ; 3. **Vérifications** (rôle, brouillon non vide et applicable, publication
 GitHub disponible, nombre de fichiers) : une erreur bloque la suite ; 4. **Création** (titre et dépôt pré-remplis, progression, « Réessayer » en cas d'échec) ;
 5. **Résultat** avec « Ouvrir la PR ». Sur Liens Coolify, ajouter une stack affiche seulement une confirmation simple.
+
+L'**assistant de liaison** (« Lier… » / « Lier les stacks à corriger ») est aussi une page : `/liens-coolify/lier?stack=data2/immich&stack=…` (la file des stacks est dans l'adresse ;
+Échap ou « Retour » ramène à Liens Coolify, qui indique les stacks ajoutées). Seule la validation du brouillon Keycloak garde pour l'instant sa présentation en modale.
 
 La barre latérale est en sections repliables (Déploiement, Infrastructure, Conformité) : état mémorisé, section de la page active ouverte d'office, ↑/↓/Début/Fin,
 → ouvre, ← ou Échap ferme.

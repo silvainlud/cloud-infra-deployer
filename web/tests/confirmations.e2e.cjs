@@ -56,11 +56,12 @@ const noOverflow = (p) => p.evaluate(() => { const w = document.documentElement.
     await decide(autre, 'Confirmer'); await p.waitForTimeout(400);
     chk('barre fixe « Valider le brouillon (2) »', /Valider le brouillon \(2\)/.test(await p.getByTestId('ouvrir-wizard').innerText()));
     await p.screenshot({ path: C + '20-confirmations-actions-sombre.png' });
-    await p.getByTestId('ouvrir-wizard').click(); await p.waitForTimeout(300);
+    await p.getByTestId('ouvrir-wizard').click(); await p.waitForTimeout(900);
     const wz = p.getByTestId('wizard');
+    chk('validation en pleine page (/confirmations/valider), pas de modale', /\/confirmations\/valider/.test(p.url()) && (await p.locator('dialog[open], .modal-open').count()) === 0);
     chk('assistant : récapitulatif des 2 décisions, retrait possible', (await wz.getByTestId('recap-element').count()) === 2);
     await wz.getByTestId('recap-retirer').first().click(); await p.waitForTimeout(500);
-    chk('retrait depuis le récapitulatif', (await wz.getByTestId('recap-element').count()) === 1 && (await p.getByTestId('pastille-brouillon').getAttribute('data-nombre')) === '1');
+    chk('retrait depuis le récapitulatif', (await wz.getByTestId('recap-element').count()) === 1 && /1 changement/.test(await wz.getByTestId('etape-recap').innerText()));
     await wz.getByTestId('wizard-suivant').click(); await p.waitForTimeout(200);
     chk('diffs : un fichier, diff coloré', (await wz.getByTestId('diff-fichier').count()) === 1 && (await wz.getByTestId('diff-global').first().locator('.text-error').count()) >= 1);
     await p.screenshot({ path: C + '20-confirmations-diffs-sombre.png' });
@@ -73,7 +74,7 @@ const noOverflow = (p) => p.evaluate(() => { const w = document.documentElement.
       chk('pas de « Ouvrir la PR » avant création', (await p.getByTestId('ouvrir-pr').count()) === 0);
       await wz.getByTestId('proposer-pr').click(); await p.waitForTimeout(1500);
       chk('lien de la pull request (résultat)', (await wz.getByTestId('ouvrir-pr-wizard').getAttribute('href')) === 'https://github.com/silvainlud/cloud-infra/pull/41');
-      await wz.getByTestId('wizard-terminer').click(); await p.waitForTimeout(500);
+      await wz.getByTestId('wizard-terminer').click(); await p.waitForTimeout(1200);
       chk('bouton « Ouvrir la PR » dans l\'en-tête', (await p.getByTestId('ouvrir-pr').getAttribute('href')) === 'https://github.com/silvainlud/cloud-infra/pull/41');
       chk('plus rien au brouillon', (await p.getByTestId('pastille-brouillon').getAttribute('data-nombre')) === '0');
       await p.reload(); await p.waitForTimeout(900);

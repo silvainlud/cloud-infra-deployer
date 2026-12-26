@@ -1,7 +1,7 @@
 // Assistant de liaison d'une stack à sa ressource Coolify : équipe › projet › environnement › ressource › aperçu, sur un seul écran.
 // Aucun <select> : des listes filtrables au clavier (flèches, Entrée), limitées à quelques dizaines de lignes. Rien n'est écrit avant
 // « Ajouter au brouillon » ; le fichier proposé est calculé côté serveur (aperçu) et part ensuite par la pull request de conformité.
-import { Check, ChevronRight, RotateCw, Search, SkipForward, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, RotateCw, Search, SkipForward } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { equipeLabel } from "../format";
@@ -97,9 +97,9 @@ function Liste({ items, loading, error, onRetry, onPick, curseur, vide, testId, 
 interface Sel { equipe?: string; projet?: string; env?: string; res?: LienRessource }
 
 export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
-  file: LienStack[]; equipes: string[]; onAdd: (stack: string, r: { equipe: string; uuid: string }) => Promise<void>; onClose: () => void;
+  file: LienStack[]; equipes: string[]; onAdd: (stack: string, r: { equipe: string; uuid: string }) => Promise<void>; onClose: (ajoutees?: number) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const nbAjoutees = useRef(0);
   const box = useRef<HTMLDivElement>(null);
   const [i, setI] = useState(0);
   const [etape, setEtape] = useState<Etape>("equipe");
@@ -111,7 +111,12 @@ export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
   const [err, setErr] = useState<string>();
   const stack = file[i];
 
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  // Échap : retour à la page d'origine (sauf dans un champ de recherche non vide, où il efface d'abord).
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(nbAjoutees.current || undefined); } };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
   // L'aperçu n'a pas de champ : le focus passe à la boîte pour que Entrée ajoute au brouillon.
   useEffect(() => { if (etape === "apercu") box.current?.focus(); }, [etape]);
 
@@ -152,14 +157,14 @@ export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
   const retour = (e: Etape) => { setManuel(true); setErr(undefined); setEtape(e); };
 
   const suivante = (reste: boolean) => {
-    if (!reste) return onClose();
+    if (!reste) return onClose(nbAjoutees.current || undefined);
     setI((n) => n + 1); setSel({ equipe: sel.equipe }); setApercu(undefined); setManuel(false);
     setEtape(sel.equipe ? "projet" : "equipe");
   };
   const ajouter = async (enchainer: boolean) => {
     if (!sel.res || !apercu?.p || busy) return;
     setBusy(true); setErr(undefined);
-    try { await onAdd(stack.stack, { equipe: sel.res.equipe, uuid: sel.res.uuid }); suivante(enchainer && i + 1 < file.length); } catch (e) { setErr(msg(e)); } finally { setBusy(false); }
+    try { await onAdd(stack.stack, { equipe: sel.res.equipe, uuid: sel.res.uuid }); nbAjoutees.current += 1; suivante(enchainer && i + 1 < file.length); } catch (e) { setErr(msg(e)); } finally { setBusy(false); }
   };
 
   const items = (): Item[] => {
@@ -180,15 +185,15 @@ export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
   const rang = ETAPES.findIndex((x) => x.id === etape);
 
   return (
-    <dialog ref={dialog} className="modal" onClose={onClose} data-testid="assistant-liaison"
+    <section className="card bg-base-100 border border-base-300" data-testid="assistant-liaison" aria-label="Assistant de liaison"
       onKeyDown={(e) => { if (etape === "apercu" && e.key === "Enter" && !busy) { e.preventDefault(); ajouter(false); } }}>
-      <div ref={box} tabIndex={-1} className="modal-box w-11/12 max-w-3xl space-y-4 outline-none">
+      <div ref={box} tabIndex={-1} className="card-body space-y-4 outline-none">
         <div className="flex items-start gap-2">
           <div className="flex-1 min-w-0">
             <h2 className="font-semibold">Lier <code className="font-mono">{stack.stack}</code></h2>
             {file.length > 1 && <div className="text-xs text-base-content/60" data-testid="assistant-progression">Stack {i + 1} sur {file.length}</div>}
           </div>
-          <button className="btn btn-ghost btn-sm btn-square" aria-label="Fermer l'assistant" onClick={() => dialog.current?.close()}><X size={16} /></button>
+          <button className="btn btn-ghost btn-sm gap-1" aria-label="Retour à Liens Coolify" data-testid="assistant-retour" onClick={() => onClose(nbAjoutees.current || undefined)}><ArrowLeft size={14} /> Retour à Liens Coolify</button>
         </div>
         <ol className="flex flex-wrap items-center gap-1 text-xs" aria-label="Étapes" data-testid="assistant-fil">
           {ETAPES.map((s, k) => {
@@ -226,8 +231,8 @@ export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
           </div>
         )}
         {err && <div role="alert" className="alert alert-error text-sm" data-testid="assistant-ajout-erreur">{err}</div>}
-        <div className="modal-action mt-2 items-center">
-          <span className="mr-auto text-xs text-base-content/50 hidden sm:inline">↑↓ choisir · Entrée valider · Échap fermer</span>
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+          <span className="mr-auto text-xs text-base-content/50 hidden sm:inline">↑↓ choisir · Entrée valider · Échap retour</span>
           {file.length > i + 1 && <button className="btn btn-ghost btn-sm" onClick={() => suivante(true)} data-testid="assistant-passer"><SkipForward size={14} /> Passer</button>}
           {etape === "apercu" && (<>
             {file.length > i + 1 && <button className="btn btn-sm" disabled={!apercu?.p || busy} onClick={() => ajouter(true)} data-testid="assistant-ajouter-suivante">Ajouter et suivante</button>}
@@ -235,7 +240,6 @@ export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
           </>)}
         </div>
       </div>
-      <form method="dialog" className="modal-backdrop"><button aria-label="Fermer">fermer</button></form>
-    </dialog>
+    </section>
   );
 }

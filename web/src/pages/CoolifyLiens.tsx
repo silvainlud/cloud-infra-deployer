@@ -1,15 +1,15 @@
 // Page « Liens Coolify » : son brouillon et sa pull request lui sont propres. Liaisons stack ↔ Coolify : état de chaque .coolify.yaml contre ce que Coolify déclare (lecture seule), correction proposée, brouillon.
 import { CircleCheck, CloudOff, Link2, FileQuestion, FileX, ExternalLink, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import DiffView, { lineDiff } from "../components/DiffView";
 import IconeTooltip from "../components/IconeTooltip";
 import StackIcon from "../components/StackIcon";
 import { equipeLabel } from "../format";
-import AssistantLiaison from "../components/AssistantLiaison";
 import type { LienEtat, LienStack, Me } from "../types";
 import EnTete, { type Pastille } from "../components/EnTete";
-import ValidationBrouillon from "../components/ValidationBrouillon";
+import { BarreBrouillon } from "../components/ValidationBrouillon";
 import { useAsync } from "../hooks";
 
 const ETAT: Record<LienEtat, { label: string; detail: string; icon: typeof CircleCheck; tone: "ok" | "warn" | "bad" | "muted"; border: string }> = {
@@ -93,10 +93,9 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
 type EtatEquipe = "en_cours" | "ok" | "erreur";
 
 export default function CoolifyLiens({ me }: { me: Me }) {
-  const [info, setInfo] = useState<string>();
+  const nav = useNavigate();
+  const [info, setInfo] = useState<string | undefined>((useLocation().state as { info?: string } | null)?.info);
   const suivi = useAsync(api.liensSuivi, [], () => 20000);
-  const [toutes, setToutes] = useState<string[]>([]);
-  const [file, setFile] = useState<LienStack[]>();
   const [stacks, setStacks] = useState<LienStack[]>();
   const [equipes, setEquipes] = useState<Record<string, EtatEquipe>>({});
   const [illisibles, setIllisibles] = useState<Record<string, string>>({});
@@ -141,7 +140,6 @@ export default function CoolifyLiens({ me }: { me: Me }) {
         const l = await api.conformiteLocal();
         if (tk !== token.current) return;
         known.current = { equipes: l.equipes, manquantes: l.manquantes };
-        setToutes(l.toutes_equipes);
         setStacks(l.stacks); setFatal(undefined);
       }
       await steps(tk, known.current.equipes, known.current.manquantes);
@@ -163,12 +161,8 @@ export default function CoolifyLiens({ me }: { me: Me }) {
       setInfo(`« ${stack} » ajoutée au brouillon.`); suivi.reload(); load(false);
     } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
   };
-  // Ajout depuis l'assistant : l'erreur remonte à l'assistant, la carte passe tout de suite « dans le brouillon ».
-  const ajouterAssistant = async (stack: string, r: { equipe: string; uuid: string }) => {
-    await api.conformiteBrouillon(stack, "ajouter", r);
-    setStacks((cur) => cur?.map((c) => (c.stack === stack ? { ...c, brouillon: "en_attente" } : c)));
-    setInfo(`« ${stack} » ajoutée au brouillon.`); suivi.reload(); load(false);
-  };
+  // L'assistant de liaison est une page : la file des stacks est dans l'adresse.
+  const lier = (l: LienStack[]) => nav(`/liens-coolify/lier?${new URLSearchParams(l.map((x) => ["stack", x.stack])).toString()}`);
   const aLier = stacks.filter((s) => !s.attente && s.brouillon !== "en_attente" && s.brouillon !== "propose" && (s.etat === "manquant" || s.etat === "incoherent"));
   const needle = text.trim().toLowerCase();
   const pending = (s: LienStack) => !!s.attente;
@@ -221,24 +215,21 @@ export default function CoolifyLiens({ me }: { me: Me }) {
       </div>
       {me.role === "operator" && aLier.length > 0 && (
         <div className="flex items-center gap-2" data-testid="lier-file">
-          <button className="btn btn-primary btn-sm" onClick={() => setFile(aLier)} data-testid="lier-manquantes"><ListChecks size={14} /> Lier les stacks à corriger <span className="badge badge-sm">{aLier.length}</span></button>
+          <button className="btn btn-primary btn-sm" onClick={() => lier(aLier)} data-testid="lier-manquantes"><ListChecks size={14} /> Lier les stacks à corriger <span className="badge badge-sm">{aLier.length}</span></button>
           <span className="text-xs text-base-content/60">un assistant enchaîne les stacks une par une</span>
         </div>
       )}
-      {file && <AssistantLiaison file={file} equipes={toutes} onAdd={ajouterAssistant} onClose={() => setFile(undefined)} />}
       {info && <div role="status" className="alert alert-success alert-soft text-sm flex justify-between" data-testid="ajoute">{info}<button className="btn btn-ghost btn-xs" onClick={() => setInfo(undefined)} aria-label="Fermer">Fermer</button></div>}
       {shown.length === 0 && <div className="alert">Aucune stack ne correspond.</div>}
       {servers.map((srv) => (
         <section key={srv} className="space-y-2" data-testid={`liens-${srv}`}>
           <h2 className="font-semibold">{srv} <span className="badge badge-ghost badge-sm">{shown.filter((s) => s.serveur === srv).length}</span></h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {shown.filter((s) => s.serveur === srv).map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} onDraft={(a) => draft(s.stack, a)} onLier={() => setFile([s, ...aLier.filter((x) => x.stack !== s.stack)])} />)}
+            {shown.filter((s) => s.serveur === srv).map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} onDraft={(a) => draft(s.stack, a)} onLier={() => lier([s, ...aLier.filter((x) => x.stack !== s.stack)])} />)}
           </div>
         </section>
       ))}
-      {suivi.data && <ValidationBrouillon titre="Liens Coolify" suivi={suivi.data} canEdit={me.role === "operator"}
-        elements={stacks.filter((x) => x.brouillon === "en_attente").map((x) => ({ id: x.stack, titre: x.stack, detail: x.proposition?.fichier }))}
-        retirer={(id) => draft(id, "retirer")} creer={api.liensPr} apresCreation={() => Promise.all([suivi.reload(), load(false)])} />}
+      {suivi.data && <BarreBrouillon titre="Liens Coolify" nombre={suivi.data.total} vers="/liens-coolify/valider" />}
     </div>
   );
 }
