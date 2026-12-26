@@ -30,13 +30,13 @@ avant l'étape correspondante (voir « Découpage »).
 
 ### 3.1 Moteur d'application
 
+*Validé par Ludwig le 26/12.*
+
 | Option | Principe | Pour | Contre |
 |---|---|---|---|
 | **A. Admin REST API directe, réconciliation dans le deployer** (recommandée) | le deployer lit l'état, calcule un plan, l'applique champ par champ | cohérent avec l'architecture (ports/adapters, tâches, audit) ; droits minimaux (`manage-clients` seul) ; on contrôle précisément ce qui est touché | un adaptateur Keycloak à écrire et à tester |
 | B. Realm import / `partialImport` | pousser un JSON de realm | simple | écrase des objets entiers, exige `manage-realm`, aucune notion de « possédé » : rejeté |
 | C. keycloak-config-cli / Terraform | outil externe, état externe | éprouvé | droits larges, état à part, pensé pour être lancé depuis CI/dépôt (contraire à la contrainte 3) : rejeté |
-
-**Décision (2026-12-26) : option A validée.**
 
 ### 3.2 Comment reconnaître un client « géré »
 
@@ -50,6 +50,8 @@ avant l'étape correspondante (voir « Découpage »).
 
 ### 3.3 Où vit la configuration
 
+*Validé par Ludwig le 26/12.*
+
 | Option | Pour | Contre |
 |---|---|---|
 | **Un fichier `keycloak.yaml` par stack** (`src/<serveur>/<stack>/keycloak.yaml`) + un fichier central de garde-fous (recommandée) | le client est à côté de la stack qui le consomme, lié par le `.coolify.yaml` ; remplace progressivement `KEYCLOAK-CLIENT.md` (qui reste la doc humaine) | plusieurs fichiers à valider (un schéma JSON et une commande `valider-keycloak` suffisent) |
@@ -58,9 +60,11 @@ avant l'étape correspondante (voir « Découpage »).
 Le **fichier central** `src/project/deployer/config/keycloak.yaml` ne déclare pas de clients : il liste les realms couverts, l'URL de Keycloak, les clients d'accès (noms, jamais de secret), des protections **supplémentaires** et les plafonds (§5.3).
 Les protections intégrées au code ne peuvent pas être retirées par un fichier.
 
-**Décision (2026-12-26) : un `keycloak.yaml` par stack + un fichier central de garde-fous, validés.**
+**Rôle du fichier central.** Il fixe le cadre dans lequel le deployer a le droit d'agir : realms couverts, URL de Keycloak, noms des clients d'accès (sans secret), protections supplémentaires, plafonds, exceptions explicites et clients critiques. Il est séparé des `keycloak.yaml` de stack pour qu'une déclaration de client ne puisse pas s'autoriser elle-même un realm, un plafond ou une exception. Ses modifications ne s'appliquent qu'après un plan relu et confirmé dans l'interface.
 
 ### 3.4 Où est le secret d'un client
+
+*Validé par Ludwig le 26/12.*
 
 | Option | Verdict |
 |---|---|
@@ -69,9 +73,9 @@ Les protections intégrées au code ne peuvent pas être retirées par un fichie
 | Secret chiffré dans SQLite | rejeté : on ajoute une clé de chiffrement à protéger et une copie à sauvegarder |
 | Coffre externe (Vault…) | hors périmètre ; réexaminable plus tard |
 
-**Décision (2026-12-26) : Keycloak génère le secret, le deployer le recopie dans Coolify sans le conserver, validé.**
-
 ## 4. Recommandation (résumé)
+
+*Décidé : §3.1 (moteur A), §3.2 (attribut Keycloak seul), §3.3 (un `keycloak.yaml` par stack + fichier central), §3.4 (Keycloak génère le secret, recopié dans Coolify sans être conservé).*
 
 1. **Moteur A** : le deployer pilote l'Admin REST API de chaque realm avec **un client d'accès par realm**, dans ce realm (jamais de compte `master`), limité à `view-clients` en lecture et `manage-clients` en écriture (§9).
 2. **Trois classes de clients** : *système* (protégés, lecture seule absolue), *gérés* (attribut Keycloak `deployer.managed`, déclarés dans un `keycloak.yaml`), *non liés* (existent dans Keycloak, hors des deux autres) ; les non liés peuvent être **liés** (observation seule), **adoptés** (devenir gérés) ou **supprimés**.
@@ -423,6 +427,8 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont aucun effet d'écriture sur Keycloak.
 
 ## 13. Questions ouvertes
+
+*Les choix des §3.1 à §3.4 sont décidés (voir §4) ; restent ouvertes les questions ci-dessous.*
 
 1. **Realms à couvrir** : `Silvain.Eu` et `headScale.silvain.eu` ? Y en a-t-il d'autres ? Le realm de Bield est-il bien `headScale.silvain.eu` ou `Silvain.Eu` (note « à confirmer ») ?
 2. **Rôles et groupes** : acceptes-tu que le deployer ne crée jamais groupes ni rôles de realm (création manuelle, vérification seule) ? Sinon il faudrait `manage-realm`/`manage-users`, ce qui élargit beaucoup les droits.
