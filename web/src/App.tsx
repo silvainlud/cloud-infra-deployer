@@ -17,6 +17,9 @@ import ValiderConfirmations from "./pages/ValiderConfirmations";
 import Dashboard from "./pages/Dashboard";
 import Executions from "./pages/Executions";
 import Keycloak from "./pages/Keycloak";
+import Clusters from "./pages/Clusters";
+import ClusterPage from "./pages/ClusterPage";
+import { BandeauCluster } from "./components/BandeauCluster";
 import Pipelines from "./pages/Pipelines";
 import RunDetail from "./pages/RunDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -39,6 +42,7 @@ function Shell({ me }: { me: Me }) {
       <div className={`flex-1 min-w-0 ${plein ? "flex flex-col min-h-0 h-full" : ""}`}>
       <BarreMobile drawer={drawer} onOpen={() => setDrawer(true)} />
       <DepotBandeau depot={depot} />
+      <BandeauCluster />
       <main className={plein ? "flex-1 min-h-0 p-2 overflow-auto" : wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <ErrorBoundary key={path}>
         <Routes>
@@ -54,6 +58,8 @@ function Shell({ me }: { me: Me }) {
           <Route path="/keycloak" element={<Keycloak />} />
           <Route path="/keycloak/valider" element={<ValiderKeycloak />} />
           <Route path="/keycloak/:realm" element={<Keycloak />} />
+          <Route path="/clusters" element={<Clusters />} />
+          <Route path="/clusters/:nom" element={<ClusterPage />} />
           <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/liens-coolify/valider" element={<ValiderLiens me={me} />} />
           <Route path="/liens-coolify/lier" element={<LierStacks me={me} />} />

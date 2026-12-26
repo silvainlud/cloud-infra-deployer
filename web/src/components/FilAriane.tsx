@@ -13,7 +13,7 @@ export const SECTION = { deploiement: "Déploiement", infrastructure: "Infrastru
 const PAGES: Record<string, [string, string]> = {
   "/applications": [SECTION.deploiement, "Applications"], "/pipelines": [SECTION.deploiement, "Pipelines"], "/executions": [SECTION.deploiement, "Exécutions"],
   "/sauvegardes": [SECTION.infrastructure, "Sauvegardes"], "/traefik": [SECTION.infrastructure, "Traefik"], "/crons": [SECTION.infrastructure, "Crons"],
-  "/diagramme": [SECTION.infrastructure, "Diagramme réseau"], "/keycloak": [SECTION.infrastructure, "Keycloak"],
+  "/diagramme": [SECTION.infrastructure, "Diagramme réseau"], "/keycloak": [SECTION.infrastructure, "Keycloak"], "/clusters": [SECTION.infrastructure, "Clusters"],
   "/liens-coolify": [SECTION.conformite, "Liens Coolify"], "/confirmations": [SECTION.conformite, "Confirmations"],
 };
 const VALIDER = "Valider le brouillon";

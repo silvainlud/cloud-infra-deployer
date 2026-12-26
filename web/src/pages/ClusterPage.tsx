@@ -1,0 +1,132 @@
+// Page d'un cluster : une carte par membre (ressources, contrôles, version), état global, dernières opérations, accès à l'assistant.
+// Les boutons d'action sont des liens vers l'assistant pleine page ; ils sont désactivés avec leur explication quand ils sont refusés.
+import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, RefreshCw, RotateCw, Server, XCircle } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Boxes } from "lucide-react";
+import { ETAT_GLOBAL, MODE_ECRITURE, clustersApi, type ControleEvalue, type DetailCluster, type MembreCluster } from "../clustersApi";
+import { fmtDate, fmtTime } from "../format";
+import { useAsync } from "../hooks";
+import { useFilAriane } from "../components/FilAriane";
+import { EtatVide, PageHero, PastilleUi } from "../components/PageHero";
+import { StatusBadge } from "../components/Badges";
+import type { RunStatus } from "../types";
+import { useParams } from "react-router-dom";
+
+function Controle({ c }: { c: ControleEvalue }) {
+  const Icone = c.etat === "ok" ? CheckCircle2 : c.etat === "ko" ? XCircle : CircleHelp;
+  const ton = c.etat === "ok" ? "text-success" : c.etat === "ko" ? "text-error" : "text-warning";
+  return (
+    <li className="flex items-start gap-2 text-sm">
+      <Icone size={15} className={`mt-0.5 shrink-0 ${ton}`} aria-hidden />
+      <span className="min-w-0 break-words">{c.libelle}{c.etat !== "ok" && <span className="text-base-content/60"> : {c.cause}</span>}</span>
+    </li>
+  );
+}
+
+function CarteMembre({ m, liens }: { m: MembreCluster; liens: Record<string, string> }) {
+  const ton = m.sain ? "ui-ok" : m.injoignable ? "ui-examiner" : "ui-erreur";
+  return (
+    <article className={`card bg-base-100 border border-base-300 ui-carte ui-statique ui-entree ${ton}`} data-membre={m.id}>
+      <div className="card-body gap-3 p-4">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="font-semibold flex items-center gap-2 min-w-0"><Server size={16} className="shrink-0 text-base-content/60" /><span className="truncate">{m.titre}</span></h3>
+          <PastilleUi ton={m.sain ? "ok" : m.injoignable ? "warn" : "bad"}>{m.sain ? "Sain" : m.injoignable ? "Injoignable" : "Défaillant"}</PastilleUi>
+        </div>
+        <ul className="space-y-1">
+          {m.etat.controles.map((c, i) => <Controle key={i} c={c} />)}
+          {m.etat.groupe && <Controle c={m.etat.groupe} />}
+        </ul>
+        {m.ressources.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {m.ressources.map((r) => {
+              const url = r.uuid ? liens[r.uuid] : undefined;
+              const contenu = <>{r.stack}{r.optionnelle ? " (optionnelle)" : ""} · {r.statut}</>;
+              return url
+                ? <a key={r.stack} className="ui-pastille cursor-pointer" data-ton="neutre" href={url} target="_blank" rel="noreferrer">{contenu}</a>
+                : <span key={r.stack} className="ui-pastille" data-ton="neutre">{contenu}</span>;
+            })}
+          </div>
+        )}
+        {(m.etat.version || m.etat.commit) && <p className="text-xs text-base-content/60">{m.etat.version && <>version {m.etat.version}</>}{m.etat.commit && <> · commit {m.etat.commit.slice(0, 8)}</>}</p>}
+      </div>
+    </article>
+  );
+}
+
+/** Explique pourquoi une action est indisponible (null : disponible). */
+function indisponible(d: DetailCluster): string | null {
+  if (d.mode_ecriture === "off") return "Les clusters sont désactivés sur ce service.";
+  if (d.mode_ecriture === "lecture") return "Mode lecture : l'état et l'aperçu fonctionnent, le redémarrage est désactivé (DEPLOYER_CLUSTER_MODE=ecriture).";
+  if (!d.peut_lancer) return "Réservé aux administrateurs de ce cluster.";
+  if (d.en_operation) return "Une opération est déjà en cours sur ce cluster.";
+  return null;
+}
+
+export default function ClusterPage() {
+  const { nom = "" } = useParams();
+  const detail = useAsync(() => clustersApi.detail(nom), [nom], (v) => (v?.en_operation ? 4000 : null));
+  const d = detail.data;
+  useFilAriane(d?.definition.titre);
+  const [lecture, setLecture] = useState<"idle" | "en_cours" | string>("idle");
+  const lire = async () => {
+    setLecture("en_cours");
+    try { await clustersApi.lire(nom); setLecture("idle"); detail.reload(); } catch (e) { setLecture((e as Error).message); }
+  };
+  if (detail.error && !d) return <div role="alert" className="alert alert-error">{detail.error.message}</div>;
+  if (!d) return <div className="grid place-items-center py-10"><span className="loading loading-spinner loading-lg" /></div>;
+  const e = d.etat;
+  const etat = ETAT_GLOBAL[d.en_operation ? "enoperation" : e?.etat ?? "inconnu"];
+  const raison = indisponible(d);
+  const base = `/clusters/${encodeURIComponent(nom)}/redemarrage`;
+  const action = (mode: "redemarrer" | "redeployer", label: string) => d.definition.modes.includes(mode) && (
+    raison
+      ? <button key={mode} className="btn btn-sm btn-outline" disabled title={raison} data-action={mode}>{label}</button>
+      : <Link key={mode} className="btn btn-sm btn-primary cursor-pointer" to={`${base}?mode=${mode}`} data-action={mode}>{label}</Link>
+  );
+  return (
+    <div className="space-y-6">
+      <PageHero icon={Boxes} titre={d.definition.titre}
+        sousTitre={<span className="inline-flex flex-wrap items-center gap-2"><PastilleUi ton={etat.ton}>{etat.label}</PastilleUi><span>{MODE_ECRITURE[d.mode_ecriture]}</span>{e && <span>· lu à {fmtTime(e.lu_a)}</span>}</span>}
+        actions={<>
+          <button className="btn btn-sm btn-ghost cursor-pointer" onClick={lire} disabled={lecture === "en_cours"}>{lecture === "en_cours" ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Lire l'état</button>
+          {action("redemarrer", "Redémarrer")}{action("redeployer", "Redéployer")}
+        </>} />
+      {raison && <p className="text-sm text-base-content/70" data-testid="raison-indisponible">{raison}</p>}
+      {lecture !== "idle" && lecture !== "en_cours" && <div role="alert" className="alert alert-error text-sm">{lecture}</div>}
+      {d.en_operation && (
+        <div role="alert" className="alert alert-info text-sm">
+          <Loader2 size={16} className="animate-spin" />
+          <span>Redémarrage en cours depuis {fmtTime(d.en_operation.depuis)}. <Link className="link" to={`/runs/${d.en_operation.run_id}`}>Suivre la tâche</Link></span>
+        </div>
+      )}
+      {e?.alerte && <div role="alert" className="alert alert-warning text-sm"><AlertTriangle size={16} /><span>{e.alerte}</span></div>}
+      {!e && <EtatVide icon={RotateCw} titre="État non lu">Aucune lecture depuis le démarrage du service : « Lire l'état » interroge Coolify et les contrôles du cluster (lecture seule).</EtatVide>}
+      {e && (
+        <section className="space-y-3" aria-label="Membres">
+          <h2 className="text-lg font-semibold">Membres{e.taille_groupe !== null && <span className="text-sm font-normal text-base-content/60"> · groupe : {e.taille_groupe} nœud{e.taille_groupe > 1 ? "s" : ""}</span>}</h2>
+          <div className="grid gap-4 md:grid-cols-2">{e.membres.map((m) => <CarteMembre key={m.id} m={m} liens={d.liens_coolify} />)}</div>
+        </section>
+      )}
+      <section className="space-y-3" aria-label="Dernières opérations">
+        <h2 className="text-lg font-semibold">Dernières opérations</h2>
+        {d.derniers.length === 0 && <p className="text-sm text-base-content/60">Aucune opération enregistrée.</p>}
+        <div className="grid gap-3 md:grid-cols-2">
+          {d.derniers.map((o) => (
+            <Link key={o.id} to={`/runs/${o.id}`} className="card bg-base-100 border border-base-300 ui-carte ui-neutre cursor-pointer" data-run={o.id}>
+              <div className="card-body gap-1 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">{o.apercu ? "Aperçu" : o.mode === "redeployer" ? "Redéploiement" : "Redémarrage"}</span>
+                  <StatusBadge status={o.statut as RunStatus} />
+                </div>
+                <p className="text-xs text-base-content/60">{fmtDate(o.debut)} · {o.acteur}</p>
+                {o.resume && <p className="text-sm break-words">{o.resume}</p>}
+                {o.reprenable && <p className="text-xs text-warning">Peut être reprise.</p>}
+              </div>
+            </Link>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
