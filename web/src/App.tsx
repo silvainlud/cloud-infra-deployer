@@ -11,6 +11,7 @@ import Conformite, { type ConformiteCtx } from "./pages/Conformite";
 import CoolifyLiens from "./pages/CoolifyLiens";
 import Dashboard from "./pages/Dashboard";
 import RunDetail from "./pages/RunDetail";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Navbar } from "./components/Navbar";
 import { DepotBandeau, useDepot } from "./components/DepotFraicheur";
 import type { Me } from "./types";
@@ -29,6 +30,7 @@ function Shell({ me }: { me: Me }) {
       <Navbar me={me} depot={depot} />
       <DepotBandeau depot={depot} />
       <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
+        <ErrorBoundary key={path}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} />} />
           <Route path="/runs/:id" element={<RunDetail />} />
@@ -44,6 +46,7 @@ function Shell({ me }: { me: Me }) {
             <Route path="confirmations" element={<ConfirmationsEmbedded />} />
           </Route>
         </Routes>
+        </ErrorBoundary>
       </main>
     </div>
   );
@@ -66,5 +69,5 @@ export default function App() {
       </div>
     );
   if (!me.data) return <div role="alert" className="alert alert-error m-6">{me.error?.message}</div>;
-  return <BrowserRouter><Shell me={me.data} /></BrowserRouter>;
+  return <ErrorBoundary><BrowserRouter><Shell me={me.data} /></BrowserRouter></ErrorBoundary>;
 }

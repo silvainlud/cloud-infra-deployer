@@ -19,7 +19,8 @@ export function useAsync<T>(load: () => Promise<T>, deps: unknown[], pollMs?: (v
       let value: T | undefined;
       try { value = await loadRef.current(); if (!stop) { setData(value); setError(undefined); } } catch (e) { if (!stop) setError(e as Error); }
       if (!stop) setLoading(false);
-      const next = pollRef.current?.(value);
+      let next: number | null | undefined;
+      try { next = pollRef.current?.(value); } catch { next = null; } // une forme de réponse inattendue ne doit pas faire planter l'écran
       if (!stop && next) timer = setTimeout(tick, next);
     };
     setLoading(true);

@@ -60,7 +60,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             return s.j(bmock.view())
         if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
-        if s.path.startswith('/api/tasks?'): return s.j(rmock.RUNS)
+        if s.path.startswith('/api/tasks?'):
+            m=os.environ.get('RUNSERR')
+            if m=='erreur': return s.j({'code':'interne','message':'base indisponible'},500)
+            if m=='forme': return s.j({'runs':[]})
+            return s.j({'total':len(rmock.RUNS),'limit':100,'offset':0,'taches':rmock.RUNS})
         if s.path.startswith('/api/tasks/') and s.path.endswith('/result'): return _result(s,s.path.split('/')[3])
         if s.path.startswith('/api/tasks/'):
             o=rmock.detail(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)

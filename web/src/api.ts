@@ -1,4 +1,4 @@
-import type { ApplicationsView, ConformiteTracking, LiensView, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp } from "./types";
+import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -41,29 +41,74 @@ async function runTask<T>(pipeline: string, params: Record<string, unknown> = {}
 const submitTask = (pipeline: string, params: Record<string, unknown>) =>
   request<{ id: string }>("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) });
 
+/** Types de tâche qui ne font que lire l'état courant : écartés des historiques, ils ne sont pas des actions. */
+export const READ_TASKS = ["applications-lecture", "sauvegardes-lecture"];
+
+/** Recherche de tâches : `GET /api/tasks` avec ses filtres (type, statut, ressource, origine, dates, tri, pagination). */
+export function searchTasks<R = unknown>(q: TaskQuery = {}): Promise<TaskSearch<R>> {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+  const qs = p.toString();
+  return request<TaskSearch<R>>(`/api/tasks${qs ? `?${qs}` : ""}`);
+}
+
+/** Pipeline absente (volet non configuré) ou interdite : l'écran affiche « inactif » au lieu d'une erreur. */
+const inactive = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 403);
+
+/** Une tâche `sauvegardes-sync` vue comme une opération : son résultat si elle est finie, sinon son statut. */
+function syncOpOf(t: TaskItem<SyncOp>): SyncOp {
+  const dry = t.params?.apply !== true;
+  if (t.resultat?.id) return { ...t.resultat, run_id: t.id };
+  return { id: t.id, etat: t.status === "running" ? "en_cours" : t.status === "succeeded" ? "reussi" : "echec", dry_run: dry, debut: t.started_at, fin: t.finished_at ?? undefined, erreur: t.status === "failed" ? t.summary ?? undefined : undefined, run_id: t.id, commit: t.trigger.actor ? `web:${t.trigger.actor}` : undefined };
+}
+
 export const api = {
   me: () => request<Me>("/api/me"),
-  pipelines: () => request<Pipeline[]>("/api/pipelines"),
-  runs: () => request<RunSummary[]>("/api/tasks?limit=100"),
+  pipelines: async (): Promise<Pipeline[]> => {
+    const r = await request<Pipeline[]>("/api/pipelines");
+    if (!Array.isArray(r)) throw new ApiError(502, "Réponse inattendue de /api/pipelines (tableau attendu).");
+    return r;
+  },
+  /** Dernières tâches : `GET /api/tasks` renvoie `{ total, limit, offset, taches }` ; toute autre forme est une erreur, pas un tableau vide. */
+  runs: async (): Promise<RunSummary[]> => {
+    const r = await request<{ taches?: RunSummary[] }>("/api/tasks?limit=100");
+    if (!Array.isArray(r?.taches)) throw new ApiError(502, "Réponse inattendue de /api/tasks (liste des tâches absente).");
+    return r.taches;
+  },
   run: (id: string) => request<Run>(`/api/tasks/${encodeURIComponent(id)}`),
   launch: (id: string) => submitTask(id, {}),
-  applications: () => request<ApplicationsView>("/api/applications"),
+  /** État courant des applications : tâche `applications-lecture` (ouverte au rôle lecteur). Volet inactif : `null`. */
+  applicationsRead: async (): Promise<ApplicationRead[] | null> => {
+    try { return (await runTask<{ applications: ApplicationRead[] }>("applications-lecture")).applications; } catch (e) { if (inactive(e)) return null; throw e; }
+  },
+  /** Changements de version : la recherche de tâches `deploiement-application`, les plus récents d'abord. */
+  deployments: () => searchTasks({ pipeline: "deploiement-application", limit: 200 }).then((r) => r.taches),
   submitTask,
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
-  backups: () => request<BackupsView>("/api/sauvegardes"),
+  /** État courant des sauvegardes : tâche `sauvegardes-lecture` (ouverte au rôle lecteur). Volet inactif : `null`. */
+  backupsRead: async (): Promise<BackupsRead | null> => {
+    try { return await runTask<BackupsRead>("sauvegardes-lecture"); } catch (e) { if (inactive(e)) return null; throw e; }
+  },
+  /** Synchronisations : la recherche de tâches `sauvegardes-sync` (résultat joint), les plus récentes d'abord. */
+  backupSyncs: async (): Promise<BackupsView["sync"]> => {
+    const t = (await searchTasks<SyncOp>({ pipeline: "sauvegardes-sync", limit: 10, avec: "resultat" })).taches;
+    const ops = t.map((x) => syncOpOf(x));
+    const running = t.find((x) => x.status === "running");
+    return { running: !!running, current_id: running?.id ?? null, last: ops[0] ?? null, history: ops };
+  },
   /** Tâche `sauvegardes-sync` (simulation par défaut) : l'opération démarre avec l'identifiant de la tâche. */
   syncBackups: async (dry_run: boolean, delete_orphans = false): Promise<SyncOp> => {
     const { id } = await submitTask("sauvegardes-sync", { apply: !dry_run, delete_orphans });
     return { id, etat: "en_cours", dry_run, debut: new Date().toISOString(), run_id: id };
   },
-  /** État de la synchronisation : la tâche tourne (202) ou, une fois finie, l'opération relue dans la vue des sauvegardes. */
+  /** État d'une synchronisation : la tâche (statut) et, une fois finie, son résultat (l'opération avec son rapport). */
   syncOp: async (id: string, dry_run: boolean): Promise<SyncOp> => {
     const r = await request<TaskResult>(`/api/tasks/${encodeURIComponent(id)}/result`);
     if (!r.termine) return { id, etat: "en_cours", dry_run, debut: "", run_id: id };
-    const v = await request<BackupsView>("/api/sauvegardes");
-    const o = v.sync.history?.find((h) => h.id === id) ?? (v.sync.last?.id === id ? v.sync.last : undefined);
-    return o ?? { id, etat: r.statut === "succeeded" ? "reussi" : "echec", dry_run, debut: "", erreur: r.resume ?? undefined, run_id: id };
+    const o = r.resultat as SyncOp | null;
+    if (o?.id) return { ...o, run_id: id };
+    return { id, etat: r.statut === "succeeded" ? "reussi" : "echec", dry_run, debut: "", erreur: r.resume ?? undefined, run_id: id };
   },
   confirmations: () => request<ConfirmationsView>("/api/confirmations"),
   decide: (id: string, decision: "confirme" | "infirme" | "attente") => request<{ ok: boolean }>("/api/confirmations/decision", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision }) }),

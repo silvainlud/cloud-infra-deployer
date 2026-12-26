@@ -10,7 +10,7 @@ import type { Me } from "../types";
 export default function Dashboard({ me }: { me: Me }) {
   const nav = useNavigate();
   const pipelines = useAsync(api.pipelines, []);
-  const runs = useAsync(api.runs, [], (v) => (v?.some((r) => r.status === "running") ? 1000 : null));
+  const runs = useAsync(api.runs, [], (v) => (Array.isArray(v) && v.some((r) => r.status === "running") ? 1000 : null));
   const [launching, setLaunching] = useState<string>();
   const [error, setError] = useState<string>();
   const canLaunch = me.role === "operator";
@@ -28,6 +28,7 @@ export default function Dashboard({ me }: { me: Me }) {
         <h1 className="text-2xl font-semibold mb-4">Pipelines</h1>
         {/* Les pipelines à entrées obligatoires (ex. déploiement d'une application) se lancent depuis leur page dédiée. */}
         {error && <div role="alert" className="alert alert-error mb-4">{error}</div>}
+        {pipelines.error && <div role="alert" data-testid="erreur-pipelines" className="alert alert-error mb-4">Pipelines indisponibles : {pipelines.error.message}</div>}
         <div className="grid gap-4 md:grid-cols-2">
           {pipelines.data?.filter((p) => !p.inputs?.some((i) => i.required)).map((p) => (
             <div key={p.id} className="card bg-base-100 border border-base-300">
@@ -50,6 +51,7 @@ export default function Dashboard({ me }: { me: Me }) {
           <h1 className="text-2xl font-semibold">Dernières exécutions</h1>
           <button className="btn btn-ghost btn-sm" onClick={runs.reload}><RefreshCw size={16} /> Actualiser</button>
         </div>
+        {runs.error && <div role="alert" data-testid="erreur-executions" className="alert alert-error mb-4">Exécutions indisponibles : {runs.error.message}</div>}
         <div className="overflow-x-auto bg-base-100 border border-base-300 rounded-box">
           <table className="table">
             <thead><tr><th>Exécution</th><th>Pipeline</th><th>État</th><th>Début</th><th>Durée</th><th>Résumé</th></tr></thead>
