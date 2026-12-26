@@ -45,6 +45,8 @@ pub enum LienError {
     PlanPerime,
     #[error("{n} changements dépassent le seuil de {seuil} : confirmation forte requise")]
     ConfirmationRequise { n: usize, seuil: usize },
+    #[error("sélection invalide : {0}")]
+    SelectionInvalide(String),
     #[error("{deja} écriture(s) sur 24 h + {n} dépassent le plafond de {plafond} : confirmation forte requise")]
     PlafondJournalier {
         deja: usize,
@@ -80,6 +82,7 @@ impl LienError {
             LienError::PlanPerime => "plan_perime",
             LienError::ConfirmationRequise { .. } => "confirmation_requise",
             LienError::PlafondJournalier { .. } => "plafond_journalier",
+            LienError::SelectionInvalide(_) => "selection_invalide",
             LienError::EcritureEchouee { .. } => "ecriture_echouee",
             LienError::FichierNonModifiable(_) => "fichier_non_modifiable",
             LienError::Keycloak(_) => "keycloak_indisponible",
@@ -101,6 +104,7 @@ impl LienError {
             | LienError::ConfirmationRequise { .. }
             | LienError::PlafondJournalier { .. }
             | LienError::FichierNonModifiable(_) => 409,
+            LienError::SelectionInvalide(_) => 400,
             LienError::RealmNonCouvert(_) | LienError::RessourceInconnue(_) => 422,
             LienError::ClientIntrouvable(_) => 404,
             LienError::Systeme(_) => 403,
@@ -454,12 +458,32 @@ impl KeycloakService {
         acteur: &str,
         role: &str,
     ) -> Result<Vec<String>, LienError> {
+        self.appliquer_selection(empreinte, None, confirmation_forte, acteur, role)
+            .await
+    }
+
+    /// Application **sélective** : `selection` = identifiants de lignes (`realm/client_id`) cochés. Le plan complet reste identifié par
+    /// son empreinte (recalculée et comparée) ; seules les lignes choisies sont écrites ; une ligne inconnue, refusée, conforme ou sans
+    /// écriture (adoption) est un `400`. Les seuils (changements, plafond journalier) comptent les lignes choisies ; l'audit garde le
+    /// plan, les lignes choisies **et** les lignes non choisies. Après une application partielle, le plan est recalculé et mémorisé :
+    /// il ne contient plus que les lignes restantes.
+    pub async fn appliquer_selection(
+        &self,
+        empreinte: &str,
+        selection: Option<&[String]>,
+        confirmation_forte: bool,
+        acteur: &str,
+        role: &str,
+    ) -> Result<Vec<String>, LienError> {
         if self.mode != Mode::Ecriture {
             return Err(LienError::ModeNonEcriture);
         }
         let Some((writer, audit)) = &self.ecriture else {
             return Err(LienError::ModeNonEcriture);
         };
+        if self.applique.lock().unwrap().as_deref() == Some(empreinte) {
+            return Err(LienError::PlanDejaApplique);
+        }
         let connu = self
             .dernier_plan()
             .filter(|p| p.empreinte == empreinte)
@@ -467,15 +491,47 @@ impl KeycloakService {
         if connu.expire(self.clock.now()) {
             return Err(LienError::PlanExpire);
         }
-        if self.applique.lock().unwrap().as_deref() == Some(empreinte) {
-            return Err(LienError::PlanDejaApplique);
-        }
         let frais = self.calculer().await?;
         if frais.plan.empreinte != empreinte {
             self.garder_plan(&frais.plan);
             return Err(LienError::PlanPerime);
         }
-        let n = frais.plan.changements();
+        let ecrivables: Vec<String> = frais
+            .plan
+            .lignes
+            .iter()
+            .filter(|l| matches!(l.action, Action::Creer | Action::MettreAJour))
+            .map(|l| format!("{}/{}", l.realm, l.client_id))
+            .collect();
+        let choisies: Vec<String> = match selection {
+            None => ecrivables.clone(),
+            Some(sel) => {
+                let mut v: Vec<String> = vec![];
+                for id in sel {
+                    if !ecrivables.contains(id) {
+                        let why = match frais.plan.lignes.iter().find(|l| &format!("{}/{}", l.realm, l.client_id) == id) {
+                            None => "ligne inconnue",
+                            Some(_) => "ligne non applicable (refusée, conforme ou adoption : utilisez l'assistant d'adoption)",
+                        };
+                        return Err(LienError::SelectionInvalide(format!("{id} : {why}")));
+                    }
+                    if !v.contains(id) {
+                        v.push(id.clone());
+                    }
+                }
+                if v.is_empty() {
+                    return Err(LienError::SelectionInvalide(
+                        "aucune ligne sélectionnée".into(),
+                    ));
+                }
+                v
+            }
+        };
+        let n = choisies.len();
+        let non_choisies: Vec<&String> = ecrivables
+            .iter()
+            .filter(|i| !choisies.contains(i))
+            .collect();
         if n > frais.seuil && !confirmation_forte {
             return Err(LienError::ConfirmationRequise {
                 n,
@@ -515,7 +571,20 @@ impl KeycloakService {
                 "application",
                 "",
                 "",
-                format!("{n} changement(s)"),
+                format!(
+                    "{n} sur {} sélectionnée(s) : {} ; non sélectionnées : {}",
+                    ecrivables.len(),
+                    choisies.join(", "),
+                    if non_choisies.is_empty() {
+                        "aucune".to_string()
+                    } else {
+                        non_choisies
+                            .iter()
+                            .map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                ),
                 "tentative".into(),
             ))
             .map_err(interne)?;
@@ -525,6 +594,7 @@ impl KeycloakService {
             .lignes
             .iter()
             .filter(|l| matches!(l.action, Action::Creer | Action::MettreAJour))
+            .filter(|l| choisies.contains(&format!("{}/{}", l.realm, l.client_id)))
         {
             let diff = l
                 .ecarts
@@ -625,6 +695,12 @@ impl KeycloakService {
         if let Some(s) = &self.plans {
             if let Err(e) = s.marquer_applique(empreinte) {
                 tracing::warn!(error = %e, "état « appliqué » non persisté");
+            }
+        }
+        // application partielle : le plan recalculé (lignes restantes seulement) remplace le plan mémorisé
+        if !non_choisies.is_empty() {
+            if let Ok(c) = self.calculer().await {
+                self.garder_plan(&c.plan);
             }
         }
         Ok(faits)

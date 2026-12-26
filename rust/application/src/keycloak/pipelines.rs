@@ -351,6 +351,7 @@ impl Pipeline for KeycloakApplyPipeline {
             inputs: vec![
                 InputSpec::new("empreinte", "string", true, "Empreinte du plan à appliquer."),
                 InputSpec::new("confirmation_forte", "boolean", false, "Requise au-delà du seuil de validation supplémentaire."),
+                InputSpec::new("lignes", "array", false, "Identifiants (realm/client_id) des lignes à appliquer ; absent = toutes les lignes applicables."),
             ],
         }
     }

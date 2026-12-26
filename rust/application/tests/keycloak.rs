@@ -825,3 +825,94 @@ async fn la_derive_compte_les_ecarts_sans_remplacer_le_plan_memorise() {
     );
     assert!(e.writer.appels().is_empty());
 }
+
+#[tokio::test]
+async fn l_application_selective_n_ecrit_que_les_lignes_cochees_et_audite_le_reste() {
+    let e = prepare(Mode::Ecriture);
+    let p = e.service.planifier().await.unwrap();
+    assert_eq!(p.changements(), 2);
+    // ligne inconnue ou vide : 400, rien d'écrit
+    for sel in [vec!["Silvain.Eu/fantome".to_string()], vec![]] {
+        let err = e
+            .service
+            .appliquer_selection(&p.empreinte, Some(&sel), false, "x", "op")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), "selection_invalide");
+        assert_eq!(err.status(), 400);
+    }
+    assert!(e.writer.appels().is_empty());
+    // seule la création est cochée
+    let sel = vec!["Silvain.Eu/nouveau".to_string()];
+    let faits = e
+        .service
+        .appliquer_selection(&p.empreinte, Some(&sel), false, "ludwig", "op")
+        .await
+        .unwrap();
+    assert_eq!(faits, vec!["creer Silvain.Eu/nouveau"]);
+    assert_eq!(e.writer.appels(), vec!["creer Silvain.Eu/nouveau"]);
+    // l'audit garde les lignes choisies ET non choisies
+    let audit = e.audit.dernieres(20).unwrap();
+    let debut = audit
+        .iter()
+        .find(|x| x.entree.action == "application" && x.entree.resultat == "tentative")
+        .unwrap();
+    assert!(
+        debut.entree.diff_redige.contains("1 sur 2")
+            && debut.entree.diff_redige.contains("Silvain.Eu/nouveau"),
+        "{}",
+        debut.entree.diff_redige
+    );
+    assert!(
+        debut
+            .entree
+            .diff_redige
+            .contains("non sélectionnées : Silvain.Eu/dozzle"),
+        "{}",
+        debut.entree.diff_redige
+    );
+}
+
+#[tokio::test]
+async fn apres_une_application_partielle_le_plan_restant_est_disponible() {
+    let e = prepare(Mode::Ecriture);
+    let p = e.service.planifier().await.unwrap();
+    let sel = vec!["Silvain.Eu/dozzle".to_string()];
+    e.service
+        .appliquer_selection(&p.empreinte, Some(&sel), false, "x", "op")
+        .await
+        .unwrap();
+    // l'ancien plan est consommé, le nouveau (lignes restantes) est mémorisé
+    assert_eq!(
+        e.service
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::PlanDejaApplique
+    );
+    // le plan est recalculé et mémorisé (dans la vraie vie, sans la ligne appliquée ; le faux Keycloak ne change pas d'état)
+    assert!(e.service.dernier_plan().is_some());
+}
+
+#[tokio::test]
+async fn les_seuils_comptent_les_lignes_selectionnees() {
+    let e = prepare(Mode::Ecriture);
+    let mut yaml = String::from("version: 1\nclients:\n");
+    for i in 0..11 {
+        yaml.push_str(&format!(
+            "  - {{id: c{i}, realm: Silvain.Eu, client_id: c{i}, profil: service}}\n"
+        ));
+    }
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(&yaml).unwrap();
+    let p = e.service.planifier().await.unwrap();
+    // 11 lignes dans le plan, mais 3 cochées : sous le seuil de 10, pas de confirmation forte
+    let sel: Vec<String> = (0..3).map(|i| format!("Silvain.Eu/c{i}")).collect();
+    assert_eq!(
+        e.service
+            .appliquer_selection(&p.empreinte, Some(&sel), false, "x", "op")
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+}
