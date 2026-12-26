@@ -17,8 +17,10 @@ Depuis la racine du dépôt, **tout en une commande** (Node 22 détecté, build 
 make test-e2e
 ```
 Le rapport HTML autonome est `web/tests/rapport/index.html` (ignoré par git) : par scénario, chaque vérification OK/KO, la durée et la sortie complète ;
-en bas, les captures. Il est écrit aussi en cas d'échec, et le code de sortie de `make` reste celui des tests. Le chemin est affiché et `xdg-open` l'ouvre
-s'il existe. `REPORT=<dossier>` change le dossier (avec `npm run test:e2e`). Le générateur est `tests/rapport.cjs` (sans dépendance), le collecteur `tests/run-e2e.sh`.
+en bas, les captures. Il est écrit aussi en cas d'échec, et le code de sortie de `make` reste celui des tests (sauf Ctrl+C pendant que le rapport est servi). Le chemin est affiché.
+**Ouverture** (`tests/ouvrir-rapport.sh`) : avec un écran et `xdg-open`, le fichier s'ouvre ; **dans un devcontainer / en SSH** (pas d'écran), le dossier est servi au premier plan sur
+`http://localhost:8099/` (VS Code redirige le port ; `$BROWSER`, s'il est défini, reçoit l'URL ; Ctrl+C pour arrêter ; `E2E_RAPPORT_PORT=<port>` pour changer). Sans terminal (CI), seul le chemin est affiché.
+`make e2e-rapport` rouvre/sert le dernier rapport **sans relancer les tests**. `REPORT=<dossier>` change le dossier (avec `npm run test:e2e`). Le générateur est `tests/rapport.cjs` (sans dépendance), le collecteur `tests/run-e2e.sh`.
 
 À la main :
 Tout enchaîner (Liens Coolify : operator, viewer, sans-jeton ; Confirmations : normal, viewer, sans-jeton, vide) :

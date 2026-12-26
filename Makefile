@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: help check legacy-test vet test bats lint dev run \
-	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev test-e2e docker
+	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev test-e2e e2e-rapport docker
 
 help: ## Liste les cibles
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -104,9 +104,12 @@ test-e2e: ## Build web, 7 scénarios Playwright, rapport HTML ouvert à la fin
 	if (cd web && { [ -d node_modules ] || npm ci; } && npm run build); then \
 	  (cd web && npm run test:e2e); code=$$?; \
 	fi; \
-	rapport=$(CURDIR)/web/tests/rapport/index.html; \
-	if [ -f "$$rapport" ]; then echo "Rapport : $$rapport"; command -v xdg-open >/dev/null 2>&1 && xdg-open "$$rapport" >/dev/null 2>&1 || true; fi; \
+	[ $$code -eq 0 ] && echo "Tests : TOUT OK" || echo "Tests : ÉCHECS (code $$code)"; \
+	bash web/tests/ouvrir-rapport.sh web/tests/rapport || true; \
 	exit $$code
+
+e2e-rapport: ## Ouvre (ou sert sur http://localhost:8099) le dernier rapport e2e, sans relancer les tests
+	@bash web/tests/ouvrir-rapport.sh web/tests/rapport
 
 docker: ## Image de développement
 	docker build -f deploy/Dockerfile -t cloud-infra-deployer:dev .
