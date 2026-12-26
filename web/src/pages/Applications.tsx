@@ -8,7 +8,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { StatusBadge } from "../components/Badges";
 import { Debloquer } from "../components/Debloquer";
-import { EtatVide, PageHero } from "../components/PageHero";
+import { EtatVide, PageHero, SECTION } from "../components/PageHero";
 import StackIcon from "../components/StackIcon";
 import { StateDot } from "../diagram/nodes";
 import { STATE_STYLE, stackOf } from "../diagram/status";
@@ -195,7 +195,7 @@ export default function Applications({ me }: { me: Me }) {
   const canDeploy = v.data.peut_deployer && me.role === "operator";
   return (
     <div className="space-y-6">
-      <PageHero icon={AppWindow} titre="Applications" sousTitre="Déployables par changement de version. Chaque déploiement est une tâche, avec ses traces et son rapport."
+      <PageHero icon={AppWindow} titre="Applications" chemin={[{ label: SECTION.deploiement }, { label: "Applications" }]} sousTitre="Déployables par changement de version. Chaque déploiement est une tâche, avec ses traces et son rapport."
         actions={v.data.actif ? (
           <label className="input input-sm input-bordered flex items-center gap-2 w-64">
             <Search size={14} className="opacity-60" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer (nom, version, dépôt)" aria-label="Filtrer les applications" />

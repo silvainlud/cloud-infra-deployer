@@ -1,4 +1,5 @@
-import { CheckCircle2, ChevronLeft, CircleHelp, Clock, Database, ExternalLink, FolderArchive, History, Info, Loader2, Network, PauseCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, X, XCircle } from "lucide-react";
+import { CheckCircle2, CircleHelp, Clock, Database, ExternalLink, FolderArchive, History, Info, Loader2, Network, PauseCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, X, XCircle } from "lucide-react";
+import { FilAriane, SECTION } from "../components/PageHero";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -504,9 +505,6 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
 
   return (
     <div className="space-y-4">
-      <nav className="flex items-center gap-2 text-sm" aria-label="Fil d'Ariane">
-        <Link to="?" className="btn btn-ghost btn-sm gap-1"><ChevronLeft size={15} />Tous les namespaces</Link>
-      </nav>
       <section className={`bg-base-100 border border-base-300 p-4 space-y-3 ui-carte ${SEV_ACCENT[worst]}`}>
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0">
@@ -585,6 +583,7 @@ export default function Backups({ me }: { me: Me }) {
   const orphans = view.orphelins ?? [];
   return (
     <div className="space-y-4">
+      <FilAriane chemin={[{ label: SECTION.infrastructure }, nsId ? { label: "Sauvegardes", to: "?" } : { label: "Sauvegardes" }, ...(nsId ? [{ label: view.namespaces.find((n) => n.id === nsId)?.nom ?? nsId }] : [])]} />
       <div className="ui-hero flex flex-wrap items-center gap-x-5 gap-y-2">
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-3"><span className="ui-hero-icone" aria-hidden><FolderArchive size={28} strokeWidth={1.75} /></span>Sauvegardes</h1>
         <div className="flex flex-wrap gap-1.5"><ToolChip name="Databasus" reach={view.tools.databasus} why={why.databasus} /><ToolChip name="Zerobyte" reach={view.tools.zerobyte} why={why.zerobyte} /><ToolChip name="Healthchecks" reach={view.tools.healthchecks} why={why.healthchecks} /></div>

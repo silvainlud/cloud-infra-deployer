@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { FicheEntrees } from "../components/Entrees";
-import { PageHero } from "../components/PageHero";
+import { PageHero, SECTION } from "../components/PageHero";
 import { useAsync } from "../hooks";
 import { execLink } from "../stats";
 import type { Me } from "../types";
@@ -25,7 +25,7 @@ export default function Pipelines({ me }: { me: Me }) {
 
   return (
     <div className="space-y-6">
-      <PageHero icon={Workflow} titre="Pipelines" sousTitre="Les pipelines disponibles, leurs entrées et leur lancement." />
+      <PageHero icon={Workflow} titre="Pipelines" chemin={[{ label: SECTION.deploiement }, { label: "Pipelines" }]} sousTitre="Les pipelines disponibles, leurs entrées et leur lancement." />
       {/* Les pipelines à entrées obligatoires (ex. déploiement d'une application) se lancent depuis leur page dédiée. */}
       {error && <div role="alert" className="alert alert-error">{error}</div>}
       {pipelines.error && <div role="alert" data-testid="erreur-pipelines" className="alert alert-error">Pipelines indisponibles : {pipelines.error.message}</div>}

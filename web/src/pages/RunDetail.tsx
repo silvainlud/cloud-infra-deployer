@@ -1,6 +1,7 @@
-import { ArrowLeft, ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
+import { ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
+import { FilAriane, SECTION } from "../components/PageHero";
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { SeverityBadge, StatusBadge } from "../components/Badges";
 import { Debloquer } from "../components/Debloquer";
@@ -153,7 +154,7 @@ export default function RunDetail({ me }: { me: Me }) {
   if (!r) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-6">
-      <Link to="/executions" className="btn btn-ghost btn-sm"><ArrowLeft size={16} /> Exécutions</Link>
+      <FilAriane chemin={[{ label: SECTION.deploiement }, { label: "Exécutions", to: "/executions" }, { label: r.id }]} />
       <div className="ui-hero flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold tracking-tight font-mono">{r.id}</h1>
         <StatusBadge status={r.status} reprise={!!r.resume} />

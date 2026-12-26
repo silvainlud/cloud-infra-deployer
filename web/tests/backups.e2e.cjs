@@ -74,7 +74,7 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     chk('recherche', hits.length >= 1 && hits.length < 6 && hits.every((t) => /pelican/i.test(t)));
     await p.getByLabel('Rechercher').fill('');
     // 5. Retour accueil puis synchro simulation → appliquer
-    await p.getByRole('link', { name: /Tous les namespaces/ }).click(); await p.waitForTimeout(300);
+    await p.getByRole('navigation', { name: "Fil d'Ariane" }).getByRole('link', { name: 'Sauvegardes' }).click(); await p.waitForTimeout(300);
     chk('retour à l\'accueil', (await p.locator('a[href*="?ns="]').count()) >= 3);
     await p.getByRole('button', { name: 'Synchroniser' }).click(); await p.waitForTimeout(600);
     chk('simulation lancée à l\'ouverture', await p.getByText('Simulation de la synchronisation').isVisible());

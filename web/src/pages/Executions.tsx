@@ -1,5 +1,6 @@
 // Page « Exécutions » : la liste des tâches (GET /api/tasks) avec ses filtres. Tout l'état (filtres, tri, page) vit dans l'URL :
 // copier l'adresse suffit à partager la vue. Les lectures périodiques de l'état courant sont écartées sauf demande.
+import { FilAriane, SECTION } from "../components/PageHero";
 import { Check, History, Link2, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -113,6 +114,7 @@ export default function Executions() {
 
   return (
     <div className="space-y-4">
+      <FilAriane chemin={[{ label: SECTION.deploiement }, { label: "Exécutions" }]} />
       <div className="ui-hero flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3"><span className="ui-hero-icone" aria-hidden><History size={28} strokeWidth={1.75} /></span><h1 className="text-2xl font-bold tracking-tight">Exécutions</h1></div>
         <div className="flex items-center gap-1">

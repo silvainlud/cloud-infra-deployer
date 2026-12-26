@@ -1,4 +1,5 @@
 // Page Traefik : routes déclarées dans cloud-infra (par serveur, exposition), fichiers dynamiques parsés, synchronisation (état, historique, comparaison).
+import { FilAriane, SECTION } from "../components/PageHero";
 import { ArrowRight, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
@@ -288,6 +289,7 @@ export default function TraefikPage() {
   const tabs: [Tab, string, number | null][] = [["routes", "Routes", nRoutes], ["dynamique", "Fichiers dynamiques", nFiles], ["synchro", "Synchronisation", d.operations.length]];
   return (
     <div className="space-y-4">
+      <FilAriane chemin={[{ label: SECTION.infrastructure }, { label: "Traefik" }]} />
       <div className="ui-hero flex flex-wrap items-center gap-3">
         <span className="ui-hero-icone" aria-hidden><Route size={28} strokeWidth={1.75} /></span>
         <h1 className="text-2xl font-bold tracking-tight">Traefik</h1>
