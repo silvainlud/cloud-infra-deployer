@@ -3,11 +3,12 @@
 // la stack ; le lien n'existe qu'une fois la pull request (barre « Valider le brouillon ») fusionnée dans cloud-infra. Les saisies sont gardées
 // quand on revient en arrière. Cartes à choix unique (boutons radio natifs : flèches, Espace), recherche à chaque étape.
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, FileCode, CircleCheck, CircleX, ClipboardCheck, Info, KeyRound, Link2, Lock, Network, PackageSearch, Search, ShieldCheck, TriangleAlert, Unlink } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
 import StackIcon from "../components/StackIcon";
 import { keycloakApi, type InventaireKeycloak, type LienPrepare, type LigneClient } from "../keycloakApi";
+import KeycloakApercuEntree from "./KeycloakApercuEntree";
 import { IconeClient, typeClient } from "./KeycloakCartes";
 
 const ETAPES = [
@@ -58,6 +59,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
   const [erreur, setErreur] = useState<string>();
   const [fait, setFait] = useState<LienPrepare>();
   const [copie, setCopie] = useState<string>();
+  const [apercu, setApercu] = useState<{ lien?: LienPrepare; erreur?: string; chargement: boolean }>({ chargement: false });
   const choix = candidats.find((c) => `${c.realm}/${c.ligne.client.client_id}` === clef);
   const cible = (ressource || libre.trim());
   const liees = useMemo(() => inventaire.realms.flatMap((r) => r.clients.filter((l) => l.ressource && l.client.client_id !== choix?.ligne.client.client_id).map((l) => ({ realm: r.realm, client: l.client.client_id, ressource: l.ressource as string }))), [inventaire, choix]);
@@ -83,6 +85,14 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
     verifs.push({ niveau: "info", texte: <>{mode === "ecriture" ? "Mode écriture : cet assistant ne modifie pourtant rien." : "Mode lecture."} Aucune écriture dans Keycloak ni dans le dépôt : le lien est ajouté au brouillon, la pull request le proposera.</> });
   }
   const bloque = verifs.some((v) => v.niveau === "error");
+  useEffect(() => {
+    if (etape !== 3 || !choix || !cible) return;
+    let vivant = true;
+    setApercu({ chargement: true });
+    keycloakApi.apercuLien(choix.realm, choix.ligne.client.client_id, cible).then((lien) => vivant && setApercu({ lien, chargement: false })).catch((e: Error) => vivant && setApercu({ erreur: e.message, chargement: false }));
+    return () => { vivant = false; };
+  }, [etape, clef, cible]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const peutSuivre = etape === 0 ? !!choix : etape === 1 ? !!cible : etape === 2 ? !bloque : false;
 
   const valider = async () => {
@@ -128,6 +138,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
                 <FileCode size={15} className="text-primary" /><span className="font-mono break-all" data-testid="resultat-fichier">{fait.fichier}</span>
                 <span className={`badge badge-sm ${fait.nouveau ? "badge-success badge-soft" : "badge-info badge-soft"}`}>{fait.nouveau ? "fichier à créer" : "entrée à ajouter"}</span>
               </div>
+              <KeycloakApercuEntree lien={fait} />
               <pre className="rounded-box bg-base-200 p-3 text-xs overflow-x-auto" data-testid="resultat-diff">{fait.diff.split("\n").map((l, i) => <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "text-success" : l.startsWith("-") && !l.startsWith("---") ? "text-error" : "text-base-content/70"}>{l || " "}</div>)}</pre>
               <div className="flex flex-wrap gap-2">
                 <button className="btn btn-sm btn-primary" onClick={() => void copier("entree", fait.entree)} data-testid="copier-entree"><Copy size={14} />{copie === "entree" ? "Copié" : "Copier l'entrée"}</button>
@@ -201,6 +212,9 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
               <div className="rounded-box border border-success/30 bg-success/5 p-3 space-y-1"><p className="font-medium text-success flex items-center gap-1.5"><Check size={14} />Sera fait</p><p>Le lien est ajouté au brouillon (entrée du <code>keycloak.yaml</code> de la stack), à proposer avec les autres en une pull request cloud-infra. Il n'existe qu'une fois celle-ci fusionnée.</p></div>
               <div className="rounded-box border border-base-300 p-3 space-y-1"><p className="font-medium flex items-center gap-1.5"><Lock size={14} />Ne sera pas fait</p><p>Aucune écriture dans Keycloak (client, attributs, secrets) ni dans le dépôt tant que la pull request n'est pas fusionnée.</p></div>
             </div>
+            {apercu.chargement && <p className="text-sm text-base-content/70 flex items-center gap-2"><span className="loading loading-spinner loading-sm" />Lecture complète du client dans Keycloak pour constituer l'entrée…</p>}
+            {apercu.erreur && <div role="alert" className="alert alert-error text-sm"><CircleX size={16} />{apercu.erreur}</div>}
+            {apercu.lien && <KeycloakApercuEntree lien={apercu.lien} />}
             {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lien"><CircleX size={16} />{erreur}</div>}
           </div>
         )}

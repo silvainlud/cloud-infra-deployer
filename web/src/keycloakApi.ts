@@ -31,7 +31,8 @@ export type EtatVariable = "ok" | "divergent" | "absent" | "illisible" | "non_ve
 export interface RessourceCoolify { equipe: string; uuid: string; type: string; nom: string }
 export interface LigneVariable { realm: string; client_id: string; ressource: string; variable: string; information: string; confidentielle: boolean; etat: EtatVariable; coolify: RessourceCoolify | null; motif: string }
 export interface EntreeAuditKeycloak { id: number; at: string; acteur: string; role: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; hash: string }
-export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string }
+export interface LigneRapport { section: string; origine: "repris" | "deduit" | "non_repris"; detail: string }
+export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string; rapport: LigneRapport[] }
 
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
 export const RAISONS_SYSTEME: Record<string, string> = {
@@ -76,6 +77,7 @@ export const keycloakApi = {
   /** Liens et déclarations lus dans les keycloak.yaml du dépôt (aucun appel à Keycloak). */
   liens: () => request<{ liens: LienKeycloak[]; declarations: DeclarationKeycloak[]; problemes: string[] }>("/api/keycloak/liens"),
   /** Tâche `keycloak-lien-brouillon` : ajoute au brouillon l'entrée `mode: observe` du client dans le keycloak.yaml de la stack ; n'écrit ni Keycloak ni le dépôt. */
+  apercuLien: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource, apercu: true }).then((r) => r.lien),
   ajouterAuBrouillon: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
   /** Indicateur de dérive : écarts entre le dépôt et Keycloak (lecture seule, rien n'est mémorisé ni notifié). */
   derive: () => request<{ ecarts: number; lignes: LignePlan[] }>("/api/keycloak/derive"),
