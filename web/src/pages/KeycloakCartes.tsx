@@ -1,8 +1,9 @@
 // Cartes de la page Keycloak : un client = une carte (icône de la ressource liée, nom, pastilles, redirections dépliables).
 // Aucune table. Les cartes « Système » n'ont aucune action ; « Non lié » propose Lier (suppression désactivée : l'écriture n'existe pas encore).
 import { AppWindow, Bot, Check, Copy, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 , UserCheck } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Link } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 import StackIcon from "../components/StackIcon";
 import { logoFor } from "../diagram/logos";
 import { RAISONS_SYSTEME, type LigneClient, type LigneVariable } from "../keycloakApi";
@@ -60,13 +61,20 @@ export interface ActionAdminCarte { action: "adopter" | "supprimer"; actif: bool
 
 /** Pastilles, redirections, variables injectées, raison et action d'administration d'un client (partagé par la carte client et la carte ressource). */
 /** Résumé d'une ligne de variables en une pastille (« 2 variables ok », « 1 à reprendre »…). Le détail est dans le panneau. */
-export function ResumeVariables({ variables, id }: { variables: LigneVariable[]; id: string }) {
+/** Où en est la lecture des variables injectées (Coolify, parfois lente) : jamais « absente » avant la fin de la première lecture. */
+export type EtatVariables = "chargement" | "rafraichissement" | "erreur" | "pret";
+export const EtatVariablesCtx = createContext<EtatVariables>("pret");
+
+export function ResumeVariables({ variables, id, concerne = true }: { variables: LigneVariable[]; id: string; concerne?: boolean }) {
+  const etat = useContext(EtatVariablesCtx);
+  if (etat === "chargement" && concerne) return <div data-testid={`variables-${id}`} aria-busy="true" aria-live="polite" className="keycloak-attente"><Loader2 size={12} className="animate-spin" aria-hidden />Vérification des variables…</div>;
+  if (etat === "erreur" && variables.length === 0) return concerne ? <div data-testid={`variables-${id}`}><Pastille ton="info" titre="La vérification a échoué : voir le bandeau du realm"><KeyRound size={11} />variables non vérifiées</Pastille></div> : null;
   if (variables.length === 0) return null;
   const mauvais = variables.filter((v) => v.etat === "absent" || v.etat === "divergent").length;
   const flous = variables.filter((v) => v.etat === "illisible" || v.etat === "non_verifiable").length;
   const n = variables.length, mot = `variable${n > 1 ? "s" : ""}`;
   const [ton, texte] = mauvais ? ["warn", `${mauvais} à reprendre sur ${n} ${mot}`] as const : flous ? ["info", `${n} ${mot} · ${flous} non vérifiée${flous > 1 ? "s" : ""}`] as const : ["ok", `${n} ${mot} ok`] as const;
-  return <div data-testid={`variables-${id}`}><Pastille ton={ton} titre="Détail dans le panneau du client"><KeyRound size={11} />{texte}</Pastille></div>;
+  return <div data-testid={`variables-${id}`} className="flex items-center gap-1.5"><Pastille ton={ton} titre="Détail dans le panneau du client"><KeyRound size={11} />{texte}</Pastille>{etat === "rafraichissement" && <Loader2 size={12} className="animate-spin text-base-content/60" aria-label="Revérification en cours" />}</div>;
 }
 
 export function PastillesClient({ l }: { l: LigneClient }) {
@@ -95,7 +103,7 @@ export function DetailsClient({ l, famille, variables, admin, raison }: { l: Lig
   return (
     <>
       <PastillesClient l={l} />
-      <ResumeVariables variables={variables} id={l.client.client_id} />
+      <ResumeVariables variables={variables} id={l.client.client_id} concerne={!!(l.ressource || (l.classe.classe === "gere" && l.classe.ressource))} />
       {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-ambre" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
       {admin && <div className="flex justify-end pt-2 border-t border-base-300/70 relative z-10"><BoutonAdmin l={l} admin={admin} /></div>}
     </>
@@ -115,7 +123,7 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [], admi
   const raison = l.classe.classe === "systeme" ? (RAISONS_SYSTEME[l.classe.raison] ?? l.classe.raison) : l.classe.classe === "a_examiner" ? l.classe.raison : null;
   const ressource = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
   return (
-    <article className={`group card relative bg-base-100 border border-base-300 border-l-4 ${ACCENT[famille]} transition-shadow hover:shadow-md ${onOuvrir ? "cursor-pointer hover:border-primary/40 focus-within:ring-2 ring-primary" : ""} ${sys ? "opacity-80" : ""}`}
+    <article className={`group card relative bg-base-100 border border-base-300 border-l-4 ${ACCENT[famille]} transition-shadow hover:shadow-md ${onOuvrir ? "keycloak-cliquable hover:border-primary/40 focus-within:ring-2 ring-primary" : ""} ${sys ? "opacity-80" : ""}`}
       data-testid={sys ? `systeme-${l.client.client_id}` : `ligne-${l.client.client_id}`} data-famille={famille}>
       <div className="card-body p-4 gap-2.5">
         <div className="flex items-start gap-3">
@@ -161,7 +169,7 @@ export function CarteRessource({ ressource, clients, onOuvrir }: { ressource: st
   const accent = clients.some((c) => c.famille === "a_examiner") ? "border-l-warning" : "border-l-success";
   const titre = `res-${ressource.replace(/\W/g, "-")}`;
   return (
-    <article className={`card relative keycloak-entree keycloak-carte bg-base-100 ${onOuvrir && !multiple ? "cursor-pointer" : ""} border border-base-300 border-l-4 ${accent} transition-all hover:shadow-lg hover:-translate-y-0.5`} aria-labelledby={titre} data-testid={`ressource-${ressource}`}>
+    <article className={`card relative keycloak-entree keycloak-carte bg-base-100 ${onOuvrir && !multiple ? "keycloak-cliquable" : ""} border border-base-300 border-l-4 ${accent} transition-all hover:shadow-lg hover:-translate-y-0.5`} aria-labelledby={titre} data-testid={`ressource-${ressource}`}>
       <div className="card-body p-4 gap-2.5">
         <div className="flex items-center gap-3">
           <div className="grid place-items-center size-12 shrink-0 rounded-2xl bg-base-200 ring-1 ring-base-300 shadow-sm" aria-hidden><StackIcon stack={ressource} server={serveur} size={26} /></div>
@@ -174,7 +182,7 @@ export function CarteRessource({ ressource, clients, onOuvrir }: { ressource: st
         </div>
         <div className={multiple ? "space-y-2" : "space-y-2.5"}>
           {clients.map(({ l, famille, variables, admin }) => (
-            <div key={l.client.uuid} className={multiple ? "relative cursor-pointer rounded-box bg-base-200/40 ring-1 ring-base-300/60 p-2.5 space-y-2.5" : "space-y-2.5"} data-testid={`ligne-${l.client.client_id}`} data-famille={famille}>
+            <div key={l.client.uuid} className={multiple ? "relative keycloak-cliquable rounded-box bg-base-200/40 ring-1 ring-base-300/60 p-2.5 space-y-2.5" : "space-y-2.5"} data-testid={`ligne-${l.client.client_id}`} data-famille={famille}>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5"><KeyRound size={13} className="text-base-content/50 shrink-0" aria-hidden /><span className="font-medium text-sm truncate" title={l.client.nom ?? l.client.client_id}><OuvrirPanneau nom={l.client.nom || l.client.client_id} id={l.client.client_id} onOuvrir={onOuvrir} /></span></div>
                 <div className="font-mono text-xs text-base-content/60 truncate pl-5" title={l.client.client_id}>{l.client.client_id}</div>

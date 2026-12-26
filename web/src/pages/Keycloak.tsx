@@ -2,7 +2,7 @@
 // À examiner / Non liés / Liés / Système. Lecture seule côté Keycloak : « Lire Keycloak » lance la tâche `keycloak-lecture`,
 // « Lier » la tâche `keycloak-lien` (base du deployer seulement). Les cartes Système n'ont aucune action.
 // Aucun secret n'existe dans les données reçues.
-import { Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
+import { ArrowLeft, Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -12,6 +12,7 @@ import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
 import { FilArianeHero } from "../components/FilAriane";
 import DrawerClient from "./KeycloakDrawer";
+import { EtatVariablesCtx, type EtatVariables } from "./KeycloakCartes";
 import { CarteClient, CarteRessource, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import { BarreBrouillon } from "../components/ValidationBrouillon";
 import DroitAucun from "./KeycloakDroit";
@@ -91,7 +92,11 @@ function Derive() {
 
 function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, onAdmin }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; mode: string; estAdmin: boolean; geree: (realm: string, client_id: string) => boolean; onAdmin: (c: CibleAdmin) => void }) {
   // État des variables injectées : indisponible (injection non configurée, mode off) = rien d'affiché, sans bruit.
-  const vars = useAsync(() => keycloakApi.variables().catch(() => [] as LigneVariable[]), [r.realm]);
+  // Une réponse 4xx (non configurée, mode off) = rien d'affiché ; une panne (5xx, réseau) = erreur visible avec « Revérifier ».
+  const vars = useAsync(() => keycloakApi.variables().catch((e) => { if (e instanceof ApiError && e.status < 500) return [] as LigneVariable[]; throw e; }), [r.realm]);
+  const [reverif, setReverif] = useState(false);
+  const reverifier = async () => { setReverif(true); try { await vars.reload(); } finally { setReverif(false); } };
+  const etatVars: EtatVariables = vars.loading && !vars.data ? "chargement" : vars.error && !vars.data ? "erreur" : reverif ? "rafraichissement" : "pret";
   const duRealm = (vars.data ?? []).filter((v) => v.realm === r.realm);
   const aReprendre = duRealm.filter((v) => v.etat === "absent" || v.etat === "divergent").length;
   const [reprise, setReprise] = useState<string>();
@@ -132,7 +137,19 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
   const rien = !r.erreur && affiches.length === 0;
   const aide = r.erreur ? indice(r.erreur) : null;
   return (
-    <section className="space-y-4" data-testid={`realm-${r.realm}`}>
+    <EtatVariablesCtx.Provider value={etatVars}>
+    <section className="space-y-4" data-testid={`realm-${r.realm}`} aria-busy={etatVars === "chargement" || etatVars === "rafraichissement"}>
+      {mode !== "off" && (
+        <div role="status" aria-live="polite" className={`flex flex-wrap items-center gap-2 text-xs rounded-box px-3 py-1.5 border ${etatVars === "erreur" ? "alerte-ambre" : "border-base-300 bg-base-100 text-base-content/80"} ${etatVars === "chargement" || etatVars === "rafraichissement" ? "keycloak-progression" : ""}`} data-testid="verification-variables">
+          {etatVars === "chargement" && <><span className="loading loading-spinner loading-xs" />Vérification des variables d'environnement dans Coolify… (les états s'affichent à la fin de la lecture)</>}
+          {etatVars === "rafraichissement" && <><span className="loading loading-spinner loading-xs" />Revérification en cours, l'état précédent reste affiché.</>}
+          {etatVars === "erreur" && <><TriangleAlert size={14} /><span className="flex-1">Vérification des variables impossible : {(vars.error as Error | undefined)?.message ?? "lecture échouée"}.</span></>}
+          {etatVars === "pret" && <><CircleCheck size={14} className="text-success" />Variables vérifiées.</>}
+          <button type="button" className="btn btn-xs btn-ghost ml-auto gap-1" onClick={() => void reverifier()} disabled={etatVars === "chargement" || reverif} data-testid="reverifier-variables">
+            {reverif || etatVars === "chargement" ? <span className="loading loading-spinner loading-xs" /> : <RefreshCw size={12} />}{etatVars === "erreur" ? "Réessayer" : "Revérifier"}
+          </button>
+        </div>
+      )}
       {aReprendre > 0 && (
         <div role="status" className="alerte-ambre text-sm items-center" data-testid="variables-divergentes">
           <TriangleAlert size={16} /><span className="flex-1">{aReprendre} variable(s) injectée(s) absente(s) ou divergente(s) dans Coolify.{reprise && <> {reprise}</>}</span>
@@ -193,6 +210,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
         ))}
       {choisi && <DrawerClient key={choisi.client.uuid} item={{ l: choisi, famille: famille(choisi), variables: duRealm.filter((v) => v.client_id === choisi.client.client_id), admin: actionAdmin(choisi), peutLier, onLier: () => onLier({ realm: r.realm, client_id: choisi.client.client_id }) }} onFermer={fermer} />}
     </section>
+    </EtatVariablesCtx.Provider>
   );
 }
 
@@ -250,6 +268,7 @@ export default function Keycloak() {
         <div className="grid place-items-center size-16 rounded-2xl bg-base-100 ring-1 ring-base-300 shadow-md relative z-10" aria-hidden><NodeIcon name="keycloak" kind="stack" size={40} /></div>
         <div className="min-w-0">
           <FilArianeHero />
+          {realm && <Link to="/keycloak" className="inline-flex items-center gap-1 text-xs link link-hover mb-0.5" data-testid="retour-realms"><ArrowLeft size={12} />Realms</Link>}
           <h1 className="text-3xl font-bold tracking-tight leading-tight">{realm || "Realms"}</h1>
           <p className="text-base-content/70 text-sm">{realm ? "Les clients de ce realm, reliés à vos ressources. Lecture seule : rien n'est écrit dans Keycloak depuis cette page." : "Bienvenue : choisissez un realm pour voir ses clients et leur lien avec vos ressources. Lecture seule."}</p>
         </div>

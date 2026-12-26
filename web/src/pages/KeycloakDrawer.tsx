@@ -1,8 +1,8 @@
 // Panneau latéral (drawer) de consultation d'un client : fiche complète, état détaillé des variables, classification, actions.
 // <dialog> natif (focus piégé et rendu au déclencheur, Échap, aria-modal) ; clic hors panneau ou bouton pour fermer. Ce n'est PAS un wizard :
 // les assistants restent des pages pleines. L'inventaire ne lit pas rôles ni mappers : ils sont dans l'assistant « Lier » (lecture complète).
-import { Fingerprint, Globe, KeyRound, Link2, Network, Settings2, ShieldAlert, ShieldCheck, Lock, Users, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Loader2, Fingerprint, Globe, KeyRound, Link2, Network, Settings2, ShieldAlert, ShieldCheck, Lock, Users, X, type LucideIcon } from "lucide-react";
+import { useContext, useEffect, useRef } from "react";
 import { useAsync } from "../hooks";
 import { keycloakApi } from "../keycloakApi";
 import FicheEntree from "./KeycloakFiche";
@@ -10,7 +10,7 @@ import { entreesAjoutees } from "./KeycloakValidation";
 import { Link } from "react-router-dom";
 import StackIcon from "../components/StackIcon";
 import type { LigneClient, LigneVariable } from "../keycloakApi";
-import { BoutonAdmin, IconeClient, LIBELLES_VARIABLE, PastillesClient, Pastille, Redirections, raisonDe, type ActionAdminCarte, type Famille } from "./KeycloakCartes";
+import { EtatVariablesCtx, BoutonAdmin, IconeClient, LIBELLES_VARIABLE, PastillesClient, Pastille, Redirections, raisonDe, type ActionAdminCarte, type Famille } from "./KeycloakCartes";
 
 export interface ClientPanneau { l: LigneClient; famille: Famille; variables: LigneVariable[]; admin?: ActionAdminCarte; peutLier: boolean; onLier: () => void }
 
@@ -62,6 +62,7 @@ function FicheLue({ realm, clientId }: { realm: string; clientId: string }) {
 export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; onFermer: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const { l, famille, variables, admin, peutLier, onLier } = item;
+  const etatVars = useContext(EtatVariablesCtx);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   const ressource = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
   const f = FAMILLES[famille], raison = raisonDe(l), titre = `drawer-${l.client.client_id}`;
@@ -96,8 +97,16 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
             {l.client.redirections.length ? <Redirections urls={l.client.redirections} tout /> : <p className="text-xs text-base-content/60">Aucune URL de redirection.</p>}
           </Bloc>
           <FicheLue realm={l.client.realm} clientId={l.client.client_id} />
+          {etatVars === "chargement" && (l.ressource || (l.classe.classe === "gere" && l.classe.ressource)) && (
+            <section className="keycloak-fiche-bloc" aria-busy="true" aria-live="polite" data-testid="variables-chargement">
+              <h4><span className="keycloak-pastille keycloak-fiche-icone" data-ton="info" aria-hidden><Settings2 size={14} /></span>Variables injectées</h4>
+              <p className="keycloak-attente"><Loader2 size={12} className="animate-spin" aria-hidden />Vérification des variables d'environnement dans Coolify…</p>
+              <div className="skeleton h-4 w-2/3" /><div className="skeleton h-4 w-1/2" />
+            </section>
+          )}
+          {etatVars === "erreur" && variables.length === 0 && <p className="text-xs text-base-content/70 rounded-box border border-base-300 p-2" role="status">Variables non vérifiées : la lecture a échoué (voir le bandeau du realm, « Revérifier »).</p>}
           {variables.length > 0 && (
-            <Bloc titre={`Variables injectées (${variables.length})`} Icone={Settings2} ton="info">
+            <Bloc titre={`Variables injectées (${variables.length})${etatVars === "rafraichissement" ? " · revérification…" : ""}`} Icone={Settings2} ton="info">
               <ul className="space-y-2" data-testid={`variables-motifs-${l.client.client_id}`}>
                 {variables.map((v) => (
                   <li key={`${v.ressource}:${v.variable}`} className="space-y-0.5">

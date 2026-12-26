@@ -136,3 +136,19 @@
 .keycloak-drawer-pied { display: flex; justify-content: flex-end; gap: .5rem; padding: .75rem 1rem; border-top: 1px solid var(--color-base-300); background: var(--color-base-100); }
 @keyframes keycloak-drawer-entree { from { transform: translateX(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .keycloak-drawer { animation: none; } }
+
+/* Attente de la vérification des variables */
+.keycloak-attente { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; color: color-mix(in oklab, var(--color-base-content) 75%, transparent); }
+.keycloak-progression { position: relative; overflow: hidden; }
+.keycloak-progression::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 40%; background: var(--color-primary); animation: keycloak-progression 1.4s ease-in-out infinite; }
+@keyframes keycloak-progression { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+@media (prefers-reduced-motion: reduce) { .keycloak-progression::after { animation: none; width: 100%; opacity: .5; } .keycloak-attente .animate-spin, .keycloak-page .animate-spin { animation-duration: 3s; } }
+
+/* Curseurs Keycloak : pointeur sur ce qui agit, interdit sur ce qui est désactivé, progression pendant une lecture */
+.keycloak-page :where(button, [role="button"], summary, a[href], label[for], select, input[type="checkbox"], input[type="radio"]) { cursor: pointer; }
+.keycloak-cliquable, .keycloak-cliquable * { cursor: pointer; }
+.keycloak-page :disabled, .keycloak-page [aria-disabled="true"], .keycloak-cliquable :disabled { cursor: not-allowed; }
+.keycloak-attente, .keycloak-attente *, .keycloak-progression:not(button), .keycloak-progression > :not(button), .keycloak-page .skeleton { cursor: progress; }
+.keycloak-page button:disabled, .keycloak-page .keycloak-cliquable button:disabled, .keycloak-page .keycloak-cliquable button:disabled * { cursor: not-allowed; }
+.keycloak-cliquable { transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.keycloak-cliquable:focus-within { box-shadow: 0 0 0 2px var(--color-primary); }
