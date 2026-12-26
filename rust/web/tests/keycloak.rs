@@ -630,3 +630,33 @@ async fn adoption_et_suppression_exigent_une_connexion_recente() {
     .await;
     assert_ne!(s, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn la_selection_de_lignes_est_validee_par_la_pipeline() {
+    let e = env(Mode::Lecture);
+    let ok = "a".repeat(64);
+    for (p, params) in [
+        (
+            "keycloak-application",
+            json!({"empreinte": ok, "lignes": "pas-une-liste"}),
+        ),
+        (
+            "keycloak-application",
+            json!({"empreinte": ok, "lignes": [1, 2]}),
+        ),
+        ("keycloak-injection", json!({"lignes": {"x": 1}})),
+    ] {
+        let (s, r) = lancer(&e, &e.op_keycloak, p, params).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{p} {r}");
+    }
+    // une liste de chaînes est admise (puis refusée par le mode, pas par la validation)
+    let (s, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-application",
+        json!({"empreinte": ok, "lignes": ["Silvain.Eu/dozzle"]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["erreur"]["code"], "mode_ecriture_requis");
+}

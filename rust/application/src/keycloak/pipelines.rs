@@ -361,12 +361,19 @@ impl Pipeline for KeycloakApplyPipeline {
     fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
         let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
         let e = v.get("empreinte").and_then(Value::as_str).unwrap_or("");
-        if e.len() == 64 && e.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut problemes = vec![];
+        if !(e.len() == 64 && e.chars().all(|c| c.is_ascii_hexdigit())) {
+            problemes.push("empreinte : 64 caractères hexadécimaux attendus".to_string());
+        }
+        if let Some(l) = v.get("lignes").filter(|l| !l.is_null()) {
+            if !l.as_array().is_some_and(|a| a.iter().all(Value::is_string)) {
+                problemes.push("lignes : liste de chaînes (realm/client_id) attendue".to_string());
+            }
+        }
+        if problemes.is_empty() {
             Ok(v)
         } else {
-            Err(vec![
-                "empreinte : 64 caractères hexadécimaux attendus".into()
-            ])
+            Err(problemes)
         }
     }
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
@@ -380,12 +387,23 @@ impl Pipeline for KeycloakApplyPipeline {
             .get("confirmation_forte")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let selection: Option<Vec<String>> = p.get("lignes").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        });
         let par = ctx.actor();
         let r: Result<_, LienError> = ctx
             .step_with("Application du plan", async {
                 match self
                     .service
-                    .appliquer(&empreinte, forte, &par, "operateur-keycloak")
+                    .appliquer_selection(
+                        &empreinte,
+                        selection.as_deref(),
+                        forte,
+                        &par,
+                        "operateur-keycloak",
+                    )
                     .await
                 {
                     Ok(f) => {
