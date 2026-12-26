@@ -133,7 +133,8 @@
 .keycloak-drawer-panneau { display: flex; flex-direction: column; height: 100%; }
 .keycloak-drawer-entete { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: .75rem; padding: 1rem; background: color-mix(in oklab, var(--color-primary) 10%, var(--color-base-100)); border-bottom: 1px solid var(--color-base-300); }
 .keycloak-drawer-corps { flex: 1; overflow-y: auto; padding: 1rem; display: grid; gap: .75rem; align-content: start; overscroll-behavior: contain; }
-.keycloak-drawer-pied { display: flex; justify-content: flex-end; gap: .5rem; padding: .75rem 1rem; border-top: 1px solid var(--color-base-300); background: var(--color-base-100); }
+.keycloak-drawer-pied { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: .5rem; padding: .75rem 1rem; border-top: 1px solid var(--color-base-300); background: var(--color-base-100); }
+@media (max-width: 480px) { .keycloak-drawer-pied { flex-direction: column-reverse; align-items: stretch; } .keycloak-drawer-pied .btn, .keycloak-drawer-pied > span { width: 100%; } .keycloak-drawer-pied > span { align-items: stretch; } }
 @keyframes keycloak-drawer-entree { from { transform: translateX(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .keycloak-drawer { animation: none; } }
 

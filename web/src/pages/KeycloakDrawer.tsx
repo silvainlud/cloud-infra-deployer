@@ -126,10 +126,10 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
         )}
         {(admin || (famille === "non_lie" && !l.ressource)) && (
           <footer className="keycloak-drawer-pied">
+            {admin && <BoutonAdmin l={l} admin={{ ...admin, onClick: () => { ref.current?.close(); admin.onClick(); } }} />}
             {famille === "non_lie" && !l.ressource && (peutLier
               ? <button className="btn btn-primary btn-soft btn-sm" onClick={() => { ref.current?.close(); onLier(); }} data-testid={`lier-panneau-${l.client.client_id}`}><Link2 size={14} />Lier</button>
               : <button className="btn btn-sm btn-soft" disabled><Link2 size={14} />Lier (droit opérateur requis)</button>)}
-            {admin && <BoutonAdmin l={l} admin={{ ...admin, onClick: () => { ref.current?.close(); admin.onClick(); } }} />}
           </footer>
         )}
       </div>

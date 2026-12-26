@@ -106,7 +106,8 @@ export function DetailsClient({ l, famille, variables, admin, raison }: { l: Lig
       <PastillesClient l={l} />
       <ResumeVariables variables={variables} id={l.client.client_id} concerne={!!(l.ressource || (l.classe.classe === "gere" && l.classe.ressource))} />
       {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-ambre" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
-      {admin && <div className="flex justify-end pt-2 border-t border-base-300/70 relative z-10"><BoutonAdmin l={l} admin={admin} /></div>}
+      {/* La suppression n'a lieu que dans le panneau (pied de page, à côté de Lier) ; seule l'adoption reste sur la carte. */}
+      {admin?.action === "adopter" && <div className="flex justify-end pt-2 border-t border-base-300/70 relative z-10"><BoutonAdmin l={l} admin={admin} /></div>}
     </>
   );
 }
