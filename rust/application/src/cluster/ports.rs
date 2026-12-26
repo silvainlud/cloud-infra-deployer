@@ -49,6 +49,8 @@ pub struct StatutRessource {
     pub commit: Option<String>,
     /// « Automatic Deploy » : `None` si l'API ne le dit pas.
     pub deploiement_auto: Option<bool>,
+    /// Pourquoi `deploiement_auto` est inconnu (route interrogée, champ absent, valeur inattendue) ; `None` quand il est connu.
+    pub deploiement_auto_cause: Option<String>,
 }
 
 /// Surface Coolify du redémarrage : redémarrer, déployer, lire. Rien d'autre. Un seul jeton par équipe (`COOLIFY_<NOM>_TOKEN`).

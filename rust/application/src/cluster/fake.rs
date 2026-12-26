@@ -352,6 +352,10 @@ impl CoolifyCluster for FakeCoolifyCluster {
             .into(),
             commit: Some(m.commit.clone()),
             deploiement_auto: m.deploiement_auto,
+            deploiement_auto_cause: m
+                .deploiement_auto
+                .is_none()
+                .then(|| "champ is_auto_deploy_enabled absent de la réponse".to_string()),
         })
     }
     async fn deploiements_en_cours(&self, l: &Liaison) -> Result<usize, CoolifyError> {

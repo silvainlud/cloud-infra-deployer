@@ -8,6 +8,7 @@ use axum::routing::{any, get};
 use axum::{Json, Router};
 use deployer_adapters::{HttpControles, HttpCoolifyCluster, HttpCoolifyDeployer};
 use deployer_application::cluster::{Controles, CoolifyCluster, Liaison};
+use deployer_application::deploy::CoolifyError;
 use deployer_domain::cluster::{Controle, EtatControle, JsonAttendu};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -54,11 +55,33 @@ async fn ressource(
     State(e): State<Etat>,
     m: axum::http::Method,
     Path((dir, uuid)): Path<(String, String)>,
-) -> Json<Value> {
+) -> axum::response::Response {
     note(&e, &m, &format!("/api/v1/{dir}/{uuid}"));
-    Json(
-        json!({"uuid": uuid, "status": "running:healthy", "git_commit_sha": "a1b2c3d", "is_auto_deploy_enabled": false, "secret": CORPS_ERREUR}),
-    )
+    let base = json!({"uuid": uuid, "status": "running:healthy", "git_commit_sha": "a1b2c3d", "secret": CORPS_ERREUR});
+    let avec = |k: &str, v: Value| {
+        let mut b = base.clone();
+        b[k] = v;
+        Json(b).into_response()
+    };
+    match uuid.as_str() {
+        "auto-vrai" => avec("is_auto_deploy_enabled", json!(true)),
+        "auto-nul" => avec("is_auto_deploy_enabled", Value::Null),
+        "auto-texte" => avec("is_auto_deploy_enabled", json!("oui")),
+        "auto-entier" => avec("is_auto_deploy_enabled", json!(1)),
+        "auto-settings" => avec("settings", json!({"is_auto_deploy_enabled": true})),
+        "auto-absent" => Json(base).into_response(),
+        "refuse" => (
+            StatusCode::FORBIDDEN,
+            Json(json!({"message": CORPS_ERREUR})),
+        )
+            .into_response(),
+        "inconnue" => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"message": "Not found."})),
+        )
+            .into_response(),
+        _ => avec("is_auto_deploy_enabled", json!(false)),
+    }
 }
 
 async fn deployments(State(e): State<Etat>, m: axum::http::Method) -> Json<Value> {
@@ -313,4 +336,55 @@ async fn sondes_hotes_bornes_et_metriques() {
         valeur: "1".into(),
     };
     assert!(matches!(s.evaluer(&absente, 1).await, EtatControle::Ko(c) if c.contains("absente")));
+}
+
+#[tokio::test]
+async fn automatic_deploy_valeur_cause_d_absence_et_erreurs_http() {
+    let (c, _e) = demarrer_coolify().await;
+    let lire = |u: &'static str| {
+        let c = &c;
+        async move { c.statut_ressource(&l(u, "application")).await }
+    };
+    // Champ présent : vrai, faux (par défaut), entier 0/1, ou sous `settings`.
+    let s = lire("auto-vrai").await.unwrap();
+    assert_eq!(
+        (s.deploiement_auto, s.deploiement_auto_cause),
+        (Some(true), None)
+    );
+    assert_eq!(lire("res-1").await.unwrap().deploiement_auto, Some(false));
+    assert_eq!(
+        lire("auto-entier").await.unwrap().deploiement_auto,
+        Some(true)
+    );
+    assert_eq!(
+        lire("auto-settings").await.unwrap().deploiement_auto,
+        Some(true)
+    );
+    // Champ absent, nul ou inattendu : inconnu, avec la route et le champ dans la cause (jamais le corps de la réponse).
+    for (u, attendu) in [
+        (
+            "auto-absent",
+            "absent de la réponse de GET /api/v1/applications/auto-absent",
+        ),
+        ("auto-nul", "nul"),
+        ("auto-texte", "type inattendu"),
+    ] {
+        let s = lire(u).await.unwrap();
+        assert_eq!(s.deploiement_auto, None, "{u}");
+        let cause = s.deploiement_auto_cause.unwrap();
+        assert!(
+            cause.contains("is_auto_deploy_enabled") && cause.contains(attendu),
+            "{u} : {cause}"
+        );
+        assert!(!cause.contains(CORPS_ERREUR));
+    }
+    // 403 et 404 : erreurs HTTP distinctes, sans le corps.
+    for (u, code) in [("refuse", 403), ("inconnue", 404)] {
+        let e = lire(u).await.unwrap_err();
+        assert!(
+            matches!(e, CoolifyError::Http { code: c2, .. } if c2 == code),
+            "{u} : {e:?}"
+        );
+        assert!(e.summary().contains(&code.to_string()) && !e.summary().contains(CORPS_ERREUR));
+    }
 }

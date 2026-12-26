@@ -957,11 +957,15 @@ impl ClusterService {
                                         r.stack
                                     )))
                                 }
-                                None => avert.push(format!("« Automatic Deploy » non vérifiable sur {}", r.stack)),
+                                None => avert.push(format!(
+                                    "« Automatic Deploy » non vérifiable sur {} : {}. À vérifier à la main dans Coolify : Configuration > Advanced > Auto Deploy (doit être désactivé)",
+                                    r.stack,
+                                    s.deploiement_auto_cause.as_deref().unwrap_or("l'API Coolify ne l'indique pas")
+                                )),
                                 Some(false) => {}
                             },
                             Err(e) => {
-                                return Err(AppError::Other(format!("état de {} illisible : {}", r.stack, e.summary())))
+                                return Err(AppError::Other(format!("état de {} illisible : {}{}", r.stack, e.summary(), e.hint())))
                             }
                         }
                     }

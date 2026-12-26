@@ -59,6 +59,35 @@ impl HttpCoolifyCluster {
     }
 }
 
+/// « Automatic Deploy » : l'API v4 le publie comme `is_auto_deploy_enabled` (parfois sous `settings` : c'est un réglage de l'application, pas
+/// un champ de la ressource). Renvoie la valeur, ou la cause précise de son absence (route interrogée, champ manquant, valeur inattendue).
+fn deploiement_auto(v: &serde_json::Value, chemin: &str) -> (Option<bool>, Option<String>) {
+    const CHAMP: &str = "is_auto_deploy_enabled";
+    let trouve = v.get(CHAMP).or_else(|| v.get("settings")?.get(CHAMP));
+    match trouve {
+        Some(serde_json::Value::Bool(b)) => (Some(*b), None),
+        Some(serde_json::Value::Number(n)) if n.as_i64().is_some_and(|x| x == 0 || x == 1) => {
+            (Some(n.as_i64() == Some(1)), None)
+        }
+        Some(serde_json::Value::Null) => (
+            None,
+            Some(format!("champ {CHAMP} nul dans la réponse de GET {chemin}")),
+        ),
+        Some(_) => (
+            None,
+            Some(format!(
+                "champ {CHAMP} de GET {chemin} de type inattendu (booléen attendu)"
+            )),
+        ),
+        None => (
+            None,
+            Some(format!(
+                "champ {CHAMP} absent de la réponse de GET {chemin} (Coolify ne l'expose pas pour cette ressource)"
+            )),
+        ),
+    }
+}
+
 #[async_trait]
 impl CoolifyCluster for HttpCoolifyCluster {
     async fn redemarrer(&self, l: &Liaison) -> Result<Option<String>, CoolifyError> {
@@ -102,30 +131,20 @@ impl CoolifyCluster for HttpCoolifyCluster {
     }
 
     async fn statut_ressource(&self, l: &Liaison) -> Result<StatutRessource, CoolifyError> {
-        #[derive(Deserialize, Default)]
-        struct A {
-            #[serde(default)]
-            status: String,
-            #[serde(default)]
-            git_commit_sha: Option<String>,
-            #[serde(default)]
-            is_auto_deploy_enabled: Option<bool>,
-        }
         let c = self.client(l)?;
+        let chemin = Self::chemin(l)?;
         let data = c
-            .call(
-                "état de la ressource",
-                reqwest::Method::GET,
-                &Self::chemin(l)?,
-                None,
-            )
+            .call("état de la ressource", reqwest::Method::GET, &chemin, None)
             .await?;
-        let a: A = serde_json::from_slice(&data)
+        let v: serde_json::Value = serde_json::from_slice(&data)
             .map_err(|_| CoolifyError::Other("état de la ressource: réponse illisible".into()))?;
+        let texte = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let (auto, cause) = deploiement_auto(&v, &chemin);
         Ok(StatutRessource {
-            statut: a.status,
-            commit: a.git_commit_sha.filter(|s| !s.is_empty() && s != "HEAD"),
-            deploiement_auto: a.is_auto_deploy_enabled,
+            statut: texte("status").unwrap_or_default(),
+            commit: texte("git_commit_sha").filter(|s| !s.is_empty() && s != "HEAD"),
+            deploiement_auto: auto,
+            deploiement_auto_cause: cause,
         })
     }
 

@@ -520,7 +520,9 @@ async fn prealables_file_coolify_auto_deploy_et_cluster_incomplet() {
         .unwrap()
         .findings
         .iter()
-        .any(|f| f.message.contains("Automatic Deploy")));
+        .any(|f| f.message.contains("Automatic Deploy")
+            && f.message.contains("is_auto_deploy_enabled absent")
+            && f.message.contains("Configuration > Advanced > Auto Deploy")));
     // Cluster incomplet : redémarrage général refusé.
     let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
     e.monde.panne("u-srv/b/web");

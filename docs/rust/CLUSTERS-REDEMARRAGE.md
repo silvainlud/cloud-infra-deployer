@@ -193,7 +193,7 @@ Tracées avec `RunContext::step_with`, éléments de type `membre` et `ressource
 2. **Exclusions** : tâche en conflit en cours (§9) ou déploiement Coolify en cours sur une des ressources (file de déploiements).
 3. **État initial** (lecture seule, gardé au rapport) : statut Coolify et commit de chaque ressource, valeur de chaque contrôle, version.
 4. **Contrôles préalables bloquants** : cluster complet (ou réparation, §7.4) ; compatibilité de version (§7.5) ; file Coolify vide ; « Automatic Deploy »
-   désactivé sur les ressources visées (champ de l'API **à vérifier**) ; en `redeployer`, clone du dépôt synchronisé et **commit visé** consigné ; si une
+   désactivé sur les ressources visées (champ `is_auto_deploy_enabled` de `GET /api/v1/<type>/<uuid>`, ou sous `settings` ; s'il est absent, nul ou inattendu, la valeur reste **inconnue** : avertissement non bloquant qui nomme la route et le champ, et renvoie à la vérification manuelle dans Coolify, Configuration > Advanced > Auto Deploy ; un 403 ou un 404 bloque avec son code HTTP) ; en `redeployer`, clone du dépôt synchronisé et **commit visé** consigné ; si une
    ressource « à impact » est incluse, contrôles supplémentaires déclarés par la définition (ex. dernière sauvegarde récente).
 5. **Par membre, dans l'ordre, une sous-étape par phase** (le suivant ne commence qu'à la fin du précédent) : *action Coolify* (restart ou deploy, suivi
    jusqu'à `finished`, délai `coolify`) → *santé* (`coolify_sante`, délai `sante`) → *contrôles du membre* → *convergence du groupe* (délai
