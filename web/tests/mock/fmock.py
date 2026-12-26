@@ -21,7 +21,7 @@ S={
  'data2/warpgate':stack('data2/warpgate','data2','illisible',fichier='src/data2/warpgate/.coolify.yaml',anomalies=[{'code':'fichier-illisible','message':".coolify.yaml illisible : missing field `projet`",'gravite':'erreur'}]),
  'project/hub':stack('project/hub','project','non_verifiable',fichier='src/project/hub/.coolify.yaml',equipe='projet',ressource={'uuid':'uuid-hub-0001','type':'application','nom':'hub'},anomalies=[{'code':'coolify-injoignable','message':'équipe « projet » illisible : équipe non configurée','gravite':'avertissement'}]),
 }
-DRAFT=[]; PR=[None]
+DRAFT=[]; PR=[None]; CALLS_429=[]
 def view():
     st=list(S.values())
     for s in st:
@@ -84,16 +84,24 @@ class H(http.server.SimpleHTTPRequestHandler):
                 else: x['attente']='*'
                 x['anomalies']=[a for a in x['anomalies'] if a['code']!='coolify-injoignable']; x['candidats']=[]; x['proposition']=None
                 st.append(x)
-            return s.j({'stacks':st,'equipes':['infra','projet'],'manquantes':True})
+            return s.j({'stacks':st,'equipes':['infra','projet'],'manquantes':True,'toutes_equipes':['infra','projet']})
         if s.path.startswith('/api/conformite/coolify/etape'):
             t=s.path.split('equipe=')[1] if 'equipe=' in s.path else None
             time.sleep(0.6 if t=='infra' else 0.2)
             v=view(); sel=[x for x in v['stacks'] if (x['equipe']==t if t else (not x['equipe'] and x['etat']!='illisible'))]
             ill={'projet':'GET /api/v1/applications : HTTP 429 : Coolify limite le débit des requêtes, attendez quelques secondes avant de réessayer'} if t=='projet' else {}
             return s.j({'stacks':sel,'equipes_illisibles':ill})
-        if s.path=='/api/conformite/coolify/ressources': return s.j({'ressources':[
-            {'equipe':'infra','uuid':'nbwg3pgawe6jivmv6zgwuftw','nom':'immich','type':'application','serveur':'data2','projet':'Immich','environnement':'production','liee_a':'data2/immich'},
-            {'equipe':'infra','uuid':'uuid-libre-001','nom':'libre','type':'service','serveur':'data2','projet':'Divers','environnement':'production','liee_a':None}],'equipes_illisibles':{}})
+        if s.path.startswith('/api/conformite/coolify/ressources'):
+            t=s.path.split('equipe=')[1] if 'equipe=' in s.path else None
+            R=lambda e,u,n,ty,pr,en,sv,li=None:{'equipe':e,'uuid':u,'nom':n,'type':ty,'serveur':sv,'projet':pr,'environnement':en,'liee_a':li}
+            L=[R('infra','nbwg3pgawe6jivmv6zgwuftw','immich','application','Immich','production','data2.silvain.eu','data2/immich'),
+               R('infra','uuid-libre-001','libre','service','Divers','production','data2.silvain.eu'),
+               R('infra','uuid-libre-002','libre-staging','service','Divers','staging','data2.silvain.eu'),
+               R('projet','uuid-ui-00001','project-deployer-ui','application','Deployer','production','project.silvain.eu'),
+               R('projet','uuid-hub-0001','hub','application','Deployer','production','project.silvain.eu','project/hub')]+[R('projet','uuid-x-%03d'%k,'service-%03d'%k,'service','Deployer','production','project.silvain.eu') for k in range(60)]
+            if t=='projet' and not CALLS_429:
+                CALLS_429.append(1); return s.j({'code':'limite','message':'GET /api/v1/applications : HTTP 429 : Coolify limite le débit des requêtes, attendez quelques secondes avant de réessayer'},429)
+            return s.j({'ressources':[x for x in L if not t or x['equipe']==t],'equipes_illisibles':{}})
         if s.path.startswith('/api/conformite/coolify/apercu?'):
             return s.j({'fichier':'src/data2/immich/.coolify.yaml','avant':HUB,'apres':HUB.replace('uuid-hub-0001','uuid-libre-001'),'explication':'aligner l\'entrée « . » sur la ressource Coolify « libre »'})
         if s.path=='/api/conformite/coolify': return s.j(view())

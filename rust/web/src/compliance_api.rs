@@ -153,9 +153,14 @@ async fn coolify_step(
 async fn coolify_resources(
     State(st): State<Shared>,
     _a: Authed,
+    Query(q): Query<StepQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
-    let (ressources, equipes_illisibles) = c.links.resources().await.map_err(app_err)?;
+    let (ressources, equipes_illisibles) = c
+        .links
+        .resources(q.equipe.as_deref())
+        .await
+        .map_err(app_err)?;
     Ok(Json(
         json!({"ressources": ressources, "equipes_illisibles": equipes_illisibles}),
     ))

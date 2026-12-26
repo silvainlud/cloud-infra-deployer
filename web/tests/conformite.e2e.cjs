@@ -27,15 +27,26 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('aucun <table>', (await p.locator('main table').count()) === 0);
   chk('diff de la correction proposée (nouveau fichier)', /\+version: 1/.test(await p.locator('[data-stack="project/deployer/ui"] [data-testid=diff-lien]').textContent()));
   const choisir = p.locator('[data-stack="data2/immich"]').getByTestId('choisir');
-  chk('choix manuel : pas proposé pour un fichier illisible', (await p.locator('[data-stack="data2/warpgate"]').getByTestId('choisir').count()) === 0);
-  if (SC === 'viewer') chk('lecteur : choix manuel désactivé', await choisir.isDisabled());
+  chk('assistant : pas proposé pour un fichier illisible', (await p.locator('[data-stack="data2/warpgate"]').getByTestId('choisir').count()) === 0);
+  if (SC === 'viewer') chk('lecteur : assistant désactivé', await choisir.isDisabled());
   else {
-    await choisir.click(); await p.waitForTimeout(200);
-    const lst = p.locator('[data-stack="data2/immich"]').getByTestId('liste-ressources');
-    chk('liste : une ressource déjà liée ailleurs ou ici, une libre', (await lst.locator('option').count()) === 3);
-    await lst.selectOption('infra/uuid-libre-001'); await p.waitForTimeout(400);
-    chk('aperçu du fichier avant ajout, rien au brouillon', (await p.getByTestId('diff-choix').count()) === 1 && (await p.locator('[data-source=coolify]').getAttribute('data-nombre')) === '0');
-    await p.locator('[data-stack="data2/immich"]').getByRole('button', { name: 'Fermer le choix' }).click();
+    await choisir.click(); await p.waitForTimeout(300);
+    const dlg = p.getByTestId('assistant-liaison');
+    chk('assistant ouvert, aucun <select> natif', (await dlg.count()) === 1 && (await dlg.locator('select').count()) === 0 && (await p.locator('main select').count()) === 0);
+    chk('fil d\'étapes : 5 étapes', (await dlg.getByTestId('assistant-fil').locator('li').count()) === 5);
+    chk('étape équipe : « project » et « infra », libellé project', (await dlg.getByTestId('assistant-option').count()) === 2 && /project/.test(await dlg.getByTestId('assistant-liste').innerText()) && !/projet/.test(await dlg.getByTestId('assistant-liste').innerText()));
+    await dlg.getByTestId('assistant-filtre').fill('inf');
+    chk('filtre instantané', (await dlg.getByTestId('assistant-option').count()) === 1);
+    await p.keyboard.press('Enter'); await p.waitForTimeout(400);
+    chk('infra : 2 projets (Divers, Immich) listés', (await dlg.getByTestId('assistant-option').count()) === 2);
+    await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    chk('Divers : 2 environnements', (await dlg.getByTestId('assistant-option').count()) === 2);
+    await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+    chk('ressources du projet/environnement, regroupées par type, une grisée ailleurs', (await dlg.getByTestId('assistant-option').count()) >= 1);
+    await dlg.locator('[data-etape=projet]').click(); await p.waitForTimeout(200);
+    chk('fil cliquable : retour au projet sans saut automatique', (await dlg.getByTestId('assistant-option').count()) === 2);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    chk('Échap ferme l\'assistant, rien au brouillon', (await p.getByTestId('assistant-liaison').isVisible()) === false && (await p.locator('[data-source=coolify]').getAttribute('data-nombre')) === '0');
   }
   const add = p.locator('[data-stack="project/deployer/ui"]').getByTestId('ajouter');
   if (SC === 'viewer') {
@@ -43,7 +54,17 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     chk('lecteur : proposer désactivé', await p.getByTestId('proposer-pr').isDisabled());
   } else {
     chk('proposer désactivé tant que le brouillon est vide, raison affichée', (await p.getByTestId('proposer-pr').isDisabled()) && (await p.getByTestId('pourquoi').innerText()).length > 10);
-    await add.click(); await p.waitForTimeout(500);
+    await p.locator('[data-stack="project/deployer/ui"]').getByTestId('choisir').click(); await p.waitForTimeout(300);
+    const w = p.getByTestId('assistant-liaison');
+    await w.getByTestId('assistant-filtre').fill('proj'); await p.keyboard.press('Enter'); await p.waitForTimeout(400);
+    chk('429 isolé : erreur claire avec Réessayer, sans fermer l\'assistant', /429/.test(await w.getByTestId('assistant-erreur').innerText()) && (await w.getByTestId('reessayer').count()) === 1);
+    await w.getByTestId('reessayer').click(); await p.waitForTimeout(500);
+    chk('projet et environnement uniques : étapes sautées, ressource suggérée présélectionnée', (await w.locator('[data-etape=ressource][aria-current=step]').count()) === 1 && /project-deployer-ui/.test(await w.locator('[data-actif=true]').innerText()) && /suggérée/.test(await w.locator('[data-actif=true]').innerText()));
+    chk('liste longue limitée avec invitation à filtrer', (await w.getByTestId('assistant-option').count()) <= 50 && /autres : affinez/.test(await w.getByTestId('assistant-liste').innerText()));
+    await p.keyboard.press('Enter'); await p.waitForTimeout(400);
+    chk('aperçu du fichier avant ajout', (await w.getByTestId('diff-choix').count()) === 1);
+    await p.keyboard.press('Enter'); await p.waitForTimeout(600);
+    chk('assistant fermé après ajout', (await p.getByTestId('assistant-liaison').isVisible()) === false);
     chk('stack au brouillon', (await p.locator('[data-stack="project/deployer/ui"]').getByTestId('dans-brouillon').count()) === 1);
     await p.locator('[data-stack="data2/pelican"]').getByTestId('ajouter').click(); await p.waitForTimeout(500);
     chk('en-tête : 2 changements pour la source .coolify.yaml', (await p.locator('[data-source=coolify]').getAttribute('data-nombre')) === '2');

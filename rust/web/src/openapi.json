@@ -1684,7 +1684,18 @@
           "404": {
             "$ref": "#/components/responses/MenuNonConfigure"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "equipe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Limite la lecture à une équipe Coolify (assistant de liaison) ; absente : toutes les équipes."
+          }
+        ]
       }
     },
     "/api/conformite/coolify/apercu": {

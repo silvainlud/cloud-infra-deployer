@@ -154,7 +154,7 @@ export interface LienStack {
   /** Chargement progressif : équipe dont la lecture Coolify complète encore la carte (`*` : toutes). */
   attente?: string;
 }
-export interface LiensLocal { stacks: LienStack[]; equipes: string[]; manquantes: boolean }
+export interface LiensLocal { stacks: LienStack[]; equipes: string[]; manquantes: boolean; toutes_equipes: string[] }
 export interface LiensEtape { stacks: LienStack[]; equipes_illisibles: Record<string, string> }
 export interface LienRessource { equipe: string; uuid: string; nom: string; type: string; serveur: string | null; projet: string | null; environnement: string | null; liee_a: string | null }
 export interface LienRessources { ressources: LienRessource[]; equipes_illisibles: Record<string, string> }

@@ -63,6 +63,8 @@ pub struct LinksLocal {
     pub equipes: Vec<String>,
     /// Y a-t-il des stacks sans fichier (étape finale `equipe` absente).
     pub manquantes: bool,
+    /// Toutes les équipes connues (fichiers et configuration) : première étape de l'assistant de liaison.
+    pub toutes_equipes: Vec<String>,
 }
 
 /// Étape Coolify d'une équipe (ou, sans équipe, des stacks sans fichier) : les cartes complétées.
@@ -234,7 +236,7 @@ impl LinksService {
     /// Étape 1 : stacks et contrôles locaux (fichier illisible, liaison manquante…), sans Coolify. Les cartes encore à compléter
     /// portent `attente` ; les anomalies qui dépendent de Coolify n'y figurent pas.
     pub async fn overview_local(&self) -> Result<LinksLocal, AppError> {
-        let (stacks, files, _) = self.local().await?;
+        let (stacks, files, toutes_equipes) = self.local().await?;
         let drafts = self.drafts(&files)?;
         let none = deployer_domain::coolify_link::ObservedInventory::default();
         let mut equipes = BTreeSet::new();
@@ -267,6 +269,7 @@ impl LinksService {
             stacks: views,
             equipes: equipes.into_iter().collect(),
             manquantes,
+            toutes_equipes,
         })
     }
 
@@ -345,12 +348,18 @@ impl LinksService {
     }
 
     /// Ressources Coolify proposées dans la liste de choix (aucun jeton, aucune valeur secrète).
-    pub async fn resources(&self) -> Result<(Vec<Choice>, BTreeMap<String, String>), AppError> {
-        let snap = self.snapshot().await?;
-        Ok((
-            choices(&snap.files, &snap.observed),
-            snap.observed.unreachable,
-        ))
+    /// `team` limite la lecture à une équipe (étape d'un assistant) ; sans équipe, toutes les équipes configurées.
+    pub async fn resources(
+        &self,
+        team: Option<&str>,
+    ) -> Result<(Vec<Choice>, BTreeMap<String, String>), AppError> {
+        let (_, files, all) = self.local().await?;
+        let teams = match team {
+            Some(t) => vec![t.to_string()],
+            None => all,
+        };
+        let observed = self.coolify.observed(&teams).await;
+        Ok((choices(&files, &observed), observed.unreachable))
     }
 
     /// Aperçu de la correction qu'écrirait le choix d'une ressource (rien n'est enregistré).

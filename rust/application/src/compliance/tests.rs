@@ -286,7 +286,7 @@ async fn nothing_pending_or_no_token_blocks_the_proposal_with_a_reason() {
 #[tokio::test]
 async fn a_hand_picked_resource_is_previewed_then_drafted_without_duplicating_the_stack() {
     let w = world(FakePullRequests::default());
-    let (liste, _) = w.links.resources().await.unwrap();
+    let (liste, _) = w.links.resources(None).await.unwrap();
     assert_eq!(liste.len(), 2);
     assert_eq!(
         liste
@@ -347,6 +347,7 @@ async fn the_overview_loads_in_steps_local_first_then_one_step_per_team() {
     assert_eq!(wait(&l, "project/deployer/ui").as_deref(), Some("*"));
     assert_eq!(l.equipes, vec!["projet".to_string()]);
     assert!(l.manquantes);
+    assert!(l.toutes_equipes.contains(&"projet".to_string()));
     assert!(l.stacks.iter().all(|v| v.rapport.proposition.is_none()));
     let t = w.links.overview_step(Some("projet")).await.unwrap();
     assert_eq!(t.stacks.len(), 1);

@@ -1,5 +1,5 @@
 // Liaisons stack ↔ Coolify : état de chaque .coolify.yaml contre ce que Coolify déclare (lecture seule), correction proposée, brouillon.
-import { CircleCheck, CloudOff, ExternalLink, FileQuestion, FileX, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench, X } from "lucide-react";
+import { CircleCheck, CloudOff, ExternalLink, FileQuestion, FileX, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -7,8 +7,8 @@ import DiffView, { lineDiff } from "../components/DiffView";
 import IconeTooltip from "../components/IconeTooltip";
 import StackIcon from "../components/StackIcon";
 import { equipeLabel } from "../format";
-import { useAsync } from "../hooks";
-import type { LienEtat, LienProposition, LienRessource, LienStack } from "../types";
+import AssistantLiaison from "../components/AssistantLiaison";
+import type { LienEtat, LienStack } from "../types";
 import type { ConformiteCtx } from "./Conformite";
 
 const ETAT: Record<LienEtat, { label: string; detail: string; icon: typeof CircleCheck; tone: "ok" | "warn" | "bad" | "muted"; border: string }> = {
@@ -20,54 +20,7 @@ const ETAT: Record<LienEtat, { label: string; detail: string; icon: typeof Circl
 };
 type Filter = "tous" | "a_corriger" | "lies";
 
-const cle = (r: LienRessource) => `${r.equipe}/${r.uuid}`;
-const libelle = (r: LienRessource) => `${r.nom} · ${r.type}${r.projet ? ` · ${r.projet}${r.environnement ? `/${r.environnement}` : ""}` : ""}${r.serveur ? ` · ${r.serveur}` : ""}`;
-
-// Choix manuel parmi les ressources Coolify lues côté serveur (jetons jamais exposés) ; l'aperçu n'enregistre rien.
-function Choix({ s, busy, ressources, onClose, onDraft }: { s: LienStack; busy: boolean; ressources: LienRessource[]; onClose: () => void; onDraft: (r: { equipe: string; uuid: string }) => void }) {
-  const [sel, setSel] = useState("");
-  const [apercu, setApercu] = useState<LienProposition>();
-  const [err, setErr] = useState<string>();
-  const r = ressources.find((x) => cle(x) === sel);
-  const pick = async (k: string) => {
-    setSel(k); setApercu(undefined); setErr(undefined);
-    const x = ressources.find((y) => cle(y) === k);
-    if (!x) return;
-    try { setApercu(await api.conformiteApercu(s.stack, x.equipe, x.uuid)); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); }
-  };
-  const equipes = [...new Set(ressources.map((x) => x.equipe))].sort();
-  return (
-    <div className="space-y-2 rounded-box border border-base-300 p-2" data-testid="choix-ressource">
-      <div className="flex items-center gap-2">
-        <select className="select select-sm select-bordered flex-1 min-w-0" aria-label="Ressource Coolify" value={sel} onChange={(e) => pick(e.target.value)} data-testid="liste-ressources">
-          <option value="">Choisir une ressource Coolify…</option>
-          {equipes.map((t) => (
-            <optgroup key={t} label={`Équipe ${equipeLabel(t)}`}>
-              {ressources.filter((x) => x.equipe === t).map((x) => (
-                <option key={cle(x)} value={cle(x)} disabled={!!x.liee_a && x.liee_a !== s.stack}>{libelle(x)}{x.liee_a && x.liee_a !== s.stack ? ` (déjà liée : ${x.liee_a})` : ""}</option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        <button className="btn btn-ghost btn-xs btn-square" aria-label="Fermer le choix" onClick={onClose}><X size={14} /></button>
-      </div>
-      {ressources.length === 0 && <div className="text-xs text-base-content/60">Aucune ressource Coolify lisible (voir les équipes illisibles ci-dessus).</div>}
-      {err && <div role="alert" className="text-xs text-error" data-testid="choix-erreur">{err}</div>}
-      {apercu && (
-        <div className="space-y-1" data-testid="apercu-choix">
-          <div className="text-xs text-base-content/60"><code>{apercu.fichier}</code>{apercu.avant === null ? " (nouveau fichier)" : ""} — {apercu.explication}</div>
-          <DiffView diff={lineDiff(apercu.avant, apercu.apres)} testId="diff-choix" />
-        </div>
-      )}
-      <div className="flex justify-end">
-        <button className="btn btn-primary btn-xs" disabled={!r || !apercu || busy} onClick={() => r && onDraft({ equipe: r.equipe, uuid: r.uuid })} data-testid="ajouter-choix"><GitPullRequest size={13} /> Ajouter au brouillon</button>
-      </div>
-    </div>
-  );
-}
-
-function Card({ s, canEdit, busy, ressources, onDraft }: { s: LienStack; canEdit: boolean; busy: boolean; ressources: LienRessource[] | undefined; onDraft: (a: "ajouter" | "retirer", r?: { equipe: string; uuid: string }) => void }) {
-  const [choix, setChoix] = useState(false);
+function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: boolean; busy: boolean; onDraft: (a: "ajouter" | "retirer") => void; onLier: () => void }) {
   const e = ETAT[s.etat];
   const p = s.proposition;
   const why = !canEdit ? "Rôle opérateur requis" : !p ? "Aucune correction proposable (ambiguïté ou ressource introuvable dans Coolify)" : "";
@@ -108,7 +61,6 @@ function Card({ s, canEdit, busy, ressources, onDraft }: { s: LienStack; canEdit
             <DiffView diff={lineDiff(p.avant, p.apres)} testId="diff-lien" />
           </details>
         )}
-        {choix && ressources && <Choix s={s} busy={busy} ressources={ressources} onClose={() => setChoix(false)} onDraft={(r) => { onDraft("ajouter", r); setChoix(false); }} />}
         <div className={`card-actions items-center justify-between mt-1 ${s.attente ? "hidden" : ""}`}>
           <span className="text-xs">
             {s.brouillon === "en_attente" && <span className="badge badge-primary badge-soft badge-sm" data-testid="dans-brouillon">Dans le brouillon</span>}
@@ -119,9 +71,9 @@ function Card({ s, canEdit, busy, ressources, onDraft }: { s: LienStack; canEdit
             <button className="btn btn-ghost btn-xs" disabled={!canEdit || busy} onClick={() => onDraft("retirer")} data-testid="retirer"><Undo2 size={13} /> Retirer du brouillon</button>
           ) : s.brouillon !== "propose" ? (
             <span className="inline-flex gap-1">
-              {s.etat !== "illisible" && !choix && (
-                <span className="tooltip tooltip-left" data-tip={canEdit ? "Choisir à la main la ressource Coolify" : "Rôle opérateur requis"} title={canEdit ? "Choisir à la main la ressource Coolify" : "Rôle opérateur requis"}>
-                  <button className="btn btn-ghost btn-xs" disabled={!canEdit || busy || !ressources} onClick={() => setChoix(true)} data-testid="choisir"><ListChecks size={13} /> Choisir…</button>
+              {s.etat !== "illisible" && (
+                <span className="tooltip tooltip-left" data-tip={canEdit ? "Lier à la main : équipe, projet, environnement, ressource" : "Rôle opérateur requis"} title={canEdit ? "Lier à la main : équipe, projet, environnement, ressource" : "Rôle opérateur requis"}>
+                  <button className="btn btn-ghost btn-xs" disabled={!canEdit || busy} onClick={onLier} data-testid="choisir"><ListChecks size={13} /> Lier…</button>
                 </span>
               )}
               {p && (
@@ -141,7 +93,8 @@ type EtatEquipe = "en_cours" | "ok" | "erreur";
 
 export default function CoolifyLiens() {
   const { me, refresh, version } = useOutletContext<ConformiteCtx>();
-  const res = useAsync(api.conformiteRessources, [version]);
+  const [toutes, setToutes] = useState<string[]>([]);
+  const [file, setFile] = useState<LienStack[]>();
   const [stacks, setStacks] = useState<LienStack[]>();
   const [equipes, setEquipes] = useState<Record<string, EtatEquipe>>({});
   const [illisibles, setIllisibles] = useState<Record<string, string>>({});
@@ -186,6 +139,7 @@ export default function CoolifyLiens() {
         const l = await api.conformiteLocal();
         if (tk !== token.current) return;
         known.current = { equipes: l.equipes, manquantes: l.manquantes };
+        setToutes(l.toutes_equipes);
         setStacks(l.stacks); setFatal(undefined);
       }
       await steps(tk, known.current.equipes, known.current.manquantes);
@@ -207,6 +161,13 @@ export default function CoolifyLiens() {
       refresh(); load(false);
     } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
   };
+  // Ajout depuis l'assistant : l'erreur remonte à l'assistant, la carte passe tout de suite « dans le brouillon ».
+  const ajouterAssistant = async (stack: string, r: { equipe: string; uuid: string }) => {
+    await api.conformiteBrouillon(stack, "ajouter", r);
+    setStacks((cur) => cur?.map((c) => (c.stack === stack ? { ...c, brouillon: "en_attente" } : c)));
+    refresh(); load(false);
+  };
+  const aLier = stacks.filter((s) => !s.attente && s.brouillon !== "en_attente" && s.brouillon !== "propose" && (s.etat === "manquant" || s.etat === "incoherent"));
   const needle = text.trim().toLowerCase();
   const pending = (s: LienStack) => !!s.attente;
   const isFix = (s: LienStack) => !pending(s) && s.etat !== "lie";
@@ -250,13 +211,20 @@ export default function CoolifyLiens() {
         ))}
         <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:w-64"><Search size={14} /><input type="search" aria-label="Rechercher" placeholder="Rechercher une stack" value={text} onChange={(e) => setText(e.target.value)} /></label>
       </div>
+      {me.role === "operator" && aLier.length > 0 && (
+        <div className="flex items-center gap-2" data-testid="lier-file">
+          <button className="btn btn-primary btn-sm" onClick={() => setFile(aLier)} data-testid="lier-manquantes"><ListChecks size={14} /> Lier les stacks à corriger <span className="badge badge-sm">{aLier.length}</span></button>
+          <span className="text-xs text-base-content/60">un assistant enchaîne les stacks une par une</span>
+        </div>
+      )}
+      {file && <AssistantLiaison file={file} equipes={toutes} onAdd={ajouterAssistant} onClose={() => setFile(undefined)} />}
       {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
       {shown.length === 0 && <div className="alert">Aucune stack ne correspond.</div>}
       {servers.map((srv) => (
         <section key={srv} className="space-y-2" data-testid={`liens-${srv}`}>
           <h2 className="font-semibold">{srv} <span className="badge badge-ghost badge-sm">{shown.filter((s) => s.serveur === srv).length}</span></h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {shown.filter((s) => s.serveur === srv).map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} ressources={res.data?.ressources} onDraft={(a, r) => draft(s.stack, a, r)} />)}
+            {shown.filter((s) => s.serveur === srv).map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} onDraft={(a) => draft(s.stack, a)} onLier={() => setFile([s, ...aLier.filter((x) => x.stack !== s.stack)])} />)}
           </div>
         </section>
       ))}
