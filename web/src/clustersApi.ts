@@ -51,12 +51,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface ResultatMembreApercu { id: string; statut: string; impact?: boolean; stacks?: string[]; avant?: string; apres?: string; duree_s?: number }
 export interface IssueTache {
-  id: string; statut: "running" | "succeeded" | "failed" | "interrupted"; termine: boolean; resume: string | null;
+  id: string; constats?: { code: string; severity: string; subject: string; message: string }[]; statut: "running" | "succeeded" | "failed" | "interrupted"; termine: boolean; resume: string | null;
   resultat: { membres?: ResultatMembreApercu[]; echec?: { etape: string; cause: string }; erreur?: { code?: string; message?: string; statut?: number } } | null;
 }
 
 export interface EntreeAuditCluster { id: number; at: string; acteur: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; ip?: string | null }
 export interface AuditCluster { entrees: EntreeAuditCluster[]; chaine: { intacte: boolean; premiere_alteree?: number } }
+
+/**
+ * Causes précises d'une vérification refusée (jamais de secret : le serveur ne les consigne pas), dans l'ordre : erreur de la tâche, étape
+ * et cause de l'échec, résumé, étapes en échec, constats d'erreur, derniers événements d'erreur. Sans doublon ; jamais vide.
+ */
+export function causesEchec(issue: IssueTache, run?: { report: { steps: { name: string; status: string; detail: string }[] } | null; events?: { level: string; step: string; message: string }[] }): string[] {
+  const c: string[] = [];
+  const ajoute = (t?: string | null) => { const x = t?.trim(); if (x && !c.includes(x)) c.push(x); };
+  const r = issue.resultat;
+  ajoute(r?.erreur?.message);
+  if (r?.echec) ajoute(`${r.echec.etape} : ${r.echec.cause}`);
+  if (!r?.echec) ajoute(issue.resume);
+  for (const s of run?.report?.steps ?? []) if (s.status === "failed") ajoute(s.detail ? `${s.name} : ${s.detail}` : `${s.name} : échec`);
+  for (const f of issue.constats ?? []) if (f.severity === "error") ajoute(f.message);
+  if (c.length === 0) for (const e of (run?.events ?? []).filter((x) => x.level === "error").slice(-5)) ajoute(`${e.step} : ${e.message}`);
+  if (c.length === 0) ajoute(issue.statut === "interrupted" ? "La tâche a été interrompue avant la fin des vérifications." : "La tâche s'est arrêtée sans indiquer de cause : consultez ses journaux.");
+  return c;
+}
 
 export const clustersApi = {
   /** Journal d'audit du domaine « cluster » (administrateur) et état de la chaîne de hachage. */

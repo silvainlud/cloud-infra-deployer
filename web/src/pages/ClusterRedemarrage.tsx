@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Boxes } from "lucide-react";
 import { api, ApiError } from "../api";
-import { clustersApi, type IssueTache, type ModeCluster } from "../clustersApi";
+import { causesEchec, clustersApi, type IssueTache, type ModeCluster } from "../clustersApi";
 import { useAsync } from "../hooks";
 import { useFilAriane } from "../components/FilAriane";
 import { PageHero, PastilleUi } from "../components/PageHero";
@@ -163,7 +163,14 @@ export default function ClusterRedemarrage() {
           {verif.enCours && <div className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin" />Contrôles préalables en cours (rien n'est modifié)…</div>}
           {verif.erreur && <div role="alert" className="alert alert-error text-sm">{verif.erreur.message}</div>}
           {verif.issue && verif.issue.statut !== "succeeded" && (
-            <div role="alert" className="alert alert-error text-sm" data-testid="verif-refusee"><CircleAlert size={16} /><span>{verif.issue.resultat?.erreur?.message ?? verif.issue.resume ?? "Les vérifications ont échoué."}</span></div>
+            <div role="alert" className="alert alert-error text-sm items-start" data-testid="verif-refusee">
+              <CircleAlert size={16} className="mt-0.5 shrink-0" />
+              <div className="min-w-0 space-y-1">
+                <p className="font-medium">Les vérifications ont échoué.</p>
+                <ul className="list-disc pl-4 space-y-0.5">{causesEchec(verif.issue, verif.run).map((c, i) => <li key={i} className="break-words">{c}</li>)}</ul>
+                <p><Link className="link" to={`/runs/${verif.issue.id}`}>Voir la tâche et ses journaux</Link></p>
+              </div>
+            </div>
           )}
           {verif.run?.report && (
             <div className="grid gap-2 md:grid-cols-2">
