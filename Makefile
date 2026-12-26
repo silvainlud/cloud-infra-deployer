@@ -1,9 +1,9 @@
 .DEFAULT_GOAL := help
 .PHONY: help check legacy-test vet test bats lint dev run \
-	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev docker
+	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev test-e2e docker
 
 help: ## Liste les cibles
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 check: rust-fmt rust-lint rust-test web-build ## Vérifications du nouveau code (Rust + web)
 
@@ -89,6 +89,24 @@ web-build: ## Build du front (dist/)
 
 web-dev: ## Serveur vite (port 5173, proxy vers 8080)
 	cd web && npm run dev
+
+# Tests e2e Playwright (7 scénarios, API simulée) + rapport HTML (web/tests/rapport/index.html, aussi en cas d'échec ; le code de sortie reste celui des tests).
+# Node 22 requis : pris dans le PATH s'il est >= 18, sinon dans ~/.nvm/versions/node/v22*.
+test-e2e: ## Build web, 7 scénarios Playwright, rapport HTML ouvert à la fin
+	@node_ok() { command -v node >/dev/null 2>&1 && [ "$$(node -p 'process.versions.node.split(".")[0]')" -ge 18 ]; }; \
+	if ! node_ok; then \
+	  d=$$(ls -d $$HOME/.nvm/versions/node/v22* 2>/dev/null | sort -V | tail -1); \
+	  [ -n "$$d" ] && PATH="$$d/bin:$$PATH"; \
+	fi; \
+	node_ok || { echo "Node >= 18 requis (22 recommandé) : nvm install 22 (le Node 16 par défaut casse tsc et Playwright)" >&2; exit 2; }; \
+	echo "Node $$(node -v)"; \
+	code=1; \
+	if (cd web && { [ -d node_modules ] || npm ci; } && npm run build); then \
+	  (cd web && npm run test:e2e); code=$$?; \
+	fi; \
+	rapport=$(CURDIR)/web/tests/rapport/index.html; \
+	if [ -f "$$rapport" ]; then echo "Rapport : $$rapport"; command -v xdg-open >/dev/null 2>&1 && xdg-open "$$rapport" >/dev/null 2>&1 || true; fi; \
+	exit $$code
 
 docker: ## Image de développement
 	docker build -f deploy/Dockerfile -t cloud-infra-deployer:dev .

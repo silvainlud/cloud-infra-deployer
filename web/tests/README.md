@@ -12,6 +12,15 @@ Rien ne touche un vrai Coolify, GitHub ou cloud-infra.
 - `npm ci` puis `npm run build` dans `web/` (le mock sert `dist/`, à refaire après chaque changement du front).
 
 ## Lancer
+Depuis la racine du dépôt, **tout en une commande** (Node 22 détecté, build web, 7 scénarios, rapport ouvert à la fin) :
+```bash
+make test-e2e
+```
+Le rapport HTML autonome est `web/tests/rapport/index.html` (ignoré par git) : par scénario, chaque vérification OK/KO, la durée et la sortie complète ;
+en bas, les captures. Il est écrit aussi en cas d'échec, et le code de sortie de `make` reste celui des tests. Le chemin est affiché et `xdg-open` l'ouvre
+s'il existe. `REPORT=<dossier>` change le dossier (avec `npm run test:e2e`). Le générateur est `tests/rapport.cjs` (sans dépendance), le collecteur `tests/run-e2e.sh`.
+
+À la main :
 Tout enchaîner (Liens Coolify : operator, viewer, sans-jeton ; Confirmations : normal, viewer, sans-jeton, vide) :
 ```bash
 cd web && npm run build && npm run test:e2e
@@ -27,5 +36,5 @@ Variables : `BASE` (défaut `http://127.0.0.1:8765`), `CAPTURES` (dossier des ca
 Confirmations : `tests/confirmations.e2e.cjs` avec `SCENARIO=normal|viewer|sans-jeton|vide` (le mock se lance avec le même rôle ; `EMPTY=1` pour « vide »).
 Les autres pages (tableau de bord, barre latérale, pipelines…) utilisent `tests/mock/mock.py 8765` : `python3 tests/mock/mock.py 8765`, puis `node tests/sidebar.e2e.cjs`.
 
-Sortie : une ligne `OK`/`KO` par vérification ; code de sortie 1 au premier échec. Captures : `$CAPTURES*.png` (par défaut `captures/` ou `/tmp/`). Pas de traces Playwright.
+Sortie : une ligne `OK`/`KO` par vérification ; code de sortie 1 au premier échec. Captures : `$CAPTURES*.png` (avec `npm run test:e2e` : `web/tests/rapport/captures/`). Pas de traces Playwright.
 Le serveur Rust n'est pas utilisé ici ; ses tests sont `cd rust && cargo test`.
