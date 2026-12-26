@@ -90,7 +90,7 @@ function Derive() {
   );
 }
 
-function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, onAdmin }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; mode: string; estAdmin: boolean; geree: (realm: string, client_id: string) => boolean; onAdmin: (c: CibleAdmin) => void }) {
+function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, droit, geree, onAdmin }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; mode: string; estAdmin: boolean; droit: string; geree: (realm: string, client_id: string) => boolean; onAdmin: (c: CibleAdmin) => void }) {
   // État des variables injectées : indisponible (injection non configurée, mode off) = rien d'affiché, sans bruit.
   // Une réponse 4xx (non configurée, mode off) = rien d'affiché ; une panne (5xx, réseau) = erreur visible avec « Revérifier ».
   const vars = useAsync(() => keycloakApi.variables().catch((e) => { if (e instanceof ApiError && e.status < 500) return [] as LigneVariable[]; throw e; }), [r.realm]);
@@ -126,7 +126,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
     const orphelin = l.classe.classe === "a_examiner" && l.classe.raison.includes("absent de tout keycloak.yaml");
     if (!adoptable && !orphelin) return undefined;
     const action = adoptable ? "adopter" : "supprimer";
-    const explication = !estAdmin ? "Réservé à l'administrateur Keycloak" : mode !== "ecriture" ? "Mode écriture requis (DEPLOYER_KEYCLOAK_MODE=ecriture)" : "";
+    const explication = !estAdmin ? `Réservé à l'administrateur Keycloak (votre droit : ${droit})` : mode !== "ecriture" ? "Mode écriture requis (DEPLOYER_KEYCLOAK_MODE=ecriture)" : "";
     return { action, actif: estAdmin && mode === "ecriture", explication, onClick: () => onAdmin({ action, realm: r.realm, ligne: l }) };
   };
   const [sp, setSp] = useSearchParams();
@@ -326,7 +326,7 @@ export default function Keycloak() {
               ))}
             </div>
           </div>
-          <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} mode={s.mode} estAdmin={s.role_keycloak === "admin"} geree={geree} onAdmin={setAdmin} />
+          <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} mode={s.mode} estAdmin={s.role_keycloak === "admin"} droit={s.role_keycloak} geree={geree} onAdmin={setAdmin} />
         </>
       )}
       {barre}

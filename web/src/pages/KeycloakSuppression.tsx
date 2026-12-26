@@ -143,6 +143,7 @@ function Confirmer({ realm, id, onRetour, onFait, onAnnuler }: { realm: string; 
         </span>
         <button className="btn btn-ghost" onClick={onRetour}>Retour</button><button className="btn btn-ghost" onClick={onAnnuler}>Annuler</button>
       </div>
+      {raison && !encours && <p className="text-xs text-base-content/70" role="status" data-testid="suppression-raison">Bouton inactif : {raison.charAt(0).toLowerCase() + raison.slice(1)}.</p>}
       <p className="text-xs text-base-content/60 flex items-start gap-1.5"><CircleAlert size={13} className="mt-0.5 shrink-0" />La demande et le résultat sont journalisés dans l'audit chaîné. Le serveur revérifie tout (éligibilité, saisies, case, délai de {delai} s).</p>
     </div>
   );

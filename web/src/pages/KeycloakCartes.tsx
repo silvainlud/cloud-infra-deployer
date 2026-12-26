@@ -90,10 +90,11 @@ export function PastillesClient({ l }: { l: LigneClient }) {
 
 export function BoutonAdmin({ l, admin }: { l: LigneClient; admin: ActionAdminCarte }) {
   return (
-    <span className={admin.actif ? "" : "tooltip tooltip-left"} data-tip={admin.actif ? undefined : admin.explication}>
-      <button className={`btn btn-sm ${admin.action === "supprimer" ? "btn-error btn-soft" : "btn-primary btn-soft"}`} disabled={!admin.actif} onClick={admin.onClick} data-testid={`${admin.action}-${l.client.client_id}`}>
+    <span className="inline-flex flex-col items-end gap-1">
+      <button className={`btn btn-sm ${admin.action === "supprimer" ? "btn-error btn-soft" : "btn-primary btn-soft"}`} disabled={!admin.actif} onClick={admin.onClick} title={admin.actif ? undefined : admin.explication} data-testid={`${admin.action}-${l.client.client_id}`}>
         {admin.action === "supprimer" ? <Trash2 size={14} /> : <UserCheck size={14} />}{admin.action === "supprimer" ? "Supprimer" : "Adopter"}
       </button>
+      {!admin.actif && <span className="text-xs text-base-content/70" data-testid={`raison-${admin.action}-${l.client.client_id}`}>{admin.explication}</span>}
     </span>
   );
 }
