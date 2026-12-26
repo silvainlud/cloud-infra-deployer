@@ -15,3 +15,8 @@ chrono = { version = "0.4", features = ["serde"] }
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "signal", "process"] }
 tracing = "0.1"
+
+# Binaires plus petits (images, téléversement vers ghcr.io) sans coût de compilation : pas de LTO, ni de codegen-units=1, qui
+# rallongeraient le build de plusieurs minutes.
+[profile.release]
+strip = true

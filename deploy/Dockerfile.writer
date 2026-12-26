@@ -1,8 +1,17 @@
 # Image minimale du service éphémère qui pose la configuration dynamique de Traefik (remplace ../Dockerfile.writer, version Go).
 # Binaire Rust statique (musl), sans shell, sans réseau requis. Build : docker build -f deploy/Dockerfile.writer -t traefik-writer .
-FROM rust:1-alpine AS build
+# Dépendances compilées dans une couche à part (cargo-chef), recompilées seulement si Cargo.toml / Cargo.lock changent.
+FROM lukemathwalker/cargo-chef:latest-rust-1-alpine AS chef
 RUN apk add --no-cache musl-dev
 WORKDIR /src
+
+FROM chef AS planner
+COPY rust/ ./
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --locked -p traefik-writer --recipe-path recipe.json
 COPY rust/ ./
 RUN cargo build --release --locked -p traefik-writer
 

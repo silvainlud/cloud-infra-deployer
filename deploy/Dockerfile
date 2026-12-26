@@ -7,8 +7,18 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM rust:1-bookworm AS rust
+# Compilation en trois temps (cargo-chef) : les dépendances ne sont recompilées que si Cargo.toml / Cargo.lock changent, pas à chaque
+# modification du code. Le cache de couches est conservé entre les exécutions CI (buildx, cache GitHub Actions).
+FROM lukemathwalker/cargo-chef:latest-rust-1-bookworm AS chef
 WORKDIR /src
+
+FROM chef AS planner
+COPY rust/ ./
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS rust
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --locked -p deployer-web --recipe-path recipe.json
 COPY rust/ ./
 RUN cargo build --release --locked -p deployer-web
 

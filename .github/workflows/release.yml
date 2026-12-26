@@ -40,9 +40,6 @@ permissions: {}
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/cloud-infra-deployer
   IMAGE_WRITER: ghcr.io/${{ github.repository_owner }}/traefik-writer
-  # Images Rust (bascule en préparation) : noms distincts, jamais redéployées automatiquement.
-  IMAGE_RS: ghcr.io/${{ github.repository_owner }}/cloud-infra-deployer-rs
-  IMAGE_WRITER_RS: ghcr.io/${{ github.repository_owner }}/traefik-writer-rs
 
 jobs:
   preparer:
@@ -237,34 +234,53 @@ jobs:
   # Images Rust (interface + proxy, et writer Traefik) : publiées sous des noms distincts, mêmes tags (vX.Y.Z et X.Y.Z). Aucun job ne les
   # déploie : le job `redeployer` ne touche que l'image Go, une image Rust défectueuse ne peut donc pas remplacer la passerelle en
   # production. Job séparé : son échec ne bloque ni la release ni le redéploiement de l'image Go.
+  # Les deux images se construisent en parallèle (matrice) avec le cache de couches GitHub Actions : un build où seul le code change
+  # ne recompile pas les dépendances (cargo-chef, voir deploy/Dockerfile). Le cache est partagé avec le job `image-rs` de ci.yml (mêmes scopes).
   publier-rs:
-    name: Images Rust (publication seule, sans redéploiement)
+    name: Image Rust ${{ matrix.nom }} (publication seule, sans redéploiement)
     needs: [preparer, tests]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { nom: deployer, dockerfile: deploy/Dockerfile, image: cloud-infra-deployer-rs, version_arg: true }
+          - { nom: writer, dockerfile: deploy/Dockerfile.writer, image: traefik-writer-rs, version_arg: false }
     env:
       VERSION: ${{ needs.preparer.outputs.version }}
       SANS_V: ${{ needs.preparer.outputs.sans_v }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IMAGE_CIBLE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
-      - name: Construction et publication des images Rust (privées)
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Construction et publication de l'image Rust (privée)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          provenance: false
+          build-args: ${{ matrix.version_arg && format('VERSION={0}', env.VERSION) || '' }}
+          tags: |
+            ${{ env.IMAGE_CIBLE }}:${{ env.VERSION }}
+            ${{ env.IMAGE_CIBLE }}:${{ env.SANS_V }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha,scope=rs-${{ matrix.nom }}
+          cache-to: type=gha,scope=rs-${{ matrix.nom }},mode=max
+      - name: Résumé
         run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          labels=(--label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
-                  --label "org.opencontainers.image.revision=${GITHUB_SHA}" --label "org.opencontainers.image.version=${VERSION}")
-          docker build -f deploy/Dockerfile --build-arg VERSION="$VERSION" "${labels[@]}" \
-            -t "$IMAGE_RS:$VERSION" -t "$IMAGE_RS:$SANS_V" .
-          docker build -f deploy/Dockerfile.writer "${labels[@]}" \
-            -t "$IMAGE_WRITER_RS:$VERSION" -t "$IMAGE_WRITER_RS:$SANS_V" .
-          for i in "$IMAGE_RS" "$IMAGE_WRITER_RS"; do
-            docker push "$i:$VERSION"
-            docker push "$i:$SANS_V"
-          done
-          echo "Images Rust publiées : \`$IMAGE_RS:$VERSION\` et \`$IMAGE_WRITER_RS:$VERSION\` (aucun redéploiement)" >>"$GITHUB_STEP_SUMMARY"
+          echo "Image Rust publiée : \`$IMAGE_CIBLE:$VERSION\` (aucun redéploiement)" >>"$GITHUB_STEP_SUMMARY"
 
   redeployer:
     name: Redéployer la gateway avec sa propre action
