@@ -16,7 +16,7 @@ use deployer_web::{
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-const USAGE: &str = "usage: deployer-web [serve] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | valider-crons <crons.yaml> [--racine dir] [--ressource alias] [--maximum n] [--plan plan.json] | ecrire-crons <crons.yaml> --reponse reponse.json [--racine dir] [--sortie sortie.json] | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
+const USAGE: &str = "usage: deployer-web [serve] | valider <ressources.yaml> | valider-sauvegardes <jobs.yaml> --depot <cloud-infra> | sync-sauvegardes <jobs.yaml> --depot <cloud-infra> | valider-keycloak [<keycloak.yaml>…] [--racine dir] [--central f] | valider-crons <crons.yaml> [--racine dir] [--ressource alias] [--maximum n] [--plan plan.json] | ecrire-crons <crons.yaml> --reponse reponse.json [--racine dir] [--sortie sortie.json] | diagnostic <alias> [ressources.yaml] | diagnostic-sauvegardes [ressources.yaml] | sante | version";
 
 fn init_logs() {
     tracing_subscriber::fmt()
@@ -84,6 +84,13 @@ async fn main() {
                 &mut std::io::stdout(),
             )
             .await
+            {
+                fail(&e)
+            }
+        }
+        Some("valider-keycloak") => {
+            if let Err(e) =
+                deployer_web::cli_keycloak::validate_keycloak(rest, &mut std::io::stdout())
             {
                 fail(&e)
             }

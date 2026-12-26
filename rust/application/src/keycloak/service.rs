@@ -391,10 +391,10 @@ fn liens_de(stacks: &[StackDeclaration]) -> Vec<Lien> {
         .collect()
 }
 
-/// `serveur/stack`, composants simples : le chemin du fichier cible ne sort jamais de `src/`.
+/// `serveur/stack` (ou `serveur/stack/sous-stack`), composants simples : le chemin du fichier cible ne sort jamais de `src/`.
 fn chemin_ressource_valide(r: &str) -> bool {
     let p: Vec<&str> = r.split('/').collect();
-    p.len() == 2
+    (2..=3).contains(&p.len())
         && p.iter().all(|c| {
             !c.is_empty()
                 && !c.starts_with('.')
@@ -518,7 +518,7 @@ mod tests {
         assert_eq!(id_logique("Hub Git", "R", &BTreeSet::new()), "hub-git");
         assert_eq!(id_logique("hub", "Silvain.Eu", &pris), "hub-silvain-eu");
         assert!(chemin_ressource_valide("data2/dozzle"));
-        for ko in ["a", "a/b/c", "../x", "a/..", "a/b c", "/a"] {
+        for ko in ["a", "a/b/c/d", "../x", "a/..", "a/b c", "/a"] {
             assert!(!chemin_ressource_valide(ko), "{ko}");
         }
         assert_eq!(scalaire("hub-git"), "hub-git");

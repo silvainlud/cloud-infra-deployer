@@ -9,6 +9,7 @@ mod observed;
 mod roles;
 mod secret;
 mod stack_file;
+mod validation;
 
 pub use central::{CentralConfig, RealmCouvert, Seuils, ACCES_CLIENT_ID_PAR_DEFAUT};
 pub use classify::{
@@ -23,6 +24,7 @@ pub use secret::Secret;
 pub use stack_file::{
     ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil, RolesDecl, StackFile, Urls,
 };
+pub use validation::{valider_depot, Niveau, Probleme};
 
 /// Noms de pipelines Keycloak (toutes réservées à l'interface, jamais à un workflow GitHub).
 pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
