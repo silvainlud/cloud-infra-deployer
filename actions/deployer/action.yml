@@ -67,7 +67,7 @@ inputs:
     default: 'false'
   url_ui:
     description: URL publique de l'interface du deployer (lien vers la page du run)
-    default: https://deployer.project.silvain.eu
+    default: https://deploy.project.silvain.eu
   github_token:
     description: Jeton pour les Deployments et le commentaire
     default: ${{ github.token }}
