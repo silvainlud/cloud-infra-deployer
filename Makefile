@@ -103,6 +103,9 @@ test-e2e: ## Build web, 7 scénarios Playwright, rapport HTML ouvert à la fin
 	code=1; \
 	if (cd web && { [ -d node_modules ] || npm ci; } && npm run build); then \
 	  (cd web && npm run test:e2e); code=$$?; \
+	else \
+	  mkdir -p web/tests/rapport; echo "Build du front en échec (npm ci / npm run build) : voir la sortie du terminal" > web/tests/rapport/erreur.txt; \
+	  node web/tests/rapport.cjs web/tests/rapport >/dev/null 2>&1 || true; \
 	fi; \
 	[ $$code -eq 0 ] && echo "Tests : TOUT OK" || echo "Tests : ÉCHECS (code $$code)"; \
 	bash web/tests/ouvrir-rapport.sh web/tests/rapport || true; \

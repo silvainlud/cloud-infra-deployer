@@ -20,7 +20,7 @@ Le rapport HTML autonome est `web/tests/rapport/index.html` (ignoré par git) : 
 en bas, les captures. Il est écrit aussi en cas d'échec, et le code de sortie de `make` reste celui des tests (sauf Ctrl+C pendant que le rapport est servi). Le chemin est affiché.
 **Ouverture** (`tests/ouvrir-rapport.sh`) : avec un écran et `xdg-open`, le fichier s'ouvre ; **dans un devcontainer / en SSH** (pas d'écran), le dossier est servi au premier plan sur
 `http://localhost:8099/` (VS Code redirige le port ; `$BROWSER`, s'il est défini, reçoit l'URL ; Ctrl+C pour arrêter ; `E2E_RAPPORT_PORT=<port>` pour changer). Sans terminal (CI), seul le chemin est affiché.
-`make e2e-rapport` rouvre/sert le dernier rapport **sans relancer les tests**. `REPORT=<dossier>` change le dossier (avec `npm run test:e2e`). Le générateur est `tests/rapport.cjs` (sans dépendance), le collecteur `tests/run-e2e.sh`.
+`make e2e-rapport` rouvre/sert le dernier rapport **sans relancer les tests** (URL `http://localhost:8099/index.html`). Un « 404 File not found » signifie que `web/tests/rapport/index.html` n'existe pas (tests jamais lancés, ou serveur démarré depuis un autre dossier) : `make test-e2e` écrit toujours un rapport, y compris, avec la raison, si le build, `npm ci` ou le navigateur échouent avant le premier scénario. `REPORT=<dossier>` change le dossier (avec `npm run test:e2e`). Le générateur est `tests/rapport.cjs` (sans dépendance), le collecteur `tests/run-e2e.sh`.
 
 À la main :
 Tout enchaîner (Liens Coolify : operator, viewer, sans-jeton ; Confirmations : normal, viewer, sans-jeton, vide) :

@@ -8,14 +8,17 @@ cd "$(dirname "$0")/.."
 PORT="${PORT:-8765}"; REPORT="${REPORT:-tests/rapport}"; BASE="http://127.0.0.1:$PORT"
 mkdir -p "$REPORT/logs" "$REPORT/captures"
 rm -f "$REPORT"/logs/*.log "$REPORT"/captures/*.png "$REPORT"/resultats.tsv "$REPORT"/index.html   # résultats de la dernière exécution seulement
+rm -f "$REPORT"/erreur.txt
+# Arrêt avant tout scénario : un rapport d'erreur est quand même écrit (sinon le serveur du rapport répondrait 404).
+abandon() { echo "$1" >&2; echo "$1" > "$REPORT/erreur.txt"; node tests/rapport.cjs "$REPORT" >/dev/null 2>&1 || true; exit 2; }
 export CAPTURES="$PWD/$REPORT/captures/" BASE
 case "$REPORT" in /*) export CAPTURES="$REPORT/captures/" ;; esac
 # playwright-core est une devDependency de web/ : récupérée par npm ci si absente (aucun NODE_PATH, aucun cache npx).
-[ -d node_modules/playwright-core ] || { echo "playwright-core absent : npm ci"; npm ci || exit 2; }
+[ -d node_modules/playwright-core ] || { echo "playwright-core absent : npm ci"; npm ci || abandon "npm ci a échoué : playwright-core introuvable (voir la sortie du terminal)"; }
 # Navigateur : CHROME_PATH, Chrome/Chromium du système, sinon celui de Playwright ; à défaut, téléchargement de Chromium.
 if ! node tests/lib/navigateur.cjs >/dev/null 2>&1; then
   echo "Aucun Chrome/Chromium trouvé : npx playwright-core install chromium"
-  npx playwright-core install chromium || { echo "Installez google-chrome/chromium ou définissez CHROME_PATH" >&2; exit 2; }
+  npx playwright-core install chromium || abandon "Aucun Chrome/Chromium et l'installation de Chromium a échoué : installez google-chrome/chromium ou définissez CHROME_PATH"
 fi
 echo "Navigateur : $(node tests/lib/navigateur.cjs)"
 : > "$REPORT/resultats.tsv"
