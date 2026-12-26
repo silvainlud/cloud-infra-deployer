@@ -164,8 +164,8 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
       </header>
       {!r.erreur && (rien
         ? (q || filtre !== "tout"
-            ? <EtatVide icone={Search} titre="Aucun client ne correspond" texte="Modifie la recherche ou le filtre pour voir les autres clients de ce realm." />
-            : <EtatVide icone={Boxes} titre="Aucun client dans ce realm" texte="Aucun client n'a été lu : lance « Lire Keycloak » pour actualiser l'inventaire." />)
+            ? <EtatVide icone={Search} titre="Rien ne correspond… pour l'instant" texte="Essayez un autre mot, ou revenez au filtre « Tous » pour revoir tous les clients de ce realm." />
+            : <EtatVide icone={Boxes} titre="Ce realm est encore tout calme" texte="Aucun client n'a été lu. Un clic sur « Actualiser » relève l'inventaire, sans rien modifier." />)
         : (
           <div className="space-y-5">
             {ressourcesTriees.length > 0 && (
@@ -242,7 +242,7 @@ export default function Keycloak() {
   if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
   const precedent = memo.lire();
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 keycloak-page">
       <header className="keycloak-hero flex flex-wrap items-center gap-4">
         <div className="grid place-items-center size-16 rounded-2xl bg-base-100 ring-1 ring-base-300 shadow-md relative z-10" aria-hidden><NodeIcon name="keycloak" kind="stack" size={40} /></div>
         <div className="min-w-0">
@@ -270,7 +270,7 @@ export default function Keycloak() {
       {!inventaire ? (
         s.mode !== "off" && (lecture || inv.loading
           ? <SqueletteCartes n={3} />
-          : <div data-testid="pas-d-inventaire"><EtatVide icone={KeyRound} titre="Aucune lecture depuis le démarrage" texte="« Actualiser » relève les clients de chaque realm couvert, sans rien modifier." /></div>)
+          : <div data-testid="pas-d-inventaire"><EtatVide icone={KeyRound} titre="Prêt à lire Keycloak" texte="« Actualiser » relève les clients de chaque realm couvert, sans rien modifier. Rien n'est écrit." /></div>)
       ) : realms.length === 0 ? (
         <EtatVide icone={Boxes} titre="Aucun realm pour l'instant" texte={<>Rien n'est encore couvert : déclarez un realm dans le fichier central <code>keycloak.yaml</code> du dépôt.</>} />
       ) : !realm ? (

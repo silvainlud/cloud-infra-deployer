@@ -4,6 +4,7 @@
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, CircleCheck, CircleX, ExternalLink, FileCode, GitPullRequest, KeyRound, ListChecks, Loader2, ShieldCheck, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api";
+import KeycloakEtapes from "./KeycloakEtapes";
 import DiffView from "../components/DiffView";
 import StackIcon from "../components/StackIcon";
 import type { ConformiteTracking, ProposedPr } from "../types";
@@ -97,19 +98,13 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
   const suivant = etape < 3 && !((etape === 0 && nb === 0) || (etape === 2 && bloque));
 
   return (
-    <section className="max-w-3xl mx-auto space-y-5" aria-label="Validation du brouillon Keycloak" data-testid="validation-keycloak">
+    <section className="max-w-3xl mx-auto space-y-5 keycloak-page" aria-label="Validation du brouillon Keycloak" data-testid="validation-keycloak">
       <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={onFermer} data-testid="wizard-fermer"><ArrowLeft size={14} />Retour à Keycloak</button>
       <header className="keycloak-hero space-y-1">
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><span className="grid place-items-center size-10 rounded-xl bg-primary/15 text-primary"><GitPullRequest size={20} /></span>Valider les liens Keycloak</h1>
         <p className="text-sm text-base-content/70">Les liens du brouillon deviennent une pull request sur cloud-infra. Rien n'est écrit dans Keycloak.</p>
       </header>
-      <ol className="steps w-full text-xs" aria-label="Étapes" data-testid="wizard-etapes">
-        {LIBELLES.map(([l, Icone], i) => (
-          <li key={l} className={`step ${i <= etape || (i === 3 && !!pr) ? "step-primary" : ""}`} aria-current={i === etape ? "step" : undefined} data-etape={i + 1}>
-            <button type="button" className="inline-flex items-center gap-1 disabled:opacity-60" disabled={!accessible(i) || (!!pr && i < 3)} onClick={() => onEtape(i as EtapeKc)}><Icone size={12} />{l}</button>
-          </li>
-        ))}
-      </ol>
+      <KeycloakEtapes etapes={LIBELLES.map(([label, icone]) => ({ label, icone }))} courante={etape} libelle="Étapes" terminee={!!pr} />
       {err && <div role="alert" className="alert alert-error text-sm" data-testid="wizard-erreur"><CircleX size={16} /><span className="flex-1">{err}</span>{etape === 3 && !pr && <button className="btn btn-sm" onClick={() => void lancer()} disabled={creation}>Réessayer</button>}</div>}
 
       {etape === 0 && (

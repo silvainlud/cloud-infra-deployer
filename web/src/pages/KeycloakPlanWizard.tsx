@@ -2,7 +2,8 @@
 // Seul le détail d'une ligne (icône « i ») s'ouvre dans une modale. Rien n'est écrit avant « Appliquer » ; l'application envoie l'empreinte du
 // plan complet et la liste des lignes cochées : le serveur recalcule, compare l'empreinte et n'écrit QUE ces lignes. Jamais de valeur de
 // variable ni de secret à l'écran.
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleSlash, CircleX, Clock, Hammer, Info, Link2, Lock, PlusCircle, RotateCcw, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import KeycloakEtapes from "./KeycloakEtapes";
+import { ClipboardCheck, ListChecks, PartyPopper, ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleSlash, CircleX, Clock, Hammer, Info, Link2, Lock, PlusCircle, RotateCcw, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
@@ -10,7 +11,7 @@ import StackIcon from "../components/StackIcon";
 import { keycloakApi, type ActionPlan, type LignePlan, type LigneVariable, type PlanKeycloak } from "../keycloakApi";
 import KeycloakDetailLigne from "./KeycloakDetailLigne";
 
-const ETAPES = ["Choisir", "Vérifications", "Récapitulatif", "Résultat"] as const;
+const ETAPES = [{ label: "Choisir", icone: ListChecks }, { label: "Vérifications", icone: ShieldCheck }, { label: "Récapitulatif", icone: ClipboardCheck }, { label: "Résultat", icone: PartyPopper }] as const;
 const SEUIL = 10;
 const ACTIONS: Record<ActionPlan, { libelle: string; ton: string; Icone: typeof Lock }> = {
   creer: { libelle: "créer", ton: "badge-success", Icone: PlusCircle },
@@ -185,11 +186,9 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
   for (const v of vars.filter((x) => sel.has(idVar(x)))) parRessource.set(v.ressource, [...(parRessource.get(v.ressource) ?? []), v.variable]);
 
   return (
-    <section className="max-w-3xl mx-auto space-y-5" data-testid="assistant-plan">
+    <section className="max-w-3xl mx-auto space-y-5 keycloak-page" data-testid="assistant-plan">
       <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={onFermer}><ArrowLeft size={14} />Retour aux realms</button>
-      <ol className="steps w-full text-xs" aria-label="Étapes du plan">
-        {ETAPES.map((e, i) => <li key={e} className={`step ${i <= etape ? "step-primary" : ""}`} aria-current={i === etape ? "step" : undefined}>{e}</li>)}
-      </ol>
+      <KeycloakEtapes etapes={ETAPES} courante={etape} libelle="Étapes du plan" />
       {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="plan-erreur"><CircleX size={16} /><span className="flex-1">{erreur}</span><button className="btn btn-sm" onClick={() => void charger()}>Réessayer</button></div>}
       {chargement && <div className="flex items-center gap-2 text-sm text-base-content/70"><span className="loading loading-spinner loading-sm" />Calcul du plan : lecture des keycloak.yaml et de Keycloak (rien n'est écrit)…</div>}
 

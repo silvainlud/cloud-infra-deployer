@@ -30,8 +30,9 @@ export function IconeClient({ l, taille = 22 }: { l: LigneClient; taille?: numbe
   return <KeyRound size={taille} className="text-primary" />;
 }
 
-function Pastille({ children, ton = "ghost", titre }: { children: React.ReactNode; ton?: "ghost" | "ok" | "info" | "warn"; titre?: string }) {
+function Pastille({ children, ton = "ghost", titre, teinte }: { children: React.ReactNode; ton?: "ghost" | "ok" | "info" | "warn"; titre?: string; teinte?: "primary" | "info" | "secondary" | "neutre" }) {
   const t = { ghost: "badge-ghost", ok: "badge-success badge-soft", info: "badge-info badge-soft", warn: "badge-warning badge-soft" }[ton];
+  if (teinte) return <span className="badge badge-sm gap-1 keycloak-pastille" data-ton={teinte} title={titre}>{children}</span>;
   return <span className={`badge badge-sm gap-1 ${t}`} title={titre}>{children}</span>;
 }
 
@@ -59,11 +60,11 @@ export function DetailsClient({ l, famille, variables, admin, raison }: { l: Lig
   return (
     <>
       <div className="flex flex-wrap gap-1.5">
-        <Pastille>{l.client.bearer_only ? <ServerCog size={11} /> : l.client.public ? <Globe size={11} /> : <KeyRound size={11} />}{typeClient(l)}</Pastille>
-        <Pastille>{l.client.protocole}</Pastille>
+        <Pastille teinte={l.client.bearer_only ? "neutre" : l.client.public ? "info" : "primary"} titre="Type de client">{l.client.bearer_only ? <ServerCog size={11} /> : l.client.public ? <Globe size={11} /> : <KeyRound size={11} />}{typeClient(l)}</Pastille>
+        <Pastille teinte="neutre" titre="Protocole">{l.client.protocole}</Pastille>
         <Pastille ton={l.client.actif ? "ok" : "ghost"}><span className={`size-1.5 rounded-full ${l.client.actif ? "bg-success" : "bg-base-content/40"}`} />{l.client.actif ? "actif" : "désactivé"}</Pastille>
         {l.classe.classe === "non_lie" && l.ressource && <Pastille ton="ok" titre="Déclaré mode: observe dans un keycloak.yaml du dépôt : lié, jamais modifié par le deployer"><Link2 size={11} />lié · observé</Pastille>}
-        {l.client.compte_de_service && <Pastille titre="Compte de service activé"><Bot size={11} />service</Pastille>}
+        {l.client.compte_de_service && <Pastille teinte="secondary" titre="Compte de service activé"><Bot size={11} />service</Pastille>}
       </div>
       <Redirections urls={l.client.redirections} />
       {variables.length > 0 && (
@@ -188,12 +189,13 @@ export function SqueletteCartes({ n = 6 }: { n?: number }) {
   ))}</div>;
 }
 
-export function EtatVide({ icone: Icone, titre, texte }: { icone: typeof AppWindow; titre: string; texte: React.ReactNode }) {
+export function EtatVide({ icone: Icone, titre, texte, action }: { icone: typeof AppWindow; titre: string; texte: React.ReactNode; action?: React.ReactNode }) {
   return (
-    <div className="rounded-box border border-dashed border-base-300 bg-base-100/50 px-6 py-10 text-center" data-testid="etat-vide">
-      <div className="mx-auto grid place-items-center size-12 rounded-full bg-base-200 text-base-content/60"><Icone size={22} /></div>
-      <p className="mt-3 text-base font-semibold">{titre}</p>
-      <p className="mt-1 text-sm text-base-content/60 max-w-md mx-auto">{texte}</p>
+    <div className="keycloak-vide keycloak-entree px-6 py-12 text-center" data-testid="etat-vide">
+      <div className="mx-auto grid place-items-center size-16 rounded-full keycloak-vide-icone" aria-hidden><Icone size={28} /></div>
+      <p className="mt-4 text-lg font-semibold">{titre}</p>
+      <p className="mt-1 text-sm text-base-content/70 max-w-md mx-auto">{texte}</p>
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   );
 }

@@ -84,3 +84,35 @@
 .keycloak-entree { animation: keycloak-entree .35s ease-out both; }
 @keyframes keycloak-entree { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .keycloak-entree { animation: none; } .keycloak-carte { transition: none !important; } }
+
+/* Barre d'étapes Keycloak */
+.keycloak-etapes { display: flex; width: 100%; counter-reset: etape; gap: .25rem; }
+.keycloak-etape { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: .35rem; text-align: center; font-size: .75rem; }
+.keycloak-etape::before { content: ""; position: absolute; top: 1.1rem; right: 50%; width: 100%; height: 3px; border-radius: 2px; background: var(--color-base-300); z-index: 0; }
+.keycloak-etape:first-child::before { display: none; }
+.keycloak-etape[data-etat="fait"]::before, .keycloak-etape[data-etat="en-cours"]::before { background: var(--color-success); }
+.keycloak-etape[data-etat="en-cours"]::before { background: linear-gradient(90deg, var(--color-success), var(--color-primary)); }
+.keycloak-etape-pastille { position: relative; z-index: 1; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 9999px; background: var(--color-base-200); color: color-mix(in oklab, var(--color-base-content) 75%, transparent); border: 2px solid var(--color-base-300); transition: all .2s ease; }
+.keycloak-etape[data-etat="fait"] .keycloak-etape-pastille { background: color-mix(in oklab, var(--color-success) 22%, var(--color-base-100)); color: color-mix(in oklab, var(--color-success) 70%, var(--color-base-content)); border-color: var(--color-success); }
+.keycloak-etape[data-etat="en-cours"] .keycloak-etape-pastille { background: color-mix(in oklab, var(--color-primary) 32%, var(--color-base-100)); color: var(--color-base-content); border-color: var(--color-primary); box-shadow: 0 0 0 4px color-mix(in oklab, var(--color-primary) 25%, transparent); }
+.keycloak-etape-libelle { color: color-mix(in oklab, var(--color-base-content) 75%, transparent); }
+.keycloak-etape[data-etat="en-cours"] .keycloak-etape-libelle { color: var(--color-base-content); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .keycloak-etape-pastille { transition: none; } }
+
+/* États vides illustrés */
+.keycloak-vide { border: 1px dashed color-mix(in oklab, var(--color-primary) 35%, var(--color-base-300)); border-radius: 1.25rem; background: radial-gradient(circle at 50% 0%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 65%); }
+.keycloak-vide-icone { background: color-mix(in oklab, var(--color-primary) 14%, var(--color-base-200)); color: color-mix(in oklab, var(--color-primary) 80%, var(--color-base-content)); box-shadow: 0 0 0 8px color-mix(in oklab, var(--color-primary) 7%, transparent); }
+
+/* Pastilles colorées (type de client, mode) : texte foncé/clair mélangé pour garder le contraste */
+.keycloak-pastille { border: 1px solid transparent; font-weight: 500; }
+.keycloak-pastille[data-ton="primary"] { background: color-mix(in oklab, var(--color-primary) 18%, var(--color-base-100)); color: color-mix(in oklab, var(--color-primary) 55%, var(--color-base-content)); border-color: color-mix(in oklab, var(--color-primary) 35%, transparent); }
+.keycloak-pastille[data-ton="info"] { background: color-mix(in oklab, var(--color-info) 18%, var(--color-base-100)); color: color-mix(in oklab, var(--color-info) 55%, var(--color-base-content)); border-color: color-mix(in oklab, var(--color-info) 35%, transparent); }
+.keycloak-pastille[data-ton="secondary"] { background: color-mix(in oklab, var(--color-secondary) 18%, var(--color-base-100)); color: color-mix(in oklab, var(--color-secondary) 55%, var(--color-base-content)); border-color: color-mix(in oklab, var(--color-secondary) 35%, transparent); }
+.keycloak-pastille[data-ton="neutre"] { background: var(--color-base-200); color: color-mix(in oklab, var(--color-base-content) 85%, transparent); border-color: var(--color-base-300); }
+
+/* Contrastes des pastilles « soft » dans les pages Keycloak (≥ 4,5:1 sombre et clair), sans toucher aux autres pages */
+.keycloak-page .badge-soft.badge-success { color: color-mix(in oklab, var(--color-success) 50%, var(--color-base-content)); }
+.keycloak-page .badge-soft.badge-info { color: color-mix(in oklab, var(--color-info) 50%, var(--color-base-content)); }
+.keycloak-page .badge-soft.badge-primary { color: color-mix(in oklab, var(--color-primary) 50%, var(--color-base-content)); }
+.keycloak-page .badge-soft.badge-error { color: color-mix(in oklab, var(--color-error) 50%, var(--color-base-content)); }
+.keycloak-page .badge-soft.badge-secondary { color: color-mix(in oklab, var(--color-secondary) 50%, var(--color-base-content)); }

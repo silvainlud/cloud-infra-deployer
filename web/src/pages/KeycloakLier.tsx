@@ -2,6 +2,7 @@
 // Rien n'est écrit (ni Keycloak, ni base, ni dépôt) : la tâche `keycloak-lien-brouillon` ajoute au brouillon l'entrée du client dans le keycloak.yaml de
 // la stack ; le lien n'existe qu'une fois la pull request (barre « Valider le brouillon ») fusionnée dans cloud-infra. Les saisies sont gardées
 // quand on revient en arrière. Cartes à choix unique (boutons radio natifs : flèches, Espace), recherche à chaque étape.
+import KeycloakEtapes from "./KeycloakEtapes";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, FileCode, CircleCheck, CircleX, ClipboardCheck, Info, KeyRound, Link2, Lock, Network, PackageSearch, Search, ShieldCheck, TriangleAlert, Unlink } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -114,9 +115,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
 
       {!fait && (
         <nav aria-label="Progression" className="space-y-2">
-          <ol className="steps w-full">
-            {ETAPES.map((e, i) => <li key={e.label} className={`step ${i <= etape ? "step-primary" : ""}`} aria-current={i === etape ? "step" : undefined}><span className="text-xs">{e.label}</span></li>)}
-          </ol>
+          <KeycloakEtapes etapes={ETAPES} courante={etape} libelle="Étapes de la liaison" />
           <progress className="progress progress-primary w-full h-1" value={etape + 1} max={ETAPES.length} aria-label={`Étape ${etape + 1} sur ${ETAPES.length}`} />
         </nav>
       )}
