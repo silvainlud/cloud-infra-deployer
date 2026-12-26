@@ -1,6 +1,6 @@
 # Étude : gestion des clients Keycloak par le deployer
 
-Statut : **étude (conception), rien n'est implémenté.** Date : 26/12/2026. Source de la demande : message de Ludwig du 26/12.
+Statut : **étude validée ; étapes 1 et 2 implémentées (lecture seule, classification, liaison), voir « État d'avancement » en fin de document.** Date : 26/12/2026. Source de la demande : message de Ludwig du 26/12.
 Les points marqués **(à vérifier)** sont des comportements de Keycloak 26.8 que je n'ai pas pu tester ici : ils sont à valider sur un realm de test
 avant l'étape correspondante (voir « Découpage »).
 
@@ -523,3 +523,38 @@ Hors compose, configurés dans l'application (rien à relever dans le dépôt) :
 8. **Types** (public ou confidentiel, PKCE) et mappers : seuls dozzle, deployer et bield les documentent ; les autres sont déduits des variables.
 9. **Ancienne nomenclature** (décidé le 26/12) : les `client_id` actuels (`*-git-silvain-eu`, `*-data2-silvain-eu`, `*-data-silvain-eu`) ne seront pas conservés à terme, mais **sont conservés pour l'instant et utilisés tels quels dans les `keycloak.yaml`** (aucun renommage maintenant). Un renommage ultérieur est un changement de `client_id` : nouveau client puis bascule, jamais un renommage en place.
 10. **Redirect URI** de garage, healthchecks, paperless, hub (au-delà du callback), wallos et headscale : non documentées dans des `KEYCLOAK-CLIENT.md` ; à relever dans Keycloak lors de la liaison (étape 1).
+
+## État d'avancement (étapes 1 et 2, 26/12/2026)
+
+Implémenté, sur la branche `keycloak-impl` (rien n'est poussé) :
+
+| Élément | Où |
+|---|---|
+| Types du fichier central et du `keycloak.yaml` de stack (champs inconnus refusés), `Secret` (Debug/Display rédigés, `zeroize`), rôles Keycloak distincts de `deployer-admins` | `rust/domain/src/keycloak/` |
+| `classify` pure (système > attribut > déclaration), liste des clients intégrés codée en dur, `ClientGere` à constructeur privé | `rust/domain/src/keycloak/classify.rs` |
+| Port `KeycloakReader` (lecture seule), service d'inventaire et de liaison, pipelines `keycloak-lecture` (lecteur) et `keycloak-lien` (opérateur Keycloak), doublures en mémoire | `rust/application/src/keycloak/` |
+| Admin REST en lecture (`client_credentials`, jeton court en mémoire), lecture des `keycloak.yaml` du clone, table `kc_liens` (migration 10) | `rust/adapters/src/keycloak_http.rs`, `keycloak_fs.rs`, `sqlite/kc_link_store.rs` |
+| `GET /api/keycloak`, `/inventaire`, `/liens`, contrôle des droits, pipelines enregistrées sur le répartiteur de l'interface seulement | `rust/web/src/keycloak_api.rs` |
+| Page « Keycloak » : realms, onglets Gérés / Non liés / Système (sans bouton), action « Lier » | `web/src/pages/Keycloak.tsx`, `web/src/keycloakApi.ts` |
+
+Variables d'environnement (Coolify, jamais le dépôt) : `DEPLOYER_KEYCLOAK_MODE` (`off`, `lecture` par défaut, `ecriture` : sans effet tant que l'écriture n'existe pas), `DEPLOYER_KEYCLOAK_OPERATOR_GROUPS` (défaut `deployer-keycloak`), `DEPLOYER_KEYCLOAK_ADMIN_GROUPS` (défaut `deployer-keycloak-admin`), `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID` (défaut `deployer-acces`) et `KEYCLOAK_ACCES_<REALM>_SECRET`. Procédure de création des clients d'accès : `KEYCLOAK-ACCES.md`.
+
+Décisions prises à l'implémentation (recommandation de l'étude, ou point resté ambigu) :
+
+1. **L'URL de Keycloak ne vient que de `KEYCLOAK_BASE_URL`.** Le `base_url` du fichier central est informatif : un commit sur le dépôt ne doit pas pouvoir rediriger les identifiants d'accès vers une autre adresse (§9.4, pas de SSRF).
+2. **Tout client `bearerOnly` est système** (§5.2 dit « bearer-only natif » sans moyen de distinguer un natif d'un autre). Conséquence : le profil `bearer` d'un `keycloak.yaml` ne pourra être géré que si cette règle est assouplie à l'étape 3 (à décider alors).
+3. **Un client déclaré mais sans attribut `deployer.managed` est `non_lie`** (candidat à l'adoption, étape 6) ; avec l'attribut mais sans déclaration concordante (absent, realm ou `client_id` différent, doublon) il est `a_examiner`, rangé dans l'onglet Gérés sous « À examiner ».
+4. **Les liens sont remplaçables** (un client n'a qu'un lien) ; il n'y a pas encore d'action pour les retirer.
+5. Les droits Keycloak sont vérifiés à l'admission de `POST /api/tasks` : toute pipeline `keycloak-*` inconnue exige l'administrateur Keycloak (refus par défaut). En mode développement local (`DEPLOYER_AUTH_DEV=1`) l'identité fixe a tous les droits Keycloak.
+6. Les pipelines n'ont pas de répartiteur séparé : l'écoute GitHub (8081) partage le `RunService` de l'interface, mais les pipelines sont d'audience « interface », donc refusées (`403 non_autorise`) et absentes de `GET /api/pipelines` sur 8081 ; `rust/web/tests/keycloak.rs` le prouve et prouve aussi que les routes `/api/keycloak*` n'existent pas sur cette écoute.
+7. Le nom du client d'accès réellement utilisé (`KEYCLOAK_ACCES_<REALM>_CLIENT_ID`) est protégé comme système, même s'il diffère de `client_acces` du fichier central.
+8. L'inventaire est gardé en mémoire (dernier résultat de `keycloak-lecture`), pas en base : la table `kc_clients` du §7 n'est pas créée à ce stade (cache reconstructible, sans effet sur les droits).
+
+**Non vérifié** (aucun vrai Keycloak n'est disponible ici ; point de l'étape 0 à valider sur un realm de test avant de passer en production) :
+
+- le palier P0 (`view-clients` seul) suffit à lister les clients et leurs attributs (`GET /admin/realms/<realm>/clients`) ; l'adaptateur n'a été testé que contre un faux serveur ;
+- la lecture des rôles du compte de service avec `view-clients` seul : `service_realm_management` reste `None` (règle §5.2 point 6 non appliquée) ;
+- la version de Keycloak n'est pas lue (`/admin/serverinfo` demande davantage de droits) ;
+- FGAP v2 sur 26.8, le provider `keycloak-restrict-client-auth`, la politique `secret-rotation` : non essayés (étapes 0 et 7).
+
+Reste à faire : étape 3 (schéma JSON, `valider-keycloak`, plan sans écriture), 4 (écriture, audit append-only), 5 (secrets vers Coolify), 6 (adoption, suppression), 7 (durcissement), puis la migration des `KEYCLOAK-CLIENT.md` de cloud-infra vers des `keycloak.yaml`.
