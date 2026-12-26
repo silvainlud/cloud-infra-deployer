@@ -11,6 +11,7 @@ import { CronsPage, TraefikPage } from "./pages/Operations";
 import Confirmations from "./pages/Confirmations";
 import CoolifyLiens from "./pages/CoolifyLiens";
 import LierStacks from "./pages/LierStacks";
+import ValiderKeycloak from "./pages/ValiderKeycloak";
 import ValiderLiens from "./pages/ValiderLiens";
 import ValiderConfirmations from "./pages/ValiderConfirmations";
 import Dashboard from "./pages/Dashboard";
@@ -49,6 +50,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
           <Route path="/keycloak" element={<Keycloak />} />
+          <Route path="/keycloak/valider" element={<ValiderKeycloak />} />
           <Route path="/keycloak/:realm" element={<Keycloak />} />
           <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/liens-coolify/valider" element={<ValiderLiens me={me} />} />
