@@ -59,10 +59,10 @@ appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-mê
 | `GET /healthz` | aucun | version |
 | `GET /auth/login`, `/auth/callback`, `POST /auth/logout` | aucun | OIDC code + PKCE S256 |
 | `GET /api/me` | session | identité (dont `picture`, URL https de l'avatar, nullable) et rôle |
-| `GET /api/pipelines` | viewer | pipelines lançables, avec leurs entrées |
+| `GET /api/pipelines` | viewer | pipelines lançables, avec leurs entrées (`name`, `kind`, `required`, `description`) : l'interface en fait une fiche par pipeline, avec un corps d'exemple de `POST /api/tasks` |
 | `POST /api/tasks` | operator (viewer pour `applications-lecture` et `sauvegardes-lecture`) | soumission (202 + id), en-tête `X-Requested-With: deployer` |
 | `GET /api/tasks` | viewer | **recherche** : filtres `pipeline` (type de tâche, liste), `exclure`, `statut`, `ressource`, `origine`, `acteur`, `depuis`/`avant`, tri (`tri`, `ordre`), pagination (`limit`, `offset`), `avec=resultat` ; réponse `{total, limit, offset, taches}`, sans les traces. Source de tout historique de l'interface |
-| `GET /api/tasks/{id}` | viewer | exécution complète : entrées, traces (info, avertissements, erreurs), étapes (le workflow), rapport, constats |
+| `GET /api/tasks/{id}` | viewer | exécution complète : entrées reçues (`params`, sans secret), origine (`trigger`), traces (info, avertissements, erreurs), étapes (le workflow), rapport, constats |
 | `GET /api/tasks/{id}/result` | viewer | **202** tant qu'elle tourne, **200** une fois finie (réussie ou échouée : champ `statut`) avec `resume`, `resultat`, `constats` |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
 
@@ -260,6 +260,14 @@ Dans le devcontainer, `DEPLOYER_AUTH_DEV=1` est déjà défini et le dépôt voi
 - API : `cargo run -p deployer-web` depuis `rust/` (écoute sur le port 8080).
 - Front : `npm run dev` dans `web/` (port 5173, proxy vers l'API) ; `npm run build` produit `web/dist`, servi par l'API.
 - Swagger : <http://localhost:8080/api/docs> (mode développement uniquement).
+
+### Consulter les entrées d'une pipeline (interface)
+
+Aucun endpoint dédié : les deux vues lisent les routes existantes.
+
+- **Page de la tâche** (`/runs/{id}`, panneau « Entrées ») : `params` de `GET /api/tasks/{id}` (clé, type, valeur), validées côté interface par les mêmes règles que `validate_inputs` (entrée inconnue, requise absente, mauvais type), avec l'origine (`trigger.kind` et `trigger.actor`). Le serveur n'enregistre jamais de secret ; par précaution, l'interface masque aussi toute clé qui ressemble à un secret (`token`, `secret`, `password`, `api_key`…).
+- **Page Pipelines** : chaque carte porte une fiche dépliable « Entrées » (nom, type `kind`, obligatoire, description, lue dans `inputs` de `GET /api/pipelines`) et un corps d'exemple de `POST /api/tasks` copiable (entrées obligatoires seulement). Les pipelines à entrées obligatoires, sans bouton « Lancer » ici, ont leur propre section.
+- Limite : `InputSpec` ne déclare ni motif/format ni valeur par défaut ; ces précisions restent dans `description`.
 
 ## Avatar OIDC
 

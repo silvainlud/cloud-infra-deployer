@@ -28,11 +28,12 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
 
   await p.goto(BASE + '/'); await p.waitForTimeout(1200);
   const fiche = p.getByTestId('entrees-sauvegardes-sync');
-  await fiche.locator('summary').click();
+  await fiche.locator('summary').click(); await p.waitForTimeout(250);
   chk('entrées attendues listées', (await fiche.locator('[data-testid=entree-attendue]').count()) === 2);
-  chk('pipeline sans entrée', /aucune entrée/.test(await p.getByTestId('entrees-coherence').innerText().catch(() => '') || await (async () => { await p.getByTestId('entrees-coherence').locator('summary').click(); return p.getByTestId('entrees-coherence').innerText(); })()));
+  await p.getByTestId('entrees-coherence').locator('summary').click(); await p.waitForTimeout(250);
+  chk('pipeline sans entrée', /aucune entrée/.test(await p.getByTestId('entrees-coherence').innerText()));
   const dep = p.getByTestId('entrees-deploiement-application');
-  await dep.locator('summary').click();
+  await dep.locator('summary').click(); await p.waitForTimeout(250);
   const corps = JSON.parse(await dep.getByTestId('corps-exemple').innerText());
   chk('corps d\'exemple : pipeline et entrées obligatoires', corps.pipeline === 'deploiement-application' && Object.keys(corps.params).join() === 'ressource,valeur');
   await dep.getByTestId('copier-corps').click();

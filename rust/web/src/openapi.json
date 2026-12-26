@@ -503,22 +503,24 @@
         "type": "object",
         "required": [
           "name",
-          "type",
+          "kind",
           "required"
         ],
         "properties": {
           "name": {
             "type": "string"
           },
-          "type": {
+          "kind": {
             "type": "string",
+            "description": "Type attendu de la valeur : `string`, `boolean`, `integer` ou `object`. Le serveur refuse une valeur d'un autre type (422).",
             "example": "string"
           },
           "required": {
             "type": "boolean"
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "description": "Rôle de l'entrée et format attendu."
           }
         }
       },
@@ -1321,7 +1323,7 @@
         ],
         "operationId": "listerPipelines",
         "summary": "Lister les pipelines et leurs entrées",
-        "description": "Pipelines lançables par l'appelant, avec leurs entrées.\n\nSur l'écouteur de l'interface : les pipelines de l'interface. Sur le port GitHub (jeton OIDC) : les pipelines des workflows (`deploiement`, `deploiement-retour-arriere`, `sauvegardes-synchronisation`, `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy`, `crons-synchronisation`), dans la mesure où le volet est activé.",
+        "description": "Pipelines lançables par l'appelant, avec leurs entrées.\n\nSur l'écouteur de l'interface : les pipelines de l'interface. Sur le port GitHub (jeton OIDC) : les pipelines des workflows (`deploiement`, `deploiement-retour-arriere`, `sauvegardes-synchronisation`, `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy`, `crons-synchronisation`), dans la mesure où le volet est activé.\n\nChaque entrée porte `name`, `kind`, `required` et `description` : c'est de quoi construire le corps de `POST /api/tasks` (`{\"pipeline\": id, \"params\": {…}}`). L'interface les affiche sur la page Pipelines, avec un corps d'exemple.",
         "responses": {
           "200": {
             "description": "Liste",
@@ -1343,25 +1345,25 @@
                     "inputs": [
                       {
                         "name": "ressource",
-                        "type": "string",
+                        "kind": "string",
                         "required": true,
                         "description": "Alias de la ressource dans ressources.yaml."
                       },
                       {
                         "name": "valeur",
-                        "type": "string",
+                        "kind": "string",
                         "required": true,
                         "description": "Nouvelle valeur de la variable déclarée pour la ressource."
                       },
                       {
                         "name": "cle_idempotence",
-                        "type": "string",
+                        "kind": "string",
                         "required": true,
                         "description": "Clé d'idempotence (1 à 128 caractères)."
                       },
                       {
                         "name": "rollback",
-                        "type": "boolean",
+                        "kind": "boolean",
                         "required": false,
                         "description": "Mémoriser l'ancienne valeur pour permettre un retour arrière."
                       }
@@ -1375,7 +1377,7 @@
                     "inputs": [
                       {
                         "name": "id",
-                        "type": "string",
+                        "kind": "string",
                         "required": true,
                         "description": "Identifiant du déploiement à annuler."
                       }

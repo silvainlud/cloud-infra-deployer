@@ -537,6 +537,13 @@ async fn the_list_of_github_pipelines_documents_their_inputs_and_the_ui_does_not
         inputs,
         ["ressource", "valeur", "cle_idempotence", "rollback"]
     );
+    // Chaque entrée se décrit par `name`, `kind`, `required`, `description` (ce que l'interface affiche et copie en exemple).
+    let first = &r.json[0]["inputs"][0];
+    assert_eq!(first["name"], "ressource");
+    assert_eq!(first["kind"], "string");
+    assert_eq!(first["required"], true);
+    assert!(first["description"].as_str().is_some_and(|d| !d.is_empty()));
+    assert!(first.get("type").is_none());
     // Côté interface : seulement les tâches d'interface, et jamais une tâche réservée aux workflows.
     let ui = send(
         &e.ui,
@@ -600,6 +607,9 @@ async fn deployments_show_up_in_the_ui_history_as_github_tasks() {
         .iter()
         .any(|ev| ev["step"] == "Demande"));
     assert!(!full.json.to_string().contains(TOKEN));
+    // Les entrées reçues, l'origine et l'acteur sont lisibles sans autre appel : c'est ce que montre le panneau « Entrées ».
+    assert_eq!(full.json["params"]["ressource"], "api-prod");
+    assert_eq!(full.json["trigger"]["kind"], "github");
 }
 
 #[tokio::test]

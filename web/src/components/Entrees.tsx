@@ -97,19 +97,17 @@ export function FicheEntrees({ p }: { p: Pipeline }) {
       <summary className="collapse-title min-h-0 py-2 text-sm font-medium">Entrées ({inputs.length}){inputs.some((i) => i.required) ? " · obligatoires" : ""}</summary>
       <div className="collapse-content space-y-3">
         {inputs.length === 0 ? <p className="text-sm text-base-content/60">Cette pipeline n'accepte aucune entrée.</p> : (
-          <div className="overflow-x-auto">
-            <table className="table table-xs">
-              <thead><tr><th>Nom</th><th>Type</th><th>Obligatoire</th><th>Description</th></tr></thead>
-              <tbody>
-                {inputs.map((i) => (
-                  <tr key={i.name} data-testid="entree-attendue"><td className="font-mono">{i.name}</td><td><span className="badge badge-ghost badge-xs">{i.kind}</span></td><td>{i.required ? <span className="badge badge-warning badge-xs">oui</span> : "non"}</td><td className="whitespace-normal text-base-content/70">{i.description}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="divide-y divide-base-300 text-sm" aria-label="Entrées attendues">
+            {inputs.map((i) => (
+              <li key={i.name} className="py-1.5 grid gap-x-3 gap-y-0.5 sm:grid-cols-[14rem_1fr]" data-testid="entree-attendue">
+                <div className="flex flex-wrap items-center gap-1.5"><span className="font-mono font-semibold">{i.name}</span><span className="badge badge-ghost badge-xs">{i.kind}</span>{i.required ? <span className="badge badge-warning badge-xs">obligatoire</span> : <span className="text-xs text-base-content/50">facultative</span>}</div>
+                <div className="text-base-content/70">{i.description}</div>
+              </li>
+            ))}
+          </ul>
         )}
         <div>
-          <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase text-base-content/60">Corps de POST /api/tasks</span><CopierCorps text={body} /></div>
+          <div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase text-base-content/60">Corps de <code className="normal-case">POST /api/tasks</code></span><CopierCorps text={body} /></div>
           <pre className="bg-neutral text-neutral-content rounded p-2 text-xs overflow-x-auto" data-testid="corps-exemple">{body}</pre>
           {inputs.some((i) => !i.required) && <p className="text-xs text-base-content/60 mt-1">Seules les entrées obligatoires figurent dans l'exemple ; les autres sont facultatives.</p>}
         </div>
