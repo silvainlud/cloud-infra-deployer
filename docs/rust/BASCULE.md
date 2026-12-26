@@ -10,7 +10,7 @@ sous-commande `gateway`) : une ressource Coolify, un conteneur, une base SQLite.
 | Domaine | Port du conteneur | Accès |
 |---|---|---|
 | `https://api.deploy.project.silvain.eu:8081` sur le service `deployer` (appelé par GitHub : `/api/tasks`, jeton OIDC) | `DEPLOY_LISTEN` (8081) | public |
-| `https://deploy.silvain.eu:8080` sur le service `caddy` (interface, `/api/*`, `/auth/*`) | `DEPLOYER_LISTEN` (8080) | Keycloak (`private-app` ajouté plus tard sur `caddy`) |
+| `https://deploy.project.silvain.eu:8080` sur le service `caddy` (interface, `/api/*`, `/auth/*`) | `DEPLOYER_LISTEN` (8080) | Keycloak (`private-app` ajouté plus tard sur `caddy`) |
 
 Image Rust (`cloud-infra-deployer-rs`) ; le proxy Go (`deploy-gateway`) reste en service tant que la bascule n'est pas validée (§2).
 
@@ -27,7 +27,7 @@ Ce document ne modifie pas cloud-infra.
 ## 0. Prérequis (à faire une fois, sans effet sur la production)
 
 1. **Keycloak** : client `deployer` et groupes `deployer-viewers` / `deployer-admins` (`src/project/deployer/ui/KEYCLOAK-CLIENT.md`).
-2. **DNS Headscale** : `deploy.silvain.eu` sous `domaines.project` de `commun/headscale/ips-tailnet.yaml` puis `make dns` ; ACL des utilisateurs
+2. **DNS Headscale** : `deploy.project.silvain.eu` sous `domaines.project` de `commun/headscale/ips-tailnet.yaml` puis `make dns` ; ACL des utilisateurs
    autorisés à joindre `100.64.0.13`. DNS public vers project pour le certificat.
 3. **Images** : la première release qui contient `publier-rs` publie `cloud-infra-deployer-rs:vX.Y.Z` (privée ; le jeton `read:packages` déjà
    enregistré dans Coolify convient). Vérifier dans l'onglet *Packages* du dépôt avant de continuer.
@@ -84,7 +84,7 @@ Dans cloud-infra :
 Ressource Coolify : Base Directory `/src/project/deployer`, Docker Compose Location `/ui/compose.yaml`, « Preserve Repository » activé. Chaque case est cochée
 avec une preuve (lien du run, extrait de journal sans secret). Arrêt à la première anomalie.
 
-- [ ] Conteneurs `deployer-ui`, `deployer-sqlite-snapshot` `healthy` ; `https://deploy.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
+- [ ] Conteneurs `deployer-ui`, `deployer-sqlite-snapshot` `healthy` ; `https://deploy.project.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
 - [ ] Connexion Keycloak : un membre de `deployer-admins` est opérateur, de `deployer-viewers` lecteur, un autre compte → 403.
 - [ ] Le diagramme montre l'état de `main` : un commit de test dans cloud-infra apparaît en moins de 3 minutes (git-sync) sans redéploiement (webhook : quelques secondes ; sinon minuteur de secours).
 - [ ] **Diagnostic** (`deployer-web diagnostic-sauvegardes` dans le conteneur) : variables Coolify lues, références `{{team.X}}` résolues, aucune valeur affichée.
@@ -105,7 +105,7 @@ Coolify, le domaine et le conteneur `deploy-gateway` de l'ancienne stack. Les mo
    `["CMD", "/usr/local/bin/deployer-web", "sante"]`. `stack.env` : `DEPLOY_LISTEN=0.0.0.0:8080` pour garder le port et le domaine de l'image Go tant que l'interface n'est pas dans la même stack
    (ne **pas** définir `DEPLOYER_MODE` : il est refusé), `DEPLOY_STATE_DIR=/state` (import unique de l'ancien état Go).
 3. Valider tout de suite après le redéploiement :
-   - [ ] `GET https://deploy.silvain.eu/healthz` → 200 et `version` attendue ; `/api/me` → 404 (aucune interface sur ce port).
+   - [ ] `GET https://deploy.project.silvain.eu/healthz` → 200 et `version` attendue ; `/api/me` → 404 (aucune interface sur ce port).
    - [ ] **Déploiement de test** : `actions/deployer` sur **une ressource sans risque**, rollback activé ; Deployment GitHub, idempotence (même `cle_idempotence`, même résultat).
    - [ ] **Sauvegardes** : `actions/sauvegardes` en simulation via le proxy, rapport identique à celui du Go.
    - [ ] **Traefik** : `actions/traefik` en simulation (lecture seule) ; **crons** : validation (pull request) puis synchronisation sur un dépôt de test.

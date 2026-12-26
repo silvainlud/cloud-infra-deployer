@@ -15,7 +15,7 @@ pub struct OidcConfig {
     pub issuer: String,
     pub client_id: String,
     pub client_secret: Option<String>,
-    /// URL publique de rappel, ex. `https://deploy.silvain.eu/auth/callback`.
+    /// URL publique de rappel, ex. `https://deploy.project.silvain.eu/auth/callback`.
     pub redirect_url: String,
     /// Nom de la revendication portant les groupes (Keycloak : `groups`).
     pub groups_claim: String,
