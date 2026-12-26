@@ -33,6 +33,7 @@ export interface RessourceCoolify { equipe: string; uuid: string; type: string; 
 export interface LigneVariable { realm: string; client_id: string; ressource: string; variable: string; information: string; confidentielle: boolean; etat: EtatVariable; coolify: RessourceCoolify | null; motif: string }
 export interface EntreeAuditKeycloak { id: number; at: string; acteur: string; role: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; hash: string }
 export interface LigneRapport { section: string; origine: "repris" | "deduit" | "non_repris"; detail: string }
+export interface FicheClient { realm: string; client_id: string; lue: boolean; entree: string; rapport: LigneRapport[] }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string; rapport: LigneRapport[] }
 
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
@@ -87,6 +88,7 @@ export const keycloakApi = {
   /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */
   appliquer: (empreinte: string, confirmation_forte: boolean, lignes?: string[]) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte, ...(lignes ? { lignes } : {}) }),
   /** État ok/divergent/absent des variables injectées (noms et états, jamais de valeur). */
+  ficheClient: (realm: string, clientId: string) => request<FicheClient>(`/api/keycloak/clients/${encodeURIComponent(realm)}/${encodeURIComponent(clientId)}`),
   variables: () => request<{ variables: LigneVariable[] }>("/api/keycloak/variables").then((r) => r.variables),
   /** Tâche `keycloak-injection` : écrit les variables absentes ou divergentes (mode écriture) ; relancée = « Reprendre ». */
   injecter: (lignes?: string[]) => runTask<{ ecrites: string[] }>("keycloak-injection", lignes ? { lignes } : {}),

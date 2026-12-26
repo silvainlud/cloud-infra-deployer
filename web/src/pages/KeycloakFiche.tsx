@@ -30,10 +30,10 @@ const BLOCS: { id: string; titre: string; Icone: LucideIcon; ton: string; cles: 
   { id: "avance", titre: "Configuration avancée", Icone: Settings2, ton: "neutre", cles: ["representation", "nom"], vide: "Rien de plus à reprendre" },
 ];
 
-export default function FicheEntree({ e }: { e: EntreeFiche }) {
+export default function FicheEntree({ e, seulement }: { e: EntreeFiche; seulement?: string[] }) {
   return (
     <div className="keycloak-fiche" data-testid="entree-ajoutee">
-      {BLOCS.map((b) => {
+      {BLOCS.filter((b) => !seulement || seulement.includes(b.id)).map((b) => {
         const valeurs: ChampFiche[] = b.id === "identite"
           ? [{ cle: "client", valeur: e.client_id }, { cle: "realm", valeur: e.realm }, { cle: "mode", valeur: "observe" }]
           : b.cles.flatMap((c) => { const s = e.sections.find((x) => x.cle === c); return s ? champs(s.texte) : []; });

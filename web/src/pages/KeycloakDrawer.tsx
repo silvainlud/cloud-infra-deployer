@@ -3,6 +3,10 @@
 // les assistants restent des pages pleines. L'inventaire ne lit pas rôles ni mappers : ils sont dans l'assistant « Lier » (lecture complète).
 import { Fingerprint, Globe, KeyRound, Link2, Network, Settings2, ShieldAlert, ShieldCheck, Lock, Users, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { useAsync } from "../hooks";
+import { keycloakApi } from "../keycloakApi";
+import FicheEntree from "./KeycloakFiche";
+import { entreesAjoutees } from "./KeycloakValidation";
 import { Link } from "react-router-dom";
 import StackIcon from "../components/StackIcon";
 import type { LigneClient, LigneVariable } from "../keycloakApi";
@@ -26,6 +30,34 @@ function Bloc({ titre, Icone, ton = "neutre", children }: { titre: string; Icone
   );
 }
 const Valeur = ({ k, v }: { k: string; v: string }) => <li className="keycloak-valeur"><span className="text-base-content/60">{k}</span><span className="font-mono">{v}</span></li>;
+
+/** Rôles, mappers et configuration : lus à l'ouverture (lecture seule), squelette puis fiche ; erreur claire avec « Réessayer ». */
+function FicheLue({ realm, clientId }: { realm: string; clientId: string }) {
+  const f = useAsync(() => keycloakApi.ficheClient(realm, clientId), [realm, clientId]);
+  if (f.loading && !f.data) return (
+    <section className="keycloak-fiche-bloc" aria-busy="true" aria-live="polite" data-testid="fiche-chargement">
+      <h4><span className="keycloak-pastille keycloak-fiche-icone" data-ton="neutre" aria-hidden><Users size={14} /></span>Lecture de la configuration…</h4>
+      <div className="skeleton h-4 w-3/4" /><div className="skeleton h-4 w-1/2" /><div className="skeleton h-4 w-2/3" />
+    </section>
+  );
+  if (f.error || !f.data) return (
+    <section className="keycloak-fiche-bloc" role="alert" data-testid="fiche-erreur">
+      <h4><span className="keycloak-pastille keycloak-fiche-icone" data-ton="neutre" aria-hidden><Users size={14} /></span>Configuration non lue</h4>
+      <p className="text-xs text-base-content/70">{(f.error as Error | undefined)?.message ?? "Lecture impossible."}</p>
+      <button type="button" className="btn btn-sm btn-soft self-start" onClick={() => void f.reload()}>Réessayer</button>
+    </section>
+  );
+  const entree = entreesAjoutees(f.data.entree.split("\n").map((x) => `+${x}`).join("\n"))[0];
+  return (
+    <>
+      {!f.data.lue && <p className="text-xs text-base-content/70 rounded-box border border-base-300 p-2" data-testid="fiche-non-lue">Configuration détaillée non lue{f.data.rapport[0] ? ` : ${f.data.rapport[0].detail}` : ""}. Seule l'identité est connue.</p>}
+      {entree && f.data.lue && <FicheEntree e={entree} seulement={["roles", "mappers", "avance"]} />}
+      {f.data.lue && f.data.rapport.some((r) => r.origine === "non_repris") && (
+        <ul className="space-y-1" aria-label="Non repris">{f.data.rapport.filter((r) => r.origine === "non_repris").map((r, i) => <li key={i} className="keycloak-puce" style={{ ["--keycloak-puce" as string]: "color-mix(in oklab, var(--color-warning) 85%, var(--color-base-content))" }}><span className="font-mono text-base-content/70">{r.section}</span> {r.detail}</li>)}</ul>
+      )}
+    </>
+  );
+}
 
 export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; onFermer: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -63,9 +95,7 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
           <Bloc titre={`Redirections (${l.client.redirections.length})`} Icone={Globe} ton="secondary">
             {l.client.redirections.length ? <Redirections urls={l.client.redirections} tout /> : <p className="text-xs text-base-content/60">Aucune URL de redirection.</p>}
           </Bloc>
-          <Bloc titre="Rôles, mappers, configuration" Icone={Users}>
-            <p className="text-xs text-base-content/70">L'inventaire ne lit pas ces éléments. L'assistant « Lier » lit la configuration complète du client (rôles, mappers, profil) et la reporte dans le keycloak.yaml.</p>
-          </Bloc>
+          <FicheLue realm={l.client.realm} clientId={l.client.client_id} />
           {variables.length > 0 && (
             <Bloc titre={`Variables injectées (${variables.length})`} Icone={Settings2} ton="info">
               <ul className="space-y-2" data-testid={`variables-motifs-${l.client.client_id}`}>
