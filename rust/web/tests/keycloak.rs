@@ -517,6 +517,13 @@ async fn l_application_exige_le_droit_keycloak_le_mode_ecriture_et_l_audit_est_r
         e.kc.appels().is_empty(),
         "aucune lecture ni écriture hors mode écriture"
     );
+    for cookie in [&e.lecteur, &e.op_deployer] {
+        let (s, _) = lancer(&e, cookie, "keycloak-injection", json!({})).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-injection", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["erreur"]["code"], "mode_ecriture_requis");
     // journal : ni le lecteur ni l'opérateur
     for cookie in [&e.lecteur, &e.op_keycloak] {
         let (s, _) = envoyer(

@@ -16,9 +16,9 @@ use deployer_adapters::{
 };
 use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
-    AuditStore, KeycloakApplyPipeline, KeycloakLinkDrafts, KeycloakLinkPipeline,
-    KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline, KeycloakReadPipeline,
-    KeycloakReader, KeycloakService,
+    AuditStore, KeycloakApplyPipeline, KeycloakInjectionPipeline, KeycloakLinkDrafts,
+    KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
+    KeycloakReadPipeline, KeycloakReader, KeycloakService,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -115,6 +115,9 @@ pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistr
         .with(Arc::new(KeycloakReadPipeline {
             service: kc.service.clone(),
         }))
+        .with(Arc::new(KeycloakInjectionPipeline {
+            service: kc.service.clone(),
+        }))
         .with(Arc::new(KeycloakApplyPipeline {
             service: kc.service.clone(),
         }))
@@ -165,6 +168,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/keycloak/brouillon", get(brouillon))
         .route("/api/keycloak/plan", get(plan))
         .route("/api/keycloak/audit", get(audit))
+        .route("/api/keycloak/variables", get(variables))
 }
 
 fn actif(st: &Shared) -> Result<&Arc<KeycloakWeb>, ApiError> {
@@ -250,4 +254,18 @@ async fn audit(State(st): State<Shared>, Authed(s): Authed) -> Result<Json<Value
         Err(id) => json!({"intacte": false, "premiere_alteree": id}),
     };
     Ok(Json(json!({"entrees": entrees, "chaine": chaine})))
+}
+
+/// État `ok` / `divergent` / `absent` des variables injectées (noms et états seulement, jamais de valeur).
+async fn variables(State(st): State<Shared>, Authed(s): Authed) -> Result<Json<Value>, ApiError> {
+    let kc = actif(&st)?;
+    authorize(&st, &s, Requirement::Viewer)?;
+    let l = kc.service.etat_variables().await.map_err(|e| {
+        ApiError(
+            StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_GATEWAY),
+            e.code(),
+            e.to_string(),
+        )
+    })?;
+    Ok(Json(json!({ "variables": l })))
 }

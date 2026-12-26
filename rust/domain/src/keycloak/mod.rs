@@ -42,6 +42,8 @@ pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
 pub const PIPELINE_LIEN: &str = "keycloak-lien-brouillon";
 /// Plan sans écriture (valide, lit, compare ; empreinte et expiration).
 pub const PIPELINE_PLAN: &str = "keycloak-plan";
+/// Écrit les variables Keycloak dans les ressources Coolify (mode écriture seulement).
+pub const PIPELINE_INJECTION: &str = "keycloak-injection";
 /// Applique un plan précis (mode écriture seulement).
 pub const PIPELINE_APPLICATION: &str = "keycloak-application";
 /// Retire le brouillon d'un fichier.

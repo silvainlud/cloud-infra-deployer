@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use deployer_adapters::HttpKeycloak;
-use deployer_application::keycloak::{KeycloakError, KeycloakWriter};
+use deployer_application::keycloak::{KeycloakError, KeycloakSecrets, KeycloakWriter};
 use deployer_domain::keycloak::*;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -36,6 +36,9 @@ async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
         json!({"id": id, "clientId": "dozzle", "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
     )
 }
+async fn secret() -> Json<Value> {
+    Json(json!({"type": "secret", "value": SECRET_KC}))
+}
 async fn mettre(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
     e.recu.lock().unwrap().push(("PUT".into(), c));
     StatusCode::NO_CONTENT
@@ -47,6 +50,7 @@ async fn demarrer() -> (HttpKeycloak, Etat) {
         .route("/realms/{r}/protocol/openid-connect/token", post(token))
         .route("/admin/realms/{r}/clients", post(creer))
         .route("/admin/realms/{r}/clients/{id}", get(lire).put(mettre))
+        .route("/admin/realms/{r}/clients/{id}/client-secret", get(secret))
         .with_state(etat.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -128,4 +132,30 @@ async fn refus_403_explicite_sans_secret() {
     let e = kc.creer(&c, &souhaite(&d).unwrap()).await.unwrap_err();
     assert!(matches!(e, KeycloakError::Refuse(_)), "{e:?}");
     assert!(e.to_string().contains("manage-clients") && !e.to_string().contains("SENTINELLE"));
+}
+
+#[tokio::test]
+async fn le_secret_d_un_client_gere_se_lit_sans_jamais_s_afficher() {
+    let (kc, _) = demarrer().await;
+    let d = decl();
+    let mut obs = ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: "u-1".into(),
+        client_id: "dozzle".into(),
+        ..Default::default()
+    };
+    obs.attributs.insert(ATTR_GERE.into(), "true".into());
+    obs.attributs.insert(ATTR_ID.into(), "dozzle".into());
+    let decls = Declarations::new(vec![Declare {
+        realm: d.realm.clone(),
+        id: d.id.clone(),
+        client_id: d.client_id.clone(),
+        ressource: None,
+    }]);
+    let Classe::Gere(g) = classify(&obs, &decls, &Protections::default()) else {
+        panic!()
+    };
+    let s = kc.secret(&g).await.unwrap();
+    assert_eq!(s.expose(), SECRET_KC);
+    assert!(!format!("{s:?}").contains("SENTINELLE"));
 }

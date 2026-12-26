@@ -2,8 +2,8 @@ use super::ports::*;
 use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
-    a_creer, planifier, realm_valide, souhaite, valider_depot, Action, ClientDecl, ClientObserve,
-    Niveau, NouvelleEntree, Plan, StackFile,
+    a_creer, cibles, planifier, realm_valide, souhaite, valeur_information, valider_depot, Action,
+    ClientDecl, ClientObserve, Niveau, NouvelleEntree, Plan, Secret, StackFile, VariableCible,
 };
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
@@ -113,6 +113,9 @@ pub struct KeycloakService {
     /// Empreinte du dernier plan appliqué : un plan ne s'applique qu'une fois.
     applique: Mutex<Option<String>>,
     ecriture: Option<(Arc<dyn KeycloakWriter>, Arc<dyn AuditStore>)>,
+    injection: Option<(Arc<dyn KeycloakSecrets>, Arc<dyn CoolifyVariables>)>,
+    /// Délai de base entre deux essais d'écriture d'une variable (croissant) ; nul dans les tests.
+    pub delai_reprise: std::time::Duration,
 }
 
 impl KeycloakService {
@@ -135,6 +138,8 @@ impl KeycloakService {
             plan: Mutex::new(None),
             applique: Mutex::new(None),
             ecriture: None,
+            injection: None,
+            delai_reprise: std::time::Duration::from_secs(2),
         }
     }
 
@@ -145,6 +150,16 @@ impl KeycloakService {
         audit: Arc<dyn AuditStore>,
     ) -> Self {
         self.ecriture = Some((writer, audit));
+        self
+    }
+
+    /// Monte l'injection des variables (étape 5) : lecture du secret d'un client géré et écriture dans les ressources Coolify.
+    pub fn avec_injection(
+        mut self,
+        secrets: Arc<dyn KeycloakSecrets>,
+        coolify: Arc<dyn CoolifyVariables>,
+    ) -> Self {
+        self.injection = Some((secrets, coolify));
         self
     }
 
@@ -780,6 +795,203 @@ pub(crate) fn ajouter_entree(
             Ok(format!("{}\n{entree}", v.join("\n")))
         }
         _ => Err(ambigu()),
+    }
+}
+
+/// Une variable à injecter, avec son état. **Jamais la valeur.**
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LigneVariable {
+    pub realm: String,
+    pub client_id: String,
+    pub ressource: String,
+    pub variable: String,
+    pub information: String,
+    pub confidentielle: bool,
+    pub etat: EtatVariable,
+}
+
+const ESSAIS: usize = 3;
+
+impl KeycloakService {
+    /// Valeur voulue d'une cible : secret lu dans Keycloak (client géré vivant), sinon calculée depuis le fichier central.
+    async fn valeur_voulue(
+        &self,
+        base_url: &str,
+        decl: &ClientDecl,
+        cible: &VariableCible,
+        vivant: &Classe,
+    ) -> Result<Secret, String> {
+        if cible.confidentielle() {
+            let Classe::Gere(g) = vivant else {
+                return Err("client absent ou non géré : pas de secret à lire".into());
+            };
+            let (secrets, _) = self.injection.as_ref().ok_or("injection non montée")?;
+            secrets.secret(g).await.map_err(|e| e.to_string())
+        } else {
+            valeur_information(
+                &cible.information,
+                base_url,
+                &decl.realm,
+                &decl.client_id,
+                souhaite(decl).as_ref(),
+            )
+            .map(Secret::new)
+            .ok_or_else(|| format!("information {} sans valeur", cible.information))
+        }
+    }
+
+    async fn classe_vivante(&self, decl: &ClientDecl, prot: &Protections) -> Classe {
+        let clients = self.reader.clients(&decl.realm).await.unwrap_or_default();
+        let decls = Declarations::new(vec![deployer_domain::keycloak::Declare {
+            realm: decl.realm.clone(),
+            id: decl.id.clone(),
+            client_id: decl.client_id.clone(),
+            ressource: decl.ressource.clone(),
+        }])
+        .avec_observes(&clients);
+        match clients.iter().find(|c| c.client_id == decl.client_id) {
+            Some(c) => classify(c, &decls, prot),
+            None => Classe::NonLie,
+        }
+    }
+
+    /// État `ok` / `divergent` / `absent` de chaque variable listée (lecture seule ; aucune valeur n'est renvoyée).
+    pub async fn etat_variables(&self) -> Result<Vec<LigneVariable>, LienError> {
+        self.parcourir_variables(None).await.map(|(l, _)| l)
+    }
+
+    async fn parcourir_variables(
+        &self,
+        ecrire: Option<(&str, &str)>,
+    ) -> Result<(Vec<LigneVariable>, Vec<String>), LienError> {
+        if self.mode == Mode::Off {
+            return Err(LienError::ModeOff);
+        }
+        let Some((_, coolify)) = &self.injection else {
+            return Err(LienError::Interne("injection non configurée".into()));
+        };
+        let c = self.calculer().await?;
+        let base = {
+            let cfg = self.config.load().await;
+            cfg.central.map(|x| x.base_url).unwrap_or_default()
+        };
+        let audit = self.ecriture.as_ref().map(|(_, a)| a.clone());
+        let mut lignes = vec![];
+        let mut faits = vec![];
+        for (_, decl) in &c.gerees {
+            let vivant = self.classe_vivante(decl, &c.prot).await;
+            for cible in cibles(decl) {
+                let mut etat = EtatVariable::Absent;
+                if let Ok(v) = self.valeur_voulue(&base, decl, &cible, &vivant).await {
+                    etat = coolify
+                        .etat(&cible.ressource, &cible.variable, &v)
+                        .await
+                        .unwrap_or(EtatVariable::Divergent);
+                }
+                let mut ligne = LigneVariable {
+                    realm: decl.realm.clone(),
+                    client_id: decl.client_id.clone(),
+                    ressource: cible.ressource.clone(),
+                    variable: cible.variable.clone(),
+                    information: cible.information.clone(),
+                    confidentielle: cible.confidentielle(),
+                    etat,
+                };
+                if let (Some((acteur, role)), true) = (ecrire, etat != EtatVariable::Ok) {
+                    if !matches!(vivant, Classe::Gere(_)) {
+                        return Err(LienError::Interne(format!(
+                            "{}/{} : client absent ou non géré, rien n'est écrit",
+                            decl.realm, decl.client_id
+                        )));
+                    }
+                    let note = |res: &str| NouvelleEntree {
+                        at: self.clock.now(),
+                        acteur: acteur.into(),
+                        role: role.into(),
+                        action: "injecter_variable".into(),
+                        realm: decl.realm.clone(),
+                        client_id: decl.client_id.clone(),
+                        // jamais la valeur : seulement la cible et son type
+                        diff_redige: format!(
+                            "{}:{} ({})",
+                            cible.ressource, cible.variable, cible.information
+                        ),
+                        resultat: res.into(),
+                        plan: String::new(),
+                    };
+                    let a = audit.as_ref().ok_or(LienError::ModeNonEcriture)?;
+                    let interne = |e: crate::AppError| LienError::Interne(e.to_string());
+                    a.ajouter(&note("tentative")).map_err(interne)?;
+                    let mut derniere = String::new();
+                    let mut reussi = false;
+                    for essai in 0..ESSAIS {
+                        if essai > 0 {
+                            tokio::time::sleep(self.delai_reprise * essai as u32).await;
+                        }
+                        // le secret est relu à chaque essai : jamais conservé entre deux
+                        let r = match self
+                            .valeur_voulue(
+                                &base,
+                                decl,
+                                &cible,
+                                &self.classe_vivante(decl, &c.prot).await,
+                            )
+                            .await
+                        {
+                            Ok(v) => coolify
+                                .ecrire(
+                                    &cible.ressource,
+                                    &cible.variable,
+                                    &v,
+                                    cible.confidentielle(),
+                                )
+                                .await
+                                .map_err(|e| e.to_string()),
+                            Err(e) => Err(e),
+                        };
+                        match r {
+                            Ok(()) => {
+                                reussi = true;
+                                break;
+                            }
+                            Err(e) => derniere = e,
+                        }
+                    }
+                    if reussi {
+                        a.ajouter(&note("ok")).map_err(interne)?;
+                        ligne.etat = EtatVariable::Ok;
+                        faits.push(format!("{}:{}", cible.ressource, cible.variable));
+                    } else {
+                        a.ajouter(&note(&format!("echec après {ESSAIS} essais : {derniere}")))
+                            .map_err(interne)?;
+                        ligne.etat = EtatVariable::Divergent;
+                        lignes.push(ligne);
+                        return Err(LienError::EcritureEchouee {
+                            fait: faits,
+                            echec: format!("{}:{} : {derniere}", cible.ressource, cible.variable),
+                        });
+                    }
+                }
+                lignes.push(ligne);
+            }
+        }
+        Ok((lignes, faits))
+    }
+
+    /// Écrit les variables `absent` ou `divergent` dans les ressources Coolify (secret relu dans Keycloak à chaque essai, jamais gardé,
+    /// jamais journalisé). Trois essais par variable ; un échec définitif arrête la tâche (pas de retour arrière) : l'état affiché montre
+    /// ce qui reste et « Reprendre » relance seulement les écritures manquantes.
+    pub async fn injecter_variables(
+        &self,
+        acteur: &str,
+        role: &str,
+    ) -> Result<Vec<String>, LienError> {
+        if self.mode != Mode::Ecriture {
+            return Err(LienError::ModeNonEcriture);
+        }
+        self.parcourir_variables(Some((acteur, role)))
+            .await
+            .map(|(_, f)| f)
     }
 }
 

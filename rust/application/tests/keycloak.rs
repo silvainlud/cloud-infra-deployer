@@ -476,3 +476,138 @@ async fn un_echec_arrete_l_application_le_journalise_et_ne_consomme_pas_le_plan(
         .await
         .is_ok());
 }
+
+const AVEC_INJECTION: &str = "version: 1\nclients:\n  - id: dozzle\n    realm: Silvain.Eu\n    client_id: dozzle\n    profil: web-confidentiel\n    urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}\n    injection:\n      - ressources: [data2/dozzle, project/bield]\n        variables: { OIDC_SECRET: secret, OIDC_ISSUER: issuer }\n";
+
+const SECRET_TEST: &str = "SENTINELLE-secret-dozzle";
+
+fn avec_injection(mode: Mode) -> (Env, Arc<FakeCoolifyVariables>) {
+    let mut e = env(mode);
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(AVEC_INJECTION).unwrap();
+    let secrets = Arc::new(FakeSecrets::default());
+    secrets
+        .0
+        .lock()
+        .unwrap()
+        .insert("dozzle".into(), SECRET_TEST.into());
+    let coolify = Arc::new(FakeCoolifyVariables::default());
+    e.service = e.service.avec_injection(secrets, coolify.clone());
+    e.service.delai_reprise = std::time::Duration::ZERO;
+    (e, coolify)
+}
+
+#[tokio::test]
+async fn etat_des_variables_sans_jamais_exposer_de_valeur() {
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    let v = e.service.etat_variables().await.unwrap();
+    assert_eq!(v.len(), 4);
+    assert!(v.iter().all(|l| l.etat == EtatVariable::Absent));
+    coolify.valeurs.lock().unwrap().insert(
+        ("data2/dozzle".into(), "OIDC_ISSUER".into()),
+        ("https://auth.silvain.eu/realms/Silvain.Eu".into(), false),
+    );
+    coolify.valeurs.lock().unwrap().insert(
+        ("data2/dozzle".into(), "OIDC_SECRET".into()),
+        ("ancien".into(), true),
+    );
+    let v = e.service.etat_variables().await.unwrap();
+    let etat = |r: &str, n: &str| {
+        v.iter()
+            .find(|l| l.ressource == r && l.variable == n)
+            .unwrap()
+            .etat
+    };
+    assert_eq!(etat("data2/dozzle", "OIDC_ISSUER"), EtatVariable::Ok);
+    assert_eq!(etat("data2/dozzle", "OIDC_SECRET"), EtatVariable::Divergent);
+    assert_eq!(etat("project/bield", "OIDC_SECRET"), EtatVariable::Absent);
+    assert!(!format!("{v:?}{}", serde_json::to_string(&v).unwrap()).contains(SECRET_TEST));
+}
+
+#[tokio::test]
+async fn l_injection_ecrit_le_manquant_et_ne_journalise_aucune_valeur() {
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    let f = e
+        .service
+        .injecter_variables("ludwig", "operateur-keycloak")
+        .await
+        .unwrap();
+    assert_eq!(f.len(), 4);
+    let (secret_ecrit, issuer_ecrit) = {
+        let c = coolify.valeurs.lock().unwrap();
+        (
+            c[&("project/bield".to_string(), "OIDC_SECRET".to_string())].clone(),
+            c[&("project/bield".to_string(), "OIDC_ISSUER".to_string())].clone(),
+        )
+    };
+    assert_eq!(secret_ecrit, (SECRET_TEST.to_string(), true));
+    assert!(!issuer_ecrit.1);
+    assert!(e
+        .service
+        .etat_variables()
+        .await
+        .unwrap()
+        .iter()
+        .all(|l| l.etat == EtatVariable::Ok));
+    let audit = format!("{:?}", e.audit.dernieres(50).unwrap());
+    assert!(!audit.contains(SECRET_TEST) && audit.contains("injecter_variable"));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+    // rien à refaire : aucune nouvelle écriture
+    let avant = coolify.ecritures.lock().unwrap().len();
+    assert!(e
+        .service
+        .injecter_variables("x", "op")
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(coolify.ecritures.lock().unwrap().len(), avant);
+}
+
+#[tokio::test]
+async fn l_injection_reessaie_trois_fois_puis_s_arrete_et_se_reprend() {
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    coolify
+        .echecs
+        .lock()
+        .unwrap()
+        .insert("project/bield".into(), 2);
+    // 2 échecs puis succès : réussi dans la même tâche
+    assert!(e.service.injecter_variables("x", "op").await.is_ok());
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    coolify
+        .echecs
+        .lock()
+        .unwrap()
+        .insert("project/bield".into(), 3);
+    let err = e.service.injecter_variables("x", "op").await.unwrap_err();
+    assert_eq!(err.code(), "ecriture_echouee");
+    assert!(!err.to_string().contains(SECRET_TEST));
+    // ce qui est écrit reste, le reste est divergent/absent, et « Reprendre » relance seulement le manquant
+    let manquant = e
+        .service
+        .etat_variables()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|l| l.etat != EtatVariable::Ok)
+        .count();
+    assert!(manquant > 0 && manquant < 4);
+    assert_eq!(
+        e.service.injecter_variables("x", "op").await.unwrap().len(),
+        manquant
+    );
+}
+
+#[tokio::test]
+async fn l_injection_est_refusee_hors_mode_ecriture_ou_sans_client_gere() {
+    let (e, coolify) = avec_injection(Mode::Lecture);
+    assert_eq!(
+        e.service.injecter_variables("x", "op").await.unwrap_err(),
+        LienError::ModeNonEcriture
+    );
+    assert!(coolify.ecritures.lock().unwrap().is_empty());
+    // client déclaré mais pas encore créé dans Keycloak : aucun secret à écrire, refus
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    e.kc.definir("Silvain.Eu", Ok(vec![]));
+    assert!(e.service.injecter_variables("x", "op").await.is_err());
+    assert!(coolify.valeurs.lock().unwrap().is_empty());
+}

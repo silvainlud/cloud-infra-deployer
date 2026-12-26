@@ -5,7 +5,7 @@ use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
     hacher, verifier_chaine, ClientACreer, ClientGere, ClientObserve, EntreeAudit, NouvelleEntree,
-    Souhaite,
+    Secret, Souhaite,
 };
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -137,5 +137,63 @@ impl AuditStore for MemAudit {
     }
     fn verifier(&self) -> Result<Result<(), i64>, AppError> {
         Ok(verifier_chaine(&self.0.lock().unwrap()))
+    }
+}
+
+/// Faux secrets de clients : un secret par `client_id` (valeurs de test).
+#[derive(Default)]
+pub struct FakeSecrets(pub Mutex<BTreeMap<String, String>>);
+
+#[async_trait]
+impl KeycloakSecrets for FakeSecrets {
+    async fn secret(&self, c: &ClientGere) -> Result<Secret, KeycloakError> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(c.client_id())
+            .map(|v| Secret::new(v.clone()))
+            .ok_or_else(|| KeycloakError::Autre("secret illisible".into()))
+    }
+}
+
+/// Fausse API Coolify : variables par (ressource, variable) ; échecs programmables par nombre d'essais.
+#[derive(Default)]
+pub struct FakeCoolifyVariables {
+    pub valeurs: Mutex<BTreeMap<(String, String), (String, bool)>>,
+    /// Nombre d'écritures à refuser avant de réussir, par ressource.
+    pub echecs: Mutex<BTreeMap<String, usize>>,
+    pub ecritures: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl CoolifyVariables for FakeCoolifyVariables {
+    async fn etat(&self, r: &str, v: &str, voulu: &Secret) -> Result<EtatVariable, KeycloakError> {
+        Ok(
+            match self.valeurs.lock().unwrap().get(&(r.into(), v.into())) {
+                None => EtatVariable::Absent,
+                Some((x, _)) if x == voulu.expose() => EtatVariable::Ok,
+                Some(_) => EtatVariable::Divergent,
+            },
+        )
+    }
+    async fn ecrire(
+        &self,
+        r: &str,
+        v: &str,
+        valeur: &Secret,
+        secret: bool,
+    ) -> Result<(), KeycloakError> {
+        if let Some(n) = self.echecs.lock().unwrap().get_mut(r) {
+            if *n > 0 {
+                *n -= 1;
+                return Err(KeycloakError::Autre("Coolify indisponible (faux)".into()));
+            }
+        }
+        self.valeurs
+            .lock()
+            .unwrap()
+            .insert((r.into(), v.into()), (valeur.expose().into(), secret));
+        self.ecritures.lock().unwrap().push(format!("{r}:{v}"));
+        Ok(())
     }
 }

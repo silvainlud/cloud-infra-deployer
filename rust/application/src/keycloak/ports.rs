@@ -1,8 +1,8 @@
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
-    CentralConfig, ClientACreer, ClientGere, ClientObserve, EntreeAudit, NouvelleEntree, Souhaite,
-    StackFile,
+    CentralConfig, ClientACreer, ClientGere, ClientObserve, EntreeAudit, NouvelleEntree, Secret,
+    Souhaite, StackFile,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -90,4 +90,39 @@ pub trait AuditStore: Send + Sync {
     fn dernieres(&self, limite: usize) -> Result<Vec<EntreeAudit>, AppError>;
     /// Vérifie le chaînage complet ; `Err(id)` : première entrée altérée.
     fn verifier(&self) -> Result<Result<(), i64>, AppError>;
+}
+
+/// Lecture du secret d'un client **géré** (jamais d'un autre type de client). Le secret n'existe qu'en mémoire, le temps d'une écriture.
+#[async_trait]
+pub trait KeycloakSecrets: Send + Sync {
+    async fn secret(&self, client: &ClientGere) -> Result<Secret, KeycloakError>;
+}
+
+/// État d'une variable d'une ressource Coolify par rapport à la valeur voulue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatVariable {
+    Ok,
+    Divergent,
+    Absent,
+}
+
+/// Variables d'environnement d'une ressource Coolify (jamais les variables partagées d'équipe ou d'environnement). Aucune méthode ne
+/// renvoie une valeur : la comparaison se fait dans l'adaptateur.
+#[async_trait]
+pub trait CoolifyVariables: Send + Sync {
+    async fn etat(
+        &self,
+        ressource: &str,
+        variable: &str,
+        voulu: &Secret,
+    ) -> Result<EtatVariable, KeycloakError>;
+    /// Crée ou remplace la variable de la ressource ; `secret` la marque secrète côté Coolify. Ne redéploie pas.
+    async fn ecrire(
+        &self,
+        ressource: &str,
+        variable: &str,
+        valeur: &Secret,
+        secret: bool,
+    ) -> Result<(), KeycloakError>;
 }

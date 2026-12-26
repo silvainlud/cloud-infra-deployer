@@ -406,3 +406,55 @@ impl Pipeline for KeycloakApplyPipeline {
         })
     }
 }
+
+/// Écrit les variables Keycloak manquantes ou divergentes dans les ressources Coolify (étape 5). Reprise = relancer la même tâche.
+pub struct KeycloakInjectionPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakInjectionPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_INJECTION.into(),
+            title: "Injecter les variables Keycloak dans Coolify".into(),
+            description: "Écrit dans les ressources Coolify les variables listées dans keycloak.yaml qui sont absentes ou divergentes (le secret est relu dans Keycloak à chaque essai, jamais conservé ni journalisé). Trois essais par variable ; ne redéploie pas. Exige DEPLOYER_KEYCLOAK_MODE=ecriture.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        crate::pipelines::validate_inputs(&self.spec().inputs, params)
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let par = ctx.actor();
+        let r: Result<_, LienError> = ctx
+            .step_with("Écriture des variables", async {
+                match self
+                    .service
+                    .injecter_variables(&par, "operateur-keycloak")
+                    .await
+                {
+                    Ok(f) => {
+                        let d = format!("{} variable(s) écrite(s)", f.len());
+                        Ok((Ok(f), StepOutcome::ok(d)))
+                    }
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(f) => Report {
+                summary: format!("{} variable(s) écrite(s)", f.len()),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"ecrites": f}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}

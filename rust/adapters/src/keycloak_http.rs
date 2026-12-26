@@ -11,7 +11,9 @@
 //! requête de liste renvoie-t-elle bien les attributs ? Voir `docs/rust/KEYCLOAK-CLIENTS.md`.
 
 use async_trait::async_trait;
-use deployer_application::keycloak::{KeycloakError, KeycloakReader, KeycloakWriter};
+use deployer_application::keycloak::{
+    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter,
+};
 use deployer_domain::keycloak::{
     realm_env_key, realm_valide, ClientACreer, ClientGere, ClientObserve, Secret, Souhaite,
     ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
@@ -506,5 +508,49 @@ impl KeycloakWriter for HttpKeycloak {
         )
         .await
         .map(|_| ())
+    }
+}
+
+#[async_trait]
+impl KeycloakSecrets for HttpKeycloak {
+    /// `GET .../clients/{uuid}/client-secret` : n'accepte qu'un `ClientGere`. La valeur reste dans un `Secret` (jamais affichée).
+    async fn secret(&self, c: &ClientGere) -> Result<Secret, KeycloakError> {
+        let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
+        if uuid.is_empty()
+            || !uuid
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        {
+            return Err(KeycloakError::Autre(
+                "identifiant interne du client non admis".into(),
+            ));
+        }
+        let r = self
+            .envoyer(
+                &realm,
+                |h, base, jeton| {
+                    h.get(format!(
+                        "{base}/admin/realms/{realm}/clients/{uuid}/client-secret"
+                    ))
+                    .bearer_auth(jeton)
+                },
+                &[200],
+                "lecture du secret",
+            )
+            .await?;
+        let v: serde_json::Value = r
+            .json()
+            .await
+            .map_err(|_| KeycloakError::Autre("secret illisible".into()))?;
+        match v
+            .get("value")
+            .and_then(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+        {
+            Some(x) => Ok(Secret::new(x)),
+            None => Err(KeycloakError::Autre(
+                "le client n'a pas de secret (profil public ou bearer-only)".into(),
+            )),
+        }
     }
 }
