@@ -60,15 +60,24 @@ appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-mê
 | `GET /auth/login`, `/auth/callback`, `POST /auth/logout` | aucun | OIDC code + PKCE S256 |
 | `GET /api/me` | session | identité et rôle |
 | `GET /api/pipelines` | viewer | pipelines lançables, avec leurs entrées |
-| `POST /api/tasks` | operator | soumission (202 + id), en-tête `X-Requested-With: deployer` |
-| `GET /api/tasks` | viewer | liste (`limit`, `pipeline`, `statut`), sans les traces |
+| `POST /api/tasks` | operator (viewer pour `applications-lecture` et `sauvegardes-lecture`) | soumission (202 + id), en-tête `X-Requested-With: deployer` |
+| `GET /api/tasks` | viewer | **recherche** : filtres `pipeline` (type de tâche, liste), `exclure`, `statut`, `ressource`, `origine`, `acteur`, `depuis`/`avant`, tri (`tri`, `ordre`), pagination (`limit`, `offset`), `avec=resultat` ; réponse `{total, limit, offset, taches}`, sans les traces. Source de tout historique de l'interface |
 | `GET /api/tasks/{id}` | viewer | exécution complète : entrées, traces (info, avertissements, erreurs), étapes (le workflow), rapport, constats |
 | `GET /api/tasks/{id}/result` | viewer | **202** tant qu'elle tourne, **200** une fois finie (réussie ou échouée : champ `statut`) avec `resume`, `resultat`, `constats` |
-| `GET /api/applications` | viewer | applications déployables (`ressources.yaml`) : version courante lue dans Coolify, dépôts, lien Coolify, dernier changement lancé depuis l'interface ; vide (`actif: false`, avec `raison`) si `ressources.yaml` est absent ou invalide dans le dépôt lu |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
 
 Un refus constaté pendant l'exécution (conflit, GitHub indisponible…) fait échouer la tâche : le résultat porte alors `resultat.erreur {code, statut, message}` avec
 le code HTTP historique, et le rapport un constat d'erreur. Le front suit `POST /api/tasks` puis `GET /api/tasks/{id}/result`.
+
+**Pages sans route d'état.** Les routes `GET /api/applications`, `/api/crons` et `/api/sauvegardes` n'existent plus. Ce qui y était *historique* se lit dans la recherche de tâches ; ce qui y était *état courant* est produit par une tâche de lecture :
+
+| Page | Historique (`GET /api/tasks`) | État courant (tâche de lecture, rôle lecteur) |
+|---|---|---|
+| Applications | `pipeline=deploiement-application` (le dernier changement par application : `ressource=<alias>&limit=1`) | `applications-lecture` : applications de `ressources.yaml`, version lue dans Coolify, liens ; `actif: false` + `raison` si le fichier manque |
+| Crons | `pipeline=crons-synchronisation&avec=resultat` : le résultat enregistré porte `rapport` (éléments, avertissements, échecs), sans URL de ping | aucun : les crons n'ont pas d'état hors de leurs synchronisations (le planning vit dans Healthchecks) |
+| Sauvegardes | `pipeline=sauvegardes-sync&avec=resultat` : le résultat est l'opération (éléments, échecs) | `sauvegardes-lecture` : jobs de `jobs.yaml`, état Databasus/Zerobyte, checks Healthchecks, orphelins |
+
+Une pipeline de lecture (`Pipeline::open_to_viewers`) est ouverte au rôle lecteur, n'écrit rien et peut tourner en plusieurs exemplaires (`parallel_key`). Chaque lecture laisse une ligne dans les tâches : les historiques l'écartent avec `exclure=applications-lecture,sauvegardes-lecture`. La recherche parcourt en mémoire les 10 000 exécutions les plus récentes (rétention de 90 jours).
 
 Le contrat complet (création, lecture, résultat, entrées de chaque pipeline, exemples) est dans `rust/web/src/openapi.json`, servi sur `/api/openapi.json` et
 `/api/docs`.
@@ -158,7 +167,7 @@ Un seul processus ouvre `deployer.db` (dossier `/app-data/deployer` monté en le
 | Signe de vie | tâche de fond toutes les 20 s : `updated_at` des lignes « en cours » du processus (`touch_alive`) ; `RunService` enregistre aussi le run dès son démarrage |
 | Interruption | une ligne « en cours » sans signe de vie depuis plus de 2 min est **présentée** interrompue (`echec`, trace « reprise ») par les lecteurs, sans être réécrite |
 | Reprise au démarrage | un processus ne fait échouer que **ses** lignes (`recover_own` pour les runs ; les gestionnaires Traefik, crons et sauvegardes ignorent les opérations d'une autre instance via `is_foreign`) |
-| Vues de l'interface | les gestionnaires en mémoire servent `/api/traefik` et `/api/crons` ; sans eux, la base (`OperationStore::load_view`) |
+| Vues de l'interface | les gestionnaires en mémoire servent `/api/traefik` ; sans eux, la base (`OperationStore::load_view`) |
 | Verrous « une opération à la fois » | par ressource de déploiement, Traefik et crons : un seul processus (le proxy) les exécute, le verrou en mémoire (et `traefik.lock` sur disque) suffit. **Sauvegardes** : l'interface et le proxy peuvent lancer une synchronisation chacun ; verrou inter-processus à bail dans la table `locks` (`LOCK_BACKUPS`, transaction `IMMEDIATE`, bail = délai de la synchronisation + 2 min, repris s'il expire), refus « une synchronisation est déjà en cours (… tenu par « gateway ») » |
 | Purge | les deux processus purgent (idempotent) ; la rétention est celle de chacun |
 
