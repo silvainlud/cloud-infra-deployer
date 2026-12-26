@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-func TestPlanFuseauParisSansConversion(t *testing.T) {
-	// Databasus lit le cron dans le fuseau de son conteneur : le même cron va à Databasus et à Healthchecks, été comme hiver.
+func TestPlanFuseauDatabaseUTC(t *testing.T) {
+	// Databasus lit le cron en UTC : le même cron va à Databasus et à Healthchecks (tz=UTC), été comme hiver, même si defauts.fuseau (files) est Paris.
 	f := jobsTest(t, [2]string{"fuseau: UTC", "fuseau: Europe/Paris"})
 	f.Jobs.Files = nil
 	ete := func() time.Time { return time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC) }
@@ -23,17 +23,26 @@ func TestPlanFuseauParisSansConversion(t *testing.T) {
 		for _, j := range res.Plan.Jobs {
 			if j.Cle == "keycloak-primary" {
 				trouve = true
-				if j.CronLocal != "0 2 * * *" || j.Cron != "0 2 * * *" || j.Fuseau != "Europe/Paris" {
-					t.Errorf("%s : cron identique des deux côtés attendu : %+v", nom, j)
+				if j.CronLocal != "0 2 * * *" || j.Cron != "0 2 * * *" || j.Fuseau != "UTC" {
+					t.Errorf("%s : cron identique des deux côtés, en UTC, attendu : %+v", nom, j)
 				}
 			}
 		}
 		if !trouve {
 			t.Fatal("job absent")
 		}
-		if contient(res, Avertissement, "changement d'heure") || contient(res, Info, "UTC pour Databasus") {
-			t.Errorf("%s : plus aucun message de conversion UTC attendu : %v", nom, res.Diagnostics)
-		}
+	}
+}
+
+func TestFuseauDatabaseSeulementUTC(t *testing.T) {
+	f := jobsTest(t)
+	f.Defauts.Database.Fuseau = "UTC"
+	if res := Analyser(f, Options{Depot: depotTest}); !res.OK() {
+		t.Fatalf("UTC accepté : %v", res.Erreurs())
+	}
+	f.Defauts.Database.Fuseau = "Europe/Paris"
+	if res := Analyser(f, Options{Depot: depotTest}); res.OK() || !contient(res, Erreur, "defauts.database.fuseau") {
+		t.Errorf("fuseau local refusé attendu : %v", res.Diagnostics)
 	}
 }
 

@@ -166,6 +166,7 @@ func PingDebut(j JobFichiers, d DefautsFichiers) bool {
 
 // DefautsDatabase : valeurs par défaut de `jobs.database` (Databasus), sous `defauts.database`.
 type DefautsDatabase struct {
+	Fuseau             string       `yaml:"fuseau"` // Databasus lit ses cron en UTC : seule valeur acceptée (UTC par défaut)
 	Mode               string       `yaml:"mode"`
 	CompteLectureSeule string       `yaml:"compte_lecture_seule"`
 	Retention          *Retention   `yaml:"retention"`

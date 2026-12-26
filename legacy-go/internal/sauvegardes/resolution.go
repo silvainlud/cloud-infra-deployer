@@ -418,6 +418,9 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	if _, err := time.LoadLocation(fuseau); err != nil {
 		r.add(Erreur, "", "defauts.fuseau %q inconnu", fuseau)
 	}
+	if fd := f.Defauts.Database.Fuseau; fd != "" && fd != "UTC" {
+		r.add(Erreur, "", "defauts.database.fuseau %q refusé : Databasus lit ses cron en UTC (seule valeur acceptée), écrivez les cron des jobs `database` en UTC", fd)
+	}
 	switch m := f.Defauts.Database.Mode; m {
 	case "", "logique":
 	default:
@@ -538,7 +541,7 @@ func Analyser(f *Fichier, o Options) *Resultat {
 	noms := map[string]string{}    // « <namespace>\x00<nom> » → clé du job : un libellé par namespace
 	for _, cle := range f.NomsJobs() {
 		j := f.Jobs.Database[cle]
-		jp := JobPlan{Cle: cle, Nom: strings.TrimSpace(j.Nom), Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: fuseauDefaut(f), CompteLectureSeule: compte}
+		jp := JobPlan{Cle: cle, Nom: strings.TrimSpace(j.Nom), Namespace: j.Namespace, Type: j.Type, Source: j.Source, Cron: j.Cron, CronLocal: j.Cron, Fuseau: "UTC", CompteLectureSeule: compte}
 		switch j.CompteLectureSeule {
 		case "":
 		case "creer":
