@@ -145,13 +145,13 @@ function FileCard({ f, targets, dep }: { f: DynFile; targets: string[]; dep?: Re
           {open && (
             <div className="grid gap-3 lg:grid-cols-3">
               <div className="space-y-2">{f.routeurs?.map((r) => (
-                <div key={r.nom} className="rounded-lg border border-base-300 border-l-4 border-l-primary p-2 text-sm"><div className="font-medium flex items-center gap-1"><Route size={14} />{r.nom}</div><KV o={{ règle: r.regle ?? "", service: r.service ?? "", entrées: (r.points_entree ?? []).join(", "), middlewares: (r.middlewares ?? []).join(", "), tls: r.tls ? "oui" : "non" }} /></div>
+                <div key={r.nom} className="rounded-lg bg-base-200/60 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Route size={14} />{r.nom}</div><KV o={{ règle: r.regle ?? "", service: r.service ?? "", entrées: (r.points_entree ?? []).join(", "), middlewares: (r.middlewares ?? []).join(", "), tls: r.tls ? "oui" : "non" }} /></div>
               ))}</div>
               <div className="space-y-2">{f.services?.map((s) => (
-                <div key={s.nom} className="rounded-lg border border-base-300 border-l-4 border-l-info p-2 text-sm"><div className="font-medium flex items-center gap-1"><Server size={14} />{s.nom}</div><KV o={{ serveurs: s.serveurs.join(", "), ...(s.transport ? { transport: s.transport } : {}) }} /></div>
+                <div key={s.nom} className="rounded-lg bg-base-200/60 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Server size={14} />{s.nom}</div><KV o={{ serveurs: s.serveurs.join(", "), ...(s.transport ? { transport: s.transport } : {}) }} /></div>
               ))}</div>
               <div className="space-y-2">{f.middlewares?.map((m) => (
-                <div key={m.nom} className="rounded-lg border border-base-300 border-l-4 border-l-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><ShieldCheck size={14} />{m.nom} <span className="ui-pastille" data-ton="neutre">{m.type}</span></div><KV o={m.parametres} /></div>
+                <div key={m.nom} className="rounded-lg bg-base-200/60 p-2 text-sm"><div className="font-medium flex items-center gap-1"><ShieldCheck size={14} />{m.nom} <span className="ui-pastille" data-ton="neutre">{m.type}</span></div><KV o={m.parametres} /></div>
               ))}</div>
             </div>
           )}
@@ -249,7 +249,7 @@ function Sync({ v }: { v: View }) {
           {targets.map((t) => {
             const d = v.deploye?.[t];
             return (
-              <div key={t} className={`rounded-lg border border-base-300 border-l-4 px-2.5 py-2 text-sm ${d ? "border-l-success" : "border-l-base-300"}`} data-testid="cible">
+              <div key={t} className="rounded-lg bg-base-200/60 px-2.5 py-2 text-sm" data-testid="cible">
                 <div className="flex items-center gap-2"><Server size={14} /><span className="font-mono">{t}</span>{d ? <span className="ui-pastille" data-ton="ok"><CircleCheck size={12} />synchronisée</span> : <span className="ui-pastille" data-ton="neutre"><CircleHelp size={12} />aucune synchronisation reçue</span>}</div>
                 {d && <div className="text-xs text-base-content/70">Dernière réussie : {d.fin ? fmtDate(d.fin) : ""} · commit <code>{d.commit?.slice(0, 7)}</code> · {d.fichiers.length} fichier(s){d.supprimes.length ? ` · ${d.supprimes.length} supprimé(s)` : ""}</div>}
               </div>
