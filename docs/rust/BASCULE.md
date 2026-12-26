@@ -66,8 +66,8 @@ sans `git`, c'est la date de dernière mise à jour du clone, signalée comme te
 Le découpage `deployer/api` + `deployer/ui` n'a plus de raison d'être : un seul conteneur `deployer`, lancé sans `DEPLOYER_MODE`, sert l'interface sur 8080 et le proxy sur 8081.
 Dans cloud-infra :
 
-1. Fusionner `src/project/deployer/{api,ui}` en `src/project/deployer/` : un `compose.yaml` (service `deployer`, volume `/app-data/deployer:/data`, deux jeux d'étiquettes
-   Traefik : `deploy.project.silvain.eu` avec jeton Bearer vers 8081 (public, priorité 100), `deploy.project.silvain.eu` sinon vers 8080), un `stack.env` (variables des deux sous-stacks, sans
+1. Fusionner `src/project/deployer/{api,ui}` en `src/project/deployer/` : un `compose.yaml` (service `deployer`, volume `/app-data/deployer:/data`, un service `caddy` (Caddyfile dans `config/`) :
+   domaine saisi dans Coolify sur le service `caddy`, qui aiguille d'après l'en-tête `Authorization` : Bearer vers 8081 (public), sinon 8080), un `stack.env` (variables des deux sous-stacks, sans
    `DEPLOYER_MODE` ni `DEPLOYER_INSTANCE`), `config/` (`ressources.yaml`, `traefik.yaml`), un seul `.env.example`, un seul `README.md`, `KEYCLOAK-CLIENT.md` et `endpoint.md`.
 2. Healthcheck : `["CMD", "/usr/local/bin/deployer-web", "sante"]` (sonde `DEPLOYER_LISTEN`).
 3. Une seule ressource Coolify : conserver celle de l'ancien `deploy-gateway` (même domaine appelé par GitHub), y ajouter le domaine de l'interface ; supprimer la ressource `ui`.
