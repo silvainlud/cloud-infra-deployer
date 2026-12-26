@@ -716,6 +716,66 @@ impl KeycloakService {
     /// Prépare le changement du dépôt qui relie un client **non lié** à une ressource : ajout d'une entrée `mode: observe` dans le
     /// `keycloak.yaml` de la stack. **Rien n'est écrit** (ni base, ni Keycloak, ni dépôt) : le résultat est un texte et un diff, à
     /// proposer en pull request. Le client est relu et reclassé à cet instant : système, géré ou à examiner sont refusés.
+    /// Lit (lecture seule, aucune écriture, aucun secret) la configuration complète d'un client EXISTANT d'un realm couvert.
+    /// Les clients système sont lisibles : c'est de la consultation. `ClientIntrouvable` si le client n'existe pas dans ce realm.
+    pub async fn fiche_client(
+        &self,
+        realm: &str,
+        client_id: &str,
+    ) -> Result<FicheClient, LienError> {
+        if self.mode == Mode::Off {
+            return Err(LienError::ModeOff);
+        }
+        let (cfg, _, _, _) = self.contexte().await;
+        if !realm_valide(realm)
+            || !cfg
+                .central
+                .as_ref()
+                .is_some_and(|c| c.realm(realm).is_some())
+        {
+            return Err(LienError::RealmNonCouvert(realm.into()));
+        }
+        let clients = self
+            .reader
+            .clients(realm)
+            .await
+            .map_err(|e| LienError::Keycloak(e.to_string()))?;
+        let Some(client) = clients.iter().find(|c| c.client_id == client_id) else {
+            return Err(LienError::ClientIntrouvable(client_id.into()));
+        };
+        let minimale = entree_minimale(client_id, realm, client_id);
+        Ok(match self.reader.detail(realm, &client.uuid).await {
+            Ok(Some(d)) => {
+                let r = reprendre(client_id, realm, client_id, &d);
+                FicheClient {
+                    realm: realm.into(),
+                    client_id: client_id.into(),
+                    lue: true,
+                    entree: r.entree,
+                    rapport: r.rapport,
+                }
+            }
+            Ok(None) => FicheClient {
+                realm: realm.into(),
+                client_id: client_id.into(),
+                lue: false,
+                entree: minimale,
+                rapport: vec![],
+            },
+            Err(e) => FicheClient {
+                realm: realm.into(),
+                client_id: client_id.into(),
+                lue: false,
+                entree: minimale,
+                rapport: vec![LigneRapport {
+                    section: "client".into(),
+                    origine: Origine::NonRepris,
+                    detail: format!("lecture détaillée impossible : {e}"),
+                }],
+            },
+        })
+    }
+
     pub async fn preparer_lien(
         &self,
         realm: &str,
@@ -882,6 +942,17 @@ struct Calcul {
     prot: Protections,
     seuil: usize,
     par_jour: usize,
+}
+
+/// Fiche complète d'un client en lecture seule (panneau de l'interface) : même reprise que l'assistant de lien, jamais de secret.
+/// `lue: false` : la lecture détaillée n'est pas disponible (droits insuffisants, lecteur sans détail) ; l'entrée se limite à l'identité.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FicheClient {
+    pub realm: String,
+    pub client_id: String,
+    pub lue: bool,
+    pub entree: String,
+    pub rapport: Vec<LigneRapport>,
 }
 
 /// Changement du dépôt qui lie un client : fichier cible, entrée ajoutée, contenu complet et diff.

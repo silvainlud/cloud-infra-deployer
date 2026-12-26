@@ -1496,6 +1496,55 @@
         }
       }
     },
+    "/api/keycloak/clients/{realm}/{client_id}": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireClientKeycloak",
+        "summary": "Fiche complète d'un client Keycloak",
+        "description": "Lecture seule d'un client existant d'un realm couvert : identité, redirections, rôles, mappers, configuration non sensible, reprise sous forme d'entrée keycloak.yaml. Jamais de secret ni de jeton d'enregistrement. `404 client_introuvable`, `422 realm_non_couvert`.",
+        "responses": {
+          "200": {
+            "description": "Fiche",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Client introuvable, ou fonctionnalité non configurée"
+          },
+          "422": {
+            "description": "Realm non couvert"
+          }
+        },
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/depot": {
       "get": {
         "tags": [

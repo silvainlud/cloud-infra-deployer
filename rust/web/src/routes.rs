@@ -41,6 +41,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/keycloak"),
     ("GET", "/api/keycloak/inventaire"),
     ("GET", "/api/keycloak/liens"),
+    ("GET", "/api/keycloak/clients/{realm}/{client_id}"),
     ("GET", "/api/depot"),
     ("POST", "/api/depot/webhook"),
 ];

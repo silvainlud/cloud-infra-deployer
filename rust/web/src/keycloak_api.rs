@@ -7,7 +7,7 @@
 
 use crate::auth::Session;
 use crate::routes::{ApiError, Authed, Shared};
-use axum::extract::State;
+use axum::extract::{Path as CheminUrl, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -233,6 +233,10 @@ pub fn routes() -> Router<Shared> {
         .route("/api/keycloak/audit", get(audit))
         .route("/api/keycloak/derive", get(derive))
         .route("/api/keycloak/variables", get(variables))
+        .route(
+            "/api/keycloak/clients/{realm}/{client_id}",
+            get(fiche_client),
+        )
 }
 
 fn actif(st: &Shared) -> Result<&Arc<KeycloakWeb>, ApiError> {
@@ -359,4 +363,26 @@ async fn derive(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Valu
         )
     })?;
     Ok(Json(json!({ "ecarts": l.len(), "lignes": l })))
+}
+
+/// Fiche complète d'un client existant (lecture seule, tout utilisateur connecté, comme l'inventaire) : rôles, mappers, configuration.
+/// Jamais de secret ni de jeton d'enregistrement ; limité aux realms couverts.
+async fn fiche_client(
+    State(st): State<Shared>,
+    Authed(_): Authed,
+    CheminUrl((realm, client_id)): CheminUrl<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let kc = actif(&st)?;
+    let f = kc
+        .service
+        .fiche_client(&realm, &client_id)
+        .await
+        .map_err(|e| {
+            ApiError(
+                StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_GATEWAY),
+                e.code(),
+                e.to_string(),
+            )
+        })?;
+    Ok(Json(json!(f)))
 }

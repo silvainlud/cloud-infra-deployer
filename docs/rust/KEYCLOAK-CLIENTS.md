@@ -347,6 +347,8 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 6. **Écran d'audit** : journal filtrable (acteur, realm, client, action), lecture réservée à l'administrateur Keycloak.
 7. Lien depuis la page d'une **ressource** vers ses clients (et inversement), via `ressources:` du fichier ou le lien manuel.
 
+**Fiche d'un client (panneau latéral).** Les cartes restent synthétiques ; un clic ouvre un panneau (`?client=<client_id>`) qui charge `GET /api/keycloak/clients/{realm}/{client_id}`. Lecture seule, tout utilisateur connecté (comme l'inventaire), limitée aux realms couverts et à un client existant (`404 client_introuvable`, `422 realm_non_couvert`). Elle réutilise la lecture complète de l'assistant de lien (`KeycloakReader::detail`, puis la reprise pure `reprendre`) : redirections, rôles de client, mappers sous forme abrégée quand elle est exacte, attributs non sensibles. Jamais de secret, de jeton d'enregistrement ni d'attribut contenant secret, private, password, keystore ou registration. Un client système est consultable (aucune action). Si la lecture détaillée est impossible, `lue: false` et l'entrée se limite à l'identité, avec le motif dans le rapport. Aucune écriture n'est possible par cette route.
+
 ### 8.4 Rôles dans le deployer
 
 | Rôle | Groupe Keycloak (variable) | Droits |

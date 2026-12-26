@@ -1058,3 +1058,51 @@ async fn un_client_qui_redirige_vers_keycloak_est_systeme_et_l_absence_de_l_adre
         .unwrap();
     assert_eq!(l.classe.nom(), "non_lie");
 }
+
+#[tokio::test]
+async fn la_fiche_client_lit_la_configuration_sans_secret_y_compris_pour_un_client_systeme() {
+    use deployer_domain::keycloak::{DetailClient, RoleClient};
+    let e = env(Mode::Lecture);
+    let uuid = client("Silvain.Eu", "bield").uuid;
+    e.kc.definir_detail(
+        "Silvain.Eu",
+        &uuid,
+        Ok(DetailClient {
+            client: serde_json::json!({
+                "id": uuid, "clientId": "bield", "protocol": "openid-connect", "publicClient": false,
+                "secret": "TRES-SECRET", "registrationAccessToken": "JETON-RAT",
+                "rootUrl": "https://bield.silvain.eu", "redirectUris": ["https://bield.silvain.eu/cb"],
+                "attributes": {"client.secret.creation.time": "1", "pkce.code.challenge.method": "S256"}
+            }),
+            roles: vec![RoleClient { nom: "admin".into(), composite: false, description: false }],
+            non_lus: vec![],
+        }),
+    );
+    let f = e.service.fiche_client("Silvain.Eu", "bield").await.unwrap();
+    assert!(f.lue && f.entree.contains("bield.silvain.eu") && f.entree.contains("admin"));
+    for interdit in ["TRES-SECRET", "JETON-RAT"] {
+        assert!(!serde_json::to_string(&f).unwrap().contains(interdit));
+    }
+    // lecture refusée : repli sur l'identité, motif dans le rapport ; aucune écriture n'a eu lieu
+    e.kc.definir_detail(
+        "Silvain.Eu",
+        &uuid,
+        Err(KeycloakError::Refuse("403".into())),
+    );
+    let g = e.service.fiche_client("Silvain.Eu", "bield").await.unwrap();
+    assert!(!g.lue && g.rapport[0].detail.contains("impossible"));
+    assert!(e
+        .kc
+        .appels()
+        .iter()
+        .all(|a| a.starts_with("lire ") || a.starts_with("detail ")));
+    // inexistant et realm non couvert
+    assert!(matches!(
+        e.service.fiche_client("Silvain.Eu", "absent").await,
+        Err(LienError::ClientIntrouvable(_))
+    ));
+    assert!(matches!(
+        e.service.fiche_client("inconnu", "bield").await,
+        Err(LienError::RealmNonCouvert(_))
+    ));
+}

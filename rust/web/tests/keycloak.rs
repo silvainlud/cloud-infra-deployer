@@ -689,3 +689,60 @@ async fn l_apercu_du_lien_ne_met_rien_au_brouillon_et_porte_le_rapport() {
     .await;
     assert_eq!(b["suivi"]["total"], 0, "{b}");
 }
+
+#[tokio::test]
+async fn la_fiche_d_un_client_est_en_lecture_seule_sans_secret_et_bornee_au_realm() {
+    let e = env(Mode::Lecture);
+    let (st, f) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/clients/Silvain.Eu/dozzle",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(f["client_id"], "dozzle");
+    assert!(f["entree"].as_str().unwrap().contains("client_id: dozzle"));
+    // client système : consultable
+    let (st, _) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/clients/Silvain.Eu/account",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    // inexistant : 404 ; realm non couvert : 422 ; sans connexion : 401
+    let (st, v) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/clients/Silvain.Eu/inconnu",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st, v["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("client_introuvable"))
+    );
+    let (st, _) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/clients/autre/dozzle",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, _) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/clients/Silvain.Eu/dozzle",
+        (None, None),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
