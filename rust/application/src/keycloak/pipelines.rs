@@ -112,6 +112,7 @@ impl Pipeline for KeycloakLinkPipeline {
                 InputSpec::new("realm", "string", true, "Realm du client."),
                 InputSpec::new("client_id", "string", true, "clientId Keycloak."),
                 InputSpec::new("ressource", "string", true, "Ressource du catalogue (ex. project/bield)."),
+                InputSpec::new("apercu", "boolean", false, "Vrai : prépare l'entrée complète et son rapport sans rien mettre au brouillon."),
             ],
         }
     }
@@ -143,20 +144,31 @@ impl Pipeline for KeycloakLinkPipeline {
         let (realm, client_id, ressource) =
             (champ("realm"), champ("client_id"), champ("ressource"));
         let par = ctx.actor();
+        let apercu = p.get("apercu").and_then(Value::as_bool).unwrap_or(false);
         let r: Result<_, LienError> = ctx
-            .step_with("Ajout au brouillon", async {
-                match self
-                    .drafts
-                    .ajouter(&realm, &client_id, &ressource, &par)
-                    .await
-                {
-                    Ok(l) => {
-                        let d = format!("{realm}/{client_id} → {}", l.fichier);
-                        Ok((Ok(l), StepOutcome::ok(d)))
+            .step_with(
+                if apercu {
+                    "Aperçu de l'entrée"
+                } else {
+                    "Ajout au brouillon"
+                },
+                async {
+                    let res = if apercu {
+                        self.drafts.apercu(&realm, &client_id, &ressource).await
+                    } else {
+                        self.drafts
+                            .ajouter(&realm, &client_id, &ressource, &par)
+                            .await
+                    };
+                    match res {
+                        Ok(l) => {
+                            let d = format!("{realm}/{client_id} → {}", l.fichier);
+                            Ok((Ok(l), StepOutcome::ok(d)))
+                        }
+                        Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
                     }
-                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
-                }
-            })
+                },
+            )
             .await?;
         Ok(match r {
             Ok(l) => Report {

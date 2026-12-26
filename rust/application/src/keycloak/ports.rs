@@ -2,7 +2,7 @@ use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
     CentralConfig, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere, ClientObserve,
-    EntreeAudit, NouvelleEntree, Secret, Souhaite, StackFile,
+    DetailClient, EntreeAudit, NouvelleEntree, Secret, Souhaite, StackFile,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -28,6 +28,15 @@ pub enum KeycloakError {
 pub trait KeycloakReader: Send + Sync {
     /// Tous les clients du realm (jamais leur secret).
     async fn clients(&self, realm: &str) -> Result<Vec<ClientObserve>, KeycloakError>;
+    /// Représentation complète d'un client (rôles du client compris), **sans secret ni jeton** : sert à constituer le `keycloak.yaml`
+    /// d'un lien. `Ok(None)` : lecture détaillée non disponible (le lien se fait alors avec l'identité seule).
+    async fn detail(
+        &self,
+        _realm: &str,
+        _uuid: &str,
+    ) -> Result<Option<DetailClient>, KeycloakError> {
+        Ok(None)
+    }
     /// `clientId` du client d'accès réellement utilisé pour ce realm (variable d'environnement) : il est protégé (système) même si le
     /// fichier central en nomme un autre.
     fn acces_client_id(&self, _realm: &str) -> Option<String> {

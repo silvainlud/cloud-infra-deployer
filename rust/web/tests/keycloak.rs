@@ -660,3 +660,27 @@ async fn la_selection_de_lignes_est_validee_par_la_pipeline() {
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["erreur"]["code"], "mode_ecriture_requis");
 }
+
+#[tokio::test]
+async fn l_apercu_du_lien_ne_met_rien_au_brouillon_et_porte_le_rapport() {
+    let e = env(Mode::Lecture);
+    let params = json!({"realm": "Silvain.Eu", "client_id": "bield", "ressource": "project/bield", "apercu": true});
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-lien-brouillon", params).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert!(r["lien"]["rapport"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty()));
+    assert!(r["lien"]["entree"]
+        .as_str()
+        .unwrap()
+        .contains("client_id: bield"));
+    let (_, b) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/brouillon",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(b["suivi"]["total"], 0, "{b}");
+}

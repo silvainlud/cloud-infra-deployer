@@ -214,8 +214,17 @@ async fn preparer_un_lien_ne_modifie_rien_et_donne_le_changement_du_depot() {
         .unwrap();
     assert!(!q.nouveau && q.fichier == "src/project/vide/keycloak.yaml");
     assert_eq!(StackFile::from_yaml(&q.contenu).unwrap().clients.len(), 1);
-    // lecture seule : un seul appel à Keycloak par préparation, rien d'autre
-    assert!(e.kc.appels().iter().all(|a| a.starts_with("lire ")));
+    // lecture seule : des lectures (liste, détail), rien d'autre
+    assert!(e
+        .kc
+        .appels()
+        .iter()
+        .all(|a| a.starts_with("lire ") || a.starts_with("detail ")));
+    // sans lecture détaillée : identité seule, et le rapport le dit
+    assert!(p
+        .rapport
+        .iter()
+        .any(|l| l.detail.contains("identité seule")));
 }
 
 #[tokio::test]
@@ -940,4 +949,66 @@ async fn l_injection_selective_n_ecrit_que_les_variables_cochees() {
         .unwrap();
     assert_eq!(f, vec!["project/bield:OIDC_ISSUER"]);
     assert_eq!(coolify.ecritures.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn le_lien_reprend_toute_la_configuration_du_client_sans_aucun_secret() {
+    use deployer_domain::keycloak::{DetailClient, Mapper, Origine, Profil, RoleClient};
+    let e = env(Mode::Lecture);
+    let uuid = client("Silvain.Eu", "bield").uuid;
+    e.kc.definir_detail(
+        "Silvain.Eu",
+        &uuid,
+        Ok(DetailClient {
+            client: serde_json::json!({
+                "id": uuid, "clientId": "bield", "name": "Bield", "protocol": "openid-connect", "publicClient": false,
+                "secret": "TRES-SECRET", "registrationAccessToken": "JETON-RAT",
+                "rootUrl": "https://bield.silvain.eu", "redirectUris": ["https://bield.silvain.eu/auth/oidc/callback"], "webOrigins": ["+"],
+                "standardFlowEnabled": true, "attributes": {"pkce.code.challenge.method": "S256", "access.token.lifespan": "900"},
+                "protocolMappers": [{"name": "roles", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-realm-role-mapper",
+                    "config": {"claim.name": "roles", "multivalued": "true", "id.token.claim": "true"}}]
+            }),
+            roles: vec![RoleClient { nom: "admin".into(), composite: false, description: false }],
+            non_lus: vec!["scope mappings non lus".into()],
+        }),
+    );
+    let p = e
+        .service
+        .preparer_lien("Silvain.Eu", "bield", "project/bield")
+        .await
+        .unwrap();
+    let f = StackFile::from_yaml(&p.contenu).unwrap();
+    let c = &f.clients[0];
+    assert!(c.observe() && c.profil == Some(Profil::WebConfidentiel));
+    assert_eq!(c.urls.as_ref().unwrap().racine, "https://bield.silvain.eu");
+    assert!(matches!(c.mappers[0], Mapper::RolesRealm(_)));
+    assert_eq!(c.roles.as_ref().unwrap().client, vec!["admin"]);
+    for interdit in ["TRES-SECRET", "JETON-RAT"] {
+        assert!(
+            !p.contenu.contains(interdit) && !serde_json::to_string(&p).unwrap().contains(interdit)
+        );
+    }
+    assert!(p
+        .rapport
+        .iter()
+        .any(|l| l.origine == Origine::NonRepris && l.detail.contains("scope mappings")));
+    assert!(p
+        .rapport
+        .iter()
+        .any(|l| l.section == "profil" && l.origine == Origine::Deduit));
+    // détail illisible : repli sur l'identité seule, jamais une entrée invalide
+    e.kc.definir_detail(
+        "Silvain.Eu",
+        &uuid,
+        Err(KeycloakError::Refuse("403".into())),
+    );
+    let q = e
+        .service
+        .preparer_lien("Silvain.Eu", "bield", "project/bield")
+        .await
+        .unwrap();
+    assert!(StackFile::from_yaml(&q.contenu).unwrap().clients[0]
+        .profil
+        .is_none());
+    assert!(q.rapport[0].detail.contains("impossible"));
 }

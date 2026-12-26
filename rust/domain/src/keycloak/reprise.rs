@@ -1,0 +1,875 @@
+//! Reprise d'un client Keycloak existant dans une entrée `keycloak.yaml` (lien en `mode: observe`). Fonction **pure** : la
+//! représentation complète lue dans Keycloak entre, le texte de l'entrée et un rapport sortent. Le rapport dit, pour chaque morceau,
+//! s'il est **déduit** (profil, racine, formes abrégées), **repris** tel quel, ou **non repris** (jamais ignoré en silence).
+//! Jamais repris : `secret`, `registrationAccessToken`, identifiants internes, clés et certificats privés, autorisations.
+
+use serde::Serialize;
+use serde_json::Value as J;
+use serde_yaml::{Mapping, Value as Y};
+use std::collections::BTreeMap;
+
+/// Lecture détaillée d'un client (déjà expurgée du secret par l'adaptateur ; la reprise l'écarte de toute façon).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DetailClient {
+    /// `ClientRepresentation` complète.
+    pub client: J,
+    pub roles: Vec<RoleClient>,
+    /// Ce qui n'a pas pu être lu (droits, indisponibilité) : listé « non repris ».
+    pub non_lus: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoleClient {
+    pub nom: String,
+    pub composite: bool,
+    pub description: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origine {
+    Repris,
+    Deduit,
+    NonRepris,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LigneRapport {
+    pub section: String,
+    pub origine: Origine,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Reprise {
+    pub entree: String,
+    pub rapport: Vec<LigneRapport>,
+}
+
+fn l(section: &str, origine: Origine, detail: impl Into<String>) -> LigneRapport {
+    LigneRapport {
+        section: section.into(),
+        origine,
+        detail: detail.into(),
+    }
+}
+
+fn s(t: &str) -> Y {
+    Y::String(t.into())
+}
+
+/// Entrée minimale (identité seule), utilisée quand le détail n'est pas disponible ou que sa reprise ne passerait pas la validation.
+pub fn entree_minimale(id: &str, realm: &str, client_id: &str) -> String {
+    let mut m = Mapping::new();
+    m.insert(s("id"), s(id));
+    m.insert(s("realm"), s(realm));
+    m.insert(s("client_id"), s(client_id));
+    m.insert(s("mode"), s("observe"));
+    en_liste(m)
+}
+
+/// `- clé: valeur` indenté de deux espaces, comme le reste du fichier.
+fn en_liste(m: Mapping) -> String {
+    let t = serde_yaml::to_string(&vec![Y::Mapping(m)]).unwrap_or_default();
+    t.lines().map(|x| format!("  {x}\n")).collect::<String>()
+}
+
+/// Noms d'attributs jamais repris (secrets, clés privées, mots de passe).
+fn attribut_sensible(nom: &str) -> bool {
+    let n = nom.to_ascii_lowercase();
+    ["secret", "private", "password", "keystore", "registration"]
+        .iter()
+        .any(|m| n.contains(m))
+}
+
+fn origine_de(u: &str) -> Option<String> {
+    let p = url::Url::parse(u).ok()?;
+    let h = p.host_str()?;
+    if !matches!(p.scheme(), "https" | "http") {
+        return None;
+    }
+    Some(match p.port() {
+        Some(port) => format!("{}://{h}:{port}", p.scheme()),
+        None => format!("{}://{h}", p.scheme()),
+    })
+}
+
+fn racine_valide(u: &str) -> Option<String> {
+    let p = url::Url::parse(u).ok()?;
+    let local = matches!(p.host_str(), Some("localhost" | "127.0.0.1"));
+    if !(p.scheme() == "https" || (p.scheme() == "http" && local))
+        || p.query().is_some()
+        || p.fragment().is_some()
+    {
+        return None;
+    }
+    let o = origine_de(u)?;
+    let chemin = p.path().trim_end_matches('/');
+    Some(format!("{o}{chemin}"))
+}
+
+fn liste_chaines(v: Option<&J>) -> Vec<String> {
+    v.and_then(J::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn seq(v: &[String]) -> Y {
+    Y::Sequence(v.iter().map(|x| s(x)).collect())
+}
+
+/// Convertit une URL absolue en chemin relatif à `racine` quand elle en dérive.
+fn relative(u: &str, racine: &str) -> String {
+    match u.strip_prefix(racine) {
+        Some(reste) if reste.starts_with('/') => reste.to_string(),
+        _ => u.to_string(),
+    }
+}
+
+fn est_vrai(v: Option<&J>) -> Option<bool> {
+    v.and_then(J::as_bool)
+}
+
+/// Construit l'entrée complète d'un client existant. `id` : identifiant logique déjà choisi.
+pub fn reprendre(id: &str, realm: &str, client_id: &str, d: &DetailClient) -> Reprise {
+    let mut rap: Vec<LigneRapport> = vec![];
+    let Some(c) = d.client.as_object() else {
+        rap.push(l("client", Origine::NonRepris, "représentation illisible"));
+        return Reprise {
+            entree: entree_minimale(id, realm, client_id),
+            rapport: rap,
+        };
+    };
+    let mut e = Mapping::new();
+    e.insert(s("id"), s(id));
+    e.insert(s("realm"), s(realm));
+    e.insert(s("client_id"), s(client_id));
+    e.insert(s("mode"), s("observe"));
+    let mut rep = Mapping::new(); // `representation` (échappatoire)
+    let mut vu: Vec<&str> = vec!["id", "clientId", "secret", "registrationAccessToken"];
+
+    // identité
+    if let Some(n) = c
+        .get("name")
+        .and_then(J::as_str)
+        .filter(|n| !n.is_empty() && *n != client_id)
+    {
+        e.insert(s("nom"), s(n));
+        rap.push(l("nom", Origine::Repris, n));
+    }
+    vu.push("name");
+    if c.get("protocol")
+        .and_then(J::as_str)
+        .unwrap_or("openid-connect")
+        != "openid-connect"
+    {
+        rap.push(l(
+            "protocole",
+            Origine::NonRepris,
+            "client non OpenID Connect : profil, URL, mappers et attributs ne sont pas repris",
+        ));
+        return Reprise {
+            entree: en_liste(e),
+            rapport: rap,
+        };
+    }
+    vu.push("protocol");
+
+    // profil
+    let public = est_vrai(c.get("publicClient")).unwrap_or(false);
+    let bearer = est_vrai(c.get("bearerOnly")).unwrap_or(false);
+    let sa = est_vrai(c.get("serviceAccountsEnabled")).unwrap_or(false);
+    let standard = est_vrai(c.get("standardFlowEnabled")).unwrap_or(true);
+    let (profil, pourquoi) = if bearer {
+        ("bearer", "bearerOnly = true")
+    } else if public {
+        ("spa-public-pkce", "publicClient = true")
+    } else if sa && !standard {
+        (
+            "service",
+            "compte de service actif, flux standard désactivé",
+        )
+    } else {
+        ("web-confidentiel", "client confidentiel avec flux standard")
+    };
+    e.insert(s("profil"), s(profil));
+    rap.push(l(
+        "profil",
+        Origine::Deduit,
+        format!("{profil} ({pourquoi})"),
+    ));
+    vu.extend(["publicClient", "bearerOnly", "serviceAccountsEnabled"]);
+    if sa && profil != "service" {
+        rap.push(l(
+            "serviceAccountsEnabled",
+            Origine::NonRepris,
+            "compte de service actif en plus d'un autre profil : non exprimable (réservé au profil service)",
+        ));
+    }
+
+    // flux : seuls les écarts au profil vont dans `representation`
+    let defauts: [(&str, bool); 3] = match profil {
+        "service" => [
+            ("standardFlowEnabled", false),
+            ("implicitFlowEnabled", false),
+            ("directAccessGrantsEnabled", false),
+        ],
+        "bearer" => [
+            ("standardFlowEnabled", false),
+            ("implicitFlowEnabled", false),
+            ("directAccessGrantsEnabled", false),
+        ],
+        _ => [
+            ("standardFlowEnabled", true),
+            ("implicitFlowEnabled", false),
+            ("directAccessGrantsEnabled", false),
+        ],
+    };
+    for (nom, def) in defauts {
+        vu.push(nom);
+        if let Some(v) = est_vrai(c.get(nom)) {
+            if v != def {
+                rep.insert(s(nom), Y::Bool(v));
+                rap.push(l(
+                    nom,
+                    Origine::Repris,
+                    format!("{v} (différent du profil)"),
+                ));
+            }
+        }
+    }
+
+    // URL
+    let uris = liste_chaines(c.get("redirectUris"));
+    let attributs: BTreeMap<String, String> = c
+        .get("attributes")
+        .and_then(J::as_object)
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| match v {
+                    J::String(t) => Some((k.clone(), t.clone())),
+                    J::Bool(b) => Some((k.clone(), b.to_string())),
+                    J::Number(n) => Some((k.clone(), n.to_string())),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    vu.extend([
+        "rootUrl",
+        "baseUrl",
+        "adminUrl",
+        "redirectUris",
+        "webOrigins",
+        "attributes",
+    ]);
+    let root = c.get("rootUrl").and_then(J::as_str).unwrap_or("");
+    let base = c.get("baseUrl").and_then(J::as_str).unwrap_or("");
+    let admin = c.get("adminUrl").and_then(J::as_str).unwrap_or("");
+    let origines_kc = liste_chaines(c.get("webOrigins"));
+    let sans_url = profil == "service" || profil == "bearer";
+    let racine = if sans_url {
+        None
+    } else {
+        racine_valide(root)
+            .or_else(|| racine_valide(base))
+            .or_else(|| {
+                uris.iter().find_map(|u| {
+                    origine_de(u).filter(|_| !u.contains('*') || u.matches('*').count() <= 1)
+                })
+            })
+    };
+    if let Some(rac) = &racine {
+        let mut urls = Mapping::new();
+        urls.insert(s("racine"), s(rac));
+        let d_racine = if racine_valide(root).as_deref() == Some(rac) {
+            "rootUrl"
+        } else if racine_valide(base).as_deref() == Some(rac) {
+            "baseUrl"
+        } else {
+            "origine de la première redirection"
+        };
+        rap.push(l(
+            "urls.racine",
+            Origine::Deduit,
+            format!("{rac} (depuis {d_racine})"),
+        ));
+        let mut hotes: Vec<String> = vec![];
+        let hote_racine = origine_de(rac).unwrap_or_default();
+        let convertir = |u: &String, hotes: &mut Vec<String>| -> String {
+            if let Some(o) = origine_de(u) {
+                if o != hote_racine {
+                    let h = url::Url::parse(u)
+                        .ok()
+                        .and_then(|p| p.host_str().map(String::from))
+                        .unwrap_or_default();
+                    if !h.is_empty() && !hotes.contains(&h) {
+                        hotes.push(h);
+                    }
+                }
+            }
+            relative(u, rac)
+        };
+        let reds: Vec<String> = uris.iter().map(|u| convertir(u, &mut hotes)).collect();
+        if reds.len() == 1 {
+            urls.insert(s("redirection"), s(&reds[0]));
+        } else if !reds.is_empty() {
+            urls.insert(s("redirections"), seq(&reds));
+        }
+        if !reds.is_empty() {
+            rap.push(l("urls.redirections", Origine::Repris, reds.join(", ")));
+        }
+        if uris.iter().any(|u| u.contains('*')) {
+            rap.push(l("urls.redirections", Origine::NonRepris, "joker (*) présent : repris tel quel, la politique d'écriture le refusera à l'application"));
+        }
+        let deco: Vec<String> = attributs
+            .get("post.logout.redirect.uris")
+            .map(|t| {
+                t.split("##")
+                    .filter(|x| !x.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if deco.len() == 1 && deco[0] == "+" {
+            rap.push(l(
+                "urls.deconnexion",
+                Origine::Deduit,
+                "« + » : mêmes URI que les redirections (valeur par défaut, non écrite)",
+            ));
+        } else if !deco.is_empty() {
+            let v: Vec<String> = deco.iter().map(|u| convertir(u, &mut hotes)).collect();
+            if v != vec![String::new()]
+                && !(v.len() == 1 && deco[0].trim_end_matches('/') == rac.as_str())
+            {
+                urls.insert(s("deconnexion"), seq(&v));
+                rap.push(l("urls.deconnexion", Origine::Repris, v.join(", ")));
+            }
+        }
+        let origine_defaut = origine_de(rac).unwrap_or_default();
+        if !(origines_kc.is_empty() || origines_kc == vec![origine_defaut.clone()]) {
+            if origines_kc == vec!["+".to_string()] {
+                rep.insert(s("webOrigins"), seq(&origines_kc));
+                rap.push(l(
+                    "webOrigins",
+                    Origine::Repris,
+                    "« + » (dérivé des redirections) : dans representation",
+                ));
+            } else {
+                urls.insert(s("origines"), seq(&origines_kc));
+                rap.push(l("urls.origines", Origine::Repris, origines_kc.join(", ")));
+            }
+        }
+        for (nom, v) in [("baseUrl", base), ("adminUrl", admin)] {
+            if !v.is_empty() && v != rac && v.trim_end_matches('/') != rac {
+                rep.insert(s(nom), s(v));
+                rap.push(l(nom, Origine::Repris, v));
+            }
+        }
+        if !root.is_empty() && racine_valide(root).as_deref() != Some(rac) {
+            rep.insert(s("rootUrl"), s(root));
+            rap.push(l("rootUrl", Origine::Repris, root));
+        }
+        if !hotes.is_empty() {
+            urls.insert(s("hotes_supplementaires"), seq(&hotes));
+            rap.push(l(
+                "urls.hotes_supplementaires",
+                Origine::Deduit,
+                hotes.join(", "),
+            ));
+        }
+        e.insert(s("urls"), Y::Mapping(urls));
+    } else if !sans_url {
+        rap.push(l("urls", Origine::NonRepris, "aucune racine https déductible (rootUrl, baseUrl ou redirections) : URL reprises dans representation"));
+        for (nom, v) in [("rootUrl", root), ("baseUrl", base), ("adminUrl", admin)] {
+            if !v.is_empty() {
+                rep.insert(s(nom), s(v));
+            }
+        }
+        if !uris.is_empty() {
+            rep.insert(s("redirectUris"), seq(&uris));
+        }
+        if !origines_kc.is_empty() {
+            rep.insert(s("webOrigins"), seq(&origines_kc));
+        }
+    } else {
+        if !uris.is_empty() {
+            rep.insert(s("redirectUris"), seq(&uris));
+            rap.push(l(
+                "redirectUris",
+                Origine::Repris,
+                format!(
+                    "{} URI sur un profil {profil} : dans representation",
+                    uris.len()
+                ),
+            ));
+        }
+        if !origines_kc.is_empty() {
+            rep.insert(s("webOrigins"), seq(&origines_kc));
+        }
+        for (nom, v) in [("rootUrl", root), ("baseUrl", base), ("adminUrl", admin)] {
+            if !v.is_empty() {
+                rep.insert(s(nom), s(v));
+            }
+        }
+    }
+
+    // PKCE et attributs
+    let mut attrs = Mapping::new();
+    let mut ecartes = 0usize;
+    for (k, v) in &attributs {
+        if k.starts_with("deployer.") || k == "post.logout.redirect.uris" {
+            continue;
+        }
+        if k == "pkce.code.challenge.method" {
+            if (profil == "web-confidentiel" || profil == "spa-public-pkce") && v == "S256" {
+                rap.push(l(
+                    "pkce",
+                    Origine::Deduit,
+                    "S256 (imposé par le profil, non écrit)",
+                ));
+                continue;
+            }
+            if profil == "web-confidentiel" || profil == "spa-public-pkce" {
+                rap.push(l(
+                    "pkce",
+                    Origine::Repris,
+                    format!("{v:?} au lieu de S256 : repris dans representation.attributes"),
+                ));
+            }
+        }
+        if attribut_sensible(k) {
+            ecartes += 1;
+            continue;
+        }
+        attrs.insert(s(k), s(v));
+    }
+    if (profil == "web-confidentiel" || profil == "spa-public-pkce")
+        && !attributs.contains_key("pkce.code.challenge.method")
+    {
+        rap.push(l("pkce", Origine::NonRepris, "PKCE non exigé dans Keycloak alors que le profil l'exige (S256) : une adoption l'ajouterait"));
+    }
+    if !attrs.is_empty() {
+        rap.push(l(
+            "attributs",
+            Origine::Repris,
+            format!(
+                "{} attribut(s) non sensible(s) dans representation.attributes",
+                attrs.len()
+            ),
+        ));
+        rep.insert(s("attributes"), Y::Mapping(attrs));
+    }
+    if ecartes > 0 {
+        rap.push(l("attributs", Origine::NonRepris, format!("{ecartes} attribut(s) sensible(s) (secret, clé privée, mot de passe) jamais repris")));
+    }
+
+    // champs simples
+    for nom in ["description", "clientAuthenticatorType"] {
+        vu.push(nom);
+        if let Some(t) = c.get(nom).and_then(J::as_str).filter(|t| !t.is_empty()) {
+            rep.insert(s(nom), s(t));
+            rap.push(l(nom, Origine::Repris, t));
+        }
+    }
+    for nom in [
+        "enabled",
+        "consentRequired",
+        "frontchannelLogout",
+        "fullScopeAllowed",
+        "alwaysDisplayInConsole",
+    ] {
+        vu.push(nom);
+        if let Some(b) = est_vrai(c.get(nom)) {
+            rep.insert(s(nom), Y::Bool(b));
+            rap.push(l(nom, Origine::Repris, b.to_string()));
+        }
+    }
+    for nom in ["defaultClientScopes", "optionalClientScopes"] {
+        vu.push(nom);
+        let v = liste_chaines(c.get(nom));
+        if !v.is_empty() {
+            rep.insert(s(nom), seq(&v));
+            rap.push(l(nom, Origine::Repris, v.join(", ")));
+        }
+    }
+
+    // mappers
+    vu.push("protocolMappers");
+    let mut mappers: Vec<Y> = vec![];
+    for m in c
+        .get("protocolMappers")
+        .and_then(J::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let nom = m.get("name").and_then(J::as_str).unwrap_or("");
+        let (y, abrege) = convertir_mapper(m);
+        if let Some(y) = y {
+            rap.push(l(
+                &format!("mapper {nom}"),
+                if abrege {
+                    Origine::Deduit
+                } else {
+                    Origine::Repris
+                },
+                if abrege {
+                    "forme abrégée"
+                } else {
+                    "forme complète (aucune forme abrégée ne correspond exactement)"
+                },
+            ));
+            mappers.push(y);
+        } else {
+            rap.push(l(
+                &format!("mapper {nom}"),
+                Origine::NonRepris,
+                "mapper illisible ou non OpenID Connect",
+            ));
+        }
+    }
+    if !mappers.is_empty() {
+        e.insert(s("mappers"), Y::Sequence(mappers));
+    }
+
+    // rôles du client
+    if !d.roles.is_empty() {
+        let noms: Vec<String> = d.roles.iter().map(|r| r.nom.clone()).collect();
+        let mut r = Mapping::new();
+        r.insert(s("client"), seq(&noms));
+        e.insert(s("roles"), Y::Mapping(r));
+        rap.push(l("roles.client", Origine::Repris, noms.join(", ")));
+        if d.roles.iter().any(|r| r.composite) {
+            rap.push(l(
+                "roles",
+                Origine::NonRepris,
+                "rôles composites : leur composition n'est pas reprise",
+            ));
+        }
+        if d.roles.iter().any(|r| r.description) {
+            rap.push(l(
+                "roles",
+                Origine::NonRepris,
+                "descriptions des rôles non reprises",
+            ));
+        }
+    }
+    for n in &d.non_lus {
+        rap.push(l("lecture", Origine::NonRepris, n.clone()));
+    }
+
+    // tout le reste est listé, jamais ignoré en silence
+    if c.get("authorizationServicesEnabled").and_then(J::as_bool) == Some(true) {
+        rap.push(l(
+            "authorizationServicesEnabled",
+            Origine::NonRepris,
+            "services d'autorisation actifs : interdits dans le fichier, non repris",
+        ));
+    }
+    let mut inconnus: Vec<&str> = c
+        .keys()
+        .map(String::as_str)
+        .filter(|k| {
+            !vu.contains(k)
+                && ![
+                    "authorizationServicesEnabled",
+                    "authorizationSettings",
+                    "access",
+                    "origin",
+                    "nodeReRegistrationTimeout",
+                    "surrogateAuthRequired",
+                    "notBefore",
+                ]
+                .contains(k)
+        })
+        .collect();
+    inconnus.sort_unstable();
+    if !inconnus.is_empty() {
+        rap.push(l("autres champs", Origine::NonRepris, inconnus.join(", ")));
+    }
+    if !rep.is_empty() {
+        e.insert(s("representation"), Y::Mapping(rep));
+    }
+    Reprise {
+        entree: en_liste(e),
+        rapport: rap,
+    }
+}
+
+/// `(mapper, abrégé ?)`. Forme abrégée seulement si **toutes** les clés de configuration se traduisent exactement.
+fn convertir_mapper(m: &J) -> (Option<Y>, bool) {
+    let nom = m.get("name").and_then(J::as_str);
+    let type_ = m.get("protocolMapper").and_then(J::as_str);
+    let (Some(nom), Some(type_)) = (nom, type_) else {
+        return (None, false);
+    };
+    if m.get("protocol")
+        .and_then(J::as_str)
+        .is_some_and(|p| p != "openid-connect")
+    {
+        return (None, false);
+    }
+    let cfg: BTreeMap<String, String> = m
+        .get("config")
+        .and_then(J::as_object)
+        .map(|o| {
+            o.iter()
+                .filter(|(k, _)| !attribut_sensible(k))
+                .filter_map(|(k, v)| v.as_str().map(|t| (k.clone(), t.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let complet = || {
+        let mut c = Mapping::new();
+        c.insert(s("name"), s(nom));
+        c.insert(s("protocolMapper"), s(type_));
+        let mut conf = Mapping::new();
+        for (k, v) in &cfg {
+            conf.insert(s(k), s(v));
+        }
+        c.insert(s("config"), Y::Mapping(conf));
+        let mut w = Mapping::new();
+        w.insert(s("complet"), Y::Mapping(c));
+        Y::Mapping(w)
+    };
+    let (forme, specifiques): (&str, &[(&str, &str)]) = match type_ {
+        "oidc-group-membership-mapper" => ("groupes", &[("full.path", "chemin_complet")]),
+        "oidc-usermodel-realm-role-mapper" => (
+            "roles-realm",
+            &[("usermodel.realmRoleMapping.rolePrefix", "prefixe")],
+        ),
+        "oidc-usermodel-client-role-mapper" => (
+            "roles-client",
+            &[
+                ("usermodel.clientRoleMapping.clientId", "client_id"),
+                ("usermodel.clientRoleMapping.rolePrefix", "prefixe"),
+            ],
+        ),
+        "oidc-usermodel-attribute-mapper" => (
+            "attribut",
+            &[("user.attribute", "nom"), ("aggregate.attrs", "agreger")],
+        ),
+        "oidc-audience-mapper" => (
+            "audience",
+            &[
+                ("included.client.audience", "client"),
+                ("included.custom.audience", "personnalise"),
+            ],
+        ),
+        _ => return (Some(complet()), false),
+    };
+    let generiques: &[(&str, &str)] = &[
+        ("claim.name", "claim"),
+        ("id.token.claim", "id_token"),
+        ("access.token.claim", "access_token"),
+        ("userinfo.token.claim", "userinfo"),
+        ("introspection.token.claim", "introspection"),
+        ("lightweight.claim", "lightweight"),
+        ("multivalued", "multivalue"),
+        ("jsonType.label", "type_json"),
+        ("add.to.id.token", "id_token"),
+        ("add.to.access.token", "access_token"),
+    ];
+    let mut corps = Mapping::new();
+    corps.insert(s("name"), s(nom));
+    for (k, v) in &cfg {
+        let Some((_, court)) = generiques
+            .iter()
+            .chain(specifiques.iter())
+            .find(|(long, _)| long == k)
+        else {
+            return (Some(complet()), false);
+        };
+        let val = match v.as_str() {
+            "true" => Y::Bool(true),
+            "false" => Y::Bool(false),
+            t => s(t),
+        };
+        if corps.insert(s(court), val).is_some() {
+            return (Some(complet()), false);
+        }
+    }
+    let mut w = Mapping::new();
+    w.insert(s(forme), Y::Mapping(corps));
+    (Some(Y::Mapping(w)), true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keycloak::StackFile;
+    use serde_json::json;
+
+    fn detail(c: J, roles: Vec<RoleClient>) -> DetailClient {
+        DetailClient {
+            client: c,
+            roles,
+            non_lus: vec![],
+        }
+    }
+    fn valide(r: &Reprise) -> crate::keycloak::ClientDecl {
+        let f = StackFile::from_yaml(&format!("version: 1\nclients:\n{}", r.entree))
+            .unwrap_or_else(|e| panic!("{e}\n{}", r.entree));
+        f.clients[0].clone()
+    }
+
+    #[test]
+    fn spa_publique_pkce() {
+        let r = reprendre(
+            "riftbound-tracker",
+            "riftbound",
+            "riftbound-tracker",
+            &detail(
+                json!({
+                    "id": "u", "clientId": "riftbound-tracker", "name": "Riftbound Tracker", "enabled": true, "protocol": "openid-connect",
+                    "publicClient": true, "standardFlowEnabled": true, "implicitFlowEnabled": false, "directAccessGrantsEnabled": false,
+                    "rootUrl": "https://riftbound.silvain.eu", "baseUrl": "/", "redirectUris": ["https://riftbound.silvain.eu/*"], "webOrigins": ["https://riftbound.silvain.eu"],
+                    "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "https://riftbound.silvain.eu/*", "access.token.lifespan": "600"},
+                    "defaultClientScopes": ["profile", "email"], "optionalClientScopes": ["offline_access"], "fullScopeAllowed": false
+                }),
+                vec![],
+            ),
+        );
+        let d = valide(&r);
+        assert_eq!(d.profil, Some(crate::keycloak::Profil::SpaPublicPkce));
+        assert!(d.observe());
+        let u = d.urls.unwrap();
+        assert_eq!(u.racine, "https://riftbound.silvain.eu");
+        assert_eq!(u.redirection.as_deref(), Some("/*"));
+        assert!(r.entree.contains("access.token.lifespan") && r.entree.contains("offline_access"));
+        assert!(
+            !r.entree.contains("pkce.code"),
+            "S256 est imposé par le profil : {}",
+            r.entree
+        );
+    }
+
+    #[test]
+    fn confidentiel_avec_mappers_roles_et_secret_jamais_repris() {
+        let r = reprendre(
+            "dozzle",
+            "Silvain.Eu",
+            "dozzle",
+            &detail(
+                json!({
+                    "id": "u", "clientId": "dozzle", "name": "Dozzle", "protocol": "openid-connect", "publicClient": false,
+                    "secret": "SUPER-SECRET-XYZ", "registrationAccessToken": "RAT-123",
+                    "rootUrl": "https://dozzle.silvain.eu", "redirectUris": ["https://dozzle.silvain.eu/api/auth/callback", "https://alt.silvain.eu/cb"], "webOrigins": ["+"],
+                    "standardFlowEnabled": true, "directAccessGrantsEnabled": true,
+                    "attributes": {"pkce.code.challenge.method": "S256", "client.secret.creation.time": "1", "jwt.credential.private.key": "KEY", "frontchannel.logout.url": "https://dozzle.silvain.eu/fl"},
+                    "protocolMappers": [
+                      {"name": "groupes", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper", "config": {"claim.name": "groups", "full.path": "false", "id.token.claim": "true", "multivalued": "true"}},
+                      {"name": "roles", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-client-role-mapper", "config": {"claim.name": "resource_access.${client_id}.roles", "multivalued": "true", "id.token.claim": "true"}},
+                      {"name": "special", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-attribute-mapper", "config": {"user.attribute": "foo", "claim.name": "foo", "bizarre.option": "1"}}
+                    ],
+                    "authenticationFlowBindingOverrides": {"browser": "abc"}
+                }),
+                vec![
+                    RoleClient {
+                        nom: "viewer".into(),
+                        composite: false,
+                        description: false,
+                    },
+                    RoleClient {
+                        nom: "all".into(),
+                        composite: true,
+                        description: true,
+                    },
+                ],
+            ),
+        );
+        let d = valide(&r);
+        assert_eq!(d.profil, Some(crate::keycloak::Profil::WebConfidentiel));
+        assert_eq!(d.mappers.len(), 3);
+        assert!(matches!(d.mappers[0], crate::keycloak::Mapper::Groupes(_)));
+        assert!(matches!(
+            d.mappers[1],
+            crate::keycloak::Mapper::RolesClient(_)
+        ));
+        assert!(
+            matches!(d.mappers[2], crate::keycloak::Mapper::Complet(_)),
+            "option inconnue : forme complète"
+        );
+        assert_eq!(d.roles.unwrap().client, vec!["viewer", "all"]);
+        assert_eq!(
+            d.urls.unwrap().hotes_supplementaires,
+            vec!["alt.silvain.eu"]
+        );
+        for interdit in [
+            "SUPER-SECRET-XYZ",
+            "RAT-123",
+            "KEY",
+            "client.secret",
+            "private",
+        ] {
+            assert!(
+                !r.entree.contains(interdit),
+                "{interdit} repris : {}",
+                r.entree
+            );
+        }
+        let txt = serde_json::to_string(&r.rapport).unwrap();
+        assert!(!txt.contains("SUPER-SECRET") && !txt.contains("RAT-123"));
+        assert!(
+            txt.contains("authenticationFlowBindingOverrides")
+                && txt.contains("sensible")
+                && txt.contains("composites")
+        );
+        assert!(
+            r.entree.contains("directAccessGrantsEnabled"),
+            "écart au profil conservé"
+        );
+    }
+
+    #[test]
+    fn service_et_bearer() {
+        let s1 = reprendre(
+            "backend",
+            "Silvain.Eu",
+            "backend",
+            &detail(
+                json!({"clientId": "backend", "publicClient": false, "serviceAccountsEnabled": true, "standardFlowEnabled": false, "protocol": "openid-connect"}),
+                vec![],
+            ),
+        );
+        assert_eq!(valide(&s1).profil, Some(crate::keycloak::Profil::Service));
+        let b = reprendre(
+            "api",
+            "Silvain.Eu",
+            "api",
+            &detail(
+                json!({"clientId": "api", "bearerOnly": true, "protocol": "openid-connect", "redirectUris": ["https://x/cb"]}),
+                vec![],
+            ),
+        );
+        let d = valide(&b);
+        assert_eq!(d.profil, Some(crate::keycloak::Profil::Bearer));
+        assert!(b.entree.contains("redirectUris"), "{}", b.entree);
+    }
+
+    #[test]
+    fn saml_et_illisible_donnent_une_entree_sure() {
+        let r = reprendre(
+            "x",
+            "r",
+            "x",
+            &detail(json!({"clientId": "x", "protocol": "saml"}), vec![]),
+        );
+        assert!(r.rapport.iter().any(|l| l.origine == Origine::NonRepris));
+        valide(&r);
+        let r = reprendre(
+            "x",
+            "r",
+            "x",
+            &DetailClient {
+                client: json!("pas un objet"),
+                ..Default::default()
+            },
+        );
+        assert_eq!(r.entree, entree_minimale("x", "r", "x"));
+    }
+}

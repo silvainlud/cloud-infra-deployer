@@ -5,7 +5,7 @@ use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
     hacher, verifier_chaine, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
-    ClientObserve, EntreeAudit, NouvelleEntree, Secret, Souhaite,
+    ClientObserve, DetailClient, EntreeAudit, NouvelleEntree, Secret, Souhaite,
 };
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -15,6 +15,8 @@ use std::sync::Mutex;
 pub struct FakeKeycloak {
     pub realms: Mutex<BTreeMap<String, Result<Vec<ClientObserve>, KeycloakError>>>,
     pub appels: Mutex<Vec<String>>,
+    /// Détails simulés par `(realm, uuid)`.
+    pub details: Mutex<BTreeMap<(String, String), Result<DetailClient, KeycloakError>>>,
 }
 
 impl FakeKeycloak {
@@ -25,6 +27,12 @@ impl FakeKeycloak {
     }
     pub fn definir(&self, realm: &str, r: Result<Vec<ClientObserve>, KeycloakError>) {
         self.realms.lock().unwrap().insert(realm.into(), r);
+    }
+    pub fn definir_detail(&self, realm: &str, uuid: &str, d: Result<DetailClient, KeycloakError>) {
+        self.details
+            .lock()
+            .unwrap()
+            .insert((realm.into(), uuid.into()), d);
     }
     pub fn appels(&self) -> Vec<String> {
         self.appels.lock().unwrap().clone()
@@ -45,6 +53,21 @@ impl KeycloakReader for FakeKeycloak {
                     "realm {realm} inconnu du faux"
                 )))
             })
+    }
+    async fn detail(&self, realm: &str, uuid: &str) -> Result<Option<DetailClient>, KeycloakError> {
+        self.appels
+            .lock()
+            .unwrap()
+            .push(format!("detail {realm}/{uuid}"));
+        match self
+            .details
+            .lock()
+            .unwrap()
+            .get(&(realm.to_string(), uuid.to_string()))
+        {
+            Some(r) => r.clone().map(Some),
+            None => Ok(None),
+        }
     }
 }
 

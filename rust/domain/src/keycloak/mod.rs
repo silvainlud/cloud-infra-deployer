@@ -10,6 +10,7 @@ mod ecriture;
 mod injection;
 mod observed;
 mod plan;
+mod reprise;
 mod roles;
 mod secret;
 mod stack_file;
@@ -30,6 +31,9 @@ pub use observed::{
 };
 pub use plan::{
     planifier, souhaite, Action, Ecart, LignePlan, Plan, Souhaite, VALIDITE_PLAN_MINUTES,
+};
+pub use reprise::{
+    entree_minimale, reprendre, DetailClient, LigneRapport, Origine, Reprise, RoleClient,
 };
 pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
 pub use secret::Secret;

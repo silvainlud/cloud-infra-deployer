@@ -16,7 +16,8 @@ use deployer_application::keycloak::{
 };
 use deployer_domain::keycloak::{
     realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
-    ClientObserve, Secret, Souhaite, ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
+    ClientObserve, DetailClient, RoleClient, Secret, Souhaite, ACCES_CLIENT_ID_PAR_DEFAUT,
+    ATTR_GERE, ATTR_ID,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -318,6 +319,79 @@ impl KeycloakReader for HttpKeycloak {
             ))
             .filter(|s| !s.is_empty())
         })
+    }
+
+    async fn detail(&self, realm: &str, uuid: &str) -> Result<Option<DetailClient>, KeycloakError> {
+        if !realm_valide(realm)
+            || uuid.is_empty()
+            || !uuid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Err(KeycloakError::Autre(
+                "détail : realm ou identifiant non admis".into(),
+            ));
+        }
+        let base = self.base.clone().map_err(KeycloakError::NonConfigure)?;
+        let jeton = self.jeton(&base, realm).await?;
+        let get = |chemin: String| {
+            let r = self.http.get(chemin).bearer_auth(jeton.expose());
+            async move {
+                r.send()
+                    .await
+                    .map_err(|e| KeycloakError::Injoignable(erreur_reseau(&e)))
+            }
+        };
+        let r = get(format!("{base}/admin/realms/{realm}/clients/{uuid}")).await?;
+        let mut client: serde_json::Value = match r.status().as_u16() {
+            200 => r
+                .json()
+                .await
+                .map_err(|_| KeycloakError::Autre("client illisible".into()))?,
+            401 | 403 => {
+                return Err(KeycloakError::Refuse(format!(
+                    "realm {realm} : lecture du client refusée (statut {})",
+                    r.status().as_u16()
+                )))
+            }
+            404 => return Err(KeycloakError::Autre("client introuvable".into())),
+            s => {
+                return Err(KeycloakError::Autre(format!(
+                    "lecture du client refusée (statut {s})"
+                )))
+            }
+        };
+        // jamais de secret ni de jeton d'enregistrement : retirés dès la lecture
+        if let Some(o) = client.as_object_mut() {
+            o.remove("secret");
+            o.remove("registrationAccessToken");
+        }
+        let mut non_lus = vec![];
+        let mut roles = vec![];
+        let r = get(format!(
+            "{base}/admin/realms/{realm}/clients/{uuid}/roles?briefRepresentation=false&max=500"
+        ))
+        .await?;
+        match r.status().as_u16() {
+            200 => {
+                let v: Vec<serde_json::Value> = r.json().await.unwrap_or_default();
+                roles = v
+                    .iter()
+                    .filter_map(|x| {
+                        Some(RoleClient {
+                            nom: x.get("name")?.as_str()?.to_string(),
+                            composite: x.get("composite").and_then(|c| c.as_bool()).unwrap_or(false),
+                            description: x.get("description").and_then(|d| d.as_str()).is_some_and(|d| !d.is_empty()),
+                        })
+                    })
+                    .collect();
+            }
+            s => non_lus.push(format!("rôles du client non lus (statut {s}) : droit view-clients ou manage-clients à vérifier")),
+        }
+        non_lus.push("scope mappings et rôles du compte de service : non lus (lecture supplémentaire non effectuée)".into());
+        Ok(Some(DetailClient {
+            client,
+            roles,
+            non_lus,
+        }))
     }
 
     async fn clients(&self, realm: &str) -> Result<Vec<ClientObserve>, KeycloakError> {

@@ -100,6 +100,18 @@ impl KeycloakLinkDrafts {
         Ok(prep)
     }
 
+    /// Aperçu : l'entrée complète et son rapport, **sans** rien mettre au brouillon.
+    pub async fn apercu(
+        &self,
+        realm: &str,
+        client_id: &str,
+        ressource: &str,
+    ) -> Result<LienPrepare, LienError> {
+        self.service
+            .preparer_lien(realm, client_id, ressource)
+            .await
+    }
+
     /// Retire le brouillon d'un fichier (tous ses liens en attente).
     pub fn retirer(&self, fichier: &str) -> Result<(), AppError> {
         self.store.remove(fichier)

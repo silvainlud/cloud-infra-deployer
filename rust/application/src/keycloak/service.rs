@@ -2,9 +2,9 @@ use super::ports::*;
 use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
-    a_adopter, a_creer, a_supprimer, cibles, planifier, realm_valide, souhaite, valeur_information,
-    valider_depot, Action, ClientDecl, ClientObserve, LignePlan, Niveau, NouvelleEntree, Plan,
-    Secret, StackFile, VariableCible,
+    a_adopter, a_creer, a_supprimer, cibles, entree_minimale, planifier, realm_valide, reprendre,
+    souhaite, valeur_information, valider_depot, Action, ClientDecl, ClientObserve, LignePlan,
+    LigneRapport, Niveau, NouvelleEntree, Origine, Plan, Secret, StackFile, VariableCible,
 };
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
@@ -764,12 +764,54 @@ impl KeycloakService {
             .map_err(|e| LienError::Interne(format!("{fichier} : {e}")))?;
         let ids: BTreeSet<&str> = decls.declares().iter().map(|d| d.id.as_str()).collect();
         let id = id_logique(client_id, realm, &ids);
-        let entree = format!(
-            "  - id: {}\n    realm: {}\n    client_id: {}\n    mode: observe\n",
-            scalaire(&id),
-            scalaire(realm),
-            scalaire(client_id)
-        );
+        // Entrée constituée à partir de la représentation complète du client ; repli sur l'identité seule si la lecture détaillée
+        // échoue ou si le résultat ne passe pas la validation du dépôt (le motif est dans le rapport).
+        let mut rapport = vec![];
+        let minimale = entree_minimale(&id, realm, client_id);
+        let entree = match self.reader.detail(realm, &client.uuid).await {
+            Ok(Some(d)) => {
+                let r = reprendre(&id, realm, client_id, &d);
+                match self.valider_entree(
+                    &fichier,
+                    avant.as_deref(),
+                    ressource,
+                    &r.entree,
+                    &cfg,
+                    &catalogue,
+                ) {
+                    Ok(()) => {
+                        rapport = r.rapport;
+                        r.entree
+                    }
+                    Err(m) => {
+                        rapport.push(LigneRapport {
+                            section: "reprise".into(),
+                            origine: Origine::NonRepris,
+                            detail: format!(
+                                "configuration complète non reprise ({m}) : identité seule"
+                            ),
+                        });
+                        minimale
+                    }
+                }
+            }
+            Ok(None) => {
+                rapport.push(LigneRapport {
+                    section: "reprise".into(),
+                    origine: Origine::NonRepris,
+                    detail: "lecture détaillée du client indisponible : identité seule".into(),
+                });
+                minimale
+            }
+            Err(e) => {
+                rapport.push(LigneRapport {
+                    section: "reprise".into(),
+                    origine: Origine::NonRepris,
+                    detail: format!("lecture détaillée impossible ({e}) : identité seule"),
+                });
+                minimale
+            }
+        };
         let contenu = ajouter_entree(&fichier, ressource, avant.as_deref(), &entree)
             .map_err(LienError::FichierNonModifiable)?;
         // Le résultat doit rester lisible par le deployer lui-même.
@@ -786,8 +828,44 @@ impl KeycloakService {
             entree,
             contenu,
             diff,
+            rapport,
             base: avant,
         })
+    }
+
+    /// L'entrée générée doit passer la validation du dépôt (celle du plan), dans le fichier tel qu'il serait.
+    fn valider_entree(
+        &self,
+        fichier: &str,
+        avant: Option<&str>,
+        ressource: &str,
+        entree: &str,
+        cfg: &KeycloakConfig,
+        catalogue: &deployer_domain::Catalog,
+    ) -> Result<(), String> {
+        let contenu = ajouter_entree(fichier, ressource, avant, entree)?;
+        let nouveau = StackFile::from_yaml(&contenu).map_err(|e| e.to_string())?;
+        let Some(central) = cfg.central.as_ref() else {
+            return Ok(());
+        };
+        let mut stacks: Vec<(String, StackFile)> = cfg
+            .stacks
+            .iter()
+            .filter(|d| d.fichier != fichier)
+            .map(|d| (d.fichier.clone(), d.contenu.clone()))
+            .collect();
+        stacks.push((fichier.to_string(), nouveau));
+        let res: BTreeSet<String> = catalogue.nodes.keys().cloned().collect();
+        let pb: Vec<String> = valider_depot(central, &stacks, Some(&res))
+            .into_iter()
+            .filter(|p| p.niveau == Niveau::Erreur && p.fichier == fichier)
+            .map(|p| p.message)
+            .collect();
+        if pb.is_empty() {
+            Ok(())
+        } else {
+            Err(pb.join(" ; "))
+        }
     }
 }
 
@@ -815,6 +893,8 @@ pub struct LienPrepare {
     /// Contenu complet du fichier après le changement.
     pub contenu: String,
     pub diff: String,
+    /// Ce qui a été repris du client Keycloak (déduit / repris / non repris).
+    pub rapport: Vec<LigneRapport>,
     /// Texte du fichier lu dans le dépôt (`None` : à créer), base du brouillon.
     #[serde(skip)]
     pub base: Option<String>,
@@ -889,13 +969,6 @@ fn id_logique(client_id: &str, realm: &str, pris: &BTreeSet<&str>) -> String {
         n += 1;
     }
     id
-}
-
-/// Scalaire YAML (guillemets seulement si nécessaire).
-fn scalaire(t: &str) -> String {
-    serde_yaml::to_string(t)
-        .map(|s| s.trim_end().to_string())
-        .unwrap_or_else(|_| format!("{t:?}"))
 }
 
 /// Ajoute `entree` à la liste `clients:` du fichier (ou crée le fichier). Les commentaires et le reste du texte sont conservés ;
@@ -1408,6 +1481,5 @@ mod tests {
         for ko in ["a", "a/b/c/d", "../x", "a/..", "a/b c", "/a"] {
             assert!(!chemin_ressource_valide(ko), "{ko}");
         }
-        assert_eq!(scalaire("hub-git"), "hub-git");
     }
 }

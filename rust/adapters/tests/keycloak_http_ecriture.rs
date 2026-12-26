@@ -36,6 +36,11 @@ async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
         json!({"id": id, "clientId": "dozzle", "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
     )
 }
+async fn roles() -> Json<Value> {
+    Json(
+        json!([{"name": "viewer", "composite": false}, {"name": "all", "composite": true, "description": "tout"}]),
+    )
+}
 async fn secret() -> Json<Value> {
     Json(json!({"type": "secret", "value": SECRET_KC}))
 }
@@ -58,6 +63,7 @@ async fn demarrer() -> (HttpKeycloak, Etat) {
             get(lire).put(mettre).delete(effacer),
         )
         .route("/admin/realms/{r}/clients/{id}/client-secret", get(secret))
+        .route("/admin/realms/{r}/clients/{id}/roles", get(roles))
         .with_state(etat.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -199,4 +205,17 @@ async fn adoption_pose_les_marques_et_suppression_cible_l_uuid() {
     .unwrap();
     kc.supprimer(&s).await.unwrap();
     assert_eq!(etat.recu.lock().unwrap()[1].0, "DELETE");
+}
+
+#[tokio::test]
+async fn le_detail_lit_le_client_et_ses_roles_sans_jamais_garder_le_secret() {
+    use deployer_application::keycloak::KeycloakReader;
+    let (kc, _) = demarrer().await;
+    let d = kc.detail("Silvain.Eu", "abc-123").await.unwrap().unwrap();
+    assert_eq!(d.client["description"], "garder");
+    assert!(d.client.get("secret").is_none());
+    assert!(!format!("{d:?}").contains(SECRET_KC));
+    assert_eq!(d.roles.len(), 2);
+    assert!(d.roles[1].composite && d.roles[1].description);
+    assert!(kc.detail("Silvain.Eu", "../x").await.is_err());
 }

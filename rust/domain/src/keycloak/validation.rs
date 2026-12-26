@@ -130,14 +130,23 @@ fn controles_client(
     }
     let existe = |r: &str| ressources.is_none_or(|s| s.contains(r));
     if c.observe() {
-        let gere = !c.injection.is_empty()
-            || !c.mappers.is_empty()
-            || c.roles.is_some()
-            || c.representation.is_some()
-            || c.rotation.is_some()
-            || c.prerequis.is_some();
-        if gere {
-            err(fichier, format!("{id} : mode observe ne gère rien (injection, mappers, roles, representation, rotation, prerequis refusés)"));
+        // En observe le fichier peut porter toute la configuration du client (profil, urls, mappers, roles, representation) : c'est un
+        // état de référence, **jamais écrit** tant que le mode est observe. Seul ce qui écrirait ailleurs (variables, rotation,
+        // prérequis) est refusé.
+        if !c.injection.is_empty() || c.rotation.is_some() || c.prerequis.is_some() {
+            err(
+                fichier,
+                format!(
+                    "{id} : mode observe ne gère rien (injection, rotation, prerequis refusés)"
+                ),
+            );
+        }
+        if let Some(serde_yaml::Value::Mapping(m)) = &c.representation {
+            for (k, _) in m {
+                if let Some(k) = k.as_str().filter(|k| INTERDITS.contains(k)) {
+                    err(fichier, format!("{id} : representation.{k} interdit"));
+                }
+            }
         }
         if let Some(r) = &c.ressource {
             if !existe(r) {
@@ -281,7 +290,7 @@ mod tests {
 
     #[test]
     fn refuse_secret_public_variable_dupliquee_representation_interdite_et_observe_qui_gere() {
-        let ko = "version: 1\nclients:\n  - id: s\n    realm: Silvain.Eu\n    client_id: s\n    profil: spa-public-pkce\n    urls: { racine: https://s }\n    injection:\n      - ressource: data2/dozzle\n        variables: { V: secret, W: truc }\n    representation: { secret: x, serviceAccountsEnabled: true }\n  - id: t\n    realm: Silvain.Eu\n    client_id: t\n    profil: web-confidentiel\n    urls: { racine: https://t }\n    injection:\n      - ressource: data2/dozzle\n        variables: { V: client_id }\n  - {id: o, realm: Silvain.Eu, client_id: o, mode: observe, roles: {client: [x]}}\n";
+        let ko = "version: 1\nclients:\n  - id: s\n    realm: Silvain.Eu\n    client_id: s\n    profil: spa-public-pkce\n    urls: { racine: https://s }\n    injection:\n      - ressource: data2/dozzle\n        variables: { V: secret, W: truc }\n    representation: { secret: x, serviceAccountsEnabled: true }\n  - id: t\n    realm: Silvain.Eu\n    client_id: t\n    profil: web-confidentiel\n    urls: { racine: https://t }\n    injection:\n      - ressource: data2/dozzle\n        variables: { V: client_id }\n  - {id: o, realm: Silvain.Eu, client_id: o, mode: observe, rotation: manuelle}\n";
         let m = pb(ko).join("\n");
         for attendu in [
             "client public",
