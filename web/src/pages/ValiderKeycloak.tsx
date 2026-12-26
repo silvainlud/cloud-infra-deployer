@@ -1,9 +1,9 @@
 // Page de validation du brouillon « Liens Keycloak » (pleine page, étape dans l'URL : ?etape=recap|diffs|verifs|creation|resultat).
 // Même assistant que Liens Coolify et Confirmations ; ne parle que du brouillon des liens Keycloak et de sa pull request.
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ValidationWizard, etapeDepuisUrl, urlDeLEtape } from "../components/ValidationBrouillon";
 import { useAsync } from "../hooks";
 import { keycloakApi } from "../keycloakApi";
+import KeycloakValidation, { ETAPES_KC, etapeKcDepuisUrl } from "./KeycloakValidation";
 
 export default function ValiderKeycloak() {
   const nav = useNavigate();
@@ -15,11 +15,10 @@ export default function ValiderKeycloak() {
   const peutLier = statut.data.role_keycloak === "operateur" || statut.data.role_keycloak === "admin";
   const b = brouillon.data;
   return (
-    <ValidationWizard titre="Liens Keycloak" suivi={b.suivi} canEdit={peutLier}
-      elements={b.fichiers.map((f) => ({ id: f.fichier, titre: f.fichier, detail: f.liens.join(", ") }))}
+    <KeycloakValidation suivi={b.suivi} fichiers={b.fichiers} peut={peutLier}
       retirer={async (id) => { await keycloakApi.retirerBrouillon(id); await brouillon.reload(); }}
       creer={keycloakApi.proposerPr} apresCreation={() => brouillon.reload()}
-      etape={etapeDepuisUrl(sp.get("etape"))} onEtape={(e, remplacer) => setSp({ etape: urlDeLEtape(e) }, { replace: !!remplacer })}
+      etape={etapeKcDepuisUrl(sp.get("etape"))} onEtape={(e, remplacer) => setSp({ etape: ETAPES_KC[e] }, { replace: !!remplacer })}
       onFermer={() => nav("/keycloak")} />
   );
 }
