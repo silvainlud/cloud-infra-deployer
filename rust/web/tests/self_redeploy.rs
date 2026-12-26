@@ -154,7 +154,8 @@ fn first_process_killed_after_trigger(
         panic!("point de reprise absent");
     });
     // kill -9 : plus aucune tâche, plus de battement, aucune écriture de fin.
-    rt.shutdown_background();
+    // attend l'arrêt réel des threads : une tâche zombie ne doit plus écrire après la « mort » du processus.
+    rt.shutdown_timeout(Duration::from_secs(5));
     id
 }
 
@@ -225,17 +226,32 @@ fn killed_then_restarted_on_the_new_version_the_task_succeeds() {
         );
         assert!(run.events.iter().any(|e| e.step == "Reprise"));
         assert!(run.resume.is_none());
+        // la ligne est enregistrée avant la libération du verrou : on attend la fin de la conclusion.
+        for _ in 0..300 {
+            if b.service.lock_holder("deployer").is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         assert!(b.service.lock_holder("deployer").is_none(), "verrou libéré");
-        // un nouveau déploiement est de nouveau possible
-        assert!(b
-            .runs
-            .submit(
-                github_pipelines::DEPLOY,
-                operator(),
-                json!({"ressource": "deployer", "valeur": "v1.2.0"})
-            )
-            .await
-            .is_ok());
+        // un nouveau déploiement est de nouveau possible (la clé d'exclusion se libère juste après l'enregistrement de la ligne)
+        let mut next = None;
+        for _ in 0..300 {
+            next = Some(
+                b.runs
+                    .submit(
+                        github_pipelines::DEPLOY,
+                        operator(),
+                        json!({"ressource": "deployer", "valeur": "v1.2.0"}),
+                    )
+                    .await,
+            );
+            if next.as_ref().is_some_and(|r| r.is_ok()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(next.unwrap().is_ok());
     });
 }
 
@@ -311,7 +327,8 @@ fn another_task_killed_without_checkpoint_becomes_interrupted_and_frees_the_lock
         tokio::time::sleep(Duration::from_millis(80)).await;
         id
     });
-    rt.shutdown_background();
+    // attend l'arrêt réel des threads : une tâche zombie ne doit plus écrire après la « mort » du processus.
+    rt.shutdown_timeout(Duration::from_secs(5));
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
         let b = boot(&path, &c, "1.0.0");
