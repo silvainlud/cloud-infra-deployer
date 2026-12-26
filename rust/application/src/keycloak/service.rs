@@ -156,7 +156,9 @@ pub struct KeycloakService {
     /// Délai minimal entre l'ouverture de l'étape finale d'une suppression et son exécution (non contournable : vérifié ici).
     pub delai_suppression: std::time::Duration,
     /// Ouvertures de l'étape finale d'une suppression : `realm/client_id` → instant de l'ouverture.
-    ouvertures: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    ouvertures: Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>,
+    /// Liens en attente dans le brouillon (`realm/client_id`) : un client en brouillon de lien n'est pas supprimable. Posé après coup.
+    brouillons: Mutex<Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>>>,
 }
 
 /// Durée de validité d'une ouverture de l'étape finale de suppression.
@@ -211,6 +213,7 @@ impl KeycloakService {
             delai_reprise: std::time::Duration::from_secs(2),
             delai_suppression: std::time::Duration::from_secs(5),
             ouvertures: Mutex::new(std::collections::HashMap::new()),
+            brouillons: Mutex::new(None),
         }
     }
 
@@ -1185,6 +1188,13 @@ impl KeycloakService {
         if !problemes.is_empty() {
             return Err(LienError::Invalide(problemes));
         }
+        if !cfg
+            .central
+            .as_ref()
+            .is_some_and(|c| c.realm(realm).is_some())
+        {
+            return Err(LienError::RealmNonCouvert(realm.into()));
+        }
         let clients = self
             .reader
             .clients(realm)
@@ -1286,12 +1296,42 @@ impl KeycloakService {
         }
     }
 
+    /// Branche la lecture des liens en brouillon (`realm/client_id`), consultée par les contrôles de suppression.
+    pub fn definir_brouillons(&self, f: std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>) {
+        *self.brouillons.lock().unwrap() = Some(f);
+    }
+
+    fn refuser_si_brouillon(&self, realm: &str, client_id: &str) -> Result<(), LienError> {
+        if self.en_brouillon(realm, client_id) {
+            return Err(LienError::SuppressionRefusee(format!(
+                "{client_id} est au brouillon de liens : retirez d'abord le brouillon de ce client (page de validation du brouillon), puis revenez ici."
+            )));
+        }
+        Ok(())
+    }
+
+    fn en_brouillon(&self, realm: &str, client_id: &str) -> bool {
+        let cle = format!("{realm}/{client_id}");
+        self.brouillons
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|f| f().contains(&cle))
+    }
+
     /// Vérifie qu'un client peut être supprimé (hors confirmation) et dit pourquoi sinon, avec la marche à suivre.
     fn eligible_suppression(
         vivant: &ClientObserve,
         decls: &Declarations,
         prot: &Protections,
+        declare: &Option<ClientDecl>,
     ) -> Result<ClientASupprimer, LienError> {
+        if declare.is_some() {
+            return Err(LienError::SuppressionRefusee(format!(
+                "{} est déclaré dans un keycloak.yaml (lien ou client géré) : retirez d'abord l'entrée du keycloak.yaml (assistant de liens puis pull request), attendez que le dépôt soit à jour, puis revenez ici.",
+                vivant.client_id
+            )));
+        }
         a_supprimer(vivant, decls, prot, &vivant.client_id).map_err(|m| {
             LienError::SuppressionRefusee(if m.contains("encore déclaré") {
                 format!("{m}. Pour le délier : retirez l'entrée du keycloak.yaml (assistant de liens puis pull request), attendez que le dépôt soit à jour, puis revenez ici.")
@@ -1310,8 +1350,9 @@ impl KeycloakService {
         acteur: &str,
         role: &str,
     ) -> Result<ImpactSuppression, LienError> {
-        let (vivant, decls, prot, _) = self.client_vivant(realm, client_id).await?;
-        Self::eligible_suppression(&vivant, &decls, &prot)?;
+        let (vivant, decls, prot, declare) = self.client_vivant(realm, client_id).await?;
+        Self::eligible_suppression(&vivant, &decls, &prot, &declare)?;
+        self.refuser_si_brouillon(realm, client_id)?;
         let fiche = self.fiche_client(realm, client_id).await?;
         let variables = match self.etat_variables().await {
             Ok(v) => v
@@ -1321,10 +1362,10 @@ impl KeycloakService {
                 .collect(),
             Err(_) => vec![],
         };
-        self.ouvertures
-            .lock()
-            .unwrap()
-            .insert(format!("{realm}/{client_id}"), std::time::Instant::now());
+        self.ouvertures.lock().unwrap().insert(
+            format!("{realm}/{client_id}"),
+            (std::time::Instant::now(), vivant.uuid.clone()),
+        );
         if let Some((_, audit)) = self.ecriture.as_ref() {
             audit
                 .ajouter(&self.entree(
@@ -1361,8 +1402,8 @@ impl KeycloakService {
         acteur: &str,
         role: &str,
     ) -> Result<(), LienError> {
-        let (vivant, decls, prot, _) = self.client_vivant(realm, client_id).await?;
-        let cible = Self::eligible_suppression(&vivant, &decls, &prot)?;
+        let (vivant, decls, prot, declare) = self.client_vivant(realm, client_id).await?;
+        let cible = Self::eligible_suppression(&vivant, &decls, &prot, &declare)?;
         if conf.client_id != client_id {
             return Err(LienError::ConfirmationInsuffisante(
                 "retapez le client_id exact".into(),
@@ -1379,8 +1420,8 @@ impl KeycloakService {
             ));
         }
         let cle = format!("{realm}/{client_id}");
-        let ouverte = self.ouvertures.lock().unwrap().get(&cle).copied();
-        let Some(ouverte) = ouverte else {
+        let ouverte = self.ouvertures.lock().unwrap().get(&cle).cloned();
+        let Some((ouverte, uuid_ouvert)) = ouverte else {
             return Err(LienError::ConfirmationInsuffisante(
                 "étape finale non ouverte : relancez la préparation de la suppression".into(),
             ));
@@ -1398,6 +1439,13 @@ impl KeycloakService {
             ));
         }
         self.ouvertures.lock().unwrap().remove(&cle);
+        // Anti-course : le client lu maintenant est bien celui qui a été examiné à l'ouverture (même identifiant interne), hors brouillon.
+        if vivant.uuid != uuid_ouvert {
+            return Err(LienError::ConfirmationInsuffisante(
+                "le client a changé dans Keycloak depuis l'ouverture de l'étape finale (identifiant interne différent) : recommencez".into(),
+            ));
+        }
+        self.refuser_si_brouillon(realm, client_id)?;
         let (writer, audit) = self.ecriture.as_ref().expect("vérifié");
         let interne = |e: crate::AppError| LienError::Interne(e.to_string());
         let diff = "suppression du client".to_string();

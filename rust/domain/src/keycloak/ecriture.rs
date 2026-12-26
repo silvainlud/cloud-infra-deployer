@@ -119,7 +119,7 @@ pub fn a_adopter(
     }
 }
 
-/// Client créé par le deployer (marqué) mais retiré de tout `keycloak.yaml` : seul type que l'on puisse supprimer. Ne se construit que par
+/// Client non protégé et absent de tout `keycloak.yaml` (orphelin créé par le deployer, ou client non lié créé à la main). Ne se construit que par
 /// [`a_supprimer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientASupprimer {
@@ -170,8 +170,15 @@ pub fn a_supprimer(
                 uuid: vivant.uuid.clone(),
             })
         }
+        // Client que le deployer ne gère pas (créé à la main, non lié) : supprimable sur décision explicite de l'administrateur,
+        // avec la même confirmation forte. Les systèmes (refusés plus haut) et les clients encore déclarés restent protégés.
+        Classe::NonLie => Ok(ClientASupprimer {
+            realm: vivant.realm.clone(),
+            client_id: vivant.client_id.clone(),
+            uuid: vivant.uuid.clone(),
+        }),
         _ => Err(format!(
-            "{} n'a pas été créé par le deployer : suppression refusée",
+            "{} est à examiner (état ambigu) : suppression refusée tant que l'ambiguïté n'est pas résolue",
             vivant.client_id
         )),
     }
@@ -232,8 +239,9 @@ mod tests {
         assert!(a_supprimer(&orphelin, &aucune, &p, "A")
             .unwrap_err()
             .contains("confirmation"));
-        // non marqué : jamais supprimé, même confirmé
-        assert!(a_supprimer(&vivant("a"), &aucune, &p, "a").is_err());
+        // non marqué et non lié : supprimable (décision explicite de l'administrateur), toujours avec confirmation exacte
+        assert!(a_supprimer(&vivant("a"), &aucune, &p, "a").is_ok());
+        assert!(a_supprimer(&vivant("a"), &aucune, &p, "b").is_err());
         // encore déclaré : refus
         let d = Declarations::new(vec![crate::keycloak::Declare {
             realm: "R".into(),

@@ -92,6 +92,16 @@ pub fn build(
         config,
         Arc::new(SystemClock),
     ));
+    {
+        let b = brouillon.clone();
+        service.definir_brouillons(Arc::new(move || {
+            b.liste()
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|d| d.stacks)
+                .collect()
+        }));
+    }
     let source: Arc<dyn ChangeSource> = brouillon.clone();
     let suivi = Arc::new(ComplianceService::new(
         Portee {

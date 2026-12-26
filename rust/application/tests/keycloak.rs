@@ -812,6 +812,95 @@ async fn la_suppression_exige_une_confirmation_forte_revérifiee_par_le_serveur(
     assert_eq!(e.audit.verifier().unwrap(), Ok(()));
 }
 
+#[tokio::test]
+async fn un_client_non_lie_et_non_marque_se_supprime_avec_la_meme_confirmation_forte() {
+    let mut e = prepare(Mode::Ecriture);
+    e.service.delai_suppression = std::time::Duration::ZERO;
+    let code = |r: Result<(), LienError>| r.unwrap_err().code();
+    // « bield » : non lié, non marqué deployer.managed (créé à la main)
+    e.service
+        .preparer_suppression("Silvain.Eu", "bield", "a", "adm")
+        .await
+        .unwrap();
+    assert_eq!(
+        code(
+            e.service
+                .supprimer(
+                    "Silvain.Eu",
+                    "bield",
+                    &ConfirmationSuppression {
+                        comprend: false,
+                        ..conf_ok("bield")
+                    },
+                    "a",
+                    "adm"
+                )
+                .await
+        ),
+        "confirmation_insuffisante"
+    );
+    // client en brouillon de lien : refusé, à l'ouverture comme à l'exécution
+    e.service
+        .definir_brouillons(Arc::new(|| vec!["Silvain.Eu/bield".to_string()]));
+    assert_eq!(
+        e.service
+            .preparer_suppression("Silvain.Eu", "bield", "a", "adm")
+            .await
+            .unwrap_err()
+            .code(),
+        "suppression_refusee"
+    );
+    assert_eq!(
+        code(
+            e.service
+                .supprimer("Silvain.Eu", "bield", &conf_ok("bield"), "a", "adm")
+                .await
+        ),
+        "suppression_refusee"
+    );
+    e.service.definir_brouillons(Arc::new(Vec::new));
+    // anti-course : l'identifiant interne a changé entre l'ouverture et l'exécution
+    e.service
+        .preparer_suppression("Silvain.Eu", "bield", "a", "adm")
+        .await
+        .unwrap();
+    let mut autre = client("Silvain.Eu", "bield");
+    autre.uuid = "autre-uuid".into();
+    e.kc.definir("Silvain.Eu", Ok(vec![autre]));
+    assert_eq!(
+        code(
+            e.service
+                .supprimer("Silvain.Eu", "bield", &conf_ok("bield"), "a", "adm")
+                .await
+        ),
+        "confirmation_insuffisante"
+    );
+    // realm non couvert : refusé
+    assert_eq!(
+        e.service
+            .preparer_suppression("Inconnu", "bield", "a", "adm")
+            .await
+            .unwrap_err()
+            .code(),
+        "realm_non_couvert"
+    );
+    assert!(e.writer.appels().is_empty());
+    // succès avec toutes les confirmations
+    let mut vrai = client("Silvain.Eu", "bield");
+    vrai.uuid = "autre-uuid".into();
+    e.kc.definir("Silvain.Eu", Ok(vec![vrai]));
+    e.service
+        .preparer_suppression("Silvain.Eu", "bield", "a", "adm")
+        .await
+        .unwrap();
+    e.service
+        .supprimer("Silvain.Eu", "bield", &conf_ok("bield"), "a", "adm")
+        .await
+        .unwrap();
+    assert_eq!(e.writer.appels(), vec!["supprimer Silvain.Eu/bield"]);
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+}
+
 async fn motif_secret(svc: &KeycloakService, client: &str) -> (EtatVariable, String) {
     let v = svc.etat_variables().await.unwrap();
     let l = v
