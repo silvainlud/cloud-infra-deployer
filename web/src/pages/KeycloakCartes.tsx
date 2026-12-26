@@ -1,0 +1,118 @@
+// Cartes de la page Keycloak : un client = une carte (icône de la ressource liée, nom, pastilles, redirections dépliables).
+// Aucune table. Les cartes « Système » n'ont aucune action ; « Non lié » propose Lier (suppression désactivée : l'écriture n'existe pas encore).
+import { AppWindow, Bot, ChevronDown, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import StackIcon from "../components/StackIcon";
+import { logoFor } from "../diagram/logos";
+import { RAISONS_SYSTEME, type LigneClient } from "../keycloakApi";
+
+export type Famille = "gere" | "non_lie" | "a_examiner" | "systeme";
+
+const ACCENT: Record<Famille, string> = {
+  gere: "border-l-success", non_lie: "border-l-info", a_examiner: "border-l-warning", systeme: "border-l-base-300",
+};
+
+export const typeClient = (l: LigneClient) => (l.client.bearer_only ? "bearer-only" : l.client.public ? "public" : "confidentiel");
+
+/** Nom d'hôte d'une URL de redirection (le reste est dans le détail dépliable). */
+const hote = (u: string) => { try { return new URL(u.replace("*", "x")).host; } catch { return u; } };
+
+/** Logo connu pour ce client (ressource liée, client_id, ou premier mot du client_id), sinon icône lucide selon le type. */
+export function IconeClient({ l, taille = 22 }: { l: LigneClient; taille?: number }) {
+  const ressource = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
+  if (ressource) return <StackIcon stack={ressource} server={ressource.split("/")[0]} size={taille} />;
+  const id = l.client.client_id.toLowerCase();
+  const hit = [id, ...id.split(/[-_.]/)].find((c) => c.length > 2 && logoFor(c));
+  if (hit) return <img src={logoFor(hit)} alt="" width={taille} height={taille} className="object-contain" draggable={false} />;
+  if (l.client.bearer_only) return <ServerCog size={taille} className="text-base-content/60" />;
+  if (l.client.public) return <Globe size={taille} className="text-info" />;
+  return <KeyRound size={taille} className="text-primary" />;
+}
+
+function Pastille({ children, ton = "ghost", titre }: { children: React.ReactNode; ton?: "ghost" | "ok" | "info" | "warn"; titre?: string }) {
+  const t = { ghost: "badge-ghost", ok: "badge-success badge-soft", info: "badge-info badge-soft", warn: "badge-warning badge-soft" }[ton];
+  return <span className={`badge badge-sm gap-1 ${t}`} title={titre}>{children}</span>;
+}
+
+function Redirections({ urls }: { urls: string[] }) {
+  const [ouvert, setOuvert] = useState(false);
+  if (urls.length === 0) return null;
+  return (
+    <div className="text-xs">
+      <button type="button" className="inline-flex items-center gap-1 text-base-content/70 hover:text-base-content focus-visible:outline-2 outline-primary rounded"
+        aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)} data-testid="redirections">
+        <Globe size={12} /><span className="truncate max-w-56">{hote(urls[0])}</span>{urls.length > 1 && <span className="text-base-content/50">+{urls.length - 1}</span>}
+        <ChevronDown size={12} className={`transition-transform ${ouvert ? "rotate-180" : ""}`} />
+      </button>
+      {ouvert && <ul className="mt-1 space-y-0.5 pl-4 font-mono text-[11px] text-base-content/70 break-all">{urls.map((u) => <li key={u}>{u}</li>)}</ul>}
+    </div>
+  );
+}
+
+export function CarteClient({ l, famille, peutLier, onLier }: {
+  l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void;
+}) {
+  const sys = famille === "systeme";
+  const raison = l.classe.classe === "systeme" ? (RAISONS_SYSTEME[l.classe.raison] ?? l.classe.raison) : l.classe.classe === "a_examiner" ? l.classe.raison : null;
+  const ressource = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
+  return (
+    <article className={`group card bg-base-100 border border-base-300 border-l-4 ${ACCENT[famille]} transition-shadow hover:shadow-md ${sys ? "opacity-80" : ""}`}
+      data-testid={sys ? `systeme-${l.client.client_id}` : `ligne-${l.client.client_id}`} data-famille={famille}>
+      <div className="card-body p-4 gap-2.5">
+        <div className="flex items-start gap-3">
+          <div className="grid place-items-center size-11 shrink-0 rounded-xl bg-base-200 ring-1 ring-base-300" aria-hidden><IconeClient l={l} /></div>
+          <div className="min-w-0 flex-1">
+            <h4 className="font-semibold leading-tight truncate" title={l.client.nom ?? l.client.client_id}>{l.client.nom || l.client.client_id}</h4>
+            <div className="font-mono text-xs text-base-content/60 truncate" title={l.client.client_id}>{l.client.client_id}</div>
+          </div>
+          {sys && <Lock size={15} className="text-base-content/50 mt-1 shrink-0" aria-label="Protégé : lecture seule" />}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <Pastille>{l.client.bearer_only ? <ServerCog size={11} /> : l.client.public ? <Globe size={11} /> : <KeyRound size={11} />}{typeClient(l)}</Pastille>
+          <Pastille>{l.client.protocole}</Pastille>
+          <Pastille ton={l.client.actif ? "ok" : "ghost"}><span className={`size-1.5 rounded-full ${l.client.actif ? "bg-success" : "bg-base-content/40"}`} />{l.client.actif ? "actif" : "désactivé"}</Pastille>
+          {l.client.compte_de_service && <Pastille titre="Compte de service activé"><Bot size={11} />service</Pastille>}
+        </div>
+        <Redirections urls={l.client.redirections} />
+        {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-warning" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
+        {(ressource || famille === "non_lie") && (
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-base-300/70 min-h-9">
+            {ressource
+              ? <Link className="inline-flex items-center gap-1.5 text-xs link link-hover min-w-0" to={`/diagramme?focus=${encodeURIComponent(ressource)}`} data-testid="ressource-liee">
+                  <StackIcon stack={ressource} server={ressource.split("/")[0]} size={14} /><span className="font-mono truncate">{ressource}</span><Network size={11} className="text-base-content/40 shrink-0" />
+                </Link>
+              : <span className="text-xs text-base-content/50" data-testid="ressource-liee">Aucune ressource liée</span>}
+            {famille === "non_lie" && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="tooltip tooltip-left" data-tip="Suppression indisponible : l'écriture n'existe pas encore"><button className="btn btn-sm btn-ghost btn-square" disabled aria-label={`Supprimer ${l.client.client_id} (indisponible)`}><Trash2 size={14} /></button></span>
+                {peutLier
+                  ? <button className="btn btn-sm btn-primary btn-soft" onClick={onLier} data-testid={`lier-${l.client.client_id}`}><Link2 size={14} /> Lier</button>
+                  : <span className="tooltip tooltip-left" data-tip="Droit opérateur Keycloak requis"><button className="btn btn-sm btn-soft" disabled><Link2 size={14} /> Lier</button></span>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function SqueletteCartes({ n = 6 }: { n?: number }) {
+  return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true" aria-label="Chargement">{Array.from({ length: n }, (_, i) => (
+    <div key={i} className="card bg-base-100 border border-base-300 border-l-4 border-l-base-300"><div className="card-body p-4 gap-3">
+      <div className="flex gap-3"><div className="skeleton size-11 rounded-xl" /><div className="flex-1 space-y-2"><div className="skeleton h-4 w-2/3" /><div className="skeleton h-3 w-1/2" /></div></div>
+      <div className="flex gap-1.5"><div className="skeleton h-5 w-16" /><div className="skeleton h-5 w-12" /><div className="skeleton h-5 w-14" /></div>
+    </div></div>
+  ))}</div>;
+}
+
+export function EtatVide({ icone: Icone, titre, texte }: { icone: typeof AppWindow; titre: string; texte: React.ReactNode }) {
+  return (
+    <div className="rounded-box border border-dashed border-base-300 bg-base-100/50 px-6 py-10 text-center" data-testid="etat-vide">
+      <div className="mx-auto grid place-items-center size-12 rounded-full bg-base-200 text-base-content/60"><Icone size={22} /></div>
+      <p className="mt-3 font-medium">{titre}</p>
+      <p className="mt-1 text-sm text-base-content/60 max-w-md mx-auto">{texte}</p>
+    </div>
+  );
+}
