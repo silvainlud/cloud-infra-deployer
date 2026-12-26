@@ -54,7 +54,7 @@ avant l'étape correspondante (voir « Découpage »).
 
 | Option | Pour | Contre |
 |---|---|---|
-| **Un fichier `keycloak.yaml` par stack** (`src/<serveur>/<stack>/keycloak.yaml`) + un fichier central de garde-fous (recommandée) | le client est à côté de la stack qui le consomme, lié par le `.coolify.yaml` ; remplace progressivement `KEYCLOAK-CLIENT.md` (qui reste la doc humaine) | plusieurs fichiers à valider (un schéma JSON et une commande `valider-keycloak` suffisent) |
+| **Un fichier `keycloak.yaml` par stack** (`src/<serveur>/<stack>/keycloak.yaml`) + un fichier central de garde-fous (recommandée) | le client est à côté de la stack qui le consomme, lié par le `.coolify.yaml` ; remplace `KEYCLOAK-CLIENT.md`, qui a vocation à **disparaître** (`keycloak.yaml` est la seule source de vérité ; ils sont supprimés stack par stack une fois le `keycloak.yaml` complet (rôles et mappers compris) et les liens des README corrigés ; pas de génération de documentation à partir du yaml) | plusieurs fichiers à valider (un schéma JSON et une commande `valider-keycloak` suffisent) |
 | Un fichier unique | tout au même endroit | gros fichier, conflits, éloigné de la stack |
 
 Le **fichier central** `src/project/deployer/config/keycloak.yaml` ne déclare pas de clients : il liste les realms couverts, l'URL de Keycloak, les clients d'accès (noms, jamais de secret), des protections **supplémentaires** et les seuils de validation supplémentaire (§5.3).
@@ -196,7 +196,7 @@ clients:
 6. Les URL sont **résolues avant** la validation de politique du §5.3 (pas de joker, pas de `http` hors localhost, refus de `..` et `//`) ; le plan et le diff affichent toujours les **URL absolues résolues**, jamais la forme abrégée seule.
 7. Forme courte : `redirection: /chemin` (une seule) est acceptée à la place de `redirections: [...]`.
 
-(`deployer` est un client **système** : l'exemple ci-dessus ne sera donc pas appliqué ; le deployer le signale. L'interface se documente toujours dans `KEYCLOAK-CLIENT.md`.)
+(`deployer` est un client **système** : l'exemple ci-dessus ne sera donc pas appliqué ; le deployer le signale. Sa création manuelle sera documentée dans `KEYCLOAK-ACCES.md` ou le README du deployer.)
 
 Mapper complet, quand l'abrégé ne suffit pas :
 
@@ -467,8 +467,8 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 10. **Suppression d'un client lié à une stack déployée** — **Décidé le 26/12** : avertir seulement (confirmation forte, variable signalée « secret orphelin », pas de blocage). Question initiale : exiger que la ressource Coolify liée soit arrêtée ou que la variable de secret soit vidée au préalable ?
 11. **Rotation** — **Décidé le 26/12** : coupure courte acceptée (redéploiement) ; la politique `secret-rotation` reste une piste ultérieure. Question initiale : acceptable avec coupure courte (redéploiement), ou veux-tu la politique `secret-rotation` de Keycloak (à tester) ?
 12. **Confirmation par PR** — **Décidé le 26/12** : non, le plan relu et confirmé dans l'interface suffit. Question initiale : certains changements (redirections) doivent-ils passer par une pull request revue avant d'être **plan-ables**, comme Confirmations, ou la relecture du diff dans l'interface suffit-elle ?
-13. **Client `deployer`** — **Décidé le 26/12** : oui, création manuelle, client système documenté (§5.2). Question initiale : le client de connexion à l'interface est système donc non géré par le deployer : accepté (création manuelle, documentée) ?
-14. **Mention dans la doc** — **Décidé le 26/12** : oui, génération depuis `keycloak.yaml` plus tard (évolution ultérieure). Question initiale : `KEYCLOAK-CLIENT.md` par stack reste la documentation humaine ; faut-il la générer depuis `keycloak.yaml` plus tard ?
+13. **Client `deployer`** — **Décidé le 26/12** : oui, création manuelle, client système, sa création manuelle étant documentée dans `KEYCLOAK-ACCES.md` ou le README du deployer, plus dans un `KEYCLOAK-CLIENT.md` (§5.2). Question initiale : le client de connexion à l'interface est système donc non géré par le deployer : accepté (création manuelle, documentée) ?
+14. **Mention dans la doc** — **Décidé le 26/12** : les `KEYCLOAK-CLIENT.md` ont vocation à **disparaître** : `keycloak.yaml` devient la seule source de vérité de la configuration d'un client ; ils sont supprimés stack par stack une fois le `keycloak.yaml` complet (rôles et mappers compris) et les liens des README corrigés (pas de suppression maintenant) ; pas de génération de documentation à partir du yaml (remplace la décision précédente « génération plus tard »).
 15. **Échec partiel d'une injection multi-ressources** — **Décidé le 26/12** : reprise automatique : en cas d'échec d'écriture d'un secret sur une ressource parmi plusieurs, la tâche **réessaie automatiquement** la ressource en échec (3 tentatives par défaut, délai croissant, dans la même tâche), sans retour arrière sur les ressources déjà écrites ; le secret n'est jamais conservé : il est relu depuis Keycloak à chaque tentative. Si les tentatives échouent, la tâche se termine en échec, la ressource est affichée `divergent` et l'interface propose un bouton « Reprendre » (opérateur Keycloak) qui relance seulement les écritures manquantes ; jamais de reprise en tâche de fond ni par minuteur (rien ne se déclenche hors interface). Question initiale : si l'écriture réussit sur une ressource et échoue sur l'autre, état `divergent` affiché et reprise manuelle, ou retour arrière du secret ?
 16. **Nomenclature cible des `client_id`** : à définir plus tard (les noms courts `dozzle`, `wallos` sont évoqués). Les noms actuels restent en vigueur jusque-là, utilisés tels quels dans les `keycloak.yaml` (Annexe A, point 9).
 
