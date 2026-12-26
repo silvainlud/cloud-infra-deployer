@@ -4,12 +4,13 @@
 // Aucun secret n'existe dans les données reçues.
 import { Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
+import DrawerClient from "./KeycloakDrawer";
 import { CarteClient, CarteRessource, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import { BarreBrouillon } from "../components/ValidationBrouillon";
 import DroitAucun from "./KeycloakDroit";
@@ -122,7 +123,11 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
     const explication = !estAdmin ? "Réservé à l'administrateur Keycloak" : mode !== "ecriture" ? "Mode écriture requis (DEPLOYER_KEYCLOAK_MODE=ecriture)" : "";
     return { action, actif: estAdmin && mode === "ecriture", explication, onClick: () => onAdmin({ action, realm: r.realm, ligne: l }) };
   };
-  const carte = (l: LigneClient) => <CarteClient key={l.client.uuid} l={l} famille={famille(l)} peutLier={peutLier} variables={duRealm.filter((v) => v.client_id === l.client.client_id)} onLier={() => onLier({ realm: r.realm, client_id: l.client.client_id })} admin={actionAdmin(l)} />;
+  const [sp, setSp] = useSearchParams();
+  const ouvrir = (id: string) => setSp((p) => { const n = new URLSearchParams(p); n.set("client", id); return n; });
+  const fermer = () => setSp((p) => { const n = new URLSearchParams(p); n.delete("client"); return n; }, { replace: true });
+  const choisi = r.clients.find((x) => x.client.client_id === sp.get("client"));
+  const carte = (l: LigneClient) => <CarteClient key={l.client.uuid} onOuvrir={ouvrir} l={l} famille={famille(l)} peutLier={peutLier} variables={duRealm.filter((v) => v.client_id === l.client.client_id)} onLier={() => onLier({ realm: r.realm, client_id: l.client.client_id })} admin={actionAdmin(l)} />;
   const rien = !r.erreur && affiches.length === 0;
   const aide = r.erreur ? indice(r.erreur) : null;
   return (
@@ -167,7 +172,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
             {ressourcesTriees.length > 0 && (
               <Section id="onglet-ressources" icone={Boxes} titre="Ressources" n={ressourcesTriees.length} ton="text-success">
                 <div className={GRILLE_DENSE} data-testid="grille-ressources">
-                  {ressourcesTriees.map(([res, ls]) => <CarteRessource key={res} ressource={res} clients={ls.map((l) => ({ l, famille: famille(l), variables: duRealm.filter((v) => v.client_id === l.client.client_id), admin: actionAdmin(l) }))} />)}
+                  {ressourcesTriees.map(([res, ls]) => <CarteRessource key={res} onOuvrir={ouvrir} ressource={res} clients={ls.map((l) => ({ l, famille: famille(l), variables: duRealm.filter((v) => v.client_id === l.client.client_id), admin: actionAdmin(l) }))} />)}
                 </div>
               </Section>
             )}
@@ -185,6 +190,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
             )}
           </div>
         ))}
+      {choisi && <DrawerClient key={choisi.client.uuid} item={{ l: choisi, famille: famille(choisi), variables: duRealm.filter((v) => v.client_id === choisi.client.client_id), admin: actionAdmin(choisi), peutLier, onLier: () => onLier({ realm: r.realm, client_id: choisi.client.client_id }) }} onFermer={fermer} />}
     </section>
   );
 }

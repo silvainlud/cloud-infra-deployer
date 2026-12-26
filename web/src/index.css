@@ -126,3 +126,13 @@
 .keycloak-url { display: inline-flex; align-items: center; gap: .25rem; max-width: 100%; border-radius: 9999px; padding: .1rem .2rem .1rem .6rem; font-size: .72rem; background: var(--color-base-200); border: 1px solid var(--color-base-300); }
 .keycloak-legende { display: inline-flex; align-items: center; gap: .35rem; border-radius: 9999px; padding: .15rem .65rem; font-size: .75rem; font-weight: 500; }
 .keycloak-puce { border-left: 3px solid var(--keycloak-puce, var(--color-base-300)); padding: .25rem .6rem; font-size: .75rem; border-radius: 0 .5rem .5rem 0; background: color-mix(in oklab, var(--keycloak-puce, var(--color-base-300)) 10%, var(--color-base-100)); }
+
+/* Drawer de consultation d'un client Keycloak (panneau latéral droit, plein écran sur mobile) */
+.keycloak-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(34rem, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; padding: 0; border: 0; background: var(--color-base-100); color: var(--color-base-content); box-shadow: -12px 0 32px -12px rgb(0 0 0 / .55); animation: keycloak-drawer-entree .22s ease-out; }
+.keycloak-drawer::backdrop { background: rgb(0 0 0 / .5); }
+.keycloak-drawer-panneau { display: flex; flex-direction: column; height: 100%; }
+.keycloak-drawer-entete { position: sticky; top: 0; z-index: 1; display: flex; align-items: flex-start; gap: .75rem; padding: 1rem; background: color-mix(in oklab, var(--color-primary) 10%, var(--color-base-100)); border-bottom: 1px solid var(--color-base-300); }
+.keycloak-drawer-corps { flex: 1; overflow-y: auto; padding: 1rem; display: grid; gap: .75rem; align-content: start; overscroll-behavior: contain; }
+.keycloak-drawer-pied { display: flex; justify-content: flex-end; gap: .5rem; padding: .75rem 1rem; border-top: 1px solid var(--color-base-300); background: var(--color-base-100); }
+@keyframes keycloak-drawer-entree { from { transform: translateX(100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .keycloak-drawer { animation: none; } }
