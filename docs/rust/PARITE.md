@@ -27,7 +27,7 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
 | `serve`, `sante`, `version` | `web::main`, `cli::health` | `cli::tests` |
 | Journal d'audit, corps refusés (`journaliserCorps`), champs inconnus des crons | `TracingJournal`, `body_refusal`, `warn_unknown_fields` | tests de la gateway |
 | État persistant (`DEPLOY_STATE_DIR`, runs JSON) | SQLite : runs, état, **opérations Traefik/crons/sauvegardes** | `adapters/tests/sqlite_store.rs` |
-| `Dockerfile`, `Dockerfile.writer` | `deploy/Dockerfile`, `deploy/Dockerfile.writer` (construites en CI) | job `image` de `ci.yml` |
+| `Dockerfile`, `Dockerfile.writer` | `deploy/Dockerfile`, `deploy/Dockerfile.writer` (construites en CI) | jobs `image-go` et `image-rs` de `ci.yml` |
 | CI Go | `ci.yml` : jobs `rust` et `web` en plus du Go | — |
 
 ## Écarts restants
