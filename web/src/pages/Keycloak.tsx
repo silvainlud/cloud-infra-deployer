@@ -11,7 +11,7 @@ import { useAsync } from "../hooks";
 import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
 import { CarteClient, CarteRessource, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
-import ValidationBrouillon from "../components/ValidationBrouillon";
+import { BarreBrouillon } from "../components/ValidationBrouillon";
 import KeycloakPlan from "./KeycloakPlan";
 import KeycloakPlanWizard from "./KeycloakPlanWizard";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
@@ -235,9 +235,7 @@ export default function Keycloak() {
     ["tout", "Tous", Boxes, null], ["a_examiner", "À examiner", ShieldAlert, compte("a_examiner")], ["non_lies", "Non liés", Unlink, compte("non_lie")],
     ["geres", "Liés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
   ];
-  const barre = brouillon.data && <ValidationBrouillon titre="Liens Keycloak" suivi={brouillon.data.suivi} canEdit={peutLier}
-    elements={brouillon.data.fichiers.map((f) => ({ id: f.fichier, titre: f.fichier, detail: f.liens.join(", ") }))}
-    retirer={async (id) => { await keycloakApi.retirerBrouillon(id); await brouillon.reload(); }} creer={keycloakApi.proposerPr} apresCreation={() => brouillon.reload()} />;
+  const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={brouillon.data.suivi.total} vers="/keycloak/valider" />;
   if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;
   if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
