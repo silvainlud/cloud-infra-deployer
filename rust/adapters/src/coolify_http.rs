@@ -17,7 +17,14 @@ pub struct TeamAccess {
 pub struct HttpCoolify {
     teams: BTreeMap<String, TeamAccess>,
     http: reqwest::Client,
+    /// Lecture détaillée par équipe, gardée quelques secondes : la page lance plusieurs lectures à la fois et Coolify limite le débit (429).
+    observed_cache:
+        tokio::sync::Mutex<BTreeMap<(String, &'static str), (std::time::Instant, Vec<Observed>)>>,
+    /// Attente de base avant de réessayer après un 429 (doublée à chaque essai, avec un peu de gigue).
+    retry_base: Duration,
 }
+
+const OBSERVED_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 struct Item {
@@ -149,7 +156,17 @@ impl HttpCoolify {
             .timeout(Duration::from_secs(20))
             .build()
             .expect("client HTTP");
-        Self { teams, http }
+        Self {
+            teams,
+            http,
+            observed_cache: Default::default(),
+            retry_base: Duration::from_secs(1),
+        }
+    }
+
+    pub fn with_retry_base(mut self, base: Duration) -> Self {
+        self.retry_base = base;
+        self
     }
 
     /// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` pour chaque équipe demandée (convention du proxy Go).
@@ -184,18 +201,43 @@ impl HttpCoolify {
         a: &TeamAccess,
         path: &str,
     ) -> Result<T, String> {
-        let resp = self
-            .http
-            .get(format!("{}{}", a.base, path))
-            .bearer_auth(&a.token)
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .map_err(|e| format!("GET {path} : réseau ({})", crate::backup_http::cause(e)))?;
+        let mut attempt = 0;
+        let resp = loop {
+            let resp = self
+                .http
+                .get(format!("{}{}", a.base, path))
+                .bearer_auth(&a.token)
+                .header("Accept", "application/json")
+                .send()
+                .await
+                .map_err(|e| format!("GET {path} : réseau ({})", crate::backup_http::cause(e)))?;
+            // 429 : limite de débit de Coolify. Retry-After (au plus 10 s) sinon attente doublée à chaque essai, avec gigue ; 3 reprises.
+            if resp.status().as_u16() == 429 && attempt < 3 {
+                let jitter = u64::from(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.subsec_nanos()),
+                ) % 250;
+                let wait = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(|s| Duration::from_secs(s.min(10)))
+                    .unwrap_or(self.retry_base * 2u32.pow(attempt))
+                    + Duration::from_millis(jitter).min(self.retry_base);
+                attempt += 1;
+                tokio::time::sleep(wait).await;
+                continue;
+            }
+            break resp;
+        };
         let code = resp.status();
         if !code.is_success() {
             let hint = if code.as_u16() == 403 {
                 " (liste d'IP autorisées de Coolify ?)"
+            } else if code.as_u16() == 429 {
+                " : Coolify limite le débit des requêtes, attendez quelques secondes avant de réessayer"
             } else {
                 ""
             };
@@ -340,6 +382,9 @@ impl CoolifyReader for HttpCoolify {
 
     async fn observed(&self, teams: &[String]) -> ObservedInventory {
         let mut inv = ObservedInventory::default();
+        // Un seul listing par équipe et par type, gardé OBSERVED_TTL et partagé par tous les appelants (contrôle, liste de choix,
+        // aperçu). Le verrou est tenu pendant la lecture : deux demandes simultanées n'en font qu'une, sans rafale vers Coolify.
+        let mut cache = self.observed_cache.lock().await;
         for t in teams {
             let Some(access) = self.teams.get(t) else {
                 inv.unreachable.insert(
@@ -348,45 +393,70 @@ impl CoolifyReader for HttpCoolify {
                 );
                 continue;
             };
-            let mut found = vec![];
-            let mut err = None;
-            for (path, kind) in [
-                ("/api/v1/applications", CoolifyKind::Application),
-                ("/api/v1/services", CoolifyKind::Service),
-                ("/api/v1/databases", CoolifyKind::Database),
+            let mut envs = None;
+            let mut failure = None;
+            for (path, kind, id) in [
+                (
+                    "/api/v1/applications",
+                    CoolifyKind::Application,
+                    "application",
+                ),
+                ("/api/v1/services", CoolifyKind::Service, "service"),
+                ("/api/v1/databases", CoolifyKind::Database, "database"),
             ] {
+                let key = (t.clone(), id);
+                if let Some((at, res)) = cache.get(&key) {
+                    if at.elapsed() < OBSERVED_TTL {
+                        inv.resources.extend(res.iter().cloned());
+                        continue;
+                    }
+                }
                 match self.get_json::<Vec<Item>>(access, path).await {
-                    Ok(v) => found.extend(v.into_iter().map(|i| (kind, i))),
+                    Ok(items) => {
+                        if envs.is_none() {
+                            envs = Some(self.environment_names(access).await);
+                        }
+                        let envs = envs.as_ref().expect("lu ci-dessus");
+                        let fresh: Vec<Observed> = items
+                            .into_iter()
+                            .map(|i| {
+                                let (project, environment) =
+                                    match i.environment_id.and_then(|id| envs.get(&id)) {
+                                        Some((p, e)) => (Some(p.clone()), Some(e.clone())),
+                                        None => (None, None),
+                                    };
+                                Observed {
+                                    team: t.clone(),
+                                    server: i.server_name(),
+                                    base_directory: i
+                                        .base_directory
+                                        .clone()
+                                        .filter(|_| kind == CoolifyKind::Application),
+                                    compose_location: i.docker_compose_location.clone(),
+                                    uuid: i.uuid,
+                                    name: i.name,
+                                    kind,
+                                    project,
+                                    environment,
+                                }
+                            })
+                            .collect();
+                        inv.resources.extend(fresh.iter().cloned());
+                        cache.insert(key, (std::time::Instant::now(), fresh));
+                    }
                     Err(e) => {
-                        err = Some(e);
-                        break;
+                        // Échec d'un type : la dernière lecture réussie (même périmée) vaut mieux que rien ; sans elle, l'équipe
+                        // est dite illisible mais les ressources des autres types restent proposées.
+                        if let Some((_, res)) = cache.get(&key) {
+                            inv.resources.extend(res.iter().cloned());
+                        } else {
+                            failure.get_or_insert(e);
+                        }
                     }
                 }
             }
-            if let Some(e) = err {
+            if let Some(e) = failure {
                 inv.unreachable.insert(t.clone(), e);
-                continue;
-            }
-            let envs = self.environment_names(access).await;
-            for (kind, i) in found {
-                let (project, environment) = match i.environment_id.and_then(|id| envs.get(&id)) {
-                    Some((p, e)) => (Some(p.clone()), Some(e.clone())),
-                    None => (None, None),
-                };
-                inv.resources.push(Observed {
-                    team: t.clone(),
-                    server: i.server_name(),
-                    base_directory: i
-                        .base_directory
-                        .clone()
-                        .filter(|_| kind == CoolifyKind::Application),
-                    compose_location: i.docker_compose_location.clone(),
-                    uuid: i.uuid,
-                    name: i.name,
-                    kind,
-                    project,
-                    environment,
-                });
             }
         }
         inv
@@ -580,6 +650,98 @@ mod tests {
         assert_eq!(
             (svc.server.as_deref(), svc.base_directory.as_deref()),
             (Some("data2"), None)
+        );
+    }
+
+    /// Serveur qui répond 429 aux `n` premières requêtes de chaque chemin, puis 200.
+    fn serve_limited(
+        n: usize,
+        routes: Vec<(&'static str, &'static str)>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        std::thread::spawn(move || {
+            let mut seen: std::collections::HashMap<String, usize> = Default::default();
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                let mut buf = [0u8; 4096];
+                let k = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..k]).to_string();
+                let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+                h.fetch_add(1, Ordering::SeqCst);
+                let c_n = seen.entry(path.clone()).or_insert(0);
+                *c_n += 1;
+                let (code, body) = if *c_n <= n {
+                    ("429 Too Many Requests", "{}")
+                } else {
+                    routes
+                        .iter()
+                        .find(|(p, _)| *p == path)
+                        .map_or(("404 Not Found", "{}"), |(_, b)| ("200 OK", *b))
+                };
+                let _ = c.write_all(format!("HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        (base, hits)
+    }
+
+    fn client(base: String) -> HttpCoolify {
+        HttpCoolify::new(
+            [(
+                "projet".to_string(),
+                TeamAccess {
+                    base,
+                    token: "t".into(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+        )
+        .with_retry_base(Duration::from_millis(5))
+    }
+
+    const LISTINGS: [(&str, &str); 4] = [
+        (
+            "/api/v1/applications",
+            r#"[{"uuid":"app-1","name":"a","environment_id":7}]"#,
+        ),
+        ("/api/v1/services", "[]"),
+        ("/api/v1/databases", "[]"),
+        ("/api/v1/projects", "[]"),
+    ];
+
+    #[tokio::test]
+    async fn a_429_is_retried_with_a_wait_and_the_listing_then_succeeds() {
+        let (base, _) = serve_limited(2, LISTINGS.to_vec());
+        let inv = client(base).observed(&["projet".into()]).await;
+        assert!(inv.unreachable.is_empty(), "{:?}", inv.unreachable);
+        assert_eq!(inv.resources.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_persistent_429_names_the_rate_limit_in_french() {
+        let (base, _) = serve_limited(usize::MAX, vec![]);
+        let inv = client(base).observed(&["projet".into()]).await;
+        let m = &inv.unreachable["projet"];
+        assert!(m.contains("429") && m.contains("limite le débit"), "{m}");
+    }
+
+    #[tokio::test]
+    async fn concurrent_and_repeated_reads_share_one_listing_per_type() {
+        let (base, hits) = serve_limited(0, LISTINGS.to_vec());
+        let c = client(base);
+        let t = ["projet".to_string()];
+        let _ = tokio::join!(c.observed(&t), c.observed(&t), c.observed(&t));
+        let first = hits.load(std::sync::atomic::Ordering::SeqCst);
+        let _ = c.observed(&t).await;
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), first);
+        assert_eq!(
+            first, 4,
+            "applications, services, databases et projets, une fois chacun"
         );
     }
 }
