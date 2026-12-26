@@ -3,8 +3,10 @@
 //! Spécification : `docs/rust/KEYCLOAK-CLIENTS.md`. Rien ici ne fait d'entrée/sortie : la lecture de Keycloak est un port de la couche
 //! application, la lecture des fichiers un adaptateur.
 
+mod audit;
 mod central;
 mod classify;
+mod ecriture;
 mod observed;
 mod plan;
 mod roles;
@@ -12,11 +14,13 @@ mod secret;
 mod stack_file;
 mod validation;
 
+pub use audit::{hacher, verifier_chaine, EntreeAudit, NouvelleEntree};
 pub use central::{CentralConfig, RealmCouvert, Seuils, ACCES_CLIENT_ID_PAR_DEFAUT};
 pub use classify::{
     classify, Classe, ClientGere, Declarations, Declare, Protections, RaisonSysteme,
     BUILTIN_CLIENTS, DEPLOYER_UI_CLIENT, REALM_MASTER,
 };
+pub use ecriture::{a_creer, ClientACreer};
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
 };
@@ -36,6 +40,8 @@ pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
 pub const PIPELINE_LIEN: &str = "keycloak-lien-brouillon";
 /// Plan sans écriture (valide, lit, compare ; empreinte et expiration).
 pub const PIPELINE_PLAN: &str = "keycloak-plan";
+/// Applique un plan précis (mode écriture seulement).
+pub const PIPELINE_APPLICATION: &str = "keycloak-application";
 /// Retire le brouillon d'un fichier.
 pub const PIPELINE_LIEN_RETRAIT: &str = "keycloak-lien-retrait";
 /// Propose les liens du brouillon en une pull request cloud-infra (branche `liens-keycloak/…`).

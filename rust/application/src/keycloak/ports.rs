@@ -1,5 +1,9 @@
+use crate::AppError;
 use async_trait::async_trait;
-use deployer_domain::keycloak::{CentralConfig, ClientObserve, StackFile};
+use deployer_domain::keycloak::{
+    CentralConfig, ClientACreer, ClientGere, ClientObserve, EntreeAudit, NouvelleEntree, Souhaite,
+    StackFile,
+};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -65,4 +69,25 @@ pub struct Lien {
     pub fichier: String,
     /// `true` : simple lien (`mode: observe`) ; `false` : client géré à terme par le deployer.
     pub observe: bool,
+}
+
+/// Écriture dans Keycloak : **seul** port d'écriture, et il n'accepte que des types construits par `classify` / `a_creer`
+/// (jamais un client système, non lié ou à examiner). Le mode d'écriture, le plan et l'audit sont contrôlés par le service.
+#[async_trait]
+pub trait KeycloakWriter: Send + Sync {
+    async fn creer(&self, client: &ClientACreer, voulu: &Souhaite) -> Result<(), KeycloakError>;
+    async fn mettre_a_jour(
+        &self,
+        client: &ClientGere,
+        voulu: &Souhaite,
+    ) -> Result<(), KeycloakError>;
+}
+
+/// Journal d'audit append-only chaîné par hachage (voir `deployer_domain::keycloak::audit`). Aucune méthode de modification.
+pub trait AuditStore: Send + Sync {
+    fn ajouter(&self, e: &NouvelleEntree) -> Result<EntreeAudit, AppError>;
+    /// Les `limite` dernières entrées, de la plus récente à la plus ancienne.
+    fn dernieres(&self, limite: usize) -> Result<Vec<EntreeAudit>, AppError>;
+    /// Vérifie le chaînage complet ; `Err(id)` : première entrée altérée.
+    fn verifier(&self) -> Result<Result<(), i64>, AppError>;
 }

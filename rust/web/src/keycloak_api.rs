@@ -11,11 +11,14 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use deployer_adapters::{FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteLinkDraftStore};
+use deployer_adapters::{
+    FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteKcAudit, SqliteLinkDraftStore,
+};
 use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
-    KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
-    KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
+    AuditStore, KeycloakApplyPipeline, KeycloakLinkDrafts, KeycloakLinkPipeline,
+    KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline, KeycloakReadPipeline,
+    KeycloakReader, KeycloakService,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -30,6 +33,8 @@ pub struct KeycloakWeb {
     pub service: Arc<KeycloakService>,
     /// Brouillon des liens (keycloak.yaml) et suivi de sa pull request.
     pub brouillon: Arc<KeycloakLinkDrafts>,
+    /// Journal d'audit des écritures (lecture réservée à l'administrateur Keycloak).
+    pub audit: Arc<dyn AuditStore>,
     pub suivi: Arc<ComplianceService>,
     pub policy: KeycloakPolicy,
 }
@@ -53,16 +58,21 @@ pub fn build(
     env: EnvLookup,
 ) -> Result<Arc<KeycloakWeb>, String> {
     let mode = Mode::parse(env("DEPLOYER_KEYCLOAK_MODE").as_deref())?;
-    let reader: Arc<dyn KeycloakReader> = Arc::new(HttpKeycloak::new(env.clone()));
+    let http = Arc::new(HttpKeycloak::new(env.clone()));
+    let reader: Arc<dyn KeycloakReader> = http.clone();
+    let audit = Arc::new(SqliteKcAudit::new(db.clone()));
     let config = Arc::new(FsKeycloakConfig::new(infra_dir));
-    let service = Arc::new(KeycloakService::new(
-        mode,
-        reader,
-        config.clone(),
-        repo,
-        Arc::new(SystemClock),
-        vec![],
-    ));
+    let service = Arc::new(
+        KeycloakService::new(
+            mode,
+            reader,
+            config.clone(),
+            repo,
+            Arc::new(SystemClock),
+            vec![],
+        )
+        .avec_ecriture(http, audit.clone()),
+    );
     let brouillon = Arc::new(KeycloakLinkDrafts::new(
         service.clone(),
         Arc::new(SqliteLinkDraftStore::keycloak(db)),
@@ -83,6 +93,7 @@ pub fn build(
     Ok(Arc::new(KeycloakWeb {
         service,
         brouillon,
+        audit,
         suivi,
         policy: KeycloakPolicy {
             operator_groups: liste(
@@ -102,6 +113,9 @@ pub fn build(
 pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistry {
     registry
         .with(Arc::new(KeycloakReadPipeline {
+            service: kc.service.clone(),
+        }))
+        .with(Arc::new(KeycloakApplyPipeline {
             service: kc.service.clone(),
         }))
         .with(Arc::new(KeycloakPlanPipeline {
@@ -150,6 +164,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/keycloak/liens", get(liens))
         .route("/api/keycloak/brouillon", get(brouillon))
         .route("/api/keycloak/plan", get(plan))
+        .route("/api/keycloak/audit", get(audit))
 }
 
 fn actif(st: &Shared) -> Result<&Arc<KeycloakWeb>, ApiError> {
@@ -223,4 +238,16 @@ async fn plan(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value>
     let p = kc.service.dernier_plan();
     let expire = p.as_ref().map(|p| p.expire(chrono::Utc::now()));
     Ok(Json(json!({"plan": p, "expire": expire})))
+}
+
+/// Journal d'audit des écritures : réservé à l'administrateur Keycloak (§8.4). Indique aussi si la chaîne de hachage est intacte.
+async fn audit(State(st): State<Shared>, Authed(s): Authed) -> Result<Json<Value>, ApiError> {
+    let kc = actif(&st)?;
+    authorize(&st, &s, Requirement::Keycloak(KeycloakRole::Admin))?;
+    let entrees = kc.audit.dernieres(200)?;
+    let chaine = match kc.audit.verifier()? {
+        Ok(()) => json!({"intacte": true}),
+        Err(id) => json!({"intacte": false, "premiere_alteree": id}),
+    };
+    Ok(Json(json!({"entrees": entrees, "chaine": chaine})))
 }

@@ -133,6 +133,7 @@ fn env(mode: Mode) -> Env {
     ));
     let kcweb = Arc::new(KeycloakWeb {
         service,
+        audit: Arc::new(MemAudit::default()),
         brouillon,
         suivi,
         policy: KeycloakPolicy {
@@ -491,6 +492,43 @@ async fn le_plan_exige_le_droit_keycloak_et_ne_s_expose_pas_sur_github() {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert!(v["plan"].is_null());
+}
+
+#[tokio::test]
+async fn l_application_exige_le_droit_keycloak_le_mode_ecriture_et_l_audit_est_reserve_a_l_admin() {
+    let e = env(Mode::Lecture);
+    let params = json!({"empreinte": "a".repeat(64)});
+    for cookie in [&e.lecteur, &e.op_deployer] {
+        let (s, _) = lancer(&e, cookie, "keycloak-application", params.clone()).await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+    }
+    let (s, _) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-application",
+        json!({"empreinte": "zz"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-application", params).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["erreur"]["code"], "mode_ecriture_requis");
+    assert!(
+        e.kc.appels().is_empty(),
+        "aucune lecture ni écriture hors mode écriture"
+    );
+    // journal : ni le lecteur ni l'opérateur
+    for cookie in [&e.lecteur, &e.op_keycloak] {
+        let (s, _) = envoyer(
+            &e.ui,
+            "GET",
+            "/api/keycloak/audit",
+            (None, Some(cookie)),
+            None,
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+    }
 }
 
 #[tokio::test]

@@ -58,6 +58,8 @@ struct Env {
     service: KeycloakService,
     kc: Arc<FakeKeycloak>,
     config: Arc<FakeConfigSource>,
+    writer: Arc<FakeWriter>,
+    audit: Arc<MemAudit>,
 }
 
 impl Env {
@@ -118,10 +120,17 @@ fn env(mode: Mode) -> Env {
         Arc::new(SystemClock),
         vec![],
     );
+    let (writer, audit) = (
+        Arc::new(FakeWriter::default()),
+        Arc::new(MemAudit::default()),
+    );
+    let service = service.avec_ecriture(writer.clone(), audit.clone());
     Env {
         service,
         kc,
         config,
+        writer,
+        audit,
     }
 }
 
@@ -326,4 +335,144 @@ async fn le_plan_ne_calcule_que_sans_ecrire_et_refuse_un_depot_invalide() {
         env(Mode::Off).service.planifier().await.unwrap_err(),
         LienError::ModeOff
     );
+}
+
+const GERE: &str = "version: 1\nclients:\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}}\n  - {id: nouveau, realm: Silvain.Eu, client_id: nouveau, profil: spa-public-pkce, urls: {racine: 'https://n.silvain.eu', redirections: [/cb]}}\n";
+
+fn prepare(mode: Mode) -> Env {
+    let e = env(mode);
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(GERE).unwrap();
+    e
+}
+
+#[tokio::test]
+async fn l_application_est_refusee_hors_mode_ecriture() {
+    let e = prepare(Mode::Lecture);
+    let p = e.service.planifier().await.unwrap();
+    assert_eq!(
+        e.service
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::ModeNonEcriture
+    );
+    assert!(e.writer.appels().is_empty() && e.audit.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn un_plan_s_applique_une_fois_avec_audit_chaine() {
+    let e = prepare(Mode::Ecriture);
+    let p = e.service.planifier().await.unwrap();
+    assert_eq!(p.changements(), 2);
+    // empreinte inconnue : refus
+    assert_eq!(
+        e.service
+            .appliquer(&"0".repeat(64), false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::PlanAbsent
+    );
+    let faits = e
+        .service
+        .appliquer(&p.empreinte, false, "ludwig", "op")
+        .await
+        .unwrap();
+    assert_eq!(faits.len(), 2);
+    let mut appels = e.writer.appels();
+    appels.sort();
+    assert_eq!(
+        appels,
+        vec![
+            "creer Silvain.Eu/nouveau",
+            "mettre_a_jour Silvain.Eu/dozzle"
+        ]
+    );
+    // audit : début, 2 × (tentative, ok), fin ; chaîne intacte
+    let a = e.audit.dernieres(20).unwrap();
+    assert_eq!(a.len(), 6);
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+    assert!(a
+        .iter()
+        .all(|x| x.entree.acteur == "ludwig" && x.entree.plan == p.empreinte));
+    // une seule application par plan
+    assert_eq!(
+        e.service
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::PlanDejaApplique
+    );
+    assert_eq!(e.writer.appels().len(), 2);
+}
+
+#[tokio::test]
+async fn un_plan_perime_est_refuse_sans_rien_ecrire() {
+    let e = prepare(Mode::Ecriture);
+    let p = e.service.planifier().await.unwrap();
+    // le dépôt change entre le plan et l'application
+    e.config.0.lock().unwrap().stacks[0].contenu =
+        StackFile::from_yaml(&GERE.replace("/cb]", "/cb2]")).unwrap();
+    assert_eq!(
+        e.service
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::PlanPerime
+    );
+    assert!(e.writer.appels().is_empty());
+    assert_ne!(e.service.dernier_plan().unwrap().empreinte, p.empreinte);
+}
+
+#[tokio::test]
+async fn au_dela_du_seuil_la_confirmation_forte_est_requise() {
+    let e = prepare(Mode::Ecriture);
+    let mut yaml = String::from("version: 1\nclients:\n");
+    for i in 0..11 {
+        yaml.push_str(&format!(
+            "  - {{id: c{i}, realm: Silvain.Eu, client_id: c{i}, profil: service}}\n"
+        ));
+    }
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(&yaml).unwrap();
+    let p = e.service.planifier().await.unwrap();
+    assert_eq!(p.changements(), 11);
+    assert!(matches!(
+        e.service
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::ConfirmationRequise { n: 11, seuil: 10 }
+    ));
+    assert!(e.writer.appels().is_empty());
+    assert_eq!(
+        e.service
+            .appliquer(&p.empreinte, true, "x", "op")
+            .await
+            .unwrap()
+            .len(),
+        11
+    );
+}
+
+#[tokio::test]
+async fn un_echec_arrete_l_application_le_journalise_et_ne_consomme_pas_le_plan() {
+    let e = prepare(Mode::Ecriture);
+    *e.writer.echec_sur.lock().unwrap() = Some("nouveau".into());
+    let p = e.service.planifier().await.unwrap();
+    let err = e
+        .service
+        .appliquer(&p.empreinte, false, "x", "op")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "ecriture_echouee");
+    assert!(err.to_string().contains("nouveau"));
+    let a = e.audit.dernieres(20).unwrap();
+    assert!(a.iter().any(|x| x.entree.resultat.starts_with("echec")));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+    // le plan n'est pas marqué appliqué : on peut le reprendre une fois la cause corrigée
+    *e.writer.echec_sur.lock().unwrap() = None;
+    assert!(e
+        .service
+        .appliquer(&p.empreinte, false, "x", "op")
+        .await
+        .is_ok());
 }

@@ -120,13 +120,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 11);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 11);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 12);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 12);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 11);
+    assert_eq!(n, 12);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -154,7 +154,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 11);
+    assert_eq!(db.schema_version().unwrap(), 12);
     let store = SqliteRunStore::new(db);
     // Fusion des pipelines de déploiement : l'historique de la page Applications passe sous `deploiement`.
     let fusionne = store.get("ancien-deploiement").await.unwrap().unwrap();
@@ -329,7 +329,7 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 11);
+    assert_eq!(db.schema_version().unwrap(), 12);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }
@@ -436,4 +436,46 @@ fn link_drafts_roundtrip_and_are_marked_proposed() {
     );
     store.remove("src/a/.coolify.yaml").unwrap();
     assert!(store.list().unwrap().is_empty());
+}
+
+#[test]
+fn kc_audit_est_append_only_chaine_et_detecte_l_alteration() {
+    use deployer_adapters::SqliteKcAudit;
+    use deployer_application::keycloak::AuditStore;
+    use deployer_domain::keycloak::NouvelleEntree;
+    let dir = tempfile::tempdir().unwrap();
+    let chemin = dir.path().join("d.db");
+    let db = SqliteDb::open(&chemin).unwrap();
+    let audit = SqliteKcAudit::new(db);
+    let e = |n: &str| NouvelleEntree {
+        at: chrono::Utc::now(),
+        acteur: "ludwig".into(),
+        role: "operateur".into(),
+        action: "creer".into(),
+        realm: "R".into(),
+        client_id: n.into(),
+        diff_redige: "publicClient: false → true".into(),
+        resultat: "ok".into(),
+        plan: "abc".into(),
+    };
+    for n in ["a", "b", "c"] {
+        audit.ajouter(&e(n)).unwrap();
+    }
+    assert_eq!(audit.verifier().unwrap(), Ok(()));
+    assert_eq!(audit.dernieres(2).unwrap()[0].entree.client_id, "c");
+    // les triggers refusent toute modification et toute suppression
+    let conn = rusqlite::Connection::open(&chemin).unwrap();
+    assert!(conn
+        .execute("UPDATE kc_audit SET resultat = 'x' WHERE id = 2", [])
+        .is_err());
+    assert!(conn
+        .execute("DELETE FROM kc_audit WHERE id = 2", [])
+        .is_err());
+    // une altération hors trigger (base ouverte à la main, triggers retirés) est détectée par la chaîne
+    conn.execute("DROP TRIGGER kc_audit_pas_de_modification", [])
+        .unwrap();
+    conn.execute("UPDATE kc_audit SET resultat = 'echec' WHERE id = 2", [])
+        .unwrap();
+    drop(conn);
+    assert_eq!(audit.verifier().unwrap(), Err(2));
 }

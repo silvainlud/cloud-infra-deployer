@@ -2,10 +2,11 @@ use super::ports::*;
 use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
-    classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
+    a_creer, planifier, realm_valide, souhaite, valider_depot, Action, ClientDecl, ClientObserve,
+    Niveau, NouvelleEntree, Plan, StackFile,
 };
 use deployer_domain::keycloak::{
-    planifier, realm_valide, valider_depot, ClientDecl, ClientObserve, Niveau, Plan, StackFile,
+    classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
 };
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -31,6 +32,20 @@ pub enum LienError {
     DejaDeclare(String),
     #[error("{0}")]
     FichierNonModifiable(String),
+    #[error("l'écriture exige DEPLOYER_KEYCLOAK_MODE=ecriture (mode lecture par défaut)")]
+    ModeNonEcriture,
+    #[error("aucun plan avec cette empreinte : recalculez le plan")]
+    PlanAbsent,
+    #[error("le plan a expiré (15 minutes) : recalculez-le")]
+    PlanExpire,
+    #[error("ce plan a déjà été appliqué")]
+    PlanDejaApplique,
+    #[error("le dépôt ou Keycloak ont changé depuis le plan : le nouveau plan est disponible, relisez-le")]
+    PlanPerime,
+    #[error("{n} changements dépassent le seuil de {seuil} : confirmation forte requise")]
+    ConfirmationRequise { n: usize, seuil: usize },
+    #[error("écriture interrompue après {} changement(s) ; échec : {echec}", .fait.len())]
+    EcritureEchouee { fait: Vec<String>, echec: String },
     #[error("configuration invalide : {}", .0.join(" ; "))]
     Invalide(Vec<String>),
     #[error("{0}")]
@@ -51,6 +66,13 @@ impl LienError {
             LienError::AExaminer(_) => "a_examiner",
             LienError::DejaDeclare(_) => "deja_declare",
             LienError::Invalide(_) => "configuration_invalide",
+            LienError::ModeNonEcriture => "mode_ecriture_requis",
+            LienError::PlanAbsent => "plan_absent",
+            LienError::PlanExpire => "plan_expire",
+            LienError::PlanDejaApplique => "plan_deja_applique",
+            LienError::PlanPerime => "plan_perime",
+            LienError::ConfirmationRequise { .. } => "confirmation_requise",
+            LienError::EcritureEchouee { .. } => "ecriture_echouee",
             LienError::FichierNonModifiable(_) => "fichier_non_modifiable",
             LienError::Keycloak(_) => "keycloak_indisponible",
             LienError::Interne(_) => "erreur_interne",
@@ -63,11 +85,17 @@ impl LienError {
             | LienError::AExaminer(_)
             | LienError::DejaDeclare(_)
             | LienError::Invalide(_)
+            | LienError::ModeNonEcriture
+            | LienError::PlanAbsent
+            | LienError::PlanExpire
+            | LienError::PlanDejaApplique
+            | LienError::PlanPerime
+            | LienError::ConfirmationRequise { .. }
             | LienError::FichierNonModifiable(_) => 409,
             LienError::RealmNonCouvert(_) | LienError::RessourceInconnue(_) => 422,
             LienError::ClientIntrouvable(_) => 404,
             LienError::Systeme(_) => 403,
-            LienError::Keycloak(_) => 502,
+            LienError::Keycloak(_) | LienError::EcritureEchouee { .. } => 502,
             LienError::Interne(_) => 500,
         }
     }
@@ -82,6 +110,9 @@ pub struct KeycloakService {
     acces_supplementaires: Vec<String>,
     dernier: Mutex<Option<Inventaire>>,
     plan: Mutex<Option<Plan>>,
+    /// Empreinte du dernier plan appliqué : un plan ne s'applique qu'une fois.
+    applique: Mutex<Option<String>>,
+    ecriture: Option<(Arc<dyn KeycloakWriter>, Arc<dyn AuditStore>)>,
 }
 
 impl KeycloakService {
@@ -102,7 +133,19 @@ impl KeycloakService {
             acces_supplementaires,
             dernier: Mutex::new(None),
             plan: Mutex::new(None),
+            applique: Mutex::new(None),
+            ecriture: None,
         }
+    }
+
+    /// Monte l'écriture (étape 4) : port d'écriture et audit. Sans cet appel, `appliquer` refuse toujours.
+    pub fn avec_ecriture(
+        mut self,
+        writer: Arc<dyn KeycloakWriter>,
+        audit: Arc<dyn AuditStore>,
+    ) -> Self {
+        self.ecriture = Some((writer, audit));
+        self
     }
 
     /// Dernier inventaire lu dans ce processus (aucune lecture de Keycloak).
@@ -269,6 +312,12 @@ impl KeycloakService {
     /// concerné et calcule ce qui serait créé, mis à jour, refusé ou en attente d'adoption. Un fichier invalide ou un realm
     /// illisible n'est jamais contourné : erreur (validation) ou ligne refusée (realm).
     pub async fn planifier(&self) -> Result<Plan, LienError> {
+        let c = self.calculer().await?;
+        *self.plan.lock().unwrap() = Some(c.plan.clone());
+        Ok(c.plan)
+    }
+
+    async fn calculer(&self) -> Result<Calcul, LienError> {
         if self.mode == Mode::Off {
             return Err(LienError::ModeOff);
         }
@@ -322,8 +371,180 @@ impl KeycloakService {
             }
         }
         let plan = planifier(&gerees, &observes, &prot, self.clock.now());
-        *self.plan.lock().unwrap() = Some(plan.clone());
-        Ok(plan)
+        Ok(Calcul {
+            plan,
+            gerees,
+            prot,
+            seuil: central.validation_supplementaire.clients_modifies_plus_de as usize,
+        })
+    }
+
+    /// Applique **un plan précis** (étape 4). Refus par défaut : mode `ecriture` requis, plan connu, non expiré, jamais appliqué, et
+    /// **identique** à celui recalculé à l'instant (le dépôt ou Keycloak n'ont pas bougé) ; au-delà du seuil, confirmation forte.
+    /// Avant chaque écriture, le client est relu et reclassé (TOCTOU) ; chaque tentative et chaque résultat entrent dans l'audit
+    /// chaîné. Le premier échec arrête l'application et le dit : rien n'est retenté en silence.
+    pub async fn appliquer(
+        &self,
+        empreinte: &str,
+        confirmation_forte: bool,
+        acteur: &str,
+        role: &str,
+    ) -> Result<Vec<String>, LienError> {
+        if self.mode != Mode::Ecriture {
+            return Err(LienError::ModeNonEcriture);
+        }
+        let Some((writer, audit)) = &self.ecriture else {
+            return Err(LienError::ModeNonEcriture);
+        };
+        let connu = self
+            .dernier_plan()
+            .filter(|p| p.empreinte == empreinte)
+            .ok_or(LienError::PlanAbsent)?;
+        if connu.expire(self.clock.now()) {
+            return Err(LienError::PlanExpire);
+        }
+        if self.applique.lock().unwrap().as_deref() == Some(empreinte) {
+            return Err(LienError::PlanDejaApplique);
+        }
+        let frais = self.calculer().await?;
+        if frais.plan.empreinte != empreinte {
+            *self.plan.lock().unwrap() = Some(frais.plan);
+            return Err(LienError::PlanPerime);
+        }
+        let n = frais.plan.changements();
+        if n > frais.seuil && !confirmation_forte {
+            return Err(LienError::ConfirmationRequise {
+                n,
+                seuil: frais.seuil,
+            });
+        }
+        let interne = |e: crate::AppError| LienError::Interne(e.to_string());
+        let note = |action: &str, realm: &str, client: &str, diff: String, resultat: String| {
+            NouvelleEntree {
+                at: self.clock.now(),
+                acteur: acteur.into(),
+                role: role.into(),
+                action: action.into(),
+                realm: realm.into(),
+                client_id: client.into(),
+                diff_redige: diff,
+                resultat,
+                plan: empreinte.into(),
+            }
+        };
+        audit
+            .ajouter(&note(
+                "application",
+                "",
+                "",
+                format!("{n} changement(s)"),
+                "tentative".into(),
+            ))
+            .map_err(interne)?;
+        let mut faits = vec![];
+        for l in frais
+            .plan
+            .lignes
+            .iter()
+            .filter(|l| matches!(l.action, Action::Creer | Action::MettreAJour))
+        {
+            let diff = l
+                .ecarts
+                .iter()
+                .map(|e| format!("{}: {} → {}", e.champ, e.actuel, e.voulu))
+                .collect::<Vec<_>>()
+                .join("; ");
+            let action = if l.action == Action::Creer {
+                "creer"
+            } else {
+                "mettre_a_jour"
+            };
+            let Some((_, decl)) = frais
+                .gerees
+                .iter()
+                .find(|(_, d)| d.realm == l.realm && d.client_id == l.client_id)
+            else {
+                continue;
+            };
+            let Some(voulu) = souhaite(decl) else {
+                continue;
+            };
+            audit
+                .ajouter(&note(
+                    action,
+                    &l.realm,
+                    &l.client_id,
+                    diff.clone(),
+                    "tentative".into(),
+                ))
+                .map_err(interne)?;
+            // relecture du client vivant juste avant l'écriture
+            let r: Result<(), String> = async {
+                let clients = self
+                    .reader
+                    .clients(&l.realm)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if l.action == Action::Creer {
+                    let c = a_creer(decl, &clients, &frais.prot)?;
+                    writer.creer(&c, &voulu).await.map_err(|e| e.to_string())
+                } else {
+                    let decls = Declarations::new(vec![deployer_domain::keycloak::Declare {
+                        realm: decl.realm.clone(),
+                        id: decl.id.clone(),
+                        client_id: decl.client_id.clone(),
+                        ressource: decl.ressource.clone(),
+                    }])
+                    .avec_observes(&clients);
+                    let vivant = clients
+                        .iter()
+                        .find(|c| c.client_id == l.client_id)
+                        .ok_or("client disparu")?;
+                    match classify(vivant, &decls, &frais.prot) {
+                        Classe::Gere(g) => writer
+                            .mettre_a_jour(&g, &voulu)
+                            .await
+                            .map_err(|e| e.to_string()),
+                        autre => Err(format!("classe devenue {} : écriture refusée", autre.nom())),
+                    }
+                }
+            }
+            .await;
+            match r {
+                Ok(()) => {
+                    audit
+                        .ajouter(&note(action, &l.realm, &l.client_id, diff, "ok".into()))
+                        .map_err(interne)?;
+                    faits.push(format!("{action} {}/{}", l.realm, l.client_id));
+                }
+                Err(m) => {
+                    audit
+                        .ajouter(&note(
+                            action,
+                            &l.realm,
+                            &l.client_id,
+                            diff,
+                            format!("echec : {m}"),
+                        ))
+                        .map_err(interne)?;
+                    return Err(LienError::EcritureEchouee {
+                        fait: faits,
+                        echec: format!("{}/{} : {m}", l.realm, l.client_id),
+                    });
+                }
+            }
+        }
+        audit
+            .ajouter(&note(
+                "application",
+                "",
+                "",
+                format!("{} écrit(s)", faits.len()),
+                "ok".into(),
+            ))
+            .map_err(interne)?;
+        *self.applique.lock().unwrap() = Some(empreinte.into());
+        Ok(faits)
     }
 
     /// Prépare le changement du dépôt qui relie un client **non lié** à une ressource : ajout d'une entrée `mode: observe` dans le
@@ -409,6 +630,13 @@ impl KeycloakService {
             base: avant,
         })
     }
+}
+
+struct Calcul {
+    plan: Plan,
+    gerees: Vec<(String, ClientDecl)>,
+    prot: Protections,
+    seuil: usize,
 }
 
 /// Changement du dépôt qui lie un client : fichier cible, entrée ajoutée, contenu complet et diff.

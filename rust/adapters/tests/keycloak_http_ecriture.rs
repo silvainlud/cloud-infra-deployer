@@ -1,0 +1,131 @@
+//! Écriture Keycloak contre un faux serveur local (jamais un vrai Keycloak) : corps de création sans secret, mise à jour qui conserve les
+//! champs inconnus et ne renvoie jamais le secret lu, refus 403 explicite.
+
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Form, Json, Router};
+use deployer_adapters::HttpKeycloak;
+use deployer_application::keycloak::{KeycloakError, KeycloakWriter};
+use deployer_domain::keycloak::*;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+const SECRET_CLIENT: &str = "SENTINELLE-secret-acces";
+const SECRET_KC: &str = "SENTINELLE-secret-du-client";
+
+#[derive(Default, Clone)]
+struct Etat {
+    recu: Arc<Mutex<Vec<(String, Value)>>>,
+    refuser: Arc<Mutex<bool>>,
+}
+
+async fn token(Form(_): Form<HashMap<String, String>>) -> Json<Value> {
+    Json(json!({"access_token": "jeton", "expires_in": 60}))
+}
+async fn creer(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
+    if *e.refuser.lock().unwrap() {
+        return StatusCode::FORBIDDEN;
+    }
+    e.recu.lock().unwrap().push(("POST".into(), c));
+    StatusCode::CREATED
+}
+async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
+    Json(
+        json!({"id": id, "clientId": "dozzle", "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
+    )
+}
+async fn mettre(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
+    e.recu.lock().unwrap().push(("PUT".into(), c));
+    StatusCode::NO_CONTENT
+}
+
+async fn demarrer() -> (HttpKeycloak, Etat) {
+    let etat = Etat::default();
+    let app = Router::new()
+        .route("/realms/{r}/protocol/openid-connect/token", post(token))
+        .route("/admin/realms/{r}/clients", post(creer))
+        .route("/admin/realms/{r}/clients/{id}", get(lire).put(mettre))
+        .with_state(etat.clone());
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let env: HashMap<String, String> = HashMap::from([
+        ("KEYCLOAK_BASE_URL".into(), url),
+        (
+            "KEYCLOAK_ACCES_SILVAIN_EU_SECRET".into(),
+            SECRET_CLIENT.into(),
+        ),
+    ]);
+    (
+        HttpKeycloak::new(Arc::new(move |k| env.get(k).cloned())),
+        etat,
+    )
+}
+
+fn decl() -> ClientDecl {
+    StackFile::from_yaml("version: 1\nclients:\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}}\n")
+        .unwrap()
+        .clients
+        .remove(0)
+}
+
+#[tokio::test]
+async fn creation_sans_secret_avec_marque_et_pkce() {
+    let (kc, etat) = demarrer().await;
+    let d = decl();
+    let c = a_creer(&d, &[], &Protections::default()).unwrap();
+    kc.creer(&c, &souhaite(&d).unwrap()).await.unwrap();
+    let recu = etat.recu.lock().unwrap();
+    let (m, corps) = &recu[0];
+    assert_eq!(m, "POST");
+    assert_eq!(corps["attributes"]["deployer.managed"], "true");
+    assert_eq!(corps["attributes"]["deployer.id"], "dozzle");
+    assert_eq!(corps["attributes"]["pkce.code.challenge.method"], "S256");
+    assert_eq!(corps["redirectUris"][0], "https://d.silvain.eu/cb");
+    assert_eq!(corps["directAccessGrantsEnabled"], false);
+    assert!(corps.get("secret").is_none());
+}
+
+#[tokio::test]
+async fn mise_a_jour_conserve_les_champs_et_ne_renvoie_jamais_le_secret() {
+    let (kc, etat) = demarrer().await;
+    let d = decl();
+    let mut obs = ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: "u-1".into(),
+        client_id: "dozzle".into(),
+        ..Default::default()
+    };
+    obs.attributs.insert(ATTR_GERE.into(), "true".into());
+    obs.attributs.insert(ATTR_ID.into(), "dozzle".into());
+    let decls = Declarations::new(vec![Declare {
+        realm: d.realm.clone(),
+        id: d.id.clone(),
+        client_id: d.client_id.clone(),
+        ressource: None,
+    }]);
+    let Classe::Gere(g) = classify(&obs, &decls, &Protections::default()) else {
+        panic!("devrait être géré")
+    };
+    kc.mettre_a_jour(&g, &souhaite(&d).unwrap()).await.unwrap();
+    let recu = etat.recu.lock().unwrap();
+    let (m, corps) = &recu[0];
+    assert_eq!(m, "PUT");
+    assert_eq!(corps["description"], "garder");
+    assert_eq!(corps["redirectUris"][0], "https://d.silvain.eu/cb");
+    assert!(corps.get("secret").is_none(), "{corps}");
+    assert!(!corps.to_string().contains(SECRET_KC));
+}
+
+#[tokio::test]
+async fn refus_403_explicite_sans_secret() {
+    let (kc, etat) = demarrer().await;
+    *etat.refuser.lock().unwrap() = true;
+    let d = decl();
+    let c = a_creer(&d, &[], &Protections::default()).unwrap();
+    let e = kc.creer(&c, &souhaite(&d).unwrap()).await.unwrap_err();
+    assert!(matches!(e, KeycloakError::Refuse(_)), "{e:?}");
+    assert!(e.to_string().contains("manage-clients") && !e.to_string().contains("SENTINELLE"));
+}

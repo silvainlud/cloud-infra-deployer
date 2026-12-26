@@ -333,3 +333,76 @@ impl Pipeline for KeycloakPlanPipeline {
         })
     }
 }
+
+/// Applique **un plan précis** (voir `KeycloakService::appliquer`). Refusée hors mode `ecriture`. Opérateur Keycloak.
+pub struct KeycloakApplyPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakApplyPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_APPLICATION.into(),
+            title: "Appliquer un plan Keycloak".into(),
+            description: "Applique le plan désigné par son empreinte (créations et mises à jour de clients gérés seulement). Exige DEPLOYER_KEYCLOAK_MODE=ecriture, un plan non expiré, jamais appliqué et inchangé ; relit chaque client avant d'écrire ; journalise dans l'audit chaîné.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![
+                InputSpec::new("empreinte", "string", true, "Empreinte du plan à appliquer."),
+                InputSpec::new("confirmation_forte", "boolean", false, "Requise au-delà du seuil de validation supplémentaire."),
+            ],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
+        let e = v.get("empreinte").and_then(Value::as_str).unwrap_or("");
+        if e.len() == 64 && e.chars().all(|c| c.is_ascii_hexdigit()) {
+            Ok(v)
+        } else {
+            Err(vec![
+                "empreinte : 64 caractères hexadécimaux attendus".into()
+            ])
+        }
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let p = ctx.params().clone();
+        let empreinte = p
+            .get("empreinte")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let forte = p
+            .get("confirmation_forte")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let par = ctx.actor();
+        let r: Result<_, LienError> = ctx
+            .step_with("Application du plan", async {
+                match self
+                    .service
+                    .appliquer(&empreinte, forte, &par, "operateur-keycloak")
+                    .await
+                {
+                    Ok(f) => {
+                        let d = format!("{} changement(s) écrit(s)", f.len());
+                        Ok((Ok(f), StepOutcome::ok(d)))
+                    }
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(f) => Report {
+                summary: format!("plan appliqué : {} changement(s)", f.len()),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"appliques": f}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}

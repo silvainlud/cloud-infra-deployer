@@ -11,9 +11,10 @@
 //! requête de liste renvoie-t-elle bien les attributs ? Voir `docs/rust/KEYCLOAK-CLIENTS.md`.
 
 use async_trait::async_trait;
-use deployer_application::keycloak::{KeycloakError, KeycloakReader};
+use deployer_application::keycloak::{KeycloakError, KeycloakReader, KeycloakWriter};
 use deployer_domain::keycloak::{
-    realm_env_key, realm_valide, ClientObserve, Secret, ACCES_CLIENT_ID_PAR_DEFAUT,
+    realm_env_key, realm_valide, ClientACreer, ClientGere, ClientObserve, Secret, Souhaite,
+    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -371,5 +372,139 @@ impl KeycloakReader for HttpKeycloak {
             debut += n;
         }
         Ok(tout)
+    }
+}
+
+/// Corps d'un nouveau client : profil déplié (voir `docs/rust/KEYCLOAK-CLIENTS.md` §6.3). Jamais de secret : Keycloak le génère.
+fn corps_creation(c: &ClientACreer, v: &Souhaite) -> serde_json::Value {
+    let web = !v.bearer_only && !v.compte_de_service;
+    let mut attributs = serde_json::json!({
+        ATTR_GERE: "true",
+        ATTR_ID: c.id(),
+    });
+    if web {
+        attributs["pkce.code.challenge.method"] = "S256".into();
+    }
+    serde_json::json!({
+        "clientId": c.client_id(),
+        "name": c.nom().unwrap_or(c.client_id()),
+        "enabled": true,
+        "protocol": "openid-connect",
+        "publicClient": v.public,
+        "bearerOnly": v.bearer_only,
+        "serviceAccountsEnabled": v.compte_de_service,
+        "standardFlowEnabled": web,
+        "implicitFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "redirectUris": v.redirections,
+        "attributes": attributs,
+    })
+}
+
+impl HttpKeycloak {
+    async fn envoyer(
+        &self,
+        realm: &str,
+        requete: impl Fn(&reqwest::Client, &str, &str) -> reqwest::RequestBuilder,
+        attendu: &[u16],
+        quoi: &str,
+    ) -> Result<reqwest::Response, KeycloakError> {
+        if !realm_valide(realm) {
+            return Err(KeycloakError::Autre(format!(
+                "realm {realm:?} : nom non admis"
+            )));
+        }
+        let base = self.base.clone().map_err(KeycloakError::NonConfigure)?;
+        let jeton = self.jeton(&base, realm).await?;
+        let r = requete(&self.http, &base, jeton.expose())
+            .send()
+            .await
+            .map_err(|e| KeycloakError::Injoignable(erreur_reseau(&e)))?;
+        let s = r.status().as_u16();
+        if attendu.contains(&s) {
+            return Ok(r);
+        }
+        Err(match s {
+            401 => {
+                self.jetons.lock().unwrap().remove(realm);
+                KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401)"))
+            }
+            403 => KeycloakError::Refuse(format!("realm {realm} : droits insuffisants pour {quoi} (manage-clients requis ; le palier d'écriture n'est pas accordé)")),
+            404 => KeycloakError::Autre(format!("realm {realm} : {quoi} : introuvable")),
+            409 => KeycloakError::Autre(format!("realm {realm} : {quoi} : conflit (le client existe déjà)")),
+            s => KeycloakError::Autre(format!("realm {realm} : {quoi} refusé (statut {s})")),
+        })
+    }
+}
+
+#[async_trait]
+impl KeycloakWriter for HttpKeycloak {
+    async fn creer(&self, c: &ClientACreer, v: &Souhaite) -> Result<(), KeycloakError> {
+        let corps = corps_creation(c, v);
+        self.envoyer(
+            c.realm(),
+            |h, base, jeton| {
+                h.post(format!("{base}/admin/realms/{}/clients", c.realm()))
+                    .bearer_auth(jeton)
+                    .json(&corps)
+            },
+            &[201],
+            "création du client",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Lit la représentation complète puis ne change que les champs voulus (un PUT Keycloak remplace tout) ; le `secret` lu n'est jamais
+    /// renvoyé.
+    async fn mettre_a_jour(&self, c: &ClientGere, v: &Souhaite) -> Result<(), KeycloakError> {
+        let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
+        if uuid.is_empty()
+            || !uuid
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        {
+            return Err(KeycloakError::Autre(
+                "identifiant interne du client non admis".into(),
+            ));
+        }
+        let r = self
+            .envoyer(
+                &realm,
+                |h, base, jeton| {
+                    h.get(format!("{base}/admin/realms/{realm}/clients/{uuid}"))
+                        .bearer_auth(jeton)
+                },
+                &[200],
+                "lecture du client",
+            )
+            .await?;
+        let mut corps: serde_json::Value = r
+            .json()
+            .await
+            .map_err(|_| KeycloakError::Autre("représentation du client illisible".into()))?;
+        let Some(o) = corps.as_object_mut() else {
+            return Err(KeycloakError::Autre(
+                "représentation du client illisible".into(),
+            ));
+        };
+        o.remove("secret");
+        o.remove("registrationAccessToken");
+        o.insert("publicClient".into(), v.public.into());
+        o.insert("bearerOnly".into(), v.bearer_only.into());
+        o.insert("serviceAccountsEnabled".into(), v.compte_de_service.into());
+        o.insert("redirectUris".into(), serde_json::json!(v.redirections));
+        self.envoyer(
+            &realm,
+            |h, base, jeton| {
+                h.put(format!("{base}/admin/realms/{realm}/clients/{uuid}"))
+                    .bearer_auth(jeton)
+                    .json(&corps)
+            },
+            &[204],
+            "mise à jour du client",
+        )
+        .await
+        .map(|_| ())
     }
 }
