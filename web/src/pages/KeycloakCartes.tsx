@@ -1,5 +1,5 @@
 // Cartes de la page Keycloak : un client = une carte (icône de la ressource liée, nom, pastilles, redirections dépliables).
-// Aucune table. Les cartes « Système » n'ont aucune action ; « Non lié » propose Lier (suppression désactivée : l'écriture n'existe pas encore).
+// Aucune table. Les cartes « Système » n'ont aucune action ; « Non lié » propose Lier ; Adopter / Supprimer sont réservés à l'administrateur en mode écriture (la raison exacte s'affiche sous le bouton quand il est inactif).
 import { AppWindow, Bot, Check, Copy, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 , UserCheck } from "lucide-react";
 import { createContext, useContext, useState } from "react";
 import { Link } from "react-router-dom";
