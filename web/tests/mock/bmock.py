@@ -28,7 +28,7 @@ def build():
             if os.environ.get('HCDOWN'): state=('unknown',state[1])
             active=j.get('actif',True)
             out.append({'id':kind+'/'+jid,'nom':j.get('nom',jid),'namespace':j['namespace'],'tool':tool,'kind':'base' if kind=='database' else 'fichiers',
-              'db_type':j.get('type'),'sources':srcs,'stack':stack,'cron':j['cron'],'tz':'Europe/Paris','retention':ret(j.get('retention')),'active':active,
+              'db_type':j.get('type'),'sources':srcs,'stack':stack,'cron':j['cron'],'tz':'UTC' if tool=='databasus' else 'Europe/Paris','retention':ret(j.get('retention')),'active':active,
               'last_run':{'at':iso(last) if last else None,'state':state[1],'detail':'pg_dump interrompu : connexion refusée' if state[1]=='echec' else None},
               'healthcheck':{'slug':slug,'state':state[0],'last_ping':iso(last) if last and state[0] in('up','late','paused') else None,'period_s':86400,'grace_s':j['check'].get('grace') and 7200 or grace,'url':'https://hc.example/checks/'+slug},
               'tool_url':'https://databasus.example' if tool=='databasus' else 'https://zerobyte.example'})

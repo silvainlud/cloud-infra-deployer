@@ -889,7 +889,8 @@ fn tailnet_ips_are_controlled() {
 }
 
 #[test]
-fn paris_timezone_needs_no_conversion() {
+fn database_cron_stay_utc_whatever_the_files_timezone() {
+    // `defauts.fuseau` est celui des jobs `files` (Zerobyte, TZ du conteneur) ; Databasus lit toujours ses cron en UTC.
     let mut f = jobs(&[("fuseau: UTC", "fuseau: Europe/Paris")]);
     f.jobs.files.clear();
     let r = run(&f, &[], false);
@@ -897,7 +898,22 @@ fn paris_timezone_needs_no_conversion() {
     let j = job(&r, "keycloak-primary");
     assert_eq!(
         (j.local_cron.as_str(), j.cron.as_str(), j.timezone.as_str()),
-        ("0 2 * * *", "0 2 * * *", "Europe/Paris")
+        ("0 2 * * *", "0 2 * * *", "UTC")
     );
     assert!(!r.has(Level::Warning, "changement d'heure"));
+}
+
+#[test]
+fn database_timezone_other_than_utc_is_refused() {
+    let mut f = jobs(&[(
+        "  database:\n    mode: logique",
+        "  database:\n    fuseau: Europe/Paris\n    mode: logique",
+    )]);
+    f.jobs.files.clear();
+    let r = run(&f, &[], false);
+    assert!(
+        r.has(Level::Error, "Databasus lit ses cron en UTC"),
+        "{:?}",
+        r.diagnostics
+    );
 }

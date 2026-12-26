@@ -46,6 +46,7 @@ const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme
     await p.locator('[data-job="database/pelican"]').click(); await p.waitForTimeout(500);
     chk('drawer ouvert (dialog modal)', await dlg.isVisible() && (await dlg.getAttribute('aria-modal')) === 'true');
     chk('URL ?job=', /job=/.test(p.url()));
+    chk('fuseau du cron affiché (Databasus : UTC)', (await dlg.locator('[data-testid="job-tz"]').innerText()) === 'UTC' && /lu en UTC par Databasus/.test(await dlg.innerText()));
     chk('focus sur « Fermer » à l\'ouverture', await p.evaluate(() => document.activeElement && document.activeElement.getAttribute('aria-label') === 'Fermer le détail'));
     chk('drawer à droite, largeur ≤ 28rem', await dlg.evaluate((e) => { const r = e.getBoundingClientRect(); return Math.abs(r.right - innerWidth) < 2 && r.width <= 449; }));
     chk('les cartes gardent toute la largeur (pas de colonne latérale)', await p.evaluate(() => { const s = document.querySelector('main section[aria-label="Pelican"]'); return s.getBoundingClientRect().width > 300; }));

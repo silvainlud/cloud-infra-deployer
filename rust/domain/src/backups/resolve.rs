@@ -383,6 +383,19 @@ pub fn analyze(f: &JobsFile, o: &Options) -> Analysis {
         f.defaults.timezone.clone()
     };
 
+    // Databasus lit ses cron en UTC, quel que soit le `TZ` de son conteneur : jamais de fuseau local pour les jobs `database`.
+    let db_timezone = if f.defaults.database.timezone.is_empty() {
+        "UTC".to_string()
+    } else {
+        f.defaults.database.timezone.clone()
+    };
+    if db_timezone != "UTC" {
+        a.err(
+            "",
+            format!("defauts.database.fuseau {db_timezone:?} refusé : Databasus lit ses cron en UTC (seule valeur acceptée), écrivez les cron des jobs `database` en UTC"),
+        );
+    }
+
     // ---- sections globales ----
     for (k, n) in &f.namespaces {
         if !re_key().is_match(k) {
@@ -676,7 +689,7 @@ pub fn analyze(f: &JobsFile, o: &Options) -> Analysis {
             source: j.source.clone(),
             cron: j.cron.clone(),
             local_cron: j.cron.clone(),
-            timezone: timezone.clone(),
+            timezone: "UTC".into(),
             readonly_account: account.clone(),
             ..Default::default()
         };
@@ -720,7 +733,7 @@ pub fn analyze(f: &JobsFile, o: &Options) -> Analysis {
         if let Err(e) = validate_cron(&j.cron) {
             a.err(key, e);
         }
-        // Databasus lit le cron dans le fuseau de son conteneur : aucune conversion, le même cron va à Databasus et à Healthchecks.
+        // Databasus lit le cron en UTC : aucune conversion, le même cron (UTC) va à Databasus et à Healthchecks (tz=UTC, sans heure d'été).
         let ck = resolve_check(
             &mut a,
             f,

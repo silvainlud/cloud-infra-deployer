@@ -181,7 +181,8 @@ function Detail({ job, siblings, onPick, onClose }: { job: BackupJob; siblings: 
           <dl className="grid grid-cols-[6.5rem_1fr] gap-y-1 text-xs">
             <Row k="Dernière sauvegarde">{job.last_run.at ? <>{fmtDate(job.last_run.at)} <span className="text-base-content/50">({ago(job.last_run.at)})</span></> : "jamais"}</Row>
             <Row k="Résultat">{RUN_LABEL[job.last_run.state]}{job.last_run.detail ? <span className="text-base-content/55"> · {job.last_run.detail}</span> : null}</Row>
-            <Row k="Planification"><code className="px-1 rounded bg-base-200">{job.cron}</code> <span className="text-base-content/50">{job.tz}</span></Row>
+            <Row k="Planification"><code className="px-1 rounded bg-base-200">{job.cron}</code></Row>
+            <Row k="Fuseau du cron">{job.tz ? <><span className="badge badge-sm badge-soft" data-testid="job-tz">{job.tz}</span>{job.tool === "databasus" && <span className="text-base-content/50"> · lu en UTC par Databasus</span>}</> : <span className="text-base-content/50">—</span>}</Row>
             <Row k="Rétention">{job.retention}</Row>
             <Row k={job.kind === "base" ? "Base" : "Sources"}>
               <ul className="space-y-0.5">{job.sources.map((s) => <li key={s} className="font-mono break-all">{s}</li>)}</ul>{job.db_type && <span className="text-base-content/50">type {job.db_type}</span>}

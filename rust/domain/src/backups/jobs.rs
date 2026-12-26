@@ -207,6 +207,9 @@ pub struct PingDefault {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseDefaults {
+    /// Fuseau des cron `database` : Databasus les lit toujours en UTC (seule valeur acceptée, `UTC` par défaut).
+    #[serde(rename = "fuseau", default)]
+    pub timezone: String,
     #[serde(default)]
     pub mode: String,
     #[serde(rename = "compte_lecture_seule", default)]
@@ -455,7 +458,7 @@ fn check_old_defaults(raw: &serde_yaml::Value) -> Result<(), String> {
     if m.is_empty() {
         return Ok(());
     }
-    Err(format!("jobs.yaml : ancien agencement de `defauts` refusé (la racine ne garde que stockage et fuseau, communs aux deux types ; le reste est sous defauts.database et defauts.files) :\n  - {}", m.join("\n  - ")))
+    Err(format!("jobs.yaml : ancien agencement de `defauts` refusé (la racine ne garde que stockage et fuseau, ce dernier étant celui des jobs `files` ; le reste est sous defauts.database et defauts.files) :\n  - {}", m.join("\n  - ")))
 }
 
 fn check_old_bucket(raw: &serde_yaml::Value) -> Result<(), String> {
