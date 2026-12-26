@@ -250,11 +250,25 @@ async fn statut(State(st): State<Shared>, Authed(s): Authed) -> Result<Json<Valu
         Some(KeycloakRole::Operator) => "operateur",
         None => "aucun",
     };
+    // Diagnostic d'un droit « aucun » : noms réels attendus et groupes effectivement lus dans le jeton (noms de groupes seulement).
+    let (claim, realm) = match &st.auth {
+        crate::auth::AuthMode::Oidc(o) => {
+            (Some(o.claim_groupes().to_string()), o.realm_connexion())
+        }
+        crate::auth::AuthMode::Dev(_) => (None, None),
+    };
     Ok(Json(json!({
         "actif": true,
         "mode": kc.service.mode,
         "role_keycloak": role,
         "inventaire_lu_a": kc.service.dernier().map(|i| i.lu_a),
+        "diagnostic_droit": {
+            "groupes_operateur": kc.policy.operator_groups,
+            "groupes_admin": kc.policy.admin_groups,
+            "claim": claim,
+            "realm_connexion": realm,
+            "groupes_lus": s.identity.groups,
+        },
     })))
 }
 

@@ -54,6 +54,21 @@ pub struct OidcClient {
     discovery: OnceCell<Discovery>,
 }
 
+impl OidcClient {
+    /// Réglages de connexion utiles au diagnostic des droits : claim lue pour les groupes et realm de l'émetteur (jamais de secret).
+    pub fn claim_groupes(&self) -> &str {
+        &self.cfg.groups_claim
+    }
+    /// Realm de connexion : dernier segment de `…/realms/<realm>` de l'émetteur.
+    pub fn realm_connexion(&self) -> Option<String> {
+        self.cfg
+            .issuer
+            .trim_end_matches('/')
+            .rsplit_once("/realms/")
+            .map(|(_, r)| r.to_string())
+    }
+}
+
 fn random_b64(n: usize) -> String {
     let mut b = vec![0u8; n];
     rand::rngs::OsRng.fill_bytes(&mut b);

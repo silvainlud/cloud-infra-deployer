@@ -12,6 +12,7 @@ import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
 import { CarteClient, CarteRessource, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import { BarreBrouillon } from "../components/ValidationBrouillon";
+import DroitAucun from "./KeycloakDroit";
 import KeycloakPlan from "./KeycloakPlan";
 import KeycloakPlanWizard from "./KeycloakPlanWizard";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
@@ -262,6 +263,7 @@ export default function Keycloak() {
           </button>
         </div>
       </header>
+      {s.role_keycloak === "aucun" && <DroitAucun d={s.diagnostic_droit} />}
       {s.mode === "off" && <div className="alert text-sm" data-testid="mode-off">La fonctionnalité est désactivée (<code>DEPLOYER_KEYCLOAK_MODE=off</code>) : aucun appel n'est fait à Keycloak.</div>}
       {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lecture">{erreur}</div>}
       {inventaire?.problemes.map((p) => <div key={p} className="alerte-ambre text-sm" data-testid="probleme"><TriangleAlert size={15} />{p}</div>)}

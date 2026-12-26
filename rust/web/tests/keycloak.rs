@@ -406,6 +406,11 @@ async fn la_lecture_est_ouverte_au_lecteur_et_classe_les_clients() {
         (st["mode"].as_str(), st["role_keycloak"].as_str()),
         (Some("lecture"), Some("aucun"))
     );
+    // diagnostic : noms réels attendus et groupes lus, rien d'autre
+    let d = &st["diagnostic_droit"];
+    assert_eq!(d["groupes_operateur"][0], "deployer-keycloak");
+    assert_eq!(d["groupes_admin"][0], "deployer-keycloak-admin");
+    assert!(d["groupes_lus"].is_array());
 }
 
 #[tokio::test]

@@ -19,7 +19,8 @@ export type ClasseKeycloak =
 export interface LigneClient { client: ClientKeycloak; classe: ClasseKeycloak; ressource: string | null }
 export interface InventaireRealm { realm: string; couvert: boolean; erreur: string | null; clients: LigneClient[] }
 export interface InventaireKeycloak { lu_a: string; realms: InventaireRealm[]; problemes: string[] }
-export interface StatutKeycloak { actif: boolean; mode: ModeKeycloak; role_keycloak: RoleKeycloak; inventaire_lu_a: string | null }
+export interface DiagnosticDroit { groupes_operateur: string[]; groupes_admin: string[]; claim: string | null; realm_connexion: string | null; groupes_lus: string[] }
+export interface StatutKeycloak { actif: boolean; mode: ModeKeycloak; role_keycloak: RoleKeycloak; inventaire_lu_a: string | null; diagnostic_droit?: DiagnosticDroit }
 /** Lien déduit d'un keycloak.yaml du dépôt (aucune base). `observe` : simple lien, rien n'est géré. */
 export interface LienKeycloak { realm: string; client_id: string; ressource: string | null; fichier: string; observe: boolean }
 export interface DeclarationKeycloak { fichier: string; id: string; realm: string; client_id: string; nom: string | null; mode: "observe" | "gere"; profil: string | null; ressource: string | null; racine: string | null }
