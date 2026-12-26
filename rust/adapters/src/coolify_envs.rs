@@ -9,7 +9,9 @@ use crate::coolify_deployer::HttpCoolifyDeployer;
 use crate::coolify_http::team_env_keys;
 use async_trait::async_trait;
 use deployer_application::deploy::CoolifyError;
-use deployer_application::keycloak::{CoolifyVariables, EtatVariable, KeycloakError};
+use deployer_application::keycloak::{
+    Constat, CoolifyVariables, EtatVariable, KeycloakError, RessourceCoolify,
+};
 use deployer_application::ports::InfraRepo;
 use deployer_domain::coolify_link::LinkDoc;
 use deployer_domain::keycloak::Secret;
@@ -31,11 +33,16 @@ struct EnvVar {
     value: Option<String>,
     #[serde(default)]
     is_preview: bool,
+    #[serde(default)]
+    is_shown_once: bool,
+    #[serde(default)]
+    is_sensitive: bool,
 }
 
 struct Cible {
     client: HttpCoolifyDeployer,
     chemin: String,
+    ressource: RessourceCoolify,
 }
 
 fn kc(e: CoolifyError) -> KeycloakError {
@@ -92,7 +99,17 @@ impl CoolifyEnvs {
                 )))
             }
         };
-        Ok(Cible { client, chemin })
+        let ressource = RessourceCoolify {
+            equipe: doc.coolify.clone(),
+            uuid: res.uuid.clone(),
+            kind: res.kind.clone(),
+            nom: res.nom.clone(),
+        };
+        Ok(Cible {
+            client,
+            chemin,
+            ressource,
+        })
     }
 
     async fn lire(c: &Cible) -> Result<Vec<EnvVar>, KeycloakError> {
@@ -108,28 +125,79 @@ impl CoolifyEnvs {
 
 #[async_trait]
 impl CoolifyVariables for CoolifyEnvs {
+    /// Constat sur la variable de la ressource. Une valeur absente de la réponse (`value` null) pour une variable présente = valeur masquée
+    /// par Coolify (`read:sensitive` manquant, `is_shown_once`) : jamais interprétée comme « absente ». Les variables `is_preview` ne comptent pas.
     async fn etat(
         &self,
         ressource: &str,
         variable: &str,
-        voulu: &Secret,
-    ) -> Result<EtatVariable, KeycloakError> {
+        voulu: Option<&Secret>,
+    ) -> Result<Constat, KeycloakError> {
         let c = self.cible(ressource).await?;
         let liste = Self::lire(&c).await?;
-        Ok(
-            match liste
-                .into_iter()
-                .find(|e| e.key == variable && !e.is_preview)
-            {
-                None => EtatVariable::Absent,
-                Some(e)
-                    if Secret::new(e.value.clone().unwrap_or_default()).constant_time_eq(voulu) =>
-                {
-                    EtatVariable::Ok
+        let (mut hors_preview, mut preview) = (vec![], false);
+        for e in liste.iter().filter(|e| e.key == variable) {
+            if e.is_preview {
+                preview = true;
+            } else {
+                hors_preview.push(e);
+            }
+        }
+        let (etat, motif) = if hors_preview.is_empty() {
+            let proche = liste
+                .iter()
+                .any(|e| !e.is_preview && e.key.eq_ignore_ascii_case(variable));
+            let m = if preview {
+                "absente (seule une variable « preview » de ce nom existe)".to_string()
+            } else if proche {
+                "absente sous ce nom exact (une variable de même nom existe avec une autre casse)"
+                    .to_string()
+            } else {
+                format!(
+                    "absente des {} variable(s) de la ressource interrogée",
+                    liste.len()
+                )
+            };
+            (EtatVariable::Absent, m)
+        } else {
+            // plusieurs entrées (build/runtime) : une valeur lisible identique suffit
+            let lisibles: Vec<&&EnvVar> =
+                hors_preview.iter().filter(|e| e.value.is_some()).collect();
+            match voulu {
+                None => (
+                    EtatVariable::NonVerifiable,
+                    "présente ; valeur voulue non calculable".into(),
+                ),
+                Some(w) if lisibles.is_empty() => {
+                    let _ = w;
+                    (EtatVariable::Illisible, "présente, mais Coolify masque la valeur (droit read:sensitive du jeton ou variable « affichée une fois »)".into())
                 }
-                Some(_) => EtatVariable::Divergent,
-            },
-        )
+                Some(w)
+                    if lisibles.iter().any(|e| {
+                        Secret::new(e.value.clone().unwrap_or_default()).constant_time_eq(w)
+                    }) =>
+                {
+                    (EtatVariable::Ok, "présente et identique".into())
+                }
+                Some(_)
+                    if hors_preview.iter().all(|e| {
+                        (e.is_shown_once || e.is_sensitive)
+                            && e.value.as_deref().unwrap_or("").is_empty()
+                    }) =>
+                {
+                    (
+                        EtatVariable::Illisible,
+                        "présente, valeur vide ou masquée par Coolify".into(),
+                    )
+                }
+                Some(_) => (EtatVariable::Divergent, "présente et différente".into()),
+            }
+        };
+        Ok(Constat {
+            etat,
+            ressource: c.ressource,
+            motif,
+        })
     }
 
     async fn ecrire(

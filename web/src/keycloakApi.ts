@@ -27,8 +27,9 @@ export interface DeclarationKeycloak { fichier: string; id: string; realm: strin
 export type ActionPlan = "creer" | "mettre_a_jour" | "conforme" | "adoption_requise" | "refuse";
 export interface LignePlan { realm: string; client_id: string; id: string; fichier: string; action: ActionPlan; raison: string | null; ecarts: { champ: string; actuel: string; voulu: string }[] }
 export interface PlanKeycloak { lignes: LignePlan[]; empreinte: string; cree_a: string; expire_a: string }
-export type EtatVariable = "ok" | "divergent" | "absent";
-export interface LigneVariable { realm: string; client_id: string; ressource: string; variable: string; information: string; confidentielle: boolean; etat: EtatVariable }
+export type EtatVariable = "ok" | "divergent" | "absent" | "illisible" | "non_verifiable";
+export interface RessourceCoolify { equipe: string; uuid: string; type: string; nom: string }
+export interface LigneVariable { realm: string; client_id: string; ressource: string; variable: string; information: string; confidentielle: boolean; etat: EtatVariable; coolify: RessourceCoolify | null; motif: string }
 export interface EntreeAuditKeycloak { id: number; at: string; acteur: string; role: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; hash: string }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string }
 

@@ -50,6 +50,8 @@ function Redirections({ urls }: { urls: string[] }) {
   );
 }
 
+const LIBELLES_VARIABLE: Record<LigneVariable["etat"], string> = { ok: "identique", divergent: "différente", absent: "absente de Coolify", illisible: "présente, valeur masquée", non_verifiable: "présente, non vérifiable" };
+
 export function CarteClient({ l, famille, peutLier, onLier, variables = [] }: {
   l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void; variables?: LigneVariable[];
 }) {
@@ -80,10 +82,18 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [] }: {
           <ul className="flex flex-wrap gap-1.5" aria-label="Variables injectées" data-testid={`variables-${l.client.client_id}`}>
             {variables.map((v) => (
               <li key={`${v.ressource}:${v.variable}`}>
-                <Pastille ton={v.etat === "ok" ? "ok" : "warn"} titre={`${v.ressource} · ${v.information}${v.confidentielle ? " (secret)" : ""}`}>
-                  {v.confidentielle ? <KeyRound size={11} /> : <Link2 size={11} />}<span className="font-mono">{v.variable}</span> · {v.etat === "ok" ? "ok" : v.etat === "divergent" ? "divergent" : "absent"}
+                <Pastille ton={v.etat === "ok" ? "ok" : v.etat === "absent" || v.etat === "divergent" ? "warn" : "info"}
+                  titre={`${v.motif}. Interrogé : ${v.coolify ? `${v.coolify.nom} (${v.coolify.type}, équipe ${v.coolify.equipe}, uuid ${v.coolify.uuid})` : v.ressource}`}>
+                  {v.confidentielle ? <KeyRound size={11} /> : <Link2 size={11} />}<span className="font-mono">{v.variable}</span> · {LIBELLES_VARIABLE[v.etat]}
                 </Pastille>
               </li>
+            ))}
+          </ul>
+        )}
+        {variables.some((v) => v.etat !== "ok") && (
+          <ul className="text-xs text-base-content/60 space-y-0.5" data-testid={`variables-motifs-${l.client.client_id}`}>
+            {variables.filter((v) => v.etat !== "ok").map((v) => (
+              <li key={`${v.ressource}:${v.variable}`}><span className="font-mono">{v.variable}</span> : {v.motif}{v.coolify ? <> — Coolify « {v.coolify.nom} » ({v.coolify.type}, équipe {v.coolify.equipe}, <span className="font-mono">{v.coolify.uuid}</span>)</> : <> — ressource {v.ressource}</>}</li>
             ))}
           </ul>
         )}

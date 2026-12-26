@@ -8,7 +8,7 @@ use axum::{Json, Router};
 use deployer_adapters::{CoolifyEnvs, FsInfraRepo};
 use deployer_application::keycloak::{CoolifyVariables, EtatVariable};
 use deployer_domain::keycloak::Secret;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -79,23 +79,20 @@ async fn monter(token: &str) -> (CoolifyEnvs, Etat, tempfile::TempDir) {
     (c, etat, d)
 }
 
+async fn et(c: &CoolifyEnvs, var: &str, voulu: Option<&Secret>) -> (EtatVariable, String) {
+    let k = c.etat("data2/dozzle", var, voulu).await.unwrap();
+    (k.etat, k.motif)
+}
+
 #[tokio::test]
 async fn ecrit_puis_met_a_jour_et_donne_l_etat() {
     let (c, etat, _d) = monter(TOKEN).await;
     let v = Secret::new("valeur-1");
-    assert_eq!(
-        c.etat("data2/dozzle", "OIDC", &v).await.unwrap(),
-        EtatVariable::Absent
-    );
+    assert_eq!(et(&c, "OIDC", Some(&v)).await.0, EtatVariable::Absent);
     c.ecrire("data2/dozzle", "OIDC", &v, true).await.unwrap();
+    assert_eq!(et(&c, "OIDC", Some(&v)).await.0, EtatVariable::Ok);
     assert_eq!(
-        c.etat("data2/dozzle", "OIDC", &v).await.unwrap(),
-        EtatVariable::Ok
-    );
-    assert_eq!(
-        c.etat("data2/dozzle", "OIDC", &Secret::new("autre"))
-            .await
-            .unwrap(),
+        et(&c, "OIDC", Some(&Secret::new("autre"))).await.0,
         EtatVariable::Divergent
     );
     c.ecrire("data2/dozzle", "OIDC", &Secret::new("autre"), true)
@@ -107,11 +104,63 @@ async fn ecrit_puis_met_a_jour_et_donne_l_etat() {
     assert_eq!(corps["is_literal"], true);
 }
 
+/// Régression : « la variable n'existe pas » alors qu'elle existe dans Coolify. Forme réelle de GET …/envs : valeur masquée (null) pour
+/// une variable sensible, doublons `is_preview`, plusieurs entrées build/runtime.
+#[tokio::test]
+async fn une_variable_presente_n_est_jamais_declaree_absente() {
+    let (c, etat, _d) = monter(TOKEN).await;
+    *etat.vars.lock().unwrap() = vec![
+        json!({"uuid": "a", "key": "BIELD_OIDC_CLIENT_SECRET", "value": null, "is_preview": false, "is_shown_once": true, "is_runtime": true, "is_buildtime": false}),
+        json!({"uuid": "b", "key": "BIELD_OIDC_CLIENT_SECRET", "value": "preview-val", "is_preview": true}),
+        json!({"uuid": "c", "key": "ISSUER", "value": "https://auth", "is_preview": false, "is_buildtime": true}),
+        json!({"uuid": "d", "key": "ISSUER", "value": "https://auth", "is_preview": false, "is_runtime": true}),
+        json!({"uuid": "e", "key": "SEULEMENT_PREVIEW", "value": "x", "is_preview": true}),
+        json!({"uuid": "f", "key": "casse", "value": "x", "is_preview": false}),
+    ];
+    let w = Secret::new("secret-voulu");
+    // masquée : présente mais illisible, JAMAIS absente
+    let (e, m) = et(&c, "BIELD_OIDC_CLIENT_SECRET", Some(&w)).await;
+    assert_eq!(e, EtatVariable::Illisible, "{m}");
+    assert!(m.contains("masque"), "{m}");
+    // valeur voulue non calculable : la présence est quand même constatée
+    assert_eq!(
+        et(&c, "BIELD_OIDC_CLIENT_SECRET", None).await.0,
+        EtatVariable::NonVerifiable
+    );
+    // doublons build/runtime : identique
+    assert_eq!(
+        et(&c, "ISSUER", Some(&Secret::new("https://auth"))).await.0,
+        EtatVariable::Ok
+    );
+    assert_eq!(
+        et(&c, "ISSUER", Some(&Secret::new("autre"))).await.0,
+        EtatVariable::Divergent
+    );
+    // vraiment absente, avec un motif précis
+    let (e, m) = et(&c, "SEULEMENT_PREVIEW", Some(&w)).await;
+    assert_eq!(e, EtatVariable::Absent);
+    assert!(m.contains("preview"), "{m}");
+    let (e, m) = et(&c, "CASSE", Some(&w)).await;
+    assert_eq!(e, EtatVariable::Absent);
+    assert!(m.contains("casse"), "{m}");
+    // la ressource interrogée est toujours indiquée
+    let k = c.etat("data2/dozzle", "ISSUER", None).await.unwrap();
+    assert_eq!(
+        (
+            k.ressource.equipe.as_str(),
+            k.ressource.uuid.as_str(),
+            k.ressource.kind.as_str()
+        ),
+        ("infra", "app1", "application")
+    );
+    assert!(!format!("{k:?}").contains("preview-val"));
+}
+
 #[tokio::test]
 async fn erreurs_sans_jeton_et_ressource_inconnue() {
     let (c, _, _d) = monter("mauvais-jeton").await;
     let e = c
-        .etat("data2/dozzle", "X", &Secret::new("v"))
+        .etat("data2/dozzle", "X", Some(&Secret::new("v")))
         .await
         .unwrap_err()
         .to_string();
@@ -120,7 +169,7 @@ async fn erreurs_sans_jeton_et_ressource_inconnue() {
         "{e}"
     );
     let e = c
-        .etat("data2/inconnue", "X", &Secret::new("v"))
+        .etat("data2/inconnue", "X", None)
         .await
         .unwrap_err()
         .to_string();

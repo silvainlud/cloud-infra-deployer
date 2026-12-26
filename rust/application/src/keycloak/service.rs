@@ -802,6 +802,10 @@ pub(crate) fn ajouter_entree(
 /// Une variable à injecter, avec son état. **Jamais la valeur.**
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct LigneVariable {
+    /// Ressource Coolify réellement interrogée (équipe, uuid, type, nom), quand elle a pu être résolue.
+    pub coolify: Option<RessourceCoolify>,
+    /// Motif lisible de l'état ; jamais de valeur.
+    pub motif: String,
     pub realm: String,
     pub client_id: String,
     pub ressource: String,
@@ -1047,13 +1051,25 @@ impl KeycloakService {
         for (_, decl) in &c.gerees {
             let vivant = self.classe_vivante(decl, &c.prot).await;
             for cible in cibles(decl) {
-                let mut etat = EtatVariable::Absent;
-                if let Ok(v) = self.valeur_voulue(&base, decl, &cible, &vivant).await {
-                    etat = coolify
-                        .etat(&cible.ressource, &cible.variable, &v)
-                        .await
-                        .unwrap_or(EtatVariable::Divergent);
-                }
+                // La valeur voulue peut être non calculable (secret illisible, mode lecture) : la présence est constatée quand même.
+                let voulu = self.valeur_voulue(&base, decl, &cible, &vivant).await;
+                let (etat, coolify_res, motif) = match coolify
+                    .etat(&cible.ressource, &cible.variable, voulu.as_ref().ok())
+                    .await
+                {
+                    Ok(k) => {
+                        let mut m = k.motif;
+                        if let (Err(e), EtatVariable::NonVerifiable) = (&voulu, k.etat) {
+                            m = format!("présente ; valeur voulue illisible : {e}");
+                        }
+                        (k.etat, Some(k.ressource), m)
+                    }
+                    Err(e) => (
+                        EtatVariable::NonVerifiable,
+                        None,
+                        format!("lecture Coolify impossible : {e}"),
+                    ),
+                };
                 let mut ligne = LigneVariable {
                     realm: decl.realm.clone(),
                     client_id: decl.client_id.clone(),
@@ -1062,8 +1078,16 @@ impl KeycloakService {
                     information: cible.information.clone(),
                     confidentielle: cible.confidentielle(),
                     etat,
+                    coolify: coolify_res,
+                    motif,
                 };
-                if let (Some((acteur, role)), true) = (ecrire, etat != EtatVariable::Ok) {
+                if let (Some((acteur, role)), true) = (
+                    ecrire,
+                    matches!(
+                        etat,
+                        EtatVariable::Absent | EtatVariable::Divergent | EtatVariable::Illisible
+                    ),
+                ) {
                     if !matches!(vivant, Classe::Gere(_)) {
                         return Err(LienError::Interne(format!(
                             "{}/{} : client absent ou non géré, rien n'est écrit",

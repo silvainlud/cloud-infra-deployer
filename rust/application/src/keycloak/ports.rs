@@ -107,21 +107,47 @@ pub trait KeycloakSecrets: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EtatVariable {
+    /// Présente et identique.
     Ok,
+    /// Présente et différente.
     Divergent,
+    /// Absente de la ressource Coolify interrogée.
     Absent,
+    /// Présente, mais Coolify ne renvoie pas sa valeur (masquée : droit `read:sensitive` manquant ou `is_shown_once`).
+    Illisible,
+    /// Présence connue ou inconnue, mais la comparaison est impossible (valeur voulue non calculable, lecture Coolify en erreur).
+    NonVerifiable,
+}
+
+/// Ressource Coolify réellement interrogée : affichée telle quelle pour diagnostiquer un écart (jamais de valeur ni de jeton).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RessourceCoolify {
+    pub equipe: String,
+    pub uuid: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub nom: String,
+}
+
+/// Constat sur une variable : l'état, la ressource interrogée et le motif lisible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Constat {
+    pub etat: EtatVariable,
+    pub ressource: RessourceCoolify,
+    pub motif: String,
 }
 
 /// Variables d'environnement d'une ressource Coolify (jamais les variables partagées d'équipe ou d'environnement). Aucune méthode ne
-/// renvoie une valeur : la comparaison se fait dans l'adaptateur.
+/// renvoie une valeur : la comparaison se fait dans l'adaptateur. `voulu` est `None` quand la valeur attendue n'est pas calculable : la
+/// présence est alors quand même constatée.
 #[async_trait]
 pub trait CoolifyVariables: Send + Sync {
     async fn etat(
         &self,
         ressource: &str,
         variable: &str,
-        voulu: &Secret,
-    ) -> Result<EtatVariable, KeycloakError>;
+        voulu: Option<&Secret>,
+    ) -> Result<Constat, KeycloakError>;
     /// Crée ou remplace la variable de la ressource ; `secret` la marque secrète côté Coolify. Ne redéploie pas.
     async fn ecrire(
         &self,

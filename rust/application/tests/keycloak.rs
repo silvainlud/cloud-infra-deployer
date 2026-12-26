@@ -684,3 +684,33 @@ async fn adoption_et_suppression_exigent_le_mode_ecriture_les_bons_clients_et_so
         .all(|x| x.entree.acteur == "ludwig" || x.entree.acteur == "a"));
     assert_eq!(e.audit.verifier().unwrap(), Ok(()));
 }
+
+#[tokio::test]
+async fn un_secret_illisible_ne_fait_jamais_dire_que_la_variable_est_absente() {
+    let (e, coolify) = avec_injection(Mode::Lecture);
+    // Coolify possède la variable, mais le secret Keycloak n'est pas lisible (aucun secret dans le faux)
+    coolify.valeurs.lock().unwrap().insert(
+        ("data2/dozzle".into(), "OIDC_SECRET".into()),
+        ("x".into(), true),
+    );
+    let svc = {
+        let secrets = Arc::new(FakeSecrets::default());
+        e.service.avec_injection(secrets, coolify.clone())
+    };
+    let v = svc.etat_variables().await.unwrap();
+    let l = v
+        .iter()
+        .find(|l| l.ressource == "data2/dozzle" && l.variable == "OIDC_SECRET")
+        .unwrap();
+    assert_eq!(l.etat, EtatVariable::NonVerifiable, "{}", l.motif);
+    assert!(
+        l.motif.contains("illisible") && l.coolify.as_ref().unwrap().uuid == "uuid-data2/dozzle"
+    );
+    // et ce qui manque vraiment reste absent
+    let a = v
+        .iter()
+        .find(|l| l.ressource == "project/bield" && l.variable == "OIDC_SECRET")
+        .unwrap();
+    assert_eq!(a.etat, EtatVariable::Absent);
+    assert!(!format!("{v:?}").contains(SECRET_TEST));
+}

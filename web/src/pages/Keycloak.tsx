@@ -74,7 +74,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode }: { r: InventaireRe
   // État des variables injectées : indisponible (injection non configurée, mode off) = rien d'affiché, sans bruit.
   const vars = useAsync(() => keycloakApi.variables().catch(() => [] as LigneVariable[]), [r.realm]);
   const duRealm = (vars.data ?? []).filter((v) => v.realm === r.realm);
-  const aReprendre = duRealm.filter((v) => v.etat !== "ok").length;
+  const aReprendre = duRealm.filter((v) => v.etat === "absent" || v.etat === "divergent").length;
   const [reprise, setReprise] = useState<string>();
   const reprendre = async () => {
     setReprise("en cours…");

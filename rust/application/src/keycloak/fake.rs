@@ -173,14 +173,35 @@ pub struct FakeCoolifyVariables {
 
 #[async_trait]
 impl CoolifyVariables for FakeCoolifyVariables {
-    async fn etat(&self, r: &str, v: &str, voulu: &Secret) -> Result<EtatVariable, KeycloakError> {
-        Ok(
-            match self.valeurs.lock().unwrap().get(&(r.into(), v.into())) {
-                None => EtatVariable::Absent,
-                Some((x, _)) if x == voulu.expose() => EtatVariable::Ok,
-                Some(_) => EtatVariable::Divergent,
-            },
-        )
+    async fn etat(
+        &self,
+        r: &str,
+        v: &str,
+        voulu: Option<&Secret>,
+    ) -> Result<Constat, KeycloakError> {
+        let ressource = RessourceCoolify {
+            equipe: "infra".into(),
+            uuid: format!("uuid-{r}"),
+            kind: "application".into(),
+            nom: r.into(),
+        };
+        let (etat, motif) = match (
+            self.valeurs.lock().unwrap().get(&(r.into(), v.into())),
+            voulu,
+        ) {
+            (None, _) => (EtatVariable::Absent, "absente de la ressource".to_string()),
+            (Some(_), None) => (
+                EtatVariable::NonVerifiable,
+                "présente ; valeur voulue non calculable".into(),
+            ),
+            (Some((x, _)), Some(w)) if x == w.expose() => (EtatVariable::Ok, "identique".into()),
+            (Some(_), Some(_)) => (EtatVariable::Divergent, "valeur différente".into()),
+        };
+        Ok(Constat {
+            etat,
+            ressource,
+            motif,
+        })
     }
     async fn ecrire(
         &self,

@@ -17,7 +17,8 @@ pub use pipelines::{
     KeycloakReadPipeline, KeycloakSuppressionPipeline,
 };
 pub use ports::{
-    AuditStore, ConfigSource, CoolifyVariables, EtatVariable, KeycloakConfig, KeycloakError,
-    KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, StackDeclaration,
+    AuditStore, ConfigSource, Constat, CoolifyVariables, EtatVariable, KeycloakConfig,
+    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, RessourceCoolify,
+    StackDeclaration,
 };
 pub use service::{KeycloakService, LienError, LienPrepare, LigneVariable};
