@@ -73,6 +73,7 @@ export function FilArianeHero() {
 export function BarreFilAriane() {
   const { pathname } = useLocation();
   const { detail, heros } = useContext(Ctx);
-  if (heros > 0) return null;
+  // Pas de fil sur Keycloak ni sur le diagramme (demande explicite).
+  if (heros > 0 || pathname.startsWith("/keycloak") || pathname.startsWith("/diagramme")) return null;
   return <div className="border-b border-base-300 bg-base-100 px-6 py-1.5 shrink-0" data-testid="barre-fil-ariane"><FilAriane chemin={cheminDe(pathname, detail)} /></div>;
 }

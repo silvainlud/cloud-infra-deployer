@@ -2,6 +2,7 @@
 // un chevron pour déplier le détail (équipes Coolify, brouillon, dépôt, dernière pull request).
 import { ChevronDown } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { FilArianeHero } from "./FilAriane";
 
 export interface Pastille { id: string; label: string; valeur?: number | string; ton?: "ok" | "warn" | "bad" | "info" | "muted"; chargement?: boolean; testId?: string; data?: Record<string, string | number> }
 
@@ -13,7 +14,8 @@ export default function EnTete({ icon: Icon, titre, pastilles, actions, children
   const [open, setOpen] = useState(ouvert);
   return (
     <header className="rounded-box border border-base-300 bg-base-100" data-testid={testId} data-ouvert={open ? "oui" : "non"}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 min-h-10">
+      <div className="px-3 pt-1.5"><FilArianeHero /></div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-1.5 pt-0.5 min-h-10">
         <h1 className="text-sm font-semibold flex items-center gap-1.5 shrink-0"><Icon size={15} className="text-base-content/60" /> {titre}</h1>
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1" data-testid={`${testId}-pastilles`}>
           {pastilles.map((p) => (
