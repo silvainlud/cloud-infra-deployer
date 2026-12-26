@@ -342,6 +342,7 @@ dependencies = [
  "url",
  "x509-parser",
  "yaml-rust2",
+ "zeroize",
 ]
 
 [[package]]

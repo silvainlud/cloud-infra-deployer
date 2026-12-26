@@ -11,6 +11,7 @@ pub mod deploy;
 pub mod diagram;
 pub mod finding;
 pub mod identity;
+pub mod keycloak;
 pub mod run;
 pub mod stack;
 pub mod traefik;

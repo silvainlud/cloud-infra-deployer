@@ -1,0 +1,107 @@
+//! Clients Keycloak : types purs (fichier central, `keycloak.yaml` de stack, clients observés), classification et rôles.
+//!
+//! Spécification : `docs/rust/KEYCLOAK-CLIENTS.md`. Rien ici ne fait d'entrée/sortie : la lecture de Keycloak est un port de la couche
+//! application, la lecture des fichiers un adaptateur.
+
+mod central;
+mod classify;
+mod observed;
+mod roles;
+mod secret;
+mod stack_file;
+
+pub use central::{CentralConfig, RealmCouvert, Seuils, ACCES_CLIENT_ID_PAR_DEFAUT};
+pub use classify::{
+    classify, Classe, ClientGere, Declarations, Protections, RaisonSysteme, BUILTIN_CLIENTS,
+    DEPLOYER_UI_CLIENT, REALM_MASTER,
+};
+pub use observed::{
+    ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
+};
+pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
+pub use secret::Secret;
+pub use stack_file::{
+    ClientDecl, Injection, Mapper, Prerequis, Profil, RolesDecl, StackFile, Urls,
+};
+
+/// Noms de pipelines Keycloak (toutes réservées à l'interface, jamais à un workflow GitHub).
+pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
+pub const PIPELINE_LIEN: &str = "keycloak-lien";
+
+/// Mode d'écriture du service (`DEPLOYER_KEYCLOAK_MODE`, réglé dans Coolify, jamais dans le dépôt).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Fonctionnalité désactivée : aucun appel à Keycloak.
+    Off,
+    /// Inventaire et plans seulement (défaut).
+    #[default]
+    Lecture,
+    /// Écritures permises (étapes suivantes ; rien n'est écrit à ce jour).
+    Ecriture,
+}
+
+impl Mode {
+    pub fn parse(v: Option<&str>) -> Result<Self, String> {
+        match v.map(|s| s.trim().to_lowercase()).as_deref() {
+            None | Some("") | Some("lecture") => Ok(Mode::Lecture),
+            Some("off") => Ok(Mode::Off),
+            Some("ecriture") | Some("écriture") => Ok(Mode::Ecriture),
+            Some(autre) => Err(format!(
+                "DEPLOYER_KEYCLOAK_MODE invalide : {autre:?} (off, lecture ou ecriture attendu)"
+            )),
+        }
+    }
+}
+
+/// Nom de realm admissible : lettres, chiffres, point, tiret, souligné (liste blanche contre toute injection dans une URL).
+pub fn realm_valide(nom: &str) -> bool {
+    !nom.is_empty()
+        && nom.len() <= 64
+        && nom
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !nom.starts_with('.')
+        && !nom.contains("..")
+}
+
+/// `Silvain.Eu` → `SILVAIN_EU` (suffixe des variables `KEYCLOAK_ACCES_<REALM>_…`).
+pub fn realm_env_key(nom: &str) -> String {
+    nom.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_par_defaut_et_valeurs() {
+        assert_eq!(Mode::parse(None), Ok(Mode::Lecture));
+        assert_eq!(Mode::parse(Some("off")), Ok(Mode::Off));
+        assert_eq!(Mode::parse(Some("Ecriture")), Ok(Mode::Ecriture));
+        assert!(Mode::parse(Some("write")).is_err());
+    }
+
+    #[test]
+    fn realms_valides_et_cle_d_environnement() {
+        for ok in ["Silvain.Eu", "headScale.silvain.eu", "riftbound"] {
+            assert!(realm_valide(ok), "{ok}");
+        }
+        for ko in ["", "a/b", "a b", "..", "a..b", ".a", "a?b=c", "é"] {
+            assert!(!realm_valide(ko), "{ko}");
+        }
+        assert_eq!(realm_env_key("Silvain.Eu"), "SILVAIN_EU");
+        assert_eq!(
+            realm_env_key("headScale.silvain.eu"),
+            "HEADSCALE_SILVAIN_EU"
+        );
+    }
+}
