@@ -185,7 +185,7 @@ export default function AssistantLiaison({ file, equipes, onAdd, onClose }: {
   const rang = ETAPES.findIndex((x) => x.id === etape);
 
   return (
-    <section className="card bg-base-100 border border-base-300" data-testid="assistant-liaison" aria-label="Assistant de liaison"
+    <section className="card bg-base-100 border border-base-300 ui-carte ui-info ui-statique" data-testid="assistant-liaison" aria-label="Assistant de liaison"
       onKeyDown={(e) => { if (etape === "apercu" && e.key === "Enter" && !busy) { e.preventDefault(); ajouter(false); } }}>
       <div ref={box} tabIndex={-1} className="card-body space-y-4 outline-none">
         <div className="flex items-start gap-2">

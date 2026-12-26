@@ -1,11 +1,12 @@
 // Page « Confirmations » : confirmer ou infirmer les éléments « à confirmer » de cloud-infra. Son brouillon et sa pull request lui sont propres.
-import { CheckCircle2, CircleHelp, ExternalLink, GitPullRequest, ListChecks, Network, RotateCcw, Search, XCircle } from "lucide-react";
+import { CheckCircle2, CircleHelp, ExternalLink, GitPullRequest, ListChecks, Network, RotateCcw, Search, SearchX, XCircle } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import { BarreBrouillon } from "../components/ValidationBrouillon";
 import EnTete, { type Pastille } from "../components/EnTete";
+import { EtatVide } from "../components/PageHero";
 import type { ConfirmationElement, ConfirmationState, Me } from "../types";
 
 type Filter = "tous" | ConfirmationState | "flux";
@@ -81,7 +82,7 @@ export default function Confirmations({ me }: { me: Me }) {
   const count = (f: Filter) => v.elements.filter((e) => f === "tous" || e.etat === f || e.kind === f).length;
 
   return (
-    <div className="space-y-3">
+    <div className="ui-sections">
       <EnTete icon={ListChecks} titre="Confirmations" pastilles={pastilles} testId="entete-confirmations"
         actions={urlPr ? <a className="btn btn-primary btn-xs gap-1" href={urlPr} target="_blank" rel="noreferrer" data-testid="ouvrir-pr"><ExternalLink size={13} /> Ouvrir la PR</a> : undefined}>
         <p className="text-base-content/70" data-testid="brouillon-resume">
@@ -104,11 +105,11 @@ export default function Confirmations({ me }: { me: Me }) {
           </label>
         </div>
         {v.elements.length === 0 ? (
-          <div className="alert" data-testid="vide"><CheckCircle2 size={16} /> Plus rien à confirmer dans le dépôt.</div>
+          <EtatVide icon={CheckCircle2} titre="Plus rien à confirmer" testId="vide">Tous les éléments « à confirmer » du dépôt sont traités.</EtatVide>
         ) : shown.length === 0 ? (
-          <div className="alert">Aucun élément ne correspond au filtre.</div>
+          <EtatVide icon={SearchX} titre="Aucun élément ne correspond au filtre" />
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {shown.map((e) => <Card key={e.id} e={e} canDecide={isAdmin} busy={busy === e.id} onDecide={(dec) => decide(e.id, dec)} />)}
           </div>
         )}

@@ -1,5 +1,5 @@
 // Page « Liens Coolify » : son brouillon et sa pull request lui sont propres. Liaisons stack ↔ Coolify : état de chaque .coolify.yaml contre ce que Coolify déclare (lecture seule), correction proposée, brouillon.
-import { CircleCheck, CloudOff, Link2, FileQuestion, FileX, ExternalLink, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
+import { CircleCheck, CloudOff, Link2, FileQuestion, FileX, ExternalLink, GitPullRequest, ListChecks, Search, SearchX, TriangleAlert, Undo2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -9,15 +9,16 @@ import StackIcon from "../components/StackIcon";
 import { equipeLabel } from "../format";
 import type { LienEtat, LienStack, Me } from "../types";
 import EnTete, { type Pastille } from "../components/EnTete";
+import { EtatVide } from "../components/PageHero";
 import { BarreBrouillon } from "../components/ValidationBrouillon";
 import { useAsync } from "../hooks";
 
 const ETAT: Record<LienEtat, { label: string; detail: string; icon: typeof CircleCheck; tone: "ok" | "warn" | "bad" | "muted"; border: string }> = {
-  lie: { label: "Lié", detail: "le .coolify.yaml correspond à la ressource Coolify", icon: CircleCheck, tone: "ok", border: "border-base-300" },
-  manquant: { label: "Liaison manquante", detail: "aucune entrée .coolify.yaml pour cette stack", icon: FileQuestion, tone: "warn", border: "border-warning/60" },
-  incoherent: { label: "Incohérent avec Coolify", detail: "le fichier diffère de ce que Coolify déclare", icon: TriangleAlert, tone: "bad", border: "border-error/60" },
-  illisible: { label: "Fichier illisible", detail: "le .coolify.yaml ne respecte pas le schéma", icon: FileX, tone: "bad", border: "border-error/60" },
-  non_verifiable: { label: "Non vérifiable", detail: "l'API Coolify de l'équipe n'a pas pu être lue", icon: CloudOff, tone: "muted", border: "border-base-300" },
+  lie: { label: "Lié", detail: "le .coolify.yaml correspond à la ressource Coolify", icon: CircleCheck, tone: "ok", border: "ui-ok" },
+  manquant: { label: "Liaison manquante", detail: "aucune entrée .coolify.yaml pour cette stack", icon: FileQuestion, tone: "warn", border: "ui-examiner" },
+  incoherent: { label: "Incohérent avec Coolify", detail: "le fichier diffère de ce que Coolify déclare", icon: TriangleAlert, tone: "bad", border: "ui-erreur" },
+  illisible: { label: "Fichier illisible", detail: "le .coolify.yaml ne respecte pas le schéma", icon: FileX, tone: "bad", border: "ui-erreur" },
+  non_verifiable: { label: "Non vérifiable", detail: "l'API Coolify de l'équipe n'a pas pu être lue", icon: CloudOff, tone: "muted", border: "ui-neutre" },
 };
 type Filter = "tous" | "a_corriger" | "lies";
 
@@ -26,7 +27,7 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
   const p = s.proposition;
   const why = !canEdit ? "Rôle opérateur requis" : !p ? "Aucune correction proposable (ambiguïté ou ressource introuvable dans Coolify)" : "";
   return (
-    <div className={`card bg-base-100 border ${s.attente ? "border-base-300" : e.border}`} data-testid="carte-lien" data-stack={s.stack} data-etat={s.attente ? "en_cours" : s.etat} aria-busy={!!s.attente}>
+    <div className={`card bg-base-100 border border-base-300 ui-carte ui-entree ${s.attente ? "ui-neutre" : e.border}`} data-testid="carte-lien" data-stack={s.stack} data-etat={s.attente ? "en_cours" : s.etat} aria-busy={!!s.attente}>
       <div className="card-body gap-2 p-4">
         <div className="flex items-center gap-2">
           <StackIcon stack={s.stack} server={s.serveur} />
@@ -185,7 +186,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
     { id: "coolify", label: "au brouillon", valeur: brouillon, ton: brouillon > 0 ? "info" as const : "muted" as const, testId: "pastille-brouillon", data: { nombre: brouillon } },
   ];
   return (
-    <div className="space-y-3">
+    <div className="ui-sections">
       <EnTete icon={Link2} titre="Liens Coolify" pastilles={pastilles} testId="entete-liens"
         actions={suivi.data?.derniere_pr ? <a className="btn btn-primary btn-xs gap-1" href={suivi.data.derniere_pr} target="_blank" rel="noreferrer" data-testid="ouvrir-pr"><ExternalLink size={13} /> Ouvrir la PR</a> : undefined}>
         <p className="text-base-content/70">Chaque stack déployable doit avoir une entrée <code>.coolify.yaml</code> qui la relie à sa ressource Coolify. L'état est comparé à Coolify en <strong>lecture seule</strong> ; vos corrections sont ajoutées à un brouillon, jamais écrites directement dans cloud-infra.</p>
@@ -220,11 +221,11 @@ export default function CoolifyLiens({ me }: { me: Me }) {
         </div>
       )}
       {info && <div role="status" className="alert alert-success alert-soft text-sm flex justify-between" data-testid="ajoute">{info}<button className="btn btn-ghost btn-xs" onClick={() => setInfo(undefined)} aria-label="Fermer">Fermer</button></div>}
-      {shown.length === 0 && <div className="alert">Aucune stack ne correspond.</div>}
+      {shown.length === 0 && <EtatVide icon={SearchX} titre="Aucune stack ne correspond">Modifiez le filtre ou la recherche.</EtatVide>}
       {servers.map((srv) => (
-        <section key={srv} className="space-y-2" data-testid={`liens-${srv}`}>
-          <h2 className="font-semibold">{srv} <span className="badge badge-ghost badge-sm">{shown.filter((s) => s.serveur === srv).length}</span></h2>
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <section key={srv} className="space-y-4" data-testid={`liens-${srv}`}>
+          <h2 className="font-semibold flex items-center gap-2 text-lg">{srv} <span className="ui-pastille" data-ton="primary">{shown.filter((s) => s.serveur === srv).length}</span></h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {shown.filter((s) => s.serveur === srv).map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} onDraft={(a) => draft(s.stack, a)} onLier={() => lier([s, ...aLier.filter((x) => x.stack !== s.stack)])} />)}
           </div>
         </section>

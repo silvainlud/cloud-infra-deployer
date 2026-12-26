@@ -105,7 +105,7 @@ export function ValidationWizard({ titre, suivi: d, canEdit, elements, retirer, 
   }, [modal]);
 
   return (
-    <div className={modal ? "modal-box max-w-4xl p-0 flex flex-col max-h-[90vh]" : "card bg-base-100 border border-base-300 flex flex-col"} data-testid={modal ? undefined : "wizard"} aria-label={`Validation du brouillon : ${titre}`}>
+    <div className={modal ? "modal-box max-w-4xl p-0 flex flex-col max-h-[90vh]" : "card bg-base-100 border border-base-300 flex flex-col ui-carte ui-info ui-statique"} data-testid={modal ? undefined : "wizard"} aria-label={`Validation du brouillon : ${titre}`}>
       <header className="flex items-center justify-between gap-2 px-4 pt-3">
         <h2 className="font-semibold text-sm">Valider le brouillon · {titre}</h2>
         <button className="btn btn-ghost btn-xs gap-1" aria-label={modal ? "Fermer" : "Retour"} data-testid="wizard-fermer" onClick={onFermer}>{modal ? <X size={14} /> : <><ArrowLeft size={13} /> Retour à {titre}</>}</button>
