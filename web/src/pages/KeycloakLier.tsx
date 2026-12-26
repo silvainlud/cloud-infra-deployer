@@ -43,10 +43,10 @@ function Verif({ niveau, children }: { niveau: "ok" | "warn" | "error" | "info";
   return <li className="flex items-start gap-2 text-sm" data-niveau={niveau}><Icone size={16} className={`mt-0.5 shrink-0 ${ton}`} /><span>{children}</span></li>;
 }
 
-export default function KeycloakLier({ inventaire, ressources, initial, peutLier, mode, onFermer, onTermine }: {
-  inventaire: InventaireKeycloak; ressources: string[]; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void; onTermine: () => void;
+export default function KeycloakLier({ inventaire, ressources, realm, initial, peutLier, mode, onFermer, onTermine }: {
+  inventaire: InventaireKeycloak; ressources: string[]; realm?: string; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void; onTermine: () => void;
 }) {
-  const candidats: Choix[] = useMemo(() => inventaire.realms.filter((r) => !r.erreur).flatMap((r) => r.clients.filter((l) => l.classe.classe === "non_lie").map((l) => ({ realm: r.realm, ligne: l }))), [inventaire]);
+  const candidats: Choix[] = useMemo(() => inventaire.realms.filter((r) => !r.erreur && (!realm || r.realm === realm)).flatMap((r) => r.clients.filter((l) => l.classe.classe === "non_lie").map((l) => ({ realm: r.realm, ligne: l }))), [inventaire]);
   const [etape, setEtape] = useState(initial ? 1 : 0);
   const [clef, setClef] = useState(initial ? `${initial.realm}/${initial.client_id}` : "");
   const [ressource, setRessource] = useState("");
@@ -126,7 +126,7 @@ export default function KeycloakLier({ inventaire, ressources, initial, peutLier
         ) : etape === 0 ? (
           <div className="space-y-3" data-testid="etape-client">
             <h2 className="font-medium">Quel client lier ?</h2>
-            <p className="text-sm text-base-content/60">Seuls les clients non liés des realms lus sont proposés. Les clients système ne le sont jamais.</p>
+            <p className="text-sm text-base-content/60">{realm ? <>Clients non liés du realm <code>{realm}</code>.</> : "Seuls les clients non liés des realms lus sont proposés."} Les clients système ne le sont jamais.</p>
             <Recherche valeur={q1} onChange={setQ1} placeholder="Rechercher un client" />
             {candidats.length === 0
               ? <p className="alert text-sm"><Unlink size={16} />Aucun client non lié : lance « Lire Keycloak » ou déclare un client dans un keycloak.yaml.</p>
