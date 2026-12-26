@@ -560,3 +560,14 @@ Décisions prises à l'implémentation (recommandation de l'étude, ou point res
 - FGAP v2 sur 26.8, le provider `keycloak-restrict-client-auth`, la politique `secret-rotation` : non essayés (étapes 0 et 7).
 
 Reste à faire : étape 3 (schéma JSON, `valider-keycloak`, plan sans écriture), 4 (écriture, audit append-only), 5 (secrets vers Coolify), 6 (adoption, suppression), 7 (durcissement), puis la migration des `KEYCLOAK-CLIENT.md` de cloud-infra vers des `keycloak.yaml`.
+
+## État d'avancement (étape 3, 26/12/2026)
+
+Fait : validation pure du dépôt (`deployer_domain::keycloak::valider_depot` : unicité des `id` et `(realm, client_id)`, realms couverts, clients système refusés, ressources du catalogue, informations d'injection connues, `secret` refusé sur un client public, doublons de variable par ressource, liste noire de `representation`, `mode: observe` qui ne gère rien) ; commande `deployer-web valider-keycloak [fichiers…] [--racine dir] [--central f]` (sans réseau ; vérifiée sur le vrai cloud-infra : 5 fichiers, 0 erreur) ; schéma JSON `docs/schemas/keycloak-stack.schema.json` ; plan **sans écriture** (`planifier`, pur : créer / mettre à jour / conforme / adoption requise / refusé, écarts de champs, empreinte sha-256 des lignes canoniques sans heure ni secret, validité 15 min) ; tâche `keycloak-plan` (opérateur Keycloak), `GET /api/keycloak/plan`, panneau « Plan » de la page.
+
+Décisions et limites :
+1. Le plan ne compare que les champs que la lecture observe (`publicClient`, `bearerOnly`, `serviceAccountsEnabled`, `redirectUris`) ; rôles, mappers et `representation` seront comparés avec l'écriture (étape 4), qui devra lire ces champs.
+2. Une ressource à trois composants (`project/headscale/headplane`) est admise ; le chargeur du clone ne lit que `src/<serveur>/<stack>/keycloak.yaml` (pas les sous-stacks) — **non vérifié** pour les sous-stacks.
+3. Le contrôle « nom de variable présent dans le compose / `stack.env` de la ressource » (§6.5) n'est pas encore fait.
+4. Le plan est gardé en mémoire (dernier seulement) ; il n'est pas encore persisté (`kc_plans`, étape 4).
+

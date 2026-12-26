@@ -12,6 +12,7 @@ import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type StatutKeycloak } from "../keycloakApi";
 import { CarteClient, EtatVide, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import ValidationBrouillon from "../components/ValidationBrouillon";
+import KeycloakPlan from "./KeycloakPlan";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 
 type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
@@ -228,6 +229,7 @@ export default function Keycloak() {
             <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={() => ouvrir(precedent)} data-testid="reprendre"><Undo2 size={14} />Reprendre : {precedent}</button>
           )}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{realms.map((r) => <CarteRealm key={r.realm} r={r} onOuvrir={() => ouvrir(r.realm)} />)}</div>
+          <KeycloakPlan peut={peutLier && s.mode !== "off"} />
         </div>
       ) : !courant ? (
         <EtatVide icone={Search} titre="Realm inconnu" texte={<>Le realm <code>{realm}</code> n'est pas couvert. <Link className="link link-primary" to="/keycloak">Retour aux realms</Link></>} />

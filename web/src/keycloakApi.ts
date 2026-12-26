@@ -24,6 +24,9 @@ export interface StatutKeycloak { actif: boolean; mode: ModeKeycloak; role_keycl
 export interface LienKeycloak { realm: string; client_id: string; ressource: string | null; fichier: string; observe: boolean }
 export interface DeclarationKeycloak { fichier: string; id: string; realm: string; client_id: string; nom: string | null; mode: "observe" | "gere"; profil: string | null; ressource: string | null; racine: string | null }
 /** Changement du dépôt préparé par la tâche `keycloak-lien-brouillon` (rien n'est écrit). */
+export type ActionPlan = "creer" | "mettre_a_jour" | "conforme" | "adoption_requise" | "refuse";
+export interface LignePlan { realm: string; client_id: string; id: string; fichier: string; action: ActionPlan; raison: string | null; ecarts: { champ: string; actuel: string; voulu: string }[] }
+export interface PlanKeycloak { lignes: LignePlan[]; empreinte: string; cree_a: string; expire_a: string }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string }
 
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
@@ -70,6 +73,8 @@ export const keycloakApi = {
   liens: () => request<{ liens: LienKeycloak[]; declarations: DeclarationKeycloak[]; problemes: string[] }>("/api/keycloak/liens"),
   /** Tâche `keycloak-lien-brouillon` : ajoute au brouillon l'entrée `mode: observe` du client dans le keycloak.yaml de la stack ; n'écrit ni Keycloak ni le dépôt. */
   ajouterAuBrouillon: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
+  /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */
+  planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
   /** Suivi du brouillon : aperçu du diff, publication possible, dernière pull request ; `fichiers` = brouillons en attente. */
   brouillon: () => request<{ suivi: ConformiteTracking; fichiers: { fichier: string; liens: string[]; par: string; le: string }[] }>("/api/keycloak/brouillon"),
   retirerBrouillon: (fichier: string) => runTask<{ fichier: string }>("keycloak-lien-retrait", { fichier }),
