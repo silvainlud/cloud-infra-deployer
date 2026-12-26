@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Un commit qui ne touche que la documentation n'a rien à vérifier (même liste que release.yml).
+    paths-ignore: ['**.md', '.devcontainer/**', '.gitignore', '.dockerignore']
   pull_request:
 
 permissions:
@@ -39,7 +41,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: rust }
+        with:
+          workspaces: rust
+          # Seule main écrit le cache (les PR le lisent) : évite de saturer les 10 Go de cache du dépôt.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
         working-directory: rust
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -69,9 +74,11 @@ jobs:
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest
 
-  # Construction des images sans publication (la publication est faite par release.yml). Les images Rust utilisent le cache de couches
-  # GitHub Actions, partagé avec release.yml (mêmes scopes), et se construisent en parallèle ; les deux images Go sont petites et rapides.
+  # Construction des images sans publication (la publication est faite par release.yml, qui reconstruit sur main : ces jobs ne tournent donc
+  # que sur les pull requests). Les binaires Rust sont compilés sur le runner avec le cache cargo écrit par release.yml (main), puis copiés
+  # dans l'image : voir docs/rust/CI-PERF.md. Les deux images Go sont petites et rapides.
   image-go:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,24 +87,27 @@ jobs:
 
   image-rs:
     name: image-rs (${{ matrix.nom }})
-    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    # ubuntu-24.04 épinglé : la glibc du runner doit rester <= celle de debian:trixie-slim (voir deploy/Dockerfile.prebuilt).
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { nom: deployer, dockerfile: deploy/Dockerfile }
-          - { nom: writer, dockerfile: deploy/Dockerfile.writer }
+          - { nom: deployer, dockerfile: deploy/Dockerfile.prebuilt }
+          - { nom: writer, dockerfile: deploy/Dockerfile.writer.prebuilt }
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: ./.github/actions/build-rs
         with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          push: false
-          cache-from: type=gha,scope=rs-${{ matrix.nom }}
-          # Seule main écrit le cache (les PR le lisent) : évite de saturer les 10 Go de cache du dépôt.
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=rs-{0},mode=max', matrix.nom) || '' }}
+          nom: ${{ matrix.nom }}
+      - run: docker build -f ${{ matrix.dockerfile }} -t ${{ matrix.nom }}-rs:ci dist-image/${{ matrix.nom }}
+      - name: Vérifier la compatibilité glibc
+        if: matrix.nom == 'deployer'
+        run: |
+          sortie="$(docker run --rm --entrypoint ldd deployer-rs:ci /usr/local/bin/deployer-web)"
+          echo "$sortie"
+          if grep -q "not found" <<<"$sortie"; then exit 1; fi
 
   # Exécute l'action telle qu'un dépôt appelant le ferait, contre un faux proxy local.
   # Le Deployment GitHub est réel (environnement « ci-test ») ; le jeton OIDC est celui de GitHub, mais le faux proxy ne le vérifie pas.

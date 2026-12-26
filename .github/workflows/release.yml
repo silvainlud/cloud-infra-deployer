@@ -234,12 +234,14 @@ jobs:
   # Images Rust (interface + proxy, et writer Traefik) : publiées sous des noms distincts, mêmes tags (vX.Y.Z et X.Y.Z). Aucun job ne les
   # déploie : le job `redeployer` ne touche que l'image Go, une image Rust défectueuse ne peut donc pas remplacer la passerelle en
   # production. Job séparé : son échec ne bloque ni la release ni le redéploiement de l'image Go.
-  # Les deux images se construisent en parallèle (matrice) avec le cache de couches GitHub Actions : un build où seul le code change
-  # ne recompile pas les dépendances (cargo-chef, voir deploy/Dockerfile). Le cache est partagé avec le job `image-rs` de ci.yml (mêmes scopes).
+  # Les binaires sont compilés sur le runner (cache cargo, action locale build-rs) puis copiés dans une image minimale : plus de compilation
+  # dans Docker, donc plus de cache de couches à importer/exporter. Les deux images se construisent en parallèle (matrice), et en parallèle
+  # du job `tests` : ce job ne publie que sous les noms *-rs et `redeployer` attend de toute façon `tests` via `publier`. Voir docs/rust/CI-PERF.md.
   publier-rs:
     name: Image Rust ${{ matrix.nom }} (publication seule, sans redéploiement)
-    needs: [preparer, tests]
-    runs-on: ubuntu-latest
+    needs: [preparer]
+    # ubuntu-24.04 épinglé : la glibc du runner (2.39) doit rester inférieure ou égale à celle de debian:trixie-slim (2.41).
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -247,14 +249,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { nom: deployer, dockerfile: deploy/Dockerfile, image: cloud-infra-deployer-rs, version_arg: true }
-          - { nom: writer, dockerfile: deploy/Dockerfile.writer, image: traefik-writer-rs, version_arg: false }
+          - { nom: deployer, dockerfile: deploy/Dockerfile.prebuilt, image: cloud-infra-deployer-rs, version_arg: true }
+          - { nom: writer, dockerfile: deploy/Dockerfile.writer.prebuilt, image: traefik-writer-rs, version_arg: false }
     env:
       VERSION: ${{ needs.preparer.outputs.version }}
       SANS_V: ${{ needs.preparer.outputs.sans_v }}
       IMAGE_CIBLE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-rs
+        with:
+          nom: ${{ matrix.nom }}
+          sauver-cache: 'true'
+      - name: Vérifier la compatibilité glibc avec l'image de base
+        if: matrix.nom == 'deployer'
+        run: |
+          docker run --rm -v "$PWD/dist-image/deployer:/d:ro" debian:trixie-slim sh -c 'ldd /d/deployer-web; ! ldd /d/deployer-web | grep -q "not found"'
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -264,7 +274,7 @@ jobs:
       - name: Construction et publication de l'image Rust (privée)
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: dist-image/${{ matrix.nom }}
           file: ${{ matrix.dockerfile }}
           push: true
           provenance: false
@@ -276,8 +286,6 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ env.VERSION }}
-          cache-from: type=gha,scope=rs-${{ matrix.nom }}
-          cache-to: type=gha,scope=rs-${{ matrix.nom }},mode=max
       - name: Résumé
         run: |
           echo "Image Rust publiée : \`$IMAGE_CIBLE:$VERSION\` (aucun redéploiement)" >>"$GITHUB_STEP_SUMMARY"

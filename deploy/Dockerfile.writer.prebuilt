@@ -1,0 +1,9 @@
+# Image du traefik-writer, variante « binaire pré-compilé » utilisée par la CI (voir docs/rust/CI-PERF.md).
+# Contexte de build : le dossier préparé par l'action .github/actions/build-rs (traefik-writer, binaire statique musl).
+# Pour un build autonome en local, utiliser deploy/Dockerfile.writer.
+FROM scratch
+COPY traefik-writer /traefik-writer
+# Exécuté en root par le compose généré (le dossier hôte appartient à root) ; aucun privilège supplémentaire (cap_drop ALL).
+ENV CIBLE=/cible HISTORIQUE=/historique HISTORIQUE_MAX=10
+ENTRYPOINT ["/traefik-writer"]
+CMD ["appliquer"]

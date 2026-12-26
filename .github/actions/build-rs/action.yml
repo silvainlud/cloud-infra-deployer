@@ -1,0 +1,52 @@
+name: Compiler une image Rust sur le runner
+description: >
+  Compile le binaire en release avec le cache cargo (Swatinem/rust-cache), construit l'interface web pour deployer, et prépare le
+  dossier de contexte Docker (dist-image/<nom>) consommé par deploy/Dockerfile*.prebuilt. À utiliser sur ubuntu-24.04 (la glibc du
+  runner doit rester <= celle de debian:trixie-slim).
+inputs:
+  nom:
+    description: "deployer (interface + proxy, glibc) ou writer (traefik-writer, statique musl)"
+    required: true
+  sauver-cache:
+    description: "Écrire le cache cargo à la fin (true seulement sur main : les PR le lisent sans le réécrire)"
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Node et interface web
+      if: inputs.nom == 'deployer'
+      uses: actions/setup-node@v4
+      with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+    - name: Construire l'interface web
+      if: inputs.nom == 'deployer'
+      shell: bash
+      working-directory: web
+      run: npm ci --no-audit --no-fund && npm run build
+    - name: Cible musl (writer)
+      if: inputs.nom == 'writer'
+      shell: bash
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools
+        rustup target add x86_64-unknown-linux-musl
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: rust
+        key: image-${{ inputs.nom }}
+        save-if: ${{ inputs.sauver-cache == 'true' }}
+    - name: Compiler (release)
+      shell: bash
+      working-directory: rust
+      env:
+        CARGO_INCREMENTAL: "0"
+        NOM: ${{ inputs.nom }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$GITHUB_WORKSPACE/dist-image/$NOM"
+        if [[ "$NOM" == deployer ]]; then
+          cargo build --release --locked -p deployer-web
+          cp target/release/deployer-web "$GITHUB_WORKSPACE/dist-image/$NOM/"
+          cp -r ../web/dist "$GITHUB_WORKSPACE/dist-image/$NOM/web"
+        else
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p traefik-writer
+          cp target/x86_64-unknown-linux-musl/release/traefik-writer "$GITHUB_WORKSPACE/dist-image/$NOM/"
+        fi

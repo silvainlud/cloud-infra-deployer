@@ -1,0 +1,23 @@
+# Service deployer (Rust), variante « binaire pré-compilé » utilisée par la CI (voir docs/rust/CI-PERF.md).
+# Le binaire et l'interface web sont construits sur le runner (cache cargo et npm), pas dans l'image : l'image n'est plus qu'un COPY.
+# Contexte de build : le dossier préparé par l'action .github/actions/build-rs (deployer-web, web/). Pour un build autonome en local,
+# utiliser deploy/Dockerfile (même image, tout se compile dans Docker).
+# Le binaire est lié à la glibc du runner (ubuntu-24.04, glibc 2.39) : la base doit avoir une glibc au moins aussi récente (trixie : 2.41).
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10001 deployer && mkdir /data && chown deployer /data
+COPY deployer-web /usr/local/bin/deployer-web
+COPY web /app/web
+USER deployer
+ARG VERSION=dev
+ENV DEPLOYER_VERSION=${VERSION} \
+    DEPLOYER_WEB_DIST=/app/web \
+    DEPLOYER_DATA_DIR=/data \
+    DEPLOYER_DB_PATH=/data/deployer.db \
+    DEPLOYER_LISTEN=0.0.0.0:8080 \
+    CLOUD_INFRA_DIR=/cloud-infra
+VOLUME /data
+EXPOSE 8080 8081
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/usr/local/bin/deployer-web", "sante"]
+ENTRYPOINT ["/usr/local/bin/deployer-web"]
+CMD ["serve"]

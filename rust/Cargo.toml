@@ -20,3 +20,17 @@ tracing = "0.1"
 # rallongeraient le build de plusieurs minutes.
 [profile.release]
 strip = true
+
+# Le code du dépôt (4 crates) est recompilé à chaque commit ; les dépendances, elles, restent en cache. opt-level 1 pour nos crates divise
+# par ~2 leur temps de compilation release (mesuré : 51 s -> 27 s sur 4 coeurs) ; les dépendances (axum, tokio, rustls, rusqlite...) gardent
+# opt-level 3. Le service est un plan de contrôle : aucune charge où l'optimisation du code applicatif compterait. Voir docs/rust/CI-PERF.md.
+[profile.release.package.deployer-domain]
+opt-level = 1
+[profile.release.package.deployer-application]
+opt-level = 1
+[profile.release.package.deployer-adapters]
+opt-level = 1
+[profile.release.package.deployer-web]
+opt-level = 1
+[profile.release.package.traefik-writer]
+opt-level = 1

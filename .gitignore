@@ -4,3 +4,6 @@
 
 # Secrets de développement local (modèle : .env.local.example)
 .env.local
+
+# Contexte de build des images Rust préparé par .github/actions/build-rs
+/dist-image/
