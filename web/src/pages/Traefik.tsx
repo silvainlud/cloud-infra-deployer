@@ -67,7 +67,7 @@ function Routes({ d }: { d: Depot }) {
         return (
           <section key={s.serveur} className="space-y-3" data-testid={`serveur-${s.serveur}`}>
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="ui-pastille" data-ton="primary">{s.routes.length} route{s.routes.length > 1 ? "s" : ""}</span></h2>
-            <div className="ui-grille-sections md:grid-cols-2 xl:grid-cols-3">
+            <div className="flex flex-col gap-6 max-w-4xl">
               {[...byStack].map(([stack, rs]) => (
                 <div key={stack} className="space-y-2 min-w-0" data-testid="carte-stack">
                   <h3 className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-semibold">{stack}</span></h3>
