@@ -42,8 +42,8 @@ avant l'étape correspondante (voir « Découpage »).
 |---|---|---|
 | Préfixe de nom (`dp-…`) | convention sur le client id | rejeté : `dozzle`, `bield`, `deployer` existent déjà sans préfixe |
 | Registre SQLite seul | le deployer se souvient | fragile : perdu avec la base, invisible dans Keycloak |
-| Attribut Keycloak seul | `deployer.managed=true` sur le client | visible, mais n'importe qui avec `manage-clients` peut le poser |
-| **Attribut + registre, les deux d'accord** (recommandée) | un client n'est modifiable que si l'attribut **et** la ligne du registre existent et concordent (identifiant logique, realm, uuid Keycloak) | double clé ; un désaccord classe le client « à examiner » et bloque l'écriture |
+| Attribut + registre, les deux d'accord | double clé | **écarté (décision du 2026-12-26)** : deux sources de vérité à réconcilier, pour un gain limité (voir les compensations ci-dessous) |
+| **Attribut Keycloak seul** (**retenue**) | `deployer.managed=true` + `deployer.id=<id logique>` sur le client ; Keycloak est l'unique source de vérité de la propriété | visible dans Keycloak, survit à la perte de la base du deployer ; faiblesse : n'importe qui avec `manage-clients` peut poser l'attribut (compensations ci-dessous) |
 | Realm dédié aux clients gérés | tout ce qui est géré dans un realm | rejeté : les clients doivent vivre dans les realms des utilisateurs |
 
 ### 3.3 Où vit la configuration
@@ -68,7 +68,7 @@ Les protections intégrées au code ne peuvent pas être retirées par un fichie
 ## 4. Recommandation (résumé)
 
 1. **Moteur A** : le deployer pilote l'Admin REST API de chaque realm avec **un client d'accès par realm**, dans ce realm (jamais de compte `master`), limité à `view-clients` en lecture et `manage-clients` en écriture (§9).
-2. **Trois classes de clients** : *système* (protégés, lecture seule absolue), *gérés* (attribut + registre, déclarés dans un `keycloak.yaml`), *non liés* (existent dans Keycloak, hors des deux autres) ; les non liés peuvent être **liés** (observation seule), **adoptés** (devenir gérés) ou **supprimés**.
+2. **Trois classes de clients** : *système* (protégés, lecture seule absolue), *gérés* (attribut Keycloak `deployer.managed`, déclarés dans un `keycloak.yaml`), *non liés* (existent dans Keycloak, hors des deux autres) ; les non liés peuvent être **liés** (observation seule), **adoptés** (devenir gérés) ou **supprimés**.
 3. **Aucun déclenchement par le dépôt** : pipelines enregistrées uniquement côté interface, mode d'écriture désactivé par défaut (variable d'environnement), plan relu et confirmé dans l'interface, empreinte du plan vérifiée.
 4. **Config déclarative minimale** avec profils (préréglages) et mappers abrégés, plus une échappatoire « représentation complète » filtrée.
 5. **Secrets** : Keycloak → mémoire → variable Coolify, jamais affichés, jamais journalisés, jamais persistés ; état « synchronisé / divergent / absent » calculé par comparaison en mémoire.
@@ -81,11 +81,17 @@ Les protections intégrées au code ne peuvent pas être retirées par un fichie
 | Classe | Définition | Écriture ? |
 |---|---|---|
 | `systeme` | voir §5.2 | **jamais** : aucune route, aucun bouton, aucune méthode du port ne l'accepte |
-| `gere` | attribut `deployer.managed=true` + `deployer.id=<id logique>` **et** ligne du registre concordante | oui, uniquement les champs déclarés |
+| `gere` | attribut `deployer.managed=true` + `deployer.id=<id logique>` valide, unique dans le realm, **et** client déclaré dans un `keycloak.yaml` du clone lu (même `id`, même realm) | oui, uniquement les champs déclarés |
 | `non_lie` | ni système ni géré | pas de modification ; actions : lier, adopter, supprimer |
-| `a_examiner` | attribut sans registre, registre sans client, ou désaccord (uuid différent, realm différent) | **aucune** écriture jusqu'à résolution manuelle (relier ou purger la ligne) |
+| `a_examiner` | attribut `deployer.managed` présent mais `deployer.id` absent, en double ou invalide, ou `id` déclaré dans un autre realm que celui du client | **aucune** écriture jusqu'à résolution manuelle (corriger ou retirer l'attribut dans Keycloak) |
 
-La classification est une **fonction pure du domaine** (`classify(client, registre, protections) -> Classe`) évaluée à chaque lecture **et de nouveau juste avant chaque écriture** (relecture du client vivant : parade au TOCTOU).
+La classification est une **fonction pure du domaine** (`classify(client, declarations, protections) -> Classe`) évaluée à chaque lecture **et de nouveau juste avant chaque écriture** (relecture du client vivant : parade au TOCTOU).
+**Retenue : attribut Keycloak seul.** Compensations de sa faiblesse (n'importe quel détenteur de `manage-clients` peut le poser) :
+- la classe `systeme` est évaluée **avant** l'attribut : poser `deployer.managed` sur un client intégré ou sur un client d'accès ne l'ouvre jamais à l'écriture ;
+- l'attribut seul ne suffit pas : le client doit aussi être **déclaré** dans un `keycloak.yaml` (relu depuis le clone, pipeline interface uniquement) et le plan ne touche que les champs déclarés ;
+- l'attribut n'est posé que par le deployer (action « adopter », confirmée) ; tout changement de cet attribut par un autre acteur est visible dans les Admin Events Keycloak (alerte à prévoir) ;
+- `kc_clients` (§7) n'est plus une source de propriété mais un **cache d'inventaire** reconstruit à chaque lecture : perdre la base ne perd aucune propriété.
+
 Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, créé uniquement par `classify`) : on ne peut pas écrire sur autre chose, le compilateur l'interdit.
 
 ### 5.2 Ce qui est « système » (liste d'ensemble, non retirable)
@@ -115,7 +121,7 @@ Les listes 1 et 2 sont **dans le code** (constantes + tests) ; le fichier de con
   1. **profil** (préréglage qui se déplie en réglages sûrs) ;
   2. **blocs abrégés** (`roles`, `mappers` en forme courte) ;
   3. **`representation`** : fragment brut de `ClientRepresentation` / `ProtocolMapperRepresentation`, fusionné après les deux niveaux précédents, filtré par une liste de champs autorisés (§6.4).
-- **Aucun secret** dans ce fichier. Un identifiant logique stable (`id`) relie client, registre et ressource.
+- **Aucun secret** dans ce fichier. Un identifiant logique stable (`id`) relie client Keycloak, fichier et ressource.
 
 ### 6.2 Schéma
 
@@ -123,7 +129,7 @@ Les listes 1 et 2 sont **dans le code** (constantes + tests) ; le fichier de con
 version: 1
 # src/project/deployer/keycloak.yaml, src/data2/dozzle/keycloak.yaml, etc. (un fichier par stack ; plusieurs clients possibles)
 clients:
-  - id: dozzle                    # identifiant logique, stable, unique dans tout le dépôt (clé du registre)
+  - id: dozzle                    # identifiant logique, stable, unique dans tout le dépôt (valeur de l'attribut `deployer.id`)
     realm: Silvain.Eu             # doit figurer dans le fichier central (realms couverts)
     client_id: dozzle             # clientId Keycloak
     nom: Dozzle                   # name affiché (optionnel)
@@ -251,7 +257,7 @@ Aucun secret, aucune valeur de secret, aucune empreinte de secret.
 | Table | Colonnes principales | Rôle |
 |---|---|---|
 | `kc_realms` | `realm` (PK), `base_url`, `acces_client_id`, `couvert`, `lu_a` | realms connus (venus du fichier central), dernier inventaire |
-| `kc_clients` | `realm`, `uuid_kc` (PK composite), `client_id`, `classe`, `raison_classe`, `id_logique` (nullable), `ressource` (nullable), `mode_lien` (`aucun`/`observe`/`gere`), `hash_declare` (hash des champs déclarés appliqués), `vu_a`, `absent_depuis` | état connu de chaque client (cache d'inventaire + registre de propriété) |
+| `kc_clients` | `realm`, `uuid_kc` (PK composite), `client_id`, `classe`, `raison_classe`, `id_logique` (nullable), `ressource` (nullable), `mode_lien` (`aucun`/`observe`/`gere`), `hash_declare` (hash des champs déclarés appliqués), `vu_a`, `absent_depuis` | état connu de chaque client (cache d'inventaire reconstructible (la propriété vit dans Keycloak, attribut `deployer.managed`)) |
 | `kc_liens` | `realm`, `client_id`, `ressource`, `cree_par`, `cree_a` | liens manuels (client non lié → ressource) sans effet sur Keycloak |
 | `kc_roles` | `realm`, `client_id`, `role`, `gere_par_deployer` | rôles de client créés par le deployer (seuls ceux-là sont supprimables avec `supprimer_orphelins`) |
 | `kc_secrets_etat` | `realm`, `client_id`, `etat` (`ok`/`divergent`/`absent`/`inconnu`), `verifie_a`, `ecrit_a`, `cible` (équipe, ressource, variable) | **état seulement** du secret, jamais la valeur |
@@ -335,7 +341,7 @@ Conséquence assumée : le deployer **ne crée ni groupe ni rôle de realm ni ut
 
 Keycloak ne sait pas, avec les rôles `realm-management`, limiter `manage-clients` à « seulement les clients marqués ». Un deployer détourné pourrait donc modifier **n'importe quel** client du realm (par exemple ajouter une redirect URI à `account-console`).
 Défenses, par ordre :
-1. **Contrôles du deployer** : classification système, double clé, politique §5.3 (c'est la première ligne, mais elle est dans le même processus que l'attaquant éventuel).
+1. **Contrôles du deployer** : classification système, attribut + déclaration dans le fichier, politique §5.3 (c'est la première ligne, mais elle est dans le même processus que l'attaquant éventuel).
 2. **Fine-Grained Admin Permissions v2** de Keycloak 26 **(à vérifier sur 26.8)** : permission « manage » restreinte à une liste de clients, via des politiques ; la liste doit être mise à jour quand un client géré est ajouté (étape manuelle, donc un second verrou : le deployer ne peut gérer que ce qu'un humain a autorisé côté Keycloak). Solution recommandée pour l'étape de durcissement (étape 7), au prix d'un geste de plus lors de l'ajout d'un client.
 3. **Détection** : inventaire périodique en lecture (tâche `keycloak-lecture`) qui alerte si un client système a changé (hash des champs sensibles) entre deux lectures ; événements d'administration activés dans Keycloak (Admin Events) et conservés.
 
