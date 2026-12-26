@@ -15,7 +15,7 @@ use deployer_adapters::{FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteLinkDraf
 use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
     KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
-    KeycloakReadPipeline, KeycloakReader, KeycloakService,
+    KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -104,6 +104,9 @@ pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistr
         .with(Arc::new(KeycloakReadPipeline {
             service: kc.service.clone(),
         }))
+        .with(Arc::new(KeycloakPlanPipeline {
+            service: kc.service.clone(),
+        }))
         .with(Arc::new(KeycloakLinkPipeline {
             drafts: kc.brouillon.clone(),
         }))
@@ -146,6 +149,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/keycloak/inventaire", get(inventaire))
         .route("/api/keycloak/liens", get(liens))
         .route("/api/keycloak/brouillon", get(brouillon))
+        .route("/api/keycloak/plan", get(plan))
 }
 
 fn actif(st: &Shared) -> Result<&Arc<KeycloakWeb>, ApiError> {
@@ -211,4 +215,12 @@ async fn brouillon(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<V
         .map(|d| json!({"fichier": d.fichier, "liens": d.stacks, "par": d.by, "le": d.at}))
         .collect();
     Ok(Json(json!({"suivi": t, "fichiers": fichiers})))
+}
+
+/// Dernier plan calculé par `keycloak-plan` (aucun calcul ici, aucune lecture de Keycloak) ; `expire` si son heure est passée.
+async fn plan(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    let kc = actif(&st)?;
+    let p = kc.service.dernier_plan();
+    let expire = p.as_ref().map(|p| p.expire(chrono::Utc::now()));
+    Ok(Json(json!({"plan": p, "expire": expire})))
 }

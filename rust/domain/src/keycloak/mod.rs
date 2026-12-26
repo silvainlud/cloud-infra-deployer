@@ -6,6 +6,7 @@
 mod central;
 mod classify;
 mod observed;
+mod plan;
 mod roles;
 mod secret;
 mod stack_file;
@@ -19,6 +20,9 @@ pub use classify::{
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
 };
+pub use plan::{
+    planifier, souhaite, Action, Ecart, LignePlan, Plan, Souhaite, VALIDITE_PLAN_MINUTES,
+};
 pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
 pub use secret::Secret;
 pub use stack_file::{
@@ -30,6 +34,8 @@ pub use validation::{valider_depot, Niveau, Probleme};
 pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
 /// Ajoute le lien d'un client à une ressource au brouillon (entrée `mode: observe` du keycloak.yaml) : aucune écriture dans Keycloak ni dans le dépôt.
 pub const PIPELINE_LIEN: &str = "keycloak-lien-brouillon";
+/// Plan sans écriture (valide, lit, compare ; empreinte et expiration).
+pub const PIPELINE_PLAN: &str = "keycloak-plan";
 /// Retire le brouillon d'un fichier.
 pub const PIPELINE_LIEN_RETRAIT: &str = "keycloak-lien-retrait";
 /// Propose les liens du brouillon en une pull request cloud-infra (branche `liens-keycloak/…`).

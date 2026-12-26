@@ -301,3 +301,29 @@ async fn fichier_central_absent_ne_couvre_aucun_realm() {
     assert!(inv.realms.is_empty() && inv.problemes.len() == 2);
     assert!(kc.appels().is_empty());
 }
+
+#[tokio::test]
+async fn le_plan_ne_calcule_que_sans_ecrire_et_refuse_un_depot_invalide() {
+    let e = env(Mode::Lecture);
+    // le dépôt simulé : dozzle (géré, URLs absentes -> invalide pour un profil web)
+    let err = e.service.planifier().await.unwrap_err();
+    assert_eq!(err.code(), "configuration_invalide");
+    assert!(err.to_string().contains("urls"), "{err}");
+    // un dépôt valide : un client géré existant (attribut présent) à mettre à jour
+    let propre = "version: 1\nclients:\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}}\n";
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(propre).unwrap();
+    let plan = e.service.planifier().await.unwrap();
+    assert_eq!(plan.lignes.len(), 1);
+    assert_eq!(
+        plan.lignes[0].action,
+        deployer_domain::keycloak::Action::MettreAJour
+    );
+    assert_eq!(e.service.dernier_plan().unwrap().empreinte, plan.empreinte);
+    // lecture seule : seuls des appels « lire »
+    assert!(e.kc.appels().iter().all(|a| a.starts_with("lire ")));
+    // mode off : refusé
+    assert_eq!(
+        env(Mode::Off).service.planifier().await.unwrap_err(),
+        LienError::ModeOff
+    );
+}

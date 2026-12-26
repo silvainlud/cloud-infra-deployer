@@ -471,6 +471,29 @@ async fn le_lien_exige_le_droit_keycloak_pas_le_role_operateur() {
 }
 
 #[tokio::test]
+async fn le_plan_exige_le_droit_keycloak_et_ne_s_expose_pas_sur_github() {
+    let e = env(Mode::Lecture);
+    for cookie in [&e.lecteur, &e.op_deployer] {
+        let (s, v) = lancer(&e, cookie, "keycloak-plan", json!({})).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    }
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-plan", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    // le dépôt de test a un client géré sans `urls` : le plan est refusé, jamais contourné
+    assert_eq!(r["erreur"]["code"], "configuration_invalide", "{r}");
+    let (s, v) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/plan",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(v["plan"].is_null());
+}
+
+#[tokio::test]
 async fn un_client_systeme_ne_se_lie_pas_meme_a_la_main() {
     let e = env(Mode::Ecriture);
     let (s, r) = lancer(

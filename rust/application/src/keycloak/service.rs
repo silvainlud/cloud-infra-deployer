@@ -4,7 +4,9 @@ use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
 };
-use deployer_domain::keycloak::{realm_valide, ClientDecl, ClientObserve, StackFile};
+use deployer_domain::keycloak::{
+    planifier, realm_valide, valider_depot, ClientDecl, ClientObserve, Niveau, Plan, StackFile,
+};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +31,8 @@ pub enum LienError {
     DejaDeclare(String),
     #[error("{0}")]
     FichierNonModifiable(String),
+    #[error("configuration invalide : {}", .0.join(" ; "))]
+    Invalide(Vec<String>),
     #[error("{0}")]
     Keycloak(String),
     #[error("{0}")]
@@ -46,6 +50,7 @@ impl LienError {
             LienError::DejaGere => "deja_gere",
             LienError::AExaminer(_) => "a_examiner",
             LienError::DejaDeclare(_) => "deja_declare",
+            LienError::Invalide(_) => "configuration_invalide",
             LienError::FichierNonModifiable(_) => "fichier_non_modifiable",
             LienError::Keycloak(_) => "keycloak_indisponible",
             LienError::Interne(_) => "erreur_interne",
@@ -57,6 +62,7 @@ impl LienError {
             | LienError::DejaGere
             | LienError::AExaminer(_)
             | LienError::DejaDeclare(_)
+            | LienError::Invalide(_)
             | LienError::FichierNonModifiable(_) => 409,
             LienError::RealmNonCouvert(_) | LienError::RessourceInconnue(_) => 422,
             LienError::ClientIntrouvable(_) => 404,
@@ -75,6 +81,7 @@ pub struct KeycloakService {
     clock: Arc<dyn Clock>,
     acces_supplementaires: Vec<String>,
     dernier: Mutex<Option<Inventaire>>,
+    plan: Mutex<Option<Plan>>,
 }
 
 impl KeycloakService {
@@ -94,6 +101,7 @@ impl KeycloakService {
             clock,
             acces_supplementaires,
             dernier: Mutex::new(None),
+            plan: Mutex::new(None),
         }
     }
 
@@ -250,6 +258,72 @@ impl KeycloakService {
         };
         *self.dernier.lock().unwrap() = Some(inv.clone());
         Ok(inv)
+    }
+
+    /// Dernier plan calculé (expiré ou non : l'appelant vérifie `expire`).
+    pub fn dernier_plan(&self) -> Option<Plan> {
+        self.plan.lock().unwrap().clone()
+    }
+
+    /// Plan **sans écriture** : valide les fichiers du clone (mêmes règles que `valider-keycloak`), lit les clients de chaque realm
+    /// concerné et calcule ce qui serait créé, mis à jour, refusé ou en attente d'adoption. Un fichier invalide ou un realm
+    /// illisible n'est jamais contourné : erreur (validation) ou ligne refusée (realm).
+    pub async fn planifier(&self) -> Result<Plan, LienError> {
+        if self.mode == Mode::Off {
+            return Err(LienError::ModeOff);
+        }
+        let (cfg, _, prot, mut problemes) = self.contexte().await;
+        let Some(central) = &cfg.central else {
+            return Err(LienError::Interne(
+                "fichier central keycloak.yaml absent ou invalide".into(),
+            ));
+        };
+        let catalogue: BTreeSet<String> = self
+            .repo
+            .catalog()
+            .await
+            .map_err(|e| LienError::Interne(e.to_string()))?
+            .nodes
+            .keys()
+            .cloned()
+            .collect();
+        let fichiers: Vec<(String, StackFile)> = cfg
+            .stacks
+            .iter()
+            .map(|s| (s.fichier.clone(), s.contenu.clone()))
+            .collect();
+        for p in valider_depot(central, &fichiers, Some(&catalogue)) {
+            if p.niveau == Niveau::Erreur {
+                problemes.push(format!("{} : {}", p.fichier, p.message));
+            }
+        }
+        if !problemes.is_empty() {
+            return Err(LienError::Invalide(problemes));
+        }
+        let gerees: Vec<(String, ClientDecl)> = cfg
+            .stacks
+            .iter()
+            .flat_map(|s| {
+                s.contenu
+                    .clients
+                    .iter()
+                    .filter(|c| !c.observe())
+                    .map(|c| (s.fichier.clone(), c.clone()))
+            })
+            .collect();
+        let mut observes = std::collections::BTreeMap::new();
+        for r in gerees
+            .iter()
+            .map(|(_, c)| c.realm.clone())
+            .collect::<BTreeSet<_>>()
+        {
+            if let Ok(clients) = self.reader.clients(&r).await {
+                observes.insert(r, clients);
+            }
+        }
+        let plan = planifier(&gerees, &observes, &prot, self.clock.now());
+        *self.plan.lock().unwrap() = Some(plan.clone());
+        Ok(plan)
     }
 
     /// Prépare le changement du dépôt qui relie un client **non lié** à une ressource : ajout d'une entrée `mode: observe` dans le

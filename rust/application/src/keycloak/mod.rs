@@ -10,7 +10,8 @@ mod service;
 pub use drafts::KeycloakLinkDrafts;
 pub use fake::{FakeConfigSource, FakeKeycloak};
 pub use pipelines::{
-    KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakReadPipeline,
+    KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
+    KeycloakReadPipeline,
 };
 pub use ports::{
     ConfigSource, KeycloakConfig, KeycloakError, KeycloakReader, Lien, StackDeclaration,

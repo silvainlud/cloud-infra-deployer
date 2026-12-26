@@ -280,3 +280,56 @@ impl Pipeline for KeycloakLinkPrPipeline {
         }
     }
 }
+
+/// Plan sans écriture : valide le dépôt, lit Keycloak et dit ce qui serait fait (empreinte, expiration 15 min). Opérateur Keycloak.
+pub struct KeycloakPlanPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakPlanPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_PLAN.into(),
+            title: "Plan des clients Keycloak (sans écriture)".into(),
+            description: "Valide les keycloak.yaml du clone, lit les clients de chaque realm concerné et calcule ce qui serait créé ou mis à jour. Rien n'est écrit ; le plan expire après 15 minutes.".into(),
+            launchable: true,
+            read_only: true,
+            inputs: vec![],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        parallel_key(deployer_domain::keycloak::PIPELINE_PLAN)
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let r = ctx
+            .step_with("Calcul du plan", async {
+                match self.service.planifier().await {
+                    Ok(p) => {
+                        let d = format!(
+                            "{} ligne(s), {} changement(s), empreinte {}",
+                            p.lignes.len(),
+                            p.changements(),
+                            &p.empreinte[..12]
+                        );
+                        Ok((Ok(p), StepOutcome::ok(d)))
+                    }
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(p) => Report {
+                summary: format!(
+                    "plan : {} changement(s), valable jusqu'à {}",
+                    p.changements(),
+                    p.expire_a.format("%H:%M:%S")
+                ),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"plan": p}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}
