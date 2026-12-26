@@ -1,14 +1,14 @@
 import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { credentials: "same-origin", ...init, headers: { "X-Requested-With": "deployer", ...init?.headers } });
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
-    throw new ApiError(r.status, body.message ?? `HTTP ${r.status}`);
+    throw new ApiError(r.status, body.message ?? `HTTP ${r.status}`, body.code);
   }
   return r.json() as Promise<T>;
 }

@@ -45,7 +45,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, { credentials: "same-origin", ...init, headers: { "X-Requested-With": "deployer", ...init?.headers } });
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
-    throw new ApiError(r.status, body.message ?? `HTTP ${r.status}`);
+    throw new ApiError(r.status, body.message ?? `HTTP ${r.status}`, body.code);
   }
   return r.json() as Promise<T>;
 }
@@ -59,7 +59,7 @@ async function runTask<T>(pipeline: string, params: Record<string, unknown> = {}
     const r = await request<{ termine: boolean; statut: string; resume?: string | null; resultat: any }>(`/api/tasks/${encodeURIComponent(id)}/result`);
     if (r.termine) {
       const e = r.resultat?.erreur;
-      if (e && typeof e === "object") throw new ApiError(e.statut ?? 500, e.message ?? "La tâche a échoué.");
+      if (e && typeof e === "object") throw new ApiError(e.statut ?? 500, e.message ?? "La tâche a échoué.", e.code);
       if (r.statut === "failed" || r.statut === "interrupted") throw new ApiError(500, r.resume ?? "La tâche a échoué.");
       return r.resultat as T;
     }
@@ -85,6 +85,9 @@ export const keycloakApi = {
   variables: () => request<{ variables: LigneVariable[] }>("/api/keycloak/variables").then((r) => r.variables),
   /** Tâche `keycloak-injection` : écrit les variables absentes ou divergentes (mode écriture) ; relancée = « Reprendre ». */
   injecter: () => runTask<{ ecrites: string[] }>("keycloak-injection"),
+  /** Tâches `keycloak-adoption` / `keycloak-suppression` (administrateur, mode écriture, connexion récente). */
+  adopter: (realm: string, client_id: string) => runTask<{ realm: string; client_id: string }>("keycloak-adoption", { realm, client_id }),
+  supprimer: (realm: string, client_id: string, confirmation: string) => runTask<{ realm: string; client_id: string }>("keycloak-suppression", { realm, client_id, confirmation }),
   /** Journal d'audit (administrateur Keycloak) et état de la chaîne de hachage. */
   audit: () => request<{ entrees: EntreeAuditKeycloak[]; chaine: { intacte: boolean; premiere_alteree?: number } }>("/api/keycloak/audit"),
   /** Suivi du brouillon : aperçu du diff, publication possible, dernière pull request ; `fichiers` = brouillons en attente. */

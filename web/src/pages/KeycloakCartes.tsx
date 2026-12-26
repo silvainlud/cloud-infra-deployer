@@ -1,6 +1,6 @@
 // Cartes de la page Keycloak : un client = une carte (icône de la ressource liée, nom, pastilles, redirections dépliables).
 // Aucune table. Les cartes « Système » n'ont aucune action ; « Non lié » propose Lier (suppression désactivée : l'écriture n'existe pas encore).
-import { AppWindow, Bot, ChevronDown, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 } from "lucide-react";
+import { AppWindow, Bot, ChevronDown, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 , UserCheck } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import StackIcon from "../components/StackIcon";
@@ -52,8 +52,10 @@ function Redirections({ urls }: { urls: string[] }) {
 
 const LIBELLES_VARIABLE: Record<LigneVariable["etat"], string> = { ok: "identique", divergent: "différente", absent: "absente de Coolify", illisible: "présente, valeur masquée", non_verifiable: "présente, non vérifiable" };
 
-export function CarteClient({ l, famille, peutLier, onLier, variables = [] }: {
-  l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void; variables?: LigneVariable[];
+export interface ActionAdminCarte { action: "adopter" | "supprimer"; actif: boolean; explication: string; onClick: () => void }
+
+export function CarteClient({ l, famille, peutLier, onLier, variables = [], admin }: {
+  l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void; variables?: LigneVariable[]; admin?: ActionAdminCarte;
 }) {
   const sys = famille === "systeme";
   const raison = l.classe.classe === "systeme" ? (RAISONS_SYSTEME[l.classe.raison] ?? l.classe.raison) : l.classe.classe === "a_examiner" ? l.classe.raison : null;
@@ -98,6 +100,15 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [] }: {
           </ul>
         )}
         {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-warning" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
+        {admin && (
+          <div className="flex justify-end pt-2 border-t border-base-300/70">
+            <span className={admin.actif ? "" : "tooltip tooltip-left"} data-tip={admin.actif ? undefined : admin.explication}>
+              <button className={`btn btn-sm ${admin.action === "supprimer" ? "btn-error btn-soft" : "btn-primary btn-soft"}`} disabled={!admin.actif} onClick={admin.onClick} data-testid={`${admin.action}-${l.client.client_id}`}>
+                {admin.action === "supprimer" ? <Trash2 size={14} /> : <UserCheck size={14} />}{admin.action === "supprimer" ? "Supprimer" : "Adopter"}
+              </button>
+            </span>
+          </div>
+        )}
         {(ressource || famille === "non_lie") && (
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-base-300/70 min-h-9">
             {ressource
