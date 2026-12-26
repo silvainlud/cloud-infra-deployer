@@ -57,10 +57,10 @@ avant l'étape correspondante (voir « Découpage »).
 | **Un fichier `keycloak.yaml` par stack** (`src/<serveur>/<stack>/keycloak.yaml`) + un fichier central de garde-fous (recommandée) | le client est à côté de la stack qui le consomme, lié par le `.coolify.yaml` ; remplace progressivement `KEYCLOAK-CLIENT.md` (qui reste la doc humaine) | plusieurs fichiers à valider (un schéma JSON et une commande `valider-keycloak` suffisent) |
 | Un fichier unique | tout au même endroit | gros fichier, conflits, éloigné de la stack |
 
-Le **fichier central** `src/project/deployer/config/keycloak.yaml` ne déclare pas de clients : il liste les realms couverts, l'URL de Keycloak, les clients d'accès (noms, jamais de secret), des protections **supplémentaires** et les plafonds (§5.3).
+Le **fichier central** `src/project/deployer/config/keycloak.yaml` ne déclare pas de clients : il liste les realms couverts, l'URL de Keycloak, les clients d'accès (noms, jamais de secret), des protections **supplémentaires** et les seuils de validation supplémentaire (§5.3).
 Les protections intégrées au code ne peuvent pas être retirées par un fichier.
 
-**Rôle du fichier central.** Il fixe le cadre dans lequel le deployer a le droit d'agir : realms couverts, URL de Keycloak, noms des clients d'accès (sans secret), protections supplémentaires, plafonds, exceptions explicites et clients critiques. Il est séparé des `keycloak.yaml` de stack pour qu'une déclaration de client ne puisse pas s'autoriser elle-même un realm, un plafond ou une exception. Ses modifications ne s'appliquent qu'après un plan relu et confirmé dans l'interface.
+**Rôle du fichier central.** Il fixe le cadre dans lequel le deployer a le droit d'agir : realms couverts, URL de Keycloak, noms des clients d'accès (sans secret), protections supplémentaires, seuils de validation supplémentaire, exceptions explicites et clients critiques. Il est séparé des `keycloak.yaml` de stack pour qu'une déclaration de client ne puisse pas s'autoriser elle-même un realm, un seuil ou une exception. Ses modifications ne s'appliquent qu'après un plan relu et confirmé dans l'interface.
 
 ### 3.4 Où est le secret d'un client
 
@@ -118,9 +118,9 @@ Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, cré�
 
 Les listes 1 et 2 sont **dans le code** (constantes + tests) ; le fichier de configuration n'en retire rien. Une raison est affichée pour chaque client système (« intégré », « accès du deployer », « fichier central »).
 
-### 5.3 Plafonds et garde-fous globaux
+### 5.3 Seuils de validation supplémentaire et garde-fous globaux
 
-- Plafond de modifications par exécution (défaut : 10 clients, 1 suppression) ; au-delà, l'exécution est refusée avec explication.
+- **Pas de plafond bloquant** (décision du 26/12) : un seuil dépassé ne refuse pas l'exécution, il exige une **validation supplémentaire de l'utilisateur** (saisie du nombre exact d'opérations annoncé dans le plan + ré-authentification récente, comme pour une action destructrice). Seuils par défaut : plus de 10 clients touchés, ou au moins 1 suppression. Le seuil se règle dans le fichier central ; il ne peut qu'ajouter des validations, jamais en retirer ; le plan affiche explicitement quel seuil est dépassé et pourquoi.
 - Un client « critique » (`confirmation_forte: true` dans le fichier central, ou tout client dont l'adoption touche `redirectUris`) exige la double confirmation (§8.2).
 - Interdits par politique, refusés au **plan** (pas seulement à l'application) : redirect URI avec `*` hors dernier segment de chemin, `webOrigins: ["*"]`, `implicitFlowEnabled`, `directAccessGrantsEnabled` (sauf `autorise: [direct_access]` explicite dans le fichier central), client public sans PKCE S256, `serviceAccountsEnabled` avec rôles `realm-management`, `fullScopeAllowed: true` sur un client confidentiel qui expose des rôles (décision à confirmer), redirections `http://` hors localhost.
 
@@ -306,7 +306,7 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 - **Application d'un plan** : l'interface affiche le diff rédigé, le commit du clone lu, l'empreinte ; l'utilisateur confirme ; le serveur recalcule le plan sur l'état vivant et **refuse si l'empreinte a changé** (`409 plan_perime`).
 - **Actions destructrices** (suppression, rotation de secret, adoption d'un client critique) : saisir le `client_id` pour confirmer + **ré-authentification récente** (`prompt=login`/`max_age` ≤ 5 min, vérifié dans le jeton d'identité) ; en-tête `X-Requested-With: deployer` comme les autres actions.
 - **Pas de suppression** d'un client qui porte des rôles encore affectés à des utilisateurs sans alerte rouge ; après suppression, la variable Coolify liée n'est **pas** effacée (affichée comme « secret orphelin »).
-- **Verrou** : une seule tâche Keycloak à la fois (verrou à bail comme les sauvegardes), plafonds du §5.3.
+- **Verrou** : une seule tâche Keycloak à la fois (verrou à bail comme les sauvegardes), seuils de validation supplémentaire du §5.3.
 - Option à décider (§13) : **deux personnes** pour les actions critiques (inutile tant que l'utilisateur est seul).
 
 ### 8.3 Écrans (menu « Keycloak », navigation par realm)
@@ -399,13 +399,13 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 |---|---|---|---|
 | T1 | Quelqu'un avec accès en écriture au dépôt modifie un `keycloak.yaml` (ex. redirect URI vers un domaine à lui) | prise de contrôle d'un client, vol de comptes | rien ne s'applique sans clic ; plan relu (diff rédigé) ; politique §5.3 au plan ; alerte pour tout changement de `redirections`/`origines` ; commit épinglé dans le plan ; branche `main` protégée (à documenter) |
 | T2 | Compromission de GitHub Actions / d'un jeton OIDC GitHub | tentative de déclencher des tâches | pipelines absentes de l'écoute 8081 ; test d'absence ; aucune origine `github` admise |
-| T3 | Compromission d'une session utilisateur de l'interface | actions Keycloak sensibles | groupe dédié, ré-authentification récente pour les actions destructrices, saisie de confirmation, CSRF (`X-Requested-With`), cookie `HttpOnly`/`SameSite`, mode `lecture` par défaut, plafonds |
+| T3 | Compromission d'une session utilisateur de l'interface | actions Keycloak sensibles | groupe dédié, ré-authentification récente pour les actions destructrices, saisie de confirmation, CSRF (`X-Requested-With`), cookie `HttpOnly`/`SameSite`, mode `lecture` par défaut, validation supplémentaire au-delà des seuils |
 | T4 | Compromission du deployer (processus ou conteneur) | accès à tous les clients d'accès, à Coolify | paliers minimaux (§9), `manage-clients` limité par FGAP v2 (étape 7), client d'accès limité par IP/JWT, jeton d'accès de 60 s, alerte sur changement de client système, Admin Events Keycloak |
 | T5 | Fuite de secret (logs, UI, base, sauvegardes, traces de tâche) | usurpation d'un client | §10 : type `Secret`, rédaction, aucune persistance, tests de non-fuite (voir §14) |
 | T6 | Modification d'un client système (ex. `security-admin-console`, `broker`, `realm-management`) | perte ou prise de contrôle de Keycloak | liste intégrée dans le code, type `ClientGere`, double vérification avant écriture (TOCTOU), 403 serveur même en appel manuel, test qui parcourt tous les clients intégrés |
 | T7 | Auto-verrouillage (suppression/modif du client d'accès ou de `deployer`) | deployer coupé de Keycloak, connexion impossible | ces clients sont système (§5.2) ; procédure de secours : création manuelle dans la console Keycloak |
 | T8 | Rejeu d'un plan ou plan obsolète appliqué | écrasement d'un changement manuel récent | empreinte de plan, expiration 15 min, usage unique, recalcul sur l'état vivant |
-| T9 | Suppression de masse / erreur d'opérateur | perte de clients | plafonds par exécution, confirmation par saisie, rien n'est supprimé automatiquement (pas de « supprimer les orphelins » pour les clients), suppression de rôles désactivée par défaut |
+| T9 | Suppression de masse / erreur d'opérateur | perte de clients | validation supplémentaire au-delà des seuils (saisie du nombre d'opérations, ré-authentification), confirmation par saisie, rien n'est supprimé automatiquement (pas de « supprimer les orphelins » pour les clients), suppression de rôles désactivée par défaut |
 | T10 | Rotation de secret qui coupe un service | indisponibilité | avertissement explicite, redéploiement proposé, piste de rotation avec délai de grâce |
 | T11 | Altération de l'audit | perte de traçabilité | table append-only (triggers), chaînage de hachages, rétention séparée, copie via les sauvegardes existantes |
 | T12 | SSRF / injection par le realm ou l'URL | appels vers une cible arbitraire | realms et `base_url` viennent uniquement du fichier central + environnement ; noms de realm validés (liste blanche) ; échappement des segments d'URL |
@@ -448,7 +448,7 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 ## 14. Tests prévus (à écrire avec les étapes)
 
 - **Domaine** : `classify` (propriété : tout client intégré est `systeme` ; un client `systeme` n'est jamais accepté par le port d'écriture) ; validation du schéma (interdits §5.3, champs inconnus) ; expansion des profils ; diff stable et rédigé.
-- **Application** : faux Keycloak enregistrant tous les appels — jamais d'appel d'écriture sur un client système, jamais plus d'écritures que le plafond, plan périmé refusé, mode `lecture` = zéro écriture.
+- **Application** : faux Keycloak enregistrant tous les appels — jamais d'appel d'écriture sur un client système, jamais plus d'écritures que le plan annoncé, aucun dépassement de seuil sans validation supplémentaire, plan périmé refusé, mode `lecture` = zéro écriture.
 - **Sécurité** : routeur 8081 sans pipelines Keycloak ; origine `github`/`schedule` refusée ; la sortie de l'API, les traces, le rapport, la base et les messages d'erreur ne contiennent aucune valeur de secret (jeu de secrets sentinelles recherché partout) ; audit append-only.
 - **Contrat** : Keycloak 26.8.2 en conteneur (CI) : paliers de rôles du §9.2, FGAP v2, 403 sur `/users`, comportement de `manage-clients`.
 - **Interface** (Playwright, mocks comme les pages existantes) : onglet Système sans bouton ; non liés : lier/supprimer ; secret jamais dans le DOM ; confirmation par saisie.
