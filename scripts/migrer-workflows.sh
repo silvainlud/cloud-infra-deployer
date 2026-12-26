@@ -8,6 +8,7 @@
 #   --appliquer    écrit les fichiers (sinon : simulation)
 # Ne touche qu'aux lignes `uses: silvainlud/cloud-infra-deployer…@v<N>` (tag de version, jamais un SHA). Ne commit rien, ne pousse rien.
 # Signale, sans les modifier : url_proxy explicite, références épinglées par SHA, checkout du dépôt de l'action (ref: …).
+# Code de sortie : 1 si une référence épinglée par SHA reste à traiter à la main, 0 sinon.
 set -euo pipefail
 
 vers=""; appliquer=false; depots=()
@@ -52,10 +53,13 @@ for d in "${depots[@]}"; do
     fi
     rm -f "$tmp"
     # Avertissements : ce que sed ne doit pas deviner.
-    grep -nE "${DEP}[^[:space:]]*@[0-9a-f]{40}" "$f" | sed "s#^#   ⚠️  $f:#; s#\$#   <- épinglé par SHA : à traiter à la main#" && code=1 || true
+    if grep -qE "${DEP}[^[:space:]]*@[0-9a-f]{40}" "$f"; then
+      grep -nE "${DEP}[^[:space:]]*@[0-9a-f]{40}" "$f" | sed "s#^#   ⚠️  $f:#; s#\$#   <- épinglé par SHA : à traiter à la main#" || true
+      code=1
+    fi
     grep -nE '^\s*url_proxy:' "$f" | sed "s#^#   ℹ️  $f:#; s#\$#   <- url_proxy explicite : voir le guide (domaine)#" || true
     grep -nE "repository:[[:space:]]*${DEP}" "$f" | sed "s#^#   ⚠️  $f:#; s#\$#   <- checkout de l'action : vérifier ref: et chemins#" || true
   done
 done
 $appliquer || echo "Simulation : relancer avec --appliquer pour écrire (puis relire git diff, commit, PR)."
-exit 0
+exit "$code"
