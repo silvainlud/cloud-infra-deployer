@@ -1,9 +1,5 @@
 # Deployer en Rust : conception
 
-## Avatar OIDC
-
-`identity.picture` vient de la revendication `picture` du jeton d'identité, sinon de l'endpoint `userinfo` (meilleur effort, sujet vérifié). Seules les URL `https://` sont conservées. Keycloak n'émet pas cette revendication par défaut : ajouter au client un mapper « User Attribute » (attribut `picture`, claim `picture`, ID token et userinfo activés). L'interface affiche l'image dans le rond de couleur du rôle et retombe sur les initiales si elle ne charge pas. Aucune CSP n'est posée par le déployeur ; si Caddy en ajoute une, `img-src` doit autoriser l'hôte de l'avatar.
-
 ## Architecture hexagonale
 
 ```
@@ -246,3 +242,7 @@ Dans le devcontainer, `DEPLOYER_AUTH_DEV=1` est déjà défini et le dépôt voi
 - API : `cargo run -p deployer-web` depuis `rust/` (écoute sur le port 8080).
 - Front : `npm run dev` dans `web/` (port 5173, proxy vers l'API) ; `npm run build` produit `web/dist`, servi par l'API.
 - Swagger : <http://localhost:8080/api/docs> (mode développement uniquement).
+
+## Avatar OIDC
+
+`identity.picture` vient de la revendication `picture` du jeton d'identité, sinon de l'endpoint `userinfo` (meilleur effort, sujet vérifié). Seules les URL `https://` sont conservées. Keycloak n'émet pas cette revendication par défaut : ajouter au client un mapper « User Attribute » (attribut `picture`, claim `picture`, ID token et userinfo activés). L'interface affiche l'image dans le rond de couleur du rôle et retombe sur les initiales si elle ne charge pas. Aucune CSP n'est posée par le déployeur ; si Caddy en ajoute une, `img-src` doit autoriser l'hôte de l'avatar.
