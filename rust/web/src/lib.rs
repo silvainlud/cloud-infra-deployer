@@ -16,6 +16,7 @@ pub mod gateway;
 pub mod gateway_config;
 pub mod routes;
 pub mod run_links;
+pub mod self_probe;
 pub mod status;
 pub mod tasks_api;
 pub mod traefik_repo;

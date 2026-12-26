@@ -4,7 +4,8 @@ def iso(d): return d.strftime('%Y-%m-%dT%H:%M:%SZ')
 NOW=datetime(2026,12,25,14,0,0,tzinfo=timezone.utc)
 PIPES=[{'id':'coherence','title':'Cohérence cloud-infra','description':'Compare reseau.yaml, les compose et Coolify','launchable':True,'read_only':True},
  {'id':'traefik-sync','title':'Synchronisation Traefik','description':'Applique les routes dynamiques','launchable':True,'read_only':False},
- {'id':'sauvegardes-sync','title':'Synchronisation des sauvegardes','description':'Databasus, Zerobyte, Healthchecks','launchable':True,'read_only':False}]
+ {'id':'sauvegardes-sync','title':'Synchronisation des sauvegardes','description':'Databasus, Zerobyte, Healthchecks','launchable':True,'read_only':False,'inputs':[{'name':'apply','kind':'boolean','required':False,'description':'Appliquer les écarts ; absent = simulation.'},{'name':'supprimer_orphelins','kind':'boolean','required':False,'description':'Supprimer les orphelins.'}]},
+ {'id':'deploiement-application','title':'Déploiement d\'une application','description':'Change la variable de version et déploie','launchable':True,'read_only':False,'inputs':[{'name':'ressource','kind':'string','required':True,'description':'Alias dans ressources.yaml.'},{'name':'valeur','kind':'string','required':True,'description':'Nouvelle valeur de la variable.'}]}]
 def mk(i,pipe,status,mins,actor,kind):
     start=NOW-timedelta(minutes=mins)
     return {'id':'run-%03d'%i,'pipeline':pipe,'trigger':{'kind':kind,'actor':actor},'status':status,'started_at':iso(start),'finished_at':None if status=='running' else iso(start+timedelta(seconds=42)),'summary':{'succeeded':'3 étapes, aucun écart','failed':'2 constats : project/bield (erreur)','running':None}[status]}
@@ -28,7 +29,7 @@ def sync_run():
     steps.append(st('Zerobyte (fichiers)','failed','1 élément(s) en échec',1,[_el('volume','(liste)','synchronisation','failed','','zerobyte : décodage de la liste des volumes impossible (HTTP 200, text/html) : le service a répondu une page HTML et non du JSON ; extrait : <!doctype html>…',[{'libelle':'Volumes Zerobyte','url':'https://zerobyte.example/volumes','type':'zerobyte'}])],900))
     steps.append(st('Bilan de la synchronisation','failed','1 échec, 2 orphelins',3,[],5))
     ev=[{'at':iso(NOW),'level':'error' if x['status']=='failed' else 'info','step':x['name'],'message':(x['detail'] or 'terminé')} for x in steps]
-    return {'id':'run-sync','pipeline':'sauvegardes-sync','trigger':{'kind':'manual','actor':'Ludwig'},'status':'failed','started_at':iso(NOW-timedelta(minutes=2)),'finished_at':iso(NOW),'events':ev,'report':{'summary':'synchronisation en échec : 1 élément(s)','steps':steps,'findings':[]}}
+    return {'id':'run-sync','pipeline':'sauvegardes-sync','trigger':{'kind':'manual','actor':'Ludwig'},'status':'failed','started_at':iso(NOW-timedelta(minutes=2)),'finished_at':iso(NOW),'params':{'apply':True,'supprimer_orphelins':'oui','jeton_api':'abc123','inconnue':1},'events':ev,'report':{'summary':'synchronisation en échec : 1 élément(s)','steps':steps,'findings':[]}}
 def detail(id):
     if id=='run-sync': return sync_run()
     r=next((x for x in RUNS if x['id']==id),None)

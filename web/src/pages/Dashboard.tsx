@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { StatusBadge } from "../components/Badges";
+import { FicheEntrees } from "../components/Entrees";
 import { fmtDate, fmtDuration } from "../format";
 import { useAsync } from "../hooks";
 import type { Me } from "../types";
@@ -35,6 +36,7 @@ export default function Dashboard({ me }: { me: Me }) {
               <div className="card-body">
                 <h2 className="card-title">{p.title}{p.read_only && <span className="badge badge-outline badge-sm">lecture seule</span>}</h2>
                 <p className="text-base-content/70">{p.description}</p>
+                <FicheEntrees p={p} />
                 <div className="card-actions justify-end">
                   <button className="btn btn-primary btn-sm" disabled={!canLaunch || !p.launchable || launching === p.id} onClick={() => launch(p.id)}
                     title={canLaunch ? "" : "Rôle opérateur requis"}>
@@ -45,6 +47,20 @@ export default function Dashboard({ me }: { me: Me }) {
             </div>
           ))}
         </div>
+        {pipelines.data?.some((p) => p.inputs?.some((i) => i.required)) && (
+          <div className="mt-6 space-y-3" data-testid="pipelines-a-entrees">
+            <h2 className="text-lg font-semibold">Pipelines à entrées obligatoires</h2>
+            <div className="grid gap-4 md:grid-cols-2">
+              {pipelines.data.filter((p) => p.inputs?.some((i) => i.required)).map((p) => (
+                <div key={p.id} className="card bg-base-100 border border-base-300"><div className="card-body">
+                  <h3 className="card-title text-base">{p.title}<span className="badge badge-ghost badge-sm font-mono">{p.id}</span></h3>
+                  <p className="text-base-content/70">{p.description}</p>
+                  <FicheEntrees p={p} />
+                </div></div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
       <section>
         <div className="flex items-center justify-between mb-4">

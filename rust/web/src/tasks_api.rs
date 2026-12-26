@@ -159,7 +159,7 @@ struct ListQuery {
     pipeline: Option<String>,
     /// Types de tâche écartés, séparés par des virgules.
     exclure: Option<String>,
-    /// `running`, `succeeded`, `failed`, un ou plusieurs.
+    /// `running`, `succeeded`, `failed`, `interrupted`, un ou plusieurs.
     statut: Option<String>,
     /// Alias de ressources.yaml (entrée `ressource` de la tâche).
     ressource: Option<String>,
@@ -219,8 +219,9 @@ impl ListQuery {
                 "running" => Ok(RunStatus::Running),
                 "succeeded" => Ok(RunStatus::Succeeded),
                 "failed" => Ok(RunStatus::Failed),
+                "interrupted" => Ok(RunStatus::Interrupted),
                 x => Err(bad_filter(format!(
-                    "statut : {x} inconnu (running, succeeded, failed)"
+                    "statut : {x} inconnu (running, succeeded, failed, interrupted)"
                 ))),
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -327,6 +328,7 @@ pub(crate) fn result_response(run: &deployer_domain::Run, own: Option<Value>) ->
         "pipeline": run.pipeline,
         "statut": run.status,
         "termine": finished,
+        "reprise": run.resume,
         "debut": run.started_at,
         "fin": run.finished_at,
         "resume": summary,

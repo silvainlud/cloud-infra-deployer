@@ -5,17 +5,20 @@ pub mod diagnostic;
 pub mod fakes;
 pub mod github_pipelines;
 pub mod ports;
+mod resume;
 mod service;
 
 pub use application_pipeline::{
-    DeployApplicationPipeline, ReadApplicationsPipeline, DEPLOY_APPLICATION, READ_APPLICATIONS,
+    DeployApplicationPipeline, ReadApplicationsPipeline, UnlockPipeline, DEPLOY_APPLICATION,
+    READ_APPLICATIONS, UNLOCK,
 };
 pub use diagnostic::diagnose_resource;
 pub use ports::{
-    AuditEntry, CoolifyDeployer, CoolifyDeployment, CoolifyError, DeployStateStore, Journal,
-    RequestMeta, TokenError, TokenVerifier,
+    AuditEntry, Checkpoint, CoolifyDeployer, CoolifyDeployment, CoolifyError, DeployStateStore,
+    Journal, RequestMeta, SelfIdentity, SelfProbe, TokenError, TokenVerifier,
 };
+pub use resume::follow_after_restart;
 pub use service::{
-    ApplicationView, Created, DeployError, DeploymentService, DeploymentView, ServiceOptions,
-    ServiceParts, MANUAL_REPOSITORY,
+    ApplicationView, Created, DeployError, DeploymentService, DeploymentView, LockView,
+    ServiceOptions, ServiceParts, MANUAL_REPOSITORY,
 };

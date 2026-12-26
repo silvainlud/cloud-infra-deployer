@@ -65,6 +65,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "run_params",
         include_str!("../../migrations/0007_run_params.sql"),
     ),
+    (
+        8,
+        "resume",
+        include_str!("../../migrations/0008_resume.sql"),
+    ),
 ];
 
 /// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.
@@ -74,6 +79,9 @@ pub const HEARTBEAT_SECS: u64 = 20;
 /// Texte ajouté à un run « en cours » dont le propriétaire ne donne plus signe de vie.
 pub(crate) const INTERRUPTED_VIEW: &str =
     "interrompu : plus aucun signe de vie du service propriétaire depuis plus de 2 minutes";
+/// Cause inscrite sur un run « en cours » retrouvé au démarrage sans point de reprise.
+pub const RECOVERED_CAUSE: &str =
+    "le service a redémarré (ou a été arrêté) pendant l'exécution, sans conclure la tâche";
 /// Attente maximale d'un verrou SQLite tenu par l'autre processus.
 const BUSY_TIMEOUT_SECS: u64 = 10;
 
@@ -215,23 +223,24 @@ impl SqliteDb {
         })
     }
 
-    /// Au démarrage : fait échouer les runs « en cours » laissés par une exécution précédente de CE processus (même nom d'instance).
-    /// Les lignes de l'autre processus ne sont jamais touchées. Les opérations (Traefik, crons, sauvegardes) sont reprises par leur gestionnaire.
+    /// Au démarrage : termine à l'état « interrompue » les runs « en cours » laissés par une exécution précédente de CE processus (même
+    /// nom d'instance), avec la cause et un rapport. Les lignes de l'autre processus ne sont jamais touchées. Un run qui porte un point de
+    /// reprise (redéploiement du deployer lui-même) reste « en cours » : [`SqliteRunStore::resumable`] le rend à la reprise.
     pub fn recover_own(&self, now: DateTime<Utc>) -> Result<usize, AppError> {
         let mut conn = self.lock();
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(se)?;
-        let ids: Vec<String> = {
+        let rows: Vec<(String, String, Option<String>)> = {
             let mut st = tx
-                .prepare("SELECT id FROM runs WHERE status = 'running' AND instance = ?1")
+                .prepare("SELECT id, pipeline, report_json FROM runs WHERE status = 'running' AND instance = ?1 AND resume_json IS NULL")
                 .map_err(se)?;
-            let rows = st
-                .query_map([&*self.instance], |r| r.get::<_, String>(0))
+            let it = st
+                .query_map([&*self.instance], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .map_err(se)?;
-            rows.collect::<Result<_, _>>().map_err(se)?
+            it.collect::<Result<_, _>>().map_err(se)?
         };
-        for id in &ids {
+        for (id, pipeline, report_json) in &rows {
             let seq: i64 = tx
                 .query_row(
                     "SELECT COALESCE(MAX(seq) + 1, 0) FROM run_events WHERE run_id = ?1",
@@ -241,17 +250,29 @@ impl SqliteDb {
                 .map_err(se)?;
             tx.execute(
                 "INSERT INTO run_events (run_id, seq, at, level, step, message) VALUES (?1, ?2, ?3, 'error', 'reprise', ?4)",
-                rusqlite::params![id, seq, ts(now), deployer_application::operations::INTERRUPTED],
+                rusqlite::params![id, seq, ts(now), RECOVERED_CAUSE],
             )
             .map_err(se)?;
+            // Rapport : les étapes enregistrées avant la coupure sont gardées, le constat porte la cause.
+            let mut report: deployer_domain::Report = report_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str(j).ok())
+                .unwrap_or_default();
+            report.summary = format!("interrompue : {RECOVERED_CAUSE}");
+            report.findings.push(deployer_domain::Finding::new(
+                "tache-interrompue",
+                deployer_domain::Severity::Error,
+                pipeline.clone(),
+                RECOVERED_CAUSE,
+            ));
             tx.execute(
-                "UPDATE runs SET status = 'failed', finished_at = ?2, updated_at = ?2 WHERE id = ?1",
-                rusqlite::params![id, ts(now)],
+                "UPDATE runs SET status = 'interrupted', finished_at = ?2, updated_at = ?2, report_json = ?3 WHERE id = ?1",
+                rusqlite::params![id, ts(now), serde_json::to_string(&report).map_err(se)?],
             )
             .map_err(se)?;
         }
         tx.commit().map_err(se)?;
-        Ok(ids.len())
+        Ok(rows.len())
     }
 
     /// Verrou inter-processus à bail (`name` unique). `Ok(None)` : acquis ; `Ok(Some(instance))` : tenu par cette instance (autre

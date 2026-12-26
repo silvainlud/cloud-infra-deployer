@@ -1,5 +1,5 @@
 export type Severity = "info" | "warning" | "error";
-export type RunStatus = "running" | "succeeded" | "failed";
+export type RunStatus = "running" | "succeeded" | "failed" | "interrupted";
 export interface Finding { code: string; severity: Severity; subject: string; message: string }
 export interface Identity { subject: string; name: string; email: string | null; picture?: string | null; groups: string[] }
 export interface Me { identity: Identity; role: "viewer" | "operator" | null }
@@ -10,6 +10,8 @@ export interface Application {
   alias: string; uuid: string; serveur: string; coolify: string; variable: string; motif: string; rollback: boolean;
   depots: { nom: string; url: string }[]; url_sante?: string; coolify_url: string | null;
   valeur_courante: string | null; erreur?: string;
+  /** Déploiement qui tient le verrou de la ressource : aucun autre ne démarre tant qu'il n'est pas terminé ou débloqué. */
+  verrou?: { deploiement: string; tache?: string; depuis: string; acteur: string; statut: string };
   dernier: { id: string; statut: RunStatus; valeur: string | null; acteur: string; debut: string; fin: string | null; resume: string | null } | null;
 }
 /** Résultat de la tâche `applications-lecture` (sans l'historique : voir `dernier`, tiré de la recherche de tâches). */
@@ -41,7 +43,9 @@ export interface StepReport {
   started_at?: string; items?: number; elements?: StepElement[];
 }
 export interface Report { summary: string; steps: StepReport[]; findings: Finding[] }
-export interface Run extends Omit<RunSummary, "summary"> { events: TraceEvent[]; report: Report | null }
+/** Point de reprise : le service s'est arrêté (ou va s'arrêter) pour être remplacé ; la tâche est reprise à son redémarrage. */
+export interface ResumePoint { kind: string; step: string; deployment_id: string; resource: string; expected_version: string; at: string; deadline: string }
+export interface Run extends Omit<RunSummary, "summary"> { events: TraceEvent[]; report: Report | null; resume?: ResumePoint }
 export type Via = "tailnet" | "public" | "local";
 export interface Flow {
   de: string; vers: string; ports: (number | string)[]; via: Via; usage: string;

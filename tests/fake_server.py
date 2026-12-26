@@ -118,6 +118,11 @@ class H(BaseHTTPRequestHandler):
             nom = "statuts.txt" if principal else "rollback_statuts.txt"
             lst = lire(nom, "termine").split()
             st = lst[min(compteur(nom), len(lst) - 1)]
+            if st == "coupure":  # le proxy se redéploie : plus de réponse valable le temps du remplacement du conteneur
+                return self.rep(502, brut=b"Bad Gateway")
+            if st == "interrompue":
+                return self.rep(200, {"id": p.split("/")[3], "pipeline": "deploiement", "statut": "interrupted", "termine": True, "resultat": None,
+                                      "resume": "interrompue : le service a redémarré pendant l'exécution"})
             if st == "en_cours":
                 return self.rep(202, {"id": p.split("/")[3], "pipeline": "deploiement", "statut": "running", "termine": False, "resultat": None})
             vue = {"id": "dep1" if principal else "dep2", "deploiement_id": "dep1" if principal else "dep2", "ressource": "x", "statut": st,

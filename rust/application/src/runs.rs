@@ -2,7 +2,7 @@ use crate::pipelines::{Audience, PipelineRegistry, RunContext};
 use crate::ports::{Clock, RunStore};
 use crate::AppError;
 use deployer_domain::deploy::Claims;
-use deployer_domain::{Level, Report, Run, RunStatus, Severity, Trigger};
+use deployer_domain::{Level, Report, Run, RunStatus, Severity, StepReport, Trigger};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,7 @@ pub enum TaskError {
     NotLaunchable(String),
     /// Entrées refusées, une phrase par problème (422).
     Invalid(Vec<String>),
-    /// La pipeline est déjà en cours (409).
+    /// Une tâche de même clé est déjà en cours (409) ; le message nomme la tâche détentrice.
     Busy(String),
     /// Impossible d'enregistrer la ligne d'exécution (500).
     Store(String),
@@ -34,7 +34,7 @@ impl std::fmt::Display for TaskError {
                 write!(f, "la pipeline {p} n'est pas lançable depuis l'interface")
             }
             Self::Invalid(m) => write!(f, "entrées invalides : {}", m.join(" ; ")),
-            Self::Busy(p) => write!(f, "la pipeline {p} est déjà en cours"),
+            Self::Busy(m) => write!(f, "{m}"),
             Self::Store(m) => write!(f, "enregistrement impossible : {m}"),
             Self::Forbidden(m) => write!(f, "{m}"),
             Self::RateLimited(_) => write!(f, "limite de débit atteinte"),
@@ -118,7 +118,13 @@ impl RunQuery {
 
 /// Lancement et suivi des exécutions. Les runs en cours restent en mémoire (lecture en direct) puis sont persistés.
 /// Exécution en cours (partagée avec ses observateurs) et sa clé d'exclusion.
-type LiveRun = (Arc<Mutex<Run>>, String);
+struct LiveRun {
+    run: Arc<Mutex<Run>>,
+    key: String,
+    steps: Arc<Mutex<Vec<StepReport>>>,
+    /// Arrête l'exécution en cours (débloquer une ressource interrompt la tâche qui la détient).
+    abort: Option<tokio::task::AbortHandle>,
+}
 
 pub struct RunService {
     pipelines: PipelineRegistry,
@@ -233,10 +239,26 @@ impl RunService {
         ));
         {
             let mut live = self.live.lock().unwrap();
-            if live.values().any(|(_, k)| *k == key) {
-                return Err(TaskError::Busy(key));
+            if let Some(h) = live.values().find(|l| l.key == key) {
+                let r = h.run.lock().unwrap();
+                return Err(TaskError::Busy(format!(
+                    "la tâche {key} est déjà en cours : {} ({}), lancée par {} à {}. Voir /runs/{}",
+                    r.id,
+                    r.pipeline,
+                    r.trigger.actor,
+                    r.started_at.format("%H:%M:%S UTC"),
+                    r.id
+                )));
             }
-            live.insert(id.clone(), (run.clone(), key));
+            live.insert(
+                id.clone(),
+                LiveRun {
+                    run: run.clone(),
+                    key,
+                    steps: Arc::new(Mutex::new(vec![])),
+                    abort: None,
+                },
+            );
         }
         // Run visible d'emblée dans la base partagée (tant que le signe de vie est rafraîchi, il est « en cours »).
         let first = run.lock().unwrap().clone();
@@ -245,19 +267,41 @@ impl RunService {
             return Err(TaskError::Store(e.to_string()));
         }
         // 4. exécution asynchrone
-        let svc = self.clone();
+        let steps = self.live.lock().unwrap()[&id].steps.clone();
         let ctx = RunContext {
             run: run.clone(),
             clock: self.clock.clone(),
-            steps: Arc::new(Mutex::new(vec![])),
+            steps,
             params,
             claims,
+            store: self.store.clone(),
+            control: self.clone(),
         };
-        tokio::spawn(async move {
+        let svc = self.clone();
+        let handle = tokio::spawn(async move {
             let outcome = pipeline.execute(&ctx).await;
-            let now = svc.clock.now();
-            let snapshot = {
-                let mut r = run.lock().unwrap();
+            svc.conclude(&run, &ctx, outcome).await;
+        });
+        if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
+            l.abort = Some(handle.abort_handle());
+        }
+        Ok(id)
+    }
+
+    /// Termine l'exécution d'après le résultat de la pipeline (ou de sa reprise), l'enregistre et libère sa clé d'exclusion.
+    async fn conclude(
+        &self,
+        run: &Arc<Mutex<Run>>,
+        ctx: &RunContext,
+        outcome: Result<Report, AppError>,
+    ) {
+        let now = self.clock.now();
+        let snapshot = {
+            let mut r = run.lock().unwrap();
+            // Déjà conclue (arrêt propre du service qui l'a marquée interrompue) : rien à écraser.
+            if r.status != RunStatus::Running {
+                r.clone()
+            } else {
                 match outcome {
                     Ok(report) => {
                         let failed = report
@@ -296,13 +340,170 @@ impl RunService {
                     }
                 }
                 r.clone()
-            };
-            if let Err(e) = svc.store.save(&snapshot).await {
-                tracing::error!(error = %e, run = %snapshot.id, "enregistrement du run impossible");
             }
-            svc.live.lock().unwrap().remove(&snapshot.id);
-        });
-        Ok(id)
+        };
+        if let Err(e) = self.store.save(&snapshot).await {
+            tracing::error!(error = %e, run = %snapshot.id, "enregistrement du run impossible");
+        }
+        self.live.lock().unwrap().remove(&snapshot.id);
+        self.released(&snapshot);
+    }
+
+    /// Une tâche est terminée : sa pipeline libère ce qu'elle détenait (verrou de ressource).
+    fn released(&self, run: &Run) {
+        if run.status != RunStatus::Running {
+            if let Some(p) = self.pipelines.get(&run.pipeline) {
+                p.on_finished(run);
+            }
+        }
+    }
+
+    /// Reprise au démarrage : les tâches « en cours » de ce processus qui portent un point de reprise (le deployer qui se redéploie
+    /// lui-même) sont remises en exécution, chacune par `Pipeline::resume`. Les clés d'exclusion sont reprises tout de suite (aucune
+    /// nouvelle tâche ne peut doubler un déploiement en cours de reprise), la reprise elle-même tourne en arrière-plan. Renvoie le nombre
+    /// de tâches reprises (leurs points de reprise).
+    pub async fn resume_pending(
+        self: &Arc<Self>,
+    ) -> Result<Vec<deployer_domain::Resume>, AppError> {
+        let mut resumed = vec![];
+        for stored in self.store.resumable().await? {
+            let Some(point) = stored.resume.clone() else {
+                continue;
+            };
+            let id = stored.id.clone();
+            let Some(pipeline) = self.pipelines.get(&stored.pipeline) else {
+                self.interrupt_stored(
+                    stored,
+                    &format!(
+                        "reprise impossible : la tâche {} n'existe plus dans cette version du service",
+                        id
+                    ),
+                )
+                .await;
+                continue;
+            };
+            let key = pipeline.concurrency_key(&stored.params);
+            let params = stored.params.clone();
+            let steps: Vec<StepReport> = stored
+                .report
+                .as_ref()
+                .map(|r| r.steps.clone())
+                .unwrap_or_default();
+            let steps = Arc::new(Mutex::new(steps));
+            let run = Arc::new(Mutex::new(stored));
+            self.live.lock().unwrap().insert(
+                id.clone(),
+                LiveRun {
+                    run: run.clone(),
+                    key,
+                    steps: steps.clone(),
+                    abort: None,
+                },
+            );
+            let ctx = RunContext {
+                run: run.clone(),
+                clock: self.clock.clone(),
+                steps,
+                params,
+                claims: None,
+                store: self.store.clone(),
+                control: self.clone(),
+            };
+            ctx.log(
+                Level::Info,
+                "Reprise",
+                format!(
+                    "reprise au démarrage du service : point de reprise « {} » ({} {}, version attendue « {} »)",
+                    point.step, point.kind, point.resource, point.expected_version
+                ),
+            );
+            resumed.push(point.clone());
+            let svc = self.clone();
+            let handle = tokio::spawn(async move {
+                let outcome = pipeline.resume(&ctx, &point).await;
+                svc.conclude(&run, &ctx, outcome).await;
+            });
+            if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
+                l.abort = Some(handle.abort_handle());
+            }
+        }
+        Ok(resumed)
+    }
+
+    async fn interrupt_stored(&self, mut run: Run, cause: &str) {
+        run.interrupt(self.clock.now(), cause);
+        if let Err(e) = self.store.save(&run).await {
+            tracing::error!(error = %e, run = %run.id, "enregistrement du run impossible");
+        }
+        self.released(&run);
+    }
+
+    /// Arrêt propre du service (SIGTERM, Ctrl-C) : les tâches encore en cours passent à « interrompue » avec la cause, sauf celles qui ont
+    /// posé un point de reprise (elles sont reprises au démarrage suivant). Renvoie le nombre de tâches interrompues.
+    pub async fn interrupt_running(&self, cause: &str) -> usize {
+        let now = self.clock.now();
+        let mut snapshots = vec![];
+        {
+            let live = self.live.lock().unwrap();
+            for l in live.values() {
+                let (run, steps) = (&l.run, &l.steps);
+                let mut r = run.lock().unwrap();
+                if r.status != RunStatus::Running || r.resume.is_some() {
+                    continue;
+                }
+                r.report = Some(Report {
+                    steps: steps.lock().unwrap().clone(),
+                    ..Report::default()
+                });
+                r.interrupt(now, cause);
+                snapshots.push(r.clone());
+            }
+        }
+        for s in &snapshots {
+            if let Err(e) = self.store.save(s).await {
+                tracing::error!(error = %e, run = %s.id, "enregistrement du run interrompu impossible");
+            }
+            self.released(s);
+        }
+        snapshots.len()
+    }
+
+    /// Enregistre périodiquement un instantané des exécutions en cours (traces et étapes déjà écrites) : après un arrêt brutal, la tâche
+    /// interrompue garde ses traces jusqu'à la dernière période.
+    pub fn spawn_snapshots(
+        self: &Arc<Self>,
+        every: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        let svc = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            loop {
+                tick.tick().await;
+                let snaps: Vec<Run> = {
+                    let live = svc.live.lock().unwrap();
+                    live.values()
+                        .filter_map(|l| {
+                            let (run, steps) = (&l.run, &l.steps);
+                            let r = run.lock().unwrap();
+                            (r.status == RunStatus::Running).then(|| {
+                                let mut s = r.clone();
+                                s.report = Some(Report {
+                                    summary: "en cours".into(),
+                                    steps: steps.lock().unwrap().clone(),
+                                    ..Report::default()
+                                });
+                                s
+                            })
+                        })
+                        .collect()
+                };
+                for s in snaps {
+                    if let Err(e) = svc.store.save(&s).await {
+                        tracing::warn!(error = %e, run = %s.id, "instantané du run impossible");
+                    }
+                }
+            }
+        })
     }
 
     /// Attend la fin d'une tâche (au plus `timeout`) : pour les routes historiques qui répondaient d'un seul coup.
@@ -330,8 +531,8 @@ impl RunService {
     }
 
     pub async fn get(&self, id: &str) -> Result<Run, AppError> {
-        if let Some((r, _)) = self.live.lock().unwrap().get(id) {
-            return Ok(r.lock().unwrap().clone());
+        if let Some(l) = self.live.lock().unwrap().get(id) {
+            return Ok(l.run.lock().unwrap().clone());
         }
         self.store
             .get(id)
@@ -349,7 +550,7 @@ impl RunService {
             .collect();
         let status_rank = |r: &Run| match r.status {
             RunStatus::Running => 0,
-            RunStatus::Failed => 1,
+            RunStatus::Failed | RunStatus::Interrupted => 1,
             RunStatus::Succeeded => 2,
         };
         match q.sort {
@@ -385,7 +586,7 @@ impl RunService {
             .lock()
             .unwrap()
             .values()
-            .map(|(r, _)| r.lock().unwrap().clone())
+            .map(|l| l.run.lock().unwrap().clone())
             .collect();
         for r in self.store.list(limit).await? {
             if !all.iter().any(|x| x.id == r.id) {
@@ -395,5 +596,43 @@ impl RunService {
         all.sort_by_key(|r| std::cmp::Reverse(r.started_at));
         all.truncate(limit);
         Ok(all)
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::pipelines::RunControl for RunService {
+    /// Interrompt la tâche `id` à la main (débloquer une ressource) : son exécution est arrêtée, elle passe à « interrompue » avec la
+    /// cause, sa clé d'exclusion est libérée et sa pipeline libère ce qu'elle détenait. `false` si elle n'est plus en cours.
+    async fn interrupt_run(&self, id: &str, cause: &str) -> bool {
+        let now = self.clock.now();
+        let live = self.live.lock().unwrap().remove(id);
+        let snapshot = if let Some(l) = live {
+            if let Some(a) = &l.abort {
+                a.abort();
+            }
+            let mut r = l.run.lock().unwrap();
+            if r.status != RunStatus::Running {
+                return false;
+            }
+            r.report = Some(Report {
+                steps: l.steps.lock().unwrap().clone(),
+                ..Report::default()
+            });
+            r.interrupt(now, cause);
+            r.clone()
+        } else {
+            match self.store.get(id).await {
+                Ok(Some(mut r)) if r.status == RunStatus::Running => {
+                    r.interrupt(now, cause);
+                    r
+                }
+                _ => return false,
+            }
+        };
+        if let Err(e) = self.store.save(&snapshot).await {
+            tracing::error!(error = %e, run = %snapshot.id, "enregistrement du run interrompu impossible");
+        }
+        self.released(&snapshot);
+        true
     }
 }

@@ -367,6 +367,7 @@ pub fn build_service(
     env: EnvFn,
     state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
     version: &str,
+    identity: Option<deployer_application::deploy::SelfIdentity>,
 ) -> Result<
     (
         Arc<deployer_application::deploy::DeploymentService>,
@@ -404,6 +405,10 @@ pub fn build_service(
             grace: chrono::Duration::seconds(cfg.grace_s),
         },
     })?;
+    let service = match identity {
+        Some(i) => service.with_identity(i),
+        None => service,
+    };
     Ok((Arc::new(service), jwks))
 }
 

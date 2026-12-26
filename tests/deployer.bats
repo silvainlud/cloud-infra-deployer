@@ -159,3 +159,19 @@ lancer() { run "$RACINE/scripts/deployer.sh"; }
   lancer
   [[ "$output" == *"délai de l'action dépassé"*"tk-dep1"* ]]
 }
+
+@test "coupure de l'API pendant le redéploiement : nouvelles tentatives puis lecture du résultat final" {
+  printf 'en_cours\ncoupure\ncoupure\ncoupure\ntermine\n' >"$SCEN/statuts.txt"
+  lancer
+  [ "$status" -eq 0 ]
+  [ "$(sortie statut)" = reussi ]
+  [[ "$output" == *"gateway injoignable (HTTP 502)"* && "$output" == *"répond de nouveau"* ]]
+}
+
+@test "tâche interrompue (service arrêté sans reprise) : échec explicite avec la cause" {
+  printf 'en_cours\ninterrompue\n' >"$SCEN/statuts.txt"
+  lancer
+  [ "$status" -ne 0 ]
+  [ "$(sortie statut)" = echec ]
+  [[ "$output" == *"interrompue : le service a redémarré"* ]]
+}

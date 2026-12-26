@@ -18,9 +18,59 @@ pub struct RunContext {
     pub(crate) params: serde_json::Value,
     /// Revendications du jeton GitHub quand la tâche vient d'un workflow ; `None` pour l'interface et le minuteur.
     pub(crate) claims: Option<deployer_domain::deploy::Claims>,
+    /// Base des exécutions : l'instantané d'un point de reprise y est écrit tout de suite.
+    pub(crate) store: Arc<dyn crate::ports::RunStore>,
+    /// Pilotage des autres tâches (débloquer une ressource : interrompre la tâche qui la détient).
+    pub(crate) control: Arc<dyn RunControl>,
+}
+
+/// Ce qu'une tâche peut demander au répartiteur à propos d'une autre tâche.
+#[async_trait]
+pub trait RunControl: Send + Sync {
+    /// Interrompt la tâche `id` (arrêt de son exécution, état « interrompue », cause tracée). Renvoie `false` si elle n'est plus en cours.
+    async fn interrupt_run(&self, id: &str, cause: &str) -> bool;
 }
 
 impl RunContext {
+    /// Interrompt une autre tâche (voir [`RunControl`]).
+    pub async fn interrupt_run(&self, id: &str, cause: &str) -> bool {
+        self.control.interrupt_run(id, cause).await
+    }
+}
+
+impl RunContext {
+    /// Enregistre le point de reprise de la tâche avec un instantané complet (traces et étapes déjà écrites) : si le service s'arrête
+    /// ensuite, la tâche est reprise au démarrage suivant au lieu d'être déclarée interrompue.
+    pub async fn checkpoint(&self, point: deployer_domain::Resume) -> Result<(), AppError> {
+        let snapshot = {
+            let mut r = self.run.lock().unwrap();
+            r.log(
+                self.clock.now(),
+                Level::Info,
+                "Point de reprise",
+                format!(
+                    "{} : le service va s'arrêter pour être remplacé ; la tâche sera reprise à son redémarrage (version attendue « {} »)",
+                    point.step, point.expected_version
+                ),
+            );
+            r.resume = Some(point);
+            self.snapshot(&r)
+        };
+        self.store.save(&snapshot).await
+    }
+
+    /// Copie à enregistrer d'une exécution en cours : le rapport porte les étapes déjà terminées.
+    pub(crate) fn snapshot(&self, run: &Run) -> Run {
+        let mut snap = run.clone();
+        snap.report = Some(deployer_domain::Report {
+            summary: "en cours".into(),
+            steps: self.steps.lock().unwrap().clone(),
+            findings: vec![],
+            result: serde_json::Value::Null,
+        });
+        snap
+    }
+
     /// Revendications du workflow GitHub appelant (`None` si la tâche vient de l'interface).
     pub fn claims(&self) -> Option<&deployer_domain::deploy::Claims> {
         self.claims.as_ref()
@@ -41,6 +91,32 @@ impl RunContext {
             .lock()
             .unwrap()
             .log(self.clock.now(), level, step, message);
+    }
+    /// Étape qu'une coupure a laissée ouverte (la tâche s'est arrêtée avant de la refermer) : la reprise la consigne comme terminée.
+    pub fn ensure_step(&self, name: &str, detail: &str) {
+        if self.steps.lock().unwrap().iter().any(|s| s.name == name) {
+            return;
+        }
+        self.steps.lock().unwrap().push(StepReport {
+            name: name.into(),
+            status: StepStatus::Ok,
+            duration_ms: 0,
+            detail: detail.into(),
+            started_at: None,
+            items: 0,
+            elements: vec![],
+        });
+        self.info(name, format!("terminé : {detail}"));
+    }
+
+    /// Une trace identique (étape et message) est déjà dans le run : évite de répéter, à la reprise, ce qui a été tracé avant la coupure.
+    pub fn has_trace(&self, step: &str, message: &str) -> bool {
+        self.run
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .any(|e| e.step == step && e.message == message)
     }
     pub fn info(&self, step: &str, message: impl Into<String>) {
         self.log(Level::Info, step, message)
@@ -143,6 +219,16 @@ impl RunContext {
     }
 }
 
+#[async_trait]
+impl crate::deploy::Checkpoint for RunContext {
+    fn run_id(&self) -> String {
+        RunContext::run_id(self)
+    }
+    async fn save(&self, point: deployer_domain::Resume) -> Result<(), String> {
+        self.checkpoint(point).await.map_err(|e| e.to_string())
+    }
+}
+
 /// Étape ouverte (voir [`RunContext::begin_step`]).
 #[derive(Debug, Clone)]
 pub struct StepTimer {
@@ -235,6 +321,20 @@ pub trait Pipeline: Send + Sync {
     }
     /// Le statut du run est « échec » si le rapport contient une erreur ou si l'exécution échoue.
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError>;
+    /// La tâche vient de se terminer (réussie, échouée ou interrompue, y compris interrompue à la main) : la pipeline libère ce qu'elle
+    /// détenait (le verrou de la ressource d'un déploiement). Par défaut : rien.
+    fn on_finished(&self, _run: &Run) {}
+    /// Reprend au démarrage une tâche qui a posé un point de reprise (`RunContext::checkpoint`) avant l'arrêt du service. Le contexte porte
+    /// les entrées, les traces et les étapes d'avant la coupure ; le rapport rendu termine la tâche. Par défaut : une tâche ne se reprend pas.
+    async fn resume(
+        &self,
+        _ctx: &RunContext,
+        _point: &deployer_domain::Resume,
+    ) -> Result<Report, AppError> {
+        Err(AppError::Other(
+            "cette tâche ne peut pas être reprise après un redémarrage".into(),
+        ))
+    }
     /// Contrôle des entrées avant la création de l'exécution : une phrase par problème. Renvoie les entrées normalisées
     /// (`null` si aucune). Par défaut : seules les entrées déclarées par `spec().inputs` sont acceptées, avec leur type.
     fn validate(&self, params: &serde_json::Value) -> Result<serde_json::Value, Vec<String>> {

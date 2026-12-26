@@ -15,7 +15,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Résultat d'une tâche (`GET /api/tasks/{id}/result`) : 202 tant qu'elle tourne, 200 une fois finie. */
 export interface TaskResult {
-  id: string; pipeline: string; statut: "running" | "succeeded" | "failed"; termine: boolean; resume?: string | null;
+  id: string; pipeline: string; statut: "running" | "succeeded" | "failed" | "interrupted"; termine: boolean; resume?: string | null;
   /** Résultat de la pipeline ; un refus constaté à l'exécution est `{ erreur: { code, statut, message } }`. */
   resultat: any;
 }
@@ -30,7 +30,7 @@ async function runTask<T>(pipeline: string, params: Record<string, unknown> = {}
     if (r.termine) {
       const e = r.resultat?.erreur;
       if (e && typeof e === "object") throw new ApiError(e.statut ?? 500, e.message ?? "La tâche a échoué.");
-      if (r.statut === "failed") throw new ApiError(500, r.resume ?? "La tâche a échoué.");
+      if (r.statut === "failed" || r.statut === "interrupted") throw new ApiError(500, r.resume ?? "La tâche a échoué.");
       return r.resultat as T;
     }
     await sleep(500);
@@ -59,7 +59,7 @@ const inactive = (e: unknown) => e instanceof ApiError && (e.status === 404 || e
 function syncOpOf(t: TaskItem<SyncOp>): SyncOp {
   const dry = t.params?.apply !== true;
   if (t.resultat?.id) return { ...t.resultat, run_id: t.id };
-  return { id: t.id, etat: t.status === "running" ? "en_cours" : t.status === "succeeded" ? "reussi" : "echec", dry_run: dry, debut: t.started_at, fin: t.finished_at ?? undefined, erreur: t.status === "failed" ? t.summary ?? undefined : undefined, run_id: t.id, commit: t.trigger.actor ? `web:${t.trigger.actor}` : undefined };
+  return { id: t.id, etat: t.status === "running" ? "en_cours" : t.status === "succeeded" ? "reussi" : "echec", dry_run: dry, debut: t.started_at, fin: t.finished_at ?? undefined, erreur: t.status === "failed" || t.status === "interrupted" ? t.summary ?? undefined : undefined, run_id: t.id, commit: t.trigger.actor ? `web:${t.trigger.actor}` : undefined };
 }
 
 export const api = {

@@ -356,7 +356,7 @@ async fn one_active_deployment_per_resource() {
     let e = env();
     create(&e, "api-prod", "1.1.0", "k1").await.unwrap();
     let r = create(&e, "api-prod", "1.2.0", "k2").await.unwrap_err();
-    assert!(matches!(r, DeployError::Conflict(m) if m.contains("déjà en cours")));
+    assert!(matches!(r, DeployError::Locked { message: m, .. } if m.contains("déjà en cours")));
     // une autre ressource n'est pas bloquée
     create(&e, "api-fixe", "1", "k3").await.unwrap();
 }

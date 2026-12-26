@@ -178,7 +178,19 @@ async fn start_gateway(
             "synchronisation Traefik activée (tâches traefik-*)"
         );
     }
-    let (service, jwks) = build_service(gcfg, resources, &process_env, state_store, &version())?;
+    let (service, jwks) = build_service(
+        gcfg,
+        resources,
+        &process_env,
+        state_store,
+        &version(),
+        // Identité du service : reconnaît sa propre ressource Coolify (un déploiement de celle-ci arrête ce processus).
+        deployer_web::self_probe::identity(
+            &|k| process_env(k),
+            &process_env("DEPLOYER_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into()),
+            &version(),
+        ),
+    )?;
     tokio::spawn(async move {
         // Informatif : un échec est journalisé sans bloquer le démarrage.
         match jwks.probe().await {
@@ -401,6 +413,9 @@ async fn serve() {
             .with(Arc::new(
                 deployer_application::deploy::DeployApplicationPipeline::new(g.service.clone()),
             ))
+            .with(Arc::new(deployer_application::deploy::UnlockPipeline {
+                service: g.service.clone(),
+            }))
             .with(Arc::new(gh::DeployPipeline::new(g.service.clone())))
             .with(Arc::new(gh::RollbackPipeline::new(g.service.clone())));
         if let Some(b) = &g.backups {
@@ -433,6 +448,35 @@ async fn serve() {
     }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
     let gateway_runs = runs.clone();
+    let shutdown_runs = runs.clone();
+    // Reprise au démarrage : un redéploiement du deployer par lui-même a laissé un point de reprise ; les verrous de déploiement dont la
+    // tâche a disparu avec l'arrêt du service sont libérés. Le reste (tâches « en cours » sans point de reprise) est déjà passé à
+    // « interrompue » par `open_storage`.
+    match runs.resume_pending().await {
+        Ok(points) => {
+            if !points.is_empty() {
+                tracing::warn!(
+                    taches = points.len(),
+                    "tâches reprises après le redémarrage du service"
+                );
+            }
+            if let Some(g) = &gateway {
+                let keep: Vec<String> = points.iter().map(|p| p.deployment_id.clone()).collect();
+                let freed = g.service.release_orphans(
+                    &keep,
+                    "le service a redémarré : la tâche qui portait ce déploiement a été interrompue",
+                );
+                if !freed.is_empty() {
+                    tracing::warn!(
+                        deploiements = freed.len(),
+                        "verrous de déploiement libérés au démarrage"
+                    );
+                }
+            }
+        }
+        Err(e) => tracing::error!(erreur = %e, "reprise des tâches impossible"),
+    }
+    runs.spawn_snapshots(std::time::Duration::from_secs(20));
     let queries = QueryService::new(repo.clone(), runs.clone());
     // Minuteur de secours : soumet la tâche de synchronisation au répartiteur (disponible seulement ici).
     if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), runs.clone(), &process_env)
@@ -511,11 +555,36 @@ async fn serve() {
         .expect("écoute");
     tracing::info!(listen = %cfg.listen, version = %cfg.version, "deployer démarré");
     axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            wait_for_stop().await;
+            // Arrêt propre : les tâches en cours passent à « interrompue » avec leur cause (sauf celles qui attendent leur reprise).
+            let n = shutdown_runs
+                .interrupt_running(
+                    "arrêt du service demandé (SIGTERM ou Ctrl-C) pendant l'exécution",
+                )
+                .await;
+            if n > 0 {
+                tracing::warn!(taches = n, "tâches interrompues par l'arrêt du service");
+            }
         })
         .await
         .expect("serveur");
+}
+
+/// Attend SIGTERM (arrêt de Docker/Coolify) ou Ctrl-C.
+async fn wait_for_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Sonde `/healthz` en local (HEALTHCHECK du conteneur), sans dépendance HTTP supplémentaire.

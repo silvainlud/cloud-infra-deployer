@@ -47,7 +47,7 @@ fn concurrent_opens_migrate_once_and_all_succeed() {
         })
         .collect();
     for h in handles {
-        assert_eq!(h.join().unwrap(), 7);
+        assert_eq!(h.join().unwrap(), 8);
     }
 }
 
@@ -151,7 +151,7 @@ async fn a_running_run_of_the_other_process_is_listed_then_detected_interrupted(
         .execute("UPDATE runs SET updated_at = ?1", [&old])
         .unwrap();
     let stale = ui.list(10).await.unwrap().remove(0);
-    assert_eq!(stale.status, RunStatus::Failed);
+    assert_eq!(stale.status, RunStatus::Interrupted);
     assert!(stale.events.last().unwrap().message.contains("interrompu"));
     let raw: String = gdb
         .lock_for_tests()
@@ -194,8 +194,8 @@ async fn recovery_at_startup_fails_only_the_runs_of_the_restarting_process() {
     assert_eq!(udb2.recover_own(Utc::now()).unwrap(), 1);
     let store = SqliteRunStore::new(udb2);
     let u = store.get("run-u").await.unwrap().unwrap();
-    assert_eq!(u.status, RunStatus::Failed);
-    assert!(u.events.last().unwrap().message.contains("redémarrage"));
+    assert_eq!(u.status, RunStatus::Interrupted);
+    assert!(u.events.last().unwrap().message.contains("redémarré"));
     assert_eq!(
         store.get("run-g").await.unwrap().unwrap().status,
         RunStatus::Running,

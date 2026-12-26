@@ -22,7 +22,7 @@ export function CronsPage() {
     id: t.id, etat: t.status === "running" ? "en_cours" : t.resultat?.etat ?? (t.status === "succeeded" ? "reussi" : "echec"),
     dry_run: t.resultat?.dry_run ?? t.params?.dry_run !== false, ressource: t.resultat?.ressource ?? t.params?.plan?.ressource ?? "",
     commit: t.resultat?.commit ?? t.params?.commit, debut: t.started_at, fin: t.finished_at ?? undefined,
-    erreur: t.resultat?.erreur || (t.status === "failed" && !t.resultat?.rapport ? t.summary ?? undefined : undefined), rapport: t.resultat?.rapport,
+    erreur: t.resultat?.erreur || ((t.status === "failed" || t.status === "interrupted") && !t.resultat?.rapport ? t.summary ?? undefined : undefined), rapport: t.resultat?.rapport,
   })), [], (d) => (d?.some((o) => o.etat === "en_cours") ? 2000 : null));
   if (v.error) return <div className="alert alert-error">{v.error.message}</div>;
   if (!v.data) return <span className="loading loading-spinner" />;

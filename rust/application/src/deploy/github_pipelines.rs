@@ -7,6 +7,7 @@
 //! est le document que rendaient les anciennes routes `GET /v1/…/{id}` (états, cibles, rapport).
 
 use super::ports::{AuditEntry, RequestMeta};
+use super::resume::follow_after_restart;
 use super::service::{Created, Demand, DeployError, DeploymentService};
 use crate::backups::{BackupManager, LaunchError, SyncRequest as BackupsRequest};
 use crate::crons::{CronsLaunch, CronsManager, CronsRequest};
@@ -17,7 +18,7 @@ use crate::traefik::{ProxyRequest, SyncRequest as TraefikSync, TraefikError, Tra
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::deploy::{authorize_crons, Claims, DeployStatus};
-use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Run, Severity};
+use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Resume, Run, Severity};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -122,7 +123,9 @@ fn admission_error(e: DeployError) -> TaskError {
                 .into(),
         ]),
         DeployError::ValueRejected(m) => TaskError::Invalid(vec![m]),
-        DeployError::Conflict(m) => TaskError::Forbidden(m),
+        DeployError::Conflict(m) | DeployError::Locked { message: m, .. } => {
+            TaskError::Forbidden(m)
+        }
         DeployError::NotFound => TaskError::Forbidden("déploiement introuvable".into()),
         DeployError::KeysUnavailable | DeployError::CoolifyUnavailable(_) => {
             TaskError::Store("service indisponible".into())
@@ -133,6 +136,7 @@ fn admission_error(e: DeployError) -> TaskError {
 /// Code, statut HTTP historique et message d'un refus rencontré pendant l'exécution.
 fn deploy_refusal(e: DeployError) -> (&'static str, u16, String) {
     match e {
+        DeployError::Locked { message, .. } => ("deja_en_cours", 409, message),
         DeployError::Conflict(m) => ("conflit", 409, m),
         DeployError::ValueRejected(m) => ("valeur_refusee", 422, m),
         DeployError::NotFound => ("introuvable", 404, "déploiement introuvable".into()),
@@ -338,7 +342,7 @@ impl Pipeline for DeployPipeline {
         let created = match self
             .gate
             .service
-            .create_admitted(&Gate::meta(), &cl, &d)
+            .create_admitted(&Gate::meta(), &cl, &d, Some(ctx))
             .await
         {
             Ok(c) => c,
@@ -369,6 +373,38 @@ impl Pipeline for DeployPipeline {
             if ok {
                 StepOutcome::ok(format!(
                     "terminé : état Coolify « {} », santé « {} »",
+                    rec.coolify_state, rec.health
+                ))
+            } else {
+                StepOutcome::failed(format!("{:?}", rec.status))
+            },
+        );
+        Ok(deployment_report(
+            ctx,
+            &self.gate.service,
+            &rec,
+            lost,
+            "déployée",
+        ))
+    }
+
+    fn on_finished(&self, run: &Run) {
+        self.gate.service.release_for_finished_run(run);
+    }
+
+    async fn resume(&self, ctx: &RunContext, point: &Resume) -> Result<Report, AppError> {
+        ctx.ensure_step(
+            "Déclenchement",
+            "variable écrite, déploiement Coolify déclenché ; le service s'est arrêté pour être remplacé",
+        );
+        let timer = ctx.begin_step("Reprise après redéploiement");
+        let (rec, lost) = follow_after_restart(&self.gate.service, ctx, point, self.poll).await?;
+        let ok = lost.is_none() && rec.status == DeployStatus::Done;
+        ctx.end_step(
+            timer,
+            if ok {
+                StepOutcome::ok(format!(
+                    "nouvelle version en ligne : état Coolify « {} », santé « {} »",
                     rec.coolify_state, rec.health
                 ))
             } else {
@@ -456,7 +492,12 @@ impl Pipeline for RollbackPipeline {
             .unwrap_or("")
             .to_string();
         let timer = ctx.begin_step("Déclenchement");
-        let created = match self.gate.service.rollback(&Gate::meta(), &cl, &id).await {
+        let created = match self
+            .gate
+            .service
+            .rollback_with(&Gate::meta(), &cl, &id, Some(ctx))
+            .await
+        {
             Ok(c) => c,
             Err(e) => {
                 let (code, status, message) = deploy_refusal(e);
@@ -479,6 +520,38 @@ impl Pipeline for RollbackPipeline {
             timer,
             if ok {
                 StepOutcome::ok("ancienne valeur rétablie")
+            } else {
+                StepOutcome::failed(format!("{:?}", rec.status))
+            },
+        );
+        Ok(deployment_report(
+            ctx,
+            &self.gate.service,
+            &rec,
+            lost,
+            "rétablie",
+        ))
+    }
+
+    fn on_finished(&self, run: &Run) {
+        self.gate.service.release_for_finished_run(run);
+    }
+
+    async fn resume(&self, ctx: &RunContext, point: &Resume) -> Result<Report, AppError> {
+        ctx.ensure_step(
+            "Déclenchement",
+            "variable écrite, déploiement Coolify déclenché ; le service s'est arrêté pour être remplacé",
+        );
+        let timer = ctx.begin_step("Reprise après redéploiement");
+        let (rec, lost) = follow_after_restart(&self.gate.service, ctx, point, self.poll).await?;
+        let ok = lost.is_none() && rec.status == DeployStatus::Done;
+        ctx.end_step(
+            timer,
+            if ok {
+                StepOutcome::ok(format!(
+                    "ancienne valeur rétablie : état Coolify « {} », santé « {} »",
+                    rec.coolify_state, rec.health
+                ))
             } else {
                 StepOutcome::failed(format!("{:?}", rec.status))
             },

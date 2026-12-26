@@ -153,16 +153,21 @@ soumettre() { # pipeline paramètres_json
 # déploiement : écrit FIN_STATUT (termine, echec, …), SANTE, ETAT_COOLIFY, ERREUR_PROXY, COMMIT, URL_COOLIFY, RES_DEP_ID, RES_ANCIENNE.
 # Plafond global DEP_DELAI.
 attendre() {
-  local id="$1" debut=$SECONDS
+  local id="$1" debut=$SECONDS coupure_debut="" coupures=0
   DERNIER_STATUT=""; DERNIER_LOG=$SECONDS
   FIN_STATUT=""; RES_DEP_ID=""; RES_ANCIENNE=""
   while :; do
     if proxy GET "/api/tasks/$id/result"; then
+      if [[ -n "$coupure_debut" ]]; then
+        info "✅ la gateway répond de nouveau après $(chrono $((SECONDS - coupure_debut))) de coupure ($coupures tentative(s)) : lecture du résultat de la tâche $id"
+        coupure_debut=""; coupures=0
+      fi
       if [[ "$HTTP_CODE" == 200 ]]; then
         FIN_STATUT="$(jq -r '.resultat.statut // ""' <<<"$HTTP_BODY")"
         if [[ -z "$FIN_STATUT" ]]; then
           # Refus constaté à l'exécution (résultat.erreur) ou tâche interrompue : pas de vue de déploiement.
-          MESSAGE="Tâche $id en échec : $(jq -r '.resultat.erreur.message // .resume // "sans résultat"' <<<"$HTTP_BODY")"
+          local etat; etat="$(jq -r '.statut // ""' <<<"$HTTP_BODY")"
+          MESSAGE="Tâche $id $([[ "$etat" == interrupted ]] && echo interrompue || echo "en échec") : $(jq -r '.resultat.erreur.message // .resume // "sans résultat"' <<<"$HTTP_BODY")"
           FIN_STATUT=erreur; return 1
         fi
         SANTE="$(jq -r '.resultat.sante // ""' <<<"$HTTP_BODY")"
@@ -181,6 +186,16 @@ attendre() {
     elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 \
       && ! ( "$DEP_TOLERER_COUPURE" == true && "$HTTP_CODE" == 404 ) ]]; then
       MESSAGE="Lecture de la tâche $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
+    else
+      # Coupure de l'API (la gateway se redéploie, ou le réseau tombe) : on réessaie après la pause habituelle, jusqu'au plafond global.
+      # Au redémarrage, la gateway reprend la tâche et la conclut : le résultat final se lit alors normalement.
+      coupures=$((coupures + 1))
+      if [[ -z "$coupure_debut" ]]; then
+        coupure_debut=$SECONDS
+        info "🔌 gateway injoignable (HTTP $HTTP_CODE) : redéploiement en cours, nouvelle tentative toutes les ${DEP_POLL} s"
+      elif (( coupures % 6 == 0 )); then
+        info "🔌 toujours injoignable depuis $(chrono $((SECONDS - coupure_debut))) (HTTP $HTTP_CODE, $coupures tentatives)"
+      fi
     fi
     if (( SECONDS - debut >= DEP_DELAI )); then
       FIN_STATUT=delai_depasse

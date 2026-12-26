@@ -31,6 +31,8 @@ pub enum DeployError {
     Conflict(String),
     /// 404 `introuvable`.
     NotFound,
+    /// 409 `deja_en_cours` : un déploiement tient déjà le verrou de la ressource ; `run_id` est la tâche détentrice (vide si inconnue).
+    Locked { message: String, run_id: String },
     /// 502 `coolify_indisponible`.
     CoolifyUnavailable(String),
 }
@@ -140,6 +142,7 @@ pub struct DeploymentService {
     p: ServiceParts,
     state: Mutex<DeployState>,
     limiter: Mutex<RateLimiter>,
+    identity: Option<SelfIdentity>,
 }
 
 impl DeploymentService {
@@ -160,7 +163,24 @@ impl DeploymentService {
             p,
             state: Mutex::new(state),
             limiter: Mutex::new(RateLimiter::default()),
+            identity: None,
         })
+    }
+
+    /// Dit au service quelle est sa propre ressource Coolify : un déploiement de cette ressource arrête ce processus, il pose donc un
+    /// point de reprise avant de se déclencher (voir [`Checkpoint`]) et se conclut au démarrage suivant (`follow_after_restart`).
+    pub fn with_identity(mut self, identity: SelfIdentity) -> Self {
+        self.identity = Some(identity);
+        self
+    }
+
+    pub fn identity(&self) -> Option<&SelfIdentity> {
+        self.identity.as_ref()
+    }
+
+    /// La ressource est celle qui porte ce service : la déployer arrête ce processus.
+    pub fn is_self(&self, res: &Resource) -> bool {
+        self.identity.as_ref().is_some_and(|i| i.is(&res.uuid))
     }
 
     pub fn config(&self) -> &ResourcesConfig {
@@ -378,7 +398,7 @@ impl DeploymentService {
         self.admit_create(m, cl, body)?;
         // Corps déjà contrôlé par l'admission.
         let d = Self::parse_demand(body).ok_or(DeployError::BadRequest)?;
-        self.create_admitted(m, cl, &d).await
+        self.create_admitted(m, cl, &d, None).await
     }
 
     /// Lancement d'un déploiement dont l'admission est faite : idempotence, verrou de ressource, écriture de la variable, Coolify.
@@ -387,6 +407,7 @@ impl DeploymentService {
         m: &RequestMeta,
         cl: &Claims,
         d: &Demand,
+        cp: Option<&dyn Checkpoint>,
     ) -> Result<Created, DeployError> {
         let value = d.valeur.clone().unwrap_or_default();
         let res = deploy::authorize(&self.p.config, cl, &d.ressource)
@@ -438,7 +459,7 @@ impl DeploymentService {
                 );
                 return Ok(Created { replay: true, json });
             }
-            if st.active(&d.ressource, now, res).is_some() {
+            if let Some(holder) = st.active(&d.ressource, now, res).cloned() {
                 drop(st);
                 self.audit(
                     m,
@@ -448,9 +469,7 @@ impl DeploymentService {
                     "déploiement en cours",
                     vec![],
                 );
-                return Err(DeployError::Conflict(
-                    "un déploiement est déjà en cours sur cette ressource".into(),
-                ));
+                return Err(locked_error(&holder, now));
             }
             let mut rec = Record {
                 id: id.clone(),
@@ -477,6 +496,7 @@ impl DeploymentService {
                 rollback_of: String::new(),
                 rollback_id: String::new(),
                 events: vec![],
+                run_id: cp.map(|c| c.run_id()).unwrap_or_default(),
             };
             rec.trace(
                 now,
@@ -491,7 +511,7 @@ impl DeploymentService {
             self.persist(&st);
         }
 
-        if let Err(err) = self.launch(&id, res, &value).await {
+        if let Err(err) = self.launch(&id, res, &value, cp).await {
             self.fail_launch(&id);
             self.incident(&id, "lancement du déploiement", &d.ressource, &err);
             self.audit(
@@ -530,9 +550,54 @@ impl DeploymentService {
     }
 
     /// Mémorise l'ancienne valeur, écrit la variable puis déclenche le déploiement.
-    async fn launch(&self, id: &str, res: &Resource, value: &str) -> Result<(), CoolifyError> {
+    ///
+    /// Si la ressource est le deployer lui-même, le point de reprise est écrit **avant** toute écriture dans Coolify : le déploiement
+    /// qui suit arrête ce processus, la suite se joue au démarrage du suivant. Sans point de reprise enregistré, rien n'est déclenché.
+    async fn launch(
+        &self,
+        id: &str,
+        res: &Resource,
+        value: &str,
+        cp: Option<&dyn Checkpoint>,
+    ) -> Result<(), CoolifyError> {
         let c = self.coolify_for(res);
         let previous = c.get_env(&res.uuid, &res.variable.name).await?;
+        if self.is_self(res) {
+            let now = self.p.clock.now();
+            let alias = {
+                let mut st = self.state.lock().unwrap();
+                let Some(rec) = st.get_mut(id) else {
+                    return Err(CoolifyError::Other("enregistrement disparu".into()));
+                };
+                rec.trace(
+                    now,
+                    Level::Warn,
+                    "Redéploiement",
+                    "cette ressource est le deployer lui-même : le déploiement arrêtera ce processus, point de reprise enregistré avant de le déclencher",
+                );
+                let alias = rec.alias.clone();
+                self.persist(&st);
+                alias
+            };
+            let Some(cp) = cp else {
+                return Err(CoolifyError::Other(
+                    "ressource du deployer lui-même : aucune tâche pour porter le point de reprise"
+                        .into(),
+                ));
+            };
+            let delay = Duration::seconds((res.deploy_delay_s + res.health_delay_s) as i64 + 120);
+            cp.save(deployer_domain::Resume {
+                kind: deployer_domain::RESUME_REDEPLOY.into(),
+                step: deployer_domain::RESUME_STEP_TRIGGERED.into(),
+                deployment_id: id.to_string(),
+                resource: alias,
+                expected_version: value.to_string(),
+                at: now,
+                deadline: now + delay,
+            })
+            .await
+            .map_err(|e| CoolifyError::Other(format!("point de reprise non enregistré : {e}")))?;
+        }
         let now = self.p.clock.now();
         {
             let mut st = self.state.lock().unwrap();
@@ -790,6 +855,17 @@ impl DeploymentService {
         cl: &Claims,
         id: &str,
     ) -> Result<Created, DeployError> {
+        self.rollback_with(m, cl, id, None).await
+    }
+
+    /// Comme [`Self::rollback`], avec le point de reprise de la tâche (voir [`Self::with_identity`]).
+    pub async fn rollback_with(
+        &self,
+        m: &RequestMeta,
+        cl: &Claims,
+        id: &str,
+        cp: Option<&dyn Checkpoint>,
+    ) -> Result<Created, DeployError> {
         let (rec, res) = self.find(m, cl, id)?;
         let var = res.variable.name.clone();
         let refuse = |code: u16, kind: DeployError, detail: &str| {
@@ -929,6 +1005,7 @@ impl DeploymentService {
                 rollback_of: rec.id.clone(),
                 rollback_id: String::new(),
                 events: vec![],
+                run_id: cp.map(|c| c.run_id()).unwrap_or_default(),
             };
             child.trace(
                 now,
@@ -946,7 +1023,7 @@ impl DeploymentService {
             self.persist(&st);
         }
         let value = rec.previous_value.clone();
-        if let Err(err) = self.launch(&child_id, res, &value).await {
+        if let Err(err) = self.launch(&child_id, res, &value, cp).await {
             self.fail_launch(&child_id);
             {
                 let mut st = self.state.lock().unwrap();
@@ -988,10 +1065,25 @@ impl DeploymentService {
 /// Dépôt inscrit sur les déploiements demandés depuis l'interface (jamais un nom de dépôt GitHub valide : pas de `/`).
 pub const MANUAL_REPOSITORY: &str = "interface";
 
+/// Détenteur du verrou d'une ressource : la tâche et le déploiement, depuis quand, et qui l'a lancé.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LockView {
+    pub deploiement: String,
+    /// Tâche (`run-…`) qui porte le déploiement ; vide si inconnue (déploiement antérieur à ce suivi).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tache: String,
+    pub depuis: chrono::DateTime<chrono::Utc>,
+    pub acteur: String,
+    pub statut: DeployStatus,
+}
+
 /// Une application déployable (ressource de `ressources.yaml`) et sa valeur courante lue dans Coolify.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ApplicationView {
     pub alias: String,
+    /// Déploiement qui tient le verrou de la ressource (aucun déploiement ne peut démarrer tant qu'il n'est pas terminé ou débloqué).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verrou: Option<LockView>,
     /// Identifiant de la ressource Coolify (relie l'application à sa stack du diagramme, qui porte le même `.coolify.yaml`).
     pub uuid: String,
     /// Nom du serveur déclaré dans `serveurs`.
@@ -1049,6 +1141,13 @@ impl DeploymentService {
                 };
                 ApplicationView {
                     alias: alias.clone(),
+                    verrou: self.lock_holder(alias).map(|r| LockView {
+                        deploiement: r.id,
+                        tache: r.run_id,
+                        depuis: r.started_at,
+                        acteur: r.actor,
+                        statut: r.status,
+                    }),
                     uuid: res.uuid.clone(),
                     serveur: res.server.clone(),
                     coolify: self
@@ -1092,6 +1191,17 @@ impl DeploymentService {
         value: &str,
         actor: &str,
     ) -> Result<String, DeployError> {
+        self.start_manual_with(alias, value, actor, None).await
+    }
+
+    /// Comme [`Self::start_manual`], avec le point de reprise de la tâche (voir [`Self::with_identity`]).
+    pub async fn start_manual_with(
+        &self,
+        alias: &str,
+        value: &str,
+        actor: &str,
+        cp: Option<&dyn Checkpoint>,
+    ) -> Result<String, DeployError> {
         let Some(res) = self.p.config.resources.get(alias) else {
             return Err(DeployError::NotFound);
         };
@@ -1105,10 +1215,8 @@ impl DeploymentService {
         {
             let mut st = self.state.lock().unwrap();
             st.purge(now);
-            if st.active(alias, now, res).is_some() {
-                return Err(DeployError::Conflict(
-                    "un déploiement est déjà en cours sur cette ressource".into(),
-                ));
+            if let Some(holder) = st.active(alias, now, res) {
+                return Err(locked_error(holder, now));
             }
             let mut rec = Record {
                 id: id.clone(),
@@ -1135,6 +1243,7 @@ impl DeploymentService {
                 rollback_of: String::new(),
                 rollback_id: String::new(),
                 events: vec![],
+                run_id: cp.map(|c| c.run_id()).unwrap_or_default(),
             };
             rec.trace(
                 now,
@@ -1148,7 +1257,7 @@ impl DeploymentService {
             st.add(rec);
             self.persist(&st);
         }
-        if let Err(err) = self.launch(&id, res, value).await {
+        if let Err(err) = self.launch(&id, res, value, cp).await {
             self.fail_launch(&id);
             self.incident(&id, "lancement du déploiement", alias, &err);
             return Err(DeployError::CoolifyUnavailable(format!(
@@ -1182,6 +1291,112 @@ impl DeploymentService {
         self.state.lock().unwrap().get(id).cloned()
     }
 
+    /// La ressource figure dans `ressources.yaml`.
+    pub fn knows(&self, alias: &str) -> bool {
+        self.p.config.resources.contains_key(alias)
+    }
+
+    /// Libération d'un verrou par la fin de la tâche qui le tenait : voir [`Pipeline::on_finished`](crate::pipelines::Pipeline::on_finished).
+    pub fn release_for_finished_run(&self, run: &deployer_domain::Run) {
+        use deployer_domain::RunStatus;
+        let (status, why) = match run.status {
+            RunStatus::Interrupted => (
+                DeployStatus::Cancelled,
+                "la tâche qui le portait a été interrompue",
+            ),
+            RunStatus::Failed => (
+                DeployStatus::Failed,
+                "la tâche qui le portait s'est terminée en échec",
+            ),
+            _ => return,
+        };
+        self.release_run(&run.id, status, why);
+    }
+
+    /// Déploiement qui tient le verrou de la ressource (non terminé, dans ses délais), s'il y en a un.
+    pub fn lock_holder(&self, alias: &str) -> Option<Record> {
+        let res = self.p.config.resources.get(alias)?;
+        let now = self.p.clock.now();
+        self.state.lock().unwrap().active(alias, now, res).cloned()
+    }
+
+    /// Libère le verrou de la ressource : les déploiements non terminés prennent l'état `status` avec la raison. Renvoie ceux qui ont été libérés.
+    pub fn release_resource(&self, alias: &str, status: DeployStatus, reason: &str) -> Vec<Record> {
+        self.release_where(status, reason, |r| r.alias == alias)
+    }
+
+    /// La tâche `run_id` est terminée ou interrompue : les déploiements qu'elle portait et qui ne sont pas terminés sont libérés.
+    pub fn release_run(&self, run_id: &str, status: DeployStatus, reason: &str) -> Vec<Record> {
+        self.release_where(status, reason, |r| r.run_id == run_id)
+    }
+
+    /// Au démarrage : tout déploiement non terminé que ne porte aucune tâche reprise (`keep` : identifiants des déploiements repris) a perdu
+    /// sa tâche avec l'arrêt du service ; son verrou est libéré.
+    pub fn release_orphans(&self, keep: &[String], reason: &str) -> Vec<Record> {
+        self.release_where(DeployStatus::Cancelled, reason, |r| !keep.contains(&r.id))
+    }
+
+    fn release_where(
+        &self,
+        status: DeployStatus,
+        reason: &str,
+        pick: impl Fn(&Record) -> bool,
+    ) -> Vec<Record> {
+        let now = self.p.clock.now();
+        let mut st = self.state.lock().unwrap();
+        let ids: Vec<String> = st
+            .records()
+            .filter(|r| !r.is_final() && pick(r))
+            .map(|r| r.id.clone())
+            .collect();
+        let mut out = vec![];
+        for id in &ids {
+            if let Some(rec) = st.get_mut(id) {
+                rec.finish(status, reason, now);
+                rec.trace(now, Level::Warn, "Verrou", format!("libéré : {reason}"));
+                out.push(rec.clone());
+            }
+        }
+        if !out.is_empty() {
+            self.persist(&st);
+        }
+        out
+    }
+
+    /// Termine l'enregistrement d'un déploiement que la reprise conclut elle-même (version attendue absente, délai dépassé…), avec la raison.
+    pub fn conclude_record(&self, id: &str, status: DeployStatus, error: &str) -> Record {
+        let now = self.p.clock.now();
+        let mut st = self.state.lock().unwrap();
+        let out = match st.get_mut(id) {
+            Some(rec) => {
+                // Un déploiement « terminé » côté Coolify peut être démenti par la reprise (la version attendue ne répond pas).
+                if !rec.is_final()
+                    || (rec.status == DeployStatus::Done && status != DeployStatus::Done)
+                {
+                    rec.finish(status, error, now);
+                    rec.trace(
+                        now,
+                        if status == DeployStatus::Done {
+                            Level::Info
+                        } else {
+                            Level::Error
+                        },
+                        "Reprise",
+                        if error.is_empty() {
+                            format!("terminé : {status:?}")
+                        } else {
+                            format!("terminé : {status:?} ({error})")
+                        },
+                    );
+                }
+                rec.clone()
+            }
+            None => unreachable!("conclude_record : enregistrement connu de l'appelant"),
+        };
+        self.persist(&st);
+        out
+    }
+
     /// Interroge Coolify et met à jour le déploiement (idempotent une fois terminé).
     pub async fn follow(&self, id: &str) -> Result<Record, CoolifyError> {
         let alias = self
@@ -1196,6 +1411,23 @@ impl DeploymentService {
                 CoolifyError::Other("ressource retirée de la configuration".into())
             })?;
         self.refresh(id, res).await
+    }
+}
+
+/// Refus « un déploiement est déjà en cours » : dit quelle tâche tient le verrou, depuis quand, et comment le lever.
+fn locked_error(holder: &Record, now: chrono::DateTime<chrono::Utc>) -> DeployError {
+    let mins = (now - holder.started_at).num_minutes().max(0);
+    let by = if holder.run_id.is_empty() {
+        format!("déploiement {}", holder.id)
+    } else {
+        format!("tâche {} (/runs/{})", holder.run_id, holder.run_id)
+    };
+    DeployError::Locked {
+        message: format!(
+            "un déploiement est déjà en cours sur cette ressource : {by}, lancé par {} il y a {mins} min. Attendre sa fin, ou un opérateur peut la débloquer (bouton « Débloquer » de la page Applications ou de l'exécution)",
+            holder.actor
+        ),
+        run_id: holder.run_id.clone(),
     }
 }
 

@@ -2,12 +2,13 @@
 //! `ressources.yaml`, depuis l'interface. Passe par `POST /api/tasks` comme toute exécution : entrées contrôlées avant la création
 //! de la ligne, traces de chaque changement d'état Coolify, résultat structuré (valeur précédente, santé, révision).
 
+use super::resume::follow_after_restart;
 use super::service::{DeployError, DeploymentService};
 use crate::pipelines::{validate_inputs, Pipeline, RunContext, StepOutcome};
 use crate::AppError;
 use async_trait::async_trait;
-use deployer_domain::deploy::DeployStatus;
-use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Severity};
+use deployer_domain::deploy::{DeployStatus, Record};
+use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Resume, Run, Severity};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -103,7 +104,11 @@ impl Pipeline for DeployApplicationPipeline {
         let actor = ctx.actor();
 
         let timer = ctx.begin_step("Déclenchement");
-        let id = match self.service.start_manual(&alias, &value, &actor).await {
+        let id = match self
+            .service
+            .start_manual_with(&alias, &value, &actor, Some(ctx))
+            .await
+        {
             Ok(id) => {
                 ctx.end_step(
                     timer,
@@ -113,7 +118,9 @@ impl Pipeline for DeployApplicationPipeline {
             }
             Err(e) => {
                 let (code, status, message) = match e {
-                    DeployError::Conflict(m) => ("deja_en_cours", 409, m),
+                    DeployError::Conflict(m) | DeployError::Locked { message: m, .. } => {
+                        ("deja_en_cours", 409, m)
+                    }
                     DeployError::ValueRejected(m) => ("valeur_refusee", 422, m),
                     DeployError::NotFound => {
                         ("ressource_inconnue", 404, "ressource inconnue".into())
@@ -162,61 +169,89 @@ impl Pipeline for DeployApplicationPipeline {
             tokio::time::sleep(self.poll).await;
         };
 
-        let succeeded = lost.is_none() && rec.status == DeployStatus::Done;
-        let detail = match (&lost, rec.status) {
-            (Some(why), _) => format!("suivi abandonné : {why}"),
-            (None, DeployStatus::Done) => format!(
-                "terminé : état Coolify « {} », santé « {} »",
-                rec.coolify_state, rec.health
-            ),
-            (None, s) => format!(
-                "{s:?} : {}",
-                if rec.error.is_empty() {
-                    &rec.coolify_state
-                } else {
-                    &rec.error
-                }
-            ),
-        };
-        ctx.end_step(
-            timer,
-            if succeeded {
-                StepOutcome::ok(detail.clone())
-            } else {
-                StepOutcome::failed(detail.clone())
-            },
-        );
+        Ok(application_report(ctx, timer, &alias, &value, &rec, lost))
+    }
 
-        let result = json!({
-            "ressource": alias,
-            "valeur": value,
-            "ancienne_valeur": rec.previous_known.then(|| rec.previous_value.clone()),
-            "statut": format!("{:?}", rec.status).to_lowercase(),
-            "sante": rec.health,
-            "etat_coolify": rec.coolify_state,
-            "revision": rec.commit,
-            "deploiement_coolify": rec.deploy_uuid,
-        });
-        let steps = ctx.steps.lock().unwrap().clone();
-        Ok(Report {
-            summary: if succeeded {
-                format!("{alias} déployée en {value}")
+    fn on_finished(&self, run: &Run) {
+        self.service.release_for_finished_run(run);
+    }
+
+    async fn resume(&self, ctx: &RunContext, point: &Resume) -> Result<Report, AppError> {
+        let alias = point.resource.clone();
+        let value = point.expected_version.clone();
+        ctx.ensure_step(
+            "Déclenchement",
+            "variable écrite, déploiement Coolify déclenché ; le service s'est arrêté pour être remplacé",
+        );
+        let timer = ctx.begin_step("Reprise après redéploiement");
+        let (rec, lost) = follow_after_restart(&self.service, ctx, point, self.poll).await?;
+        Ok(application_report(ctx, timer, &alias, &value, &rec, lost))
+    }
+}
+
+/// Termine l'étape de suivi et dresse le rapport d'un déploiement d'application (suivi direct ou repris après un redémarrage).
+fn application_report(
+    ctx: &RunContext,
+    timer: crate::pipelines::StepTimer,
+    alias: &str,
+    value: &str,
+    rec: &Record,
+    lost: Option<String>,
+) -> Report {
+    let succeeded = lost.is_none() && rec.status == DeployStatus::Done;
+    let detail = match (&lost, rec.status) {
+        (Some(why), _) => format!("suivi abandonné : {why}"),
+        (None, DeployStatus::Done) => format!(
+            "terminé : état Coolify « {} », santé « {} »",
+            rec.coolify_state, rec.health
+        ),
+        (None, s) => format!(
+            "{s:?} : {}",
+            if rec.error.is_empty() {
+                &rec.coolify_state
             } else {
-                format!("déploiement de {alias} en {value} : {detail}")
-            },
-            steps,
-            findings: if succeeded {
-                vec![]
-            } else {
-                vec![Finding::new(
-                    "deploiement-echec",
-                    Severity::Error,
-                    alias.clone(),
-                    detail,
-                )]
-            },
-            result,
-        })
+                &rec.error
+            }
+        ),
+    };
+    ctx.end_step(
+        timer,
+        if succeeded {
+            StepOutcome::ok(detail.clone())
+        } else {
+            StepOutcome::failed(detail.clone())
+        },
+    );
+
+    let result = json!({
+        "ressource": alias,
+        "valeur": value,
+        "ancienne_valeur": rec.previous_known.then(|| rec.previous_value.clone()),
+        "statut": format!("{:?}", rec.status).to_lowercase(),
+        "sante": rec.health,
+        "etat_coolify": rec.coolify_state,
+        "revision": rec.commit,
+        "deploiement_coolify": rec.deploy_uuid,
+    });
+    let steps = ctx.steps.lock().unwrap().clone();
+    Report {
+        summary: if succeeded {
+            format!("{alias} déployée en {value}")
+        } else {
+            format!("déploiement de {alias} en {value} : {detail}")
+        },
+        steps,
+        findings: if succeeded {
+            vec![]
+        } else {
+            vec![Finding::new(
+                "deploiement-echec",
+                Severity::Error,
+                alias,
+                detail,
+            )]
+        },
+        result,
     }
 }
 
@@ -295,6 +330,136 @@ impl Pipeline for ReadApplicationsPipeline {
             steps: ctx.steps.lock().unwrap().clone(),
             findings: vec![],
             result: json!({"actif": true, "applications": list}),
+        })
+    }
+}
+
+pub const UNLOCK: &str = "deblocage-ressource";
+
+/// Débloque une ressource : libère le verrou « un déploiement est déjà en cours » et marque la tâche qui le détient comme interrompue
+/// manuellement. Tracée comme toute tâche (qui, quand, ce qui a été libéré).
+pub struct UnlockPipeline {
+    pub service: Arc<DeploymentService>,
+}
+
+#[async_trait]
+impl Pipeline for UnlockPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: UNLOCK.into(),
+            title: "Débloquer une ressource".into(),
+            description: "Libère le verrou de déploiement d'une ressource restée bloquée (« un déploiement est déjà en cours ») : la tâche qui le détient est marquée interrompue manuellement. Réservée aux opérateurs."
+                .into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![InputSpec::new(
+                "ressource",
+                "string",
+                true,
+                "Alias de la ressource dans ressources.yaml.",
+            )],
+        }
+    }
+
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        let ok = validate_inputs(&self.spec().inputs, params)?;
+        let alias = ok
+            .get("ressource")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !self.service.knows(&alias) {
+            return Err(vec![format!("ressource inconnue : {alias}")]);
+        }
+        Ok(json!({ "ressource": alias }))
+    }
+
+    fn concurrency_key(&self, params: &Value) -> String {
+        format!(
+            "{UNLOCK}:{}",
+            params
+                .get("ressource")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        )
+    }
+
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let alias = ctx
+            .params()
+            .get("ressource")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let actor = ctx.actor();
+        let timer = ctx.begin_step("Verrou");
+        let Some(holder) = self.service.lock_holder(&alias) else {
+            ctx.end_step(
+                timer,
+                StepOutcome::ok("aucun verrou posé : rien à débloquer"),
+            );
+            return Ok(Report {
+                summary: format!("{alias} : aucun verrou à libérer"),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"ressource": alias, "debloque": false}),
+            });
+        };
+        let held_by = if holder.run_id.is_empty() {
+            format!("déploiement {}", holder.id)
+        } else {
+            format!("tâche {} (déploiement {})", holder.run_id, holder.id)
+        };
+        ctx.info(
+            "Verrou",
+            format!(
+                "verrou de {alias} tenu par {held_by}, lancé par {} à {}",
+                holder.actor,
+                holder.started_at.format("%Y-%m-%d %H:%M:%S UTC")
+            ),
+        );
+        let cause = format!("interrompue manuellement par {actor} (déblocage de {alias})");
+        let task_interrupted = if holder.run_id.is_empty() || holder.run_id == ctx.run_id() {
+            false
+        } else {
+            ctx.interrupt_run(&holder.run_id, &cause).await
+        };
+        if task_interrupted {
+            ctx.info(
+                "Verrou",
+                format!("tâche {} interrompue manuellement", holder.run_id),
+            );
+        }
+        let released = self.service.release_resource(
+            &alias,
+            DeployStatus::Cancelled,
+            &format!("débloqué manuellement par {actor}"),
+        );
+        ctx.end_step(
+            timer,
+            StepOutcome::ok(format!(
+                "verrou libéré ({held_by}){}",
+                if task_interrupted {
+                    ", tâche interrompue"
+                } else {
+                    ""
+                }
+            )),
+        );
+        Ok(Report {
+            summary: format!("{alias} débloquée : {held_by}"),
+            steps: ctx.steps.lock().unwrap().clone(),
+            findings: vec![],
+            result: json!({
+                "ressource": alias,
+                "debloque": true,
+                "deploiement": holder.id,
+                "tache": holder.run_id,
+                "tache_interrompue": task_interrupted,
+                "depuis": holder.started_at,
+                "liberes": released.len(),
+            }),
         })
     }
 }

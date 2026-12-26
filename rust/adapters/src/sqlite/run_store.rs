@@ -51,16 +51,22 @@ pub(crate) fn write_run(conn: &mut Connection, run: &Run, instance: &str) -> Res
         .map(serde_json::to_string)
         .transpose()
         .map_err(se)?;
+    let resume = run
+        .resume
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(se)?;
     let task_params = (!run.params.is_null())
         .then(|| serde_json::to_string(&run.params))
         .transpose()
         .map_err(se)?;
     tx.execute(
-        "INSERT INTO runs (id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, instance, updated_at, params_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        "INSERT INTO runs (id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, instance, updated_at, params_json, resume_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT (id) DO UPDATE SET pipeline = ?2, trigger_kind = ?3, trigger_actor = ?4, status = ?5,
-             started_at = ?6, finished_at = ?7, report_json = ?8, instance = ?9, updated_at = ?10, params_json = ?11",
-        params![run.id, run.pipeline, run.trigger.kind, run.trigger.actor, enum_text(&run.status)?, ts(run.started_at), run.finished_at.map(ts), report, instance, ts(Utc::now()), task_params],
+             started_at = ?6, finished_at = ?7, report_json = ?8, instance = ?9, updated_at = ?10, params_json = ?11, resume_json = ?12",
+        params![run.id, run.pipeline, run.trigger.kind, run.trigger.actor, enum_text(&run.status)?, ts(run.started_at), run.finished_at.map(ts), report, instance, ts(Utc::now()), task_params, resume],
     )
     .map_err(se)?;
     tx.execute("DELETE FROM run_events WHERE run_id = ?1", [&run.id])
@@ -120,10 +126,23 @@ type RunRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, AppError> {
-    let (id, pipeline, kind, actor, status, started, finished, report, updated, task_params) = row;
+    let (
+        id,
+        pipeline,
+        kind,
+        actor,
+        status,
+        started,
+        finished,
+        report,
+        updated,
+        task_params,
+        resume,
+    ) = row;
     let mut run = Run {
         events: read_events(conn, &id)?,
         id,
@@ -141,17 +160,23 @@ fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, 
             .transpose()
             .map_err(se)?
             .unwrap_or(serde_json::Value::Null),
+        resume: resume
+            .map(|j| serde_json::from_str::<deployer_domain::Resume>(&j))
+            .transpose()
+            .map_err(se)?,
     };
     // Run « en cours » dont le processus propriétaire ne donne plus signe de vie : présenté comme interrompu, sans réécriture
-    // (le propriétaire, s'il redémarre, l'enregistre lui-même via `recover_own`).
+    // (le propriétaire, s'il redémarre, l'enregistre lui-même via `recover_own`). Un run qui porte un point de reprise reste « en cours »
+    // jusqu'à l'échéance de ce point : le service qui se redéploie n'a pas de signe de vie pendant son remplacement.
     if run.status == RunStatus::Running {
         let alive = updated
             .as_deref()
             .map(parse_ts)
             .transpose()?
             .unwrap_or(run.started_at);
-        if now - alive > chrono::Duration::seconds(super::STALE_AFTER_SECS) {
-            run.status = RunStatus::Failed;
+        let waiting = run.resume.as_ref().is_some_and(|r| now < r.deadline);
+        if !waiting && now - alive > chrono::Duration::seconds(super::STALE_AFTER_SECS) {
+            run.status = RunStatus::Interrupted;
             run.finished_at = Some(alive);
             run.events.push(TraceEvent {
                 at: alive,
@@ -165,7 +190,7 @@ fn build_run(conn: &Connection, row: RunRow, now: DateTime<Utc>) -> Result<Run, 
 }
 
 const COLUMNS: &str =
-    "id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, updated_at, params_json";
+    "id, pipeline, trigger_kind, trigger_actor, status, started_at, finished_at, report_json, updated_at, params_json, resume_json";
 
 fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
     Ok((
@@ -179,6 +204,7 @@ fn map_row(r: &rusqlite::Row) -> rusqlite::Result<RunRow> {
         r.get(7)?,
         r.get(8)?,
         r.get(9)?,
+        r.get(10)?,
     ))
 }
 
@@ -203,6 +229,25 @@ impl RunStore for SqliteRunStore {
                     .optional()
                     .map_err(se)?;
                 row.map(|r| build_run(c, r, Utc::now())).transpose()
+            })
+            .await
+    }
+
+    async fn resumable(&self) -> Result<Vec<Run>, AppError> {
+        let instance = self.db.instance().to_string();
+        self.db
+            .run(move |c| {
+                let rows: Vec<RunRow> = {
+                    let mut st = c
+                        .prepare(&format!(
+                            "SELECT {COLUMNS} FROM runs WHERE status = 'running' AND resume_json IS NOT NULL AND instance = ?1 ORDER BY started_at"
+                        ))
+                        .map_err(se)?;
+                    let it = st.query_map([&instance], map_row).map_err(se)?;
+                    it.collect::<Result<_, _>>().map_err(se)?
+                };
+                let now = Utc::now();
+                rows.into_iter().map(|r| build_run(c, r, now)).collect()
             })
             .await
     }

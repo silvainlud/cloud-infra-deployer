@@ -122,6 +122,9 @@ pub struct Record {
     /// Traces visibles dans l'historique de l'interface.
     #[serde(default)]
     pub events: Vec<TraceEvent>,
+    /// Tâche (`run-…`) qui porte ce déploiement : détentrice du verrou de la ressource tant que le déploiement n'est pas terminé.
+    #[serde(rename = "tache", default, skip_serializing_if = "String::is_empty")]
+    pub run_id: String,
 }
 
 impl Record {
@@ -184,6 +187,10 @@ impl DeployState {
             self.by_key.insert(r.key_hash.clone(), r.id.clone());
         }
         self.records.insert(r.id.clone(), r);
+    }
+
+    pub fn records(&self) -> impl Iterator<Item = &Record> {
+        self.records.values()
     }
 
     pub fn get(&self, id: &str) -> Option<&Record> {
@@ -410,6 +417,7 @@ ressources:
             rollback_of: String::new(),
             rollback_id: String::new(),
             events: vec![],
+            run_id: String::new(),
         }
     }
 

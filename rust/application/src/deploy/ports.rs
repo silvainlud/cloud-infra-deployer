@@ -131,3 +131,52 @@ pub trait Journal: Send + Sync {
     /// Cause complète d'un échec, gardée dans les journaux (l'appelant ne reçoit qu'un code court).
     fn incident(&self, message: &str, fields: &[(&str, String)]);
 }
+
+/// Sonde du service sur lui-même : ce que répond son propre `/healthz`. Sert à confirmer, après un redéploiement du deployer par
+/// lui-même, que la nouvelle version a bien pris la main.
+#[async_trait]
+pub trait SelfProbe: Send + Sync {
+    /// Version annoncée par `/healthz`, ou la raison pour laquelle la sonde échoue.
+    async fn healthz_version(&self) -> Result<String, String>;
+}
+
+/// Ce que le service sait de lui-même : sa ressource Coolify (uuid injecté par Coolify, sinon déduit du nom du conteneur), sa version
+/// et la sonde de son `/healthz`.
+#[derive(Clone)]
+pub struct SelfIdentity {
+    /// `COOLIFY_RESOURCE_UUID` : l'uuid de la ressource Coolify qui porte ce conteneur.
+    pub resource_uuid: Option<String>,
+    /// `COOLIFY_CONTAINER_NAME` : repli quand l'uuid n'est pas injecté (le nom du conteneur contient l'uuid de la ressource).
+    pub container_name: Option<String>,
+    /// Version du binaire en cours (celle que `/healthz` annonce).
+    pub version: String,
+    pub probe: std::sync::Arc<dyn SelfProbe>,
+}
+
+impl SelfIdentity {
+    /// Vrai si l'uuid de ressource désigne ce service lui-même.
+    pub fn is(&self, uuid: &str) -> bool {
+        let uuid = uuid.trim();
+        if uuid.is_empty() {
+            return false;
+        }
+        if let Some(own) = self
+            .resource_uuid
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+        {
+            return own.trim().eq_ignore_ascii_case(uuid);
+        }
+        self.container_name
+            .as_deref()
+            .is_some_and(|c| c.to_ascii_lowercase().contains(&uuid.to_ascii_lowercase()))
+    }
+}
+
+/// Écrit le point de reprise de la tâche en cours (voir `deployer_domain::Resume`) avant qu'un déploiement n'arrête le service.
+#[async_trait]
+pub trait Checkpoint: Send + Sync {
+    /// Tâche qui porte le déploiement (détentrice du verrou de la ressource).
+    fn run_id(&self) -> String;
+    async fn save(&self, point: deployer_domain::Resume) -> Result<(), String>;
+}

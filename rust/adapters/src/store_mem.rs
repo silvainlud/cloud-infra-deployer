@@ -17,6 +17,16 @@ impl RunStore for MemRunStore {
     async fn get(&self, id: &str) -> Result<Option<Run>, AppError> {
         Ok(self.0.lock().unwrap().iter().find(|r| r.id == id).cloned())
     }
+    async fn resumable(&self) -> Result<Vec<Run>, AppError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.status == deployer_domain::RunStatus::Running && r.resume.is_some())
+            .cloned()
+            .collect())
+    }
     async fn list(&self, limit: usize) -> Result<Vec<Run>, AppError> {
         let mut v = self.0.lock().unwrap().clone();
         v.sort_by_key(|r| std::cmp::Reverse(r.started_at));

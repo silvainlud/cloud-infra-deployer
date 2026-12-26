@@ -33,7 +33,7 @@ function Shell({ me }: { me: Me }) {
         <ErrorBoundary key={path}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} />} />
-          <Route path="/runs/:id" element={<RunDetail />} />
+          <Route path="/runs/:id" element={<RunDetail me={me} />} />
           <Route path="/applications" element={<Applications me={me} />} />
           <Route path="/sauvegardes" element={<Backups me={me} />} />
           <Route path="/traefik" element={<TraefikPage />} />

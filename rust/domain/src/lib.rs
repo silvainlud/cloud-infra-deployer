@@ -20,8 +20,8 @@ pub use diagram::{Flow, NetworkDiagram, Port, Storage, Via};
 pub use finding::{Finding, Severity};
 pub use identity::{sanitize_picture, Action, Identity, Policy, Role};
 pub use run::{
-    InputSpec, Level, PipelineSpec, Report, Run, RunStatus, StepElement, StepReport, StepStatus,
-    TraceEvent, Trigger,
+    InputSpec, Level, PipelineSpec, Report, Resume, Run, RunStatus, StepElement, StepReport,
+    StepStatus, TraceEvent, Trigger, RESUME_REDEPLOY, RESUME_STEP_TRIGGERED,
 };
 pub use stack::{
     Catalog, CoolifyInventory, CoolifyKind, CoolifyLink, CoolifyLinkEntry, CoolifyResource,

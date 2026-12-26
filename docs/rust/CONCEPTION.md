@@ -97,6 +97,7 @@ de l'interface, un jeton GitHub que celles des workflows (403 `non_autorise` sin
 | `traefik-synchronisation` | écrit les fichiers dynamiques Traefik par cible | `commit`, `cibles` | verrou `traefik` |
 | `traefik-restauration` | restaure une entrée de l'historique d'une cible | `cible`, `entree` | verrou `traefik` |
 | `traefik-proxy` | met à jour le compose du conteneur Traefik (pas un proxy HTTP : c'est le reverse proxy qu'on redéploie) | `commit`, `configurations` | verrou `traefik` |
+| `deblocage-ressource` | libère le verrou d'une ressource et interrompt la tâche qui le tient (opérateur, confirmation dans l'interface) | `ressource` | par ressource |
 | `crons-synchronisation` | crée, met à jour et purge les checks Healthchecks d'une ressource | `commit`, `dry_run`, `supprimer_orphelins`, `plan` | par ressource |
 
 Les entrées inconnues sont refusées (422) et jamais ignorées. Les droits (revendications du jeton épinglées par ressource ou par volet, liste blanche), la limitation de
@@ -104,8 +105,25 @@ débit et l'audit sont appliqués à l'admission, avant la ligne d'exécution. L
 `rapport`…), si bien que les scripts des actions (`scripts/*.sh`) ne changent que de transport : `POST /api/tasks`, puis `GET /api/tasks/{id}/result` jusqu'à `200`.
 Corps limités à 768 Kio au total, puis 8 Ko pour un déploiement, 512 Kio pour les sauvegardes et Traefik, 64 Kio pour les crons.
 
-Limite connue : une tâche de déploiement s'exécute dans le processus du deployer. Si le déploiement redéploie le deployer lui-même, l'exécution peut être marquée
-interrompue alors que Coolify continue ; l'action tolère les coupures (`tolerer_coupure`) et relit le résultat.
+### Redéploiement du deployer par lui-même
+
+Le deployer reconnaît sa propre ressource Coolify par `COOLIFY_RESOURCE_UUID` (injectée par Coolify ; à défaut, le nom du conteneur `COOLIFY_CONTAINER_NAME` contient l'uuid). Aucune variable nouvelle : le compose du deployer doit seulement laisser passer `COOLIFY_RESOURCE_UUID` dans l'environnement du conteneur.
+
+1. Avant tout appel d'écriture à Coolify, la tâche enregistre un **point de reprise** (`resume_json` de la ligne `runs` : type `redeploiement`, étape `declenche`, ressource, version attendue, échéance) avec un instantané des étapes et traces.
+2. Le déploiement tue le processus. La ligne reste `running` avec son point de reprise.
+3. Au démarrage, `RunService::resume_pending` reprend ces tâches : lecture de `/healthz` du nouveau processus (version attendue, `v` initial ignoré), suivi du déploiement Coolify, puis conclusion en succès ou en échec (cause tracée, étape « Reprise après redéploiement ») jusqu'à l'échéance. Le rapport est celui du déploiement ordinaire.
+4. Toute autre tâche `running` trouvée au démarrage passe à l'état **`interrupted`** (cause : « le service a redémarré … sans conclure la tâche »), avec les étapes déjà connues. Les instantanés périodiques (20 s) conservent traces et étapes même après un `kill -9` ; un arrêt propre (SIGTERM, Ctrl-C) interrompt les tâches vivantes avant de sortir, sauf celles qui ont un point de reprise.
+5. L'action GitHub tolère la coupure de l'API (nouvelle tentative avec délai, journal « gateway injoignable » puis « répond de nouveau ») et lit le résultat final ; `interrupted` est traité comme un échec.
+
+Schéma SQLite : migration 0008 (statut `interrupted`, colonne `resume_json`). L'interface affiche « Interrompue » et « Reprise en attente » (page d'une exécution).
+
+### Verrous de déploiement
+
+Le verrou d'une ressource est l'enregistrement non terminé du déploiement (24 h au plus). Il porte l'identifiant de la tâche (`tache`). Il est libéré :
+- automatiquement quand la tâche porteuse se termine (succès, échec ou interruption) et au démarrage pour les verrous orphelins (tâche absente ou finie) ;
+- à la main par la pipeline `deblocage-ressource` (bouton « Débloquer » de la page Applications et de la page de la tâche, opérateur uniquement, avec confirmation) : la tâche vivante est interrompue, son enregistrement conclu en échec, et l'opération est tracée comme une tâche.
+
+Un 409 `deja_en_cours` nomme la tâche qui tient la ressource (lien `/runs/<id>`) et son ancienneté. `applications-lecture` expose `verrou` (déploiement, tâche, depuis, acteur, statut) et la page Applications l'affiche.
 
 ## Déploiement (`deploiement`, `deploiement-retour-arriere`)
 

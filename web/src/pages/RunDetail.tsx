@@ -1,14 +1,16 @@
-import { ArrowLeft, ListTree, ScrollText, Workflow, X } from "lucide-react";
+import { ArrowLeft, ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { SeverityBadge, StatusBadge } from "../components/Badges";
+import { Debloquer } from "../components/Debloquer";
+import { EntreesRun } from "../components/Entrees";
 import { fmtDate, fmtDuration, fmtTime } from "../format";
 import { useAsync } from "../hooks";
 import FlowCanvas from "../flow/FlowCanvas";
 import { buildStepGraph, StatusIcon, stepNodeTypes, STEP_TONE } from "../flow/stepGraph";
 import { ElementCards, hint, LinkChip, rowsOf, Tally } from "../report/Summary";
-import type { Run, StepReport } from "../types";
+import type { Me, Run, StepReport } from "../types";
 
 type Tab = "synthese" | "flow" | "logs";
 
@@ -103,12 +105,50 @@ function ReportTabs({ r, tab, setTab, picked, setPicked }: { r: Run; tab: Tab; s
   );
 }
 
-export default function RunDetail() {
+/** Types de tâche qui prennent le verrou d'une ressource (un seul déploiement actif par ressource). */
+const DEPLOY_TASKS = ["deploiement", "deploiement-application"];
+
+/** Ce que la tâche dit d'elle-même quand elle ne suit pas le cours normal : interruption (cause), attente de reprise, verrou tenu. */
+function Notices({ r, me }: { r: Run; me: Me }) {
+  const cause = r.events.filter((e) => e.step === "reprise").at(-1)?.message ?? r.report?.summary;
+  const alias = typeof r.params?.ressource === "string" ? (r.params.ressource as string) : null;
+  return (
+    <>
+      {r.status === "interrupted" && (
+        <div role="alert" className="alert alert-warning" data-testid="avis-interrompue">
+          <OctagonX size={18} /><div><div className="font-semibold">Tâche interrompue</div><div className="text-sm">{cause}</div></div>
+        </div>
+      )}
+      {r.status === "running" && r.resume && (
+        <div role="status" className="alert alert-info" data-testid="avis-reprise">
+          <RotateCw size={18} />
+          <div>
+            <div className="font-semibold">Redéploiement du deployer en cours : reprise au redémarrage</div>
+            <div className="text-sm">
+              Cette tâche a déclenché le déploiement de {r.resume.resource} (version attendue <code>{r.resume.expected_version}</code>) : le service s'arrête pour être remplacé.
+              Au démarrage de la nouvelle version, la tâche est reprise, la version et <code>/healthz</code> sont vérifiés, puis elle se termine (délai : {fmtDate(r.resume.deadline)}).
+            </div>
+          </div>
+        </div>
+      )}
+      {r.status === "running" && !r.resume && alias && DEPLOY_TASKS.includes(r.pipeline) && (
+        <div role="status" className="alert" data-testid="avis-verrou">
+          <Lock size={18} />
+          <div className="flex-1"><div className="font-semibold">Cette tâche tient le verrou de {alias}</div><div className="text-sm">Aucun autre déploiement de cette ressource ne peut démarrer tant qu'elle tourne. Si elle est restée bloquée, elle peut être débloquée.</div></div>
+          <Debloquer alias={alias} canUnlock={me.role === "operator"} holder={`la tâche ${r.id}`} />
+        </div>
+      )}
+    </>
+  );
+}
+
+export default function RunDetail({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>("synthese");
   const [picked, setPicked] = useState<number | null>(null);
   const { id = "" } = useParams();
   const run = useAsync(() => api.run(id), [id], (v) => (v?.status === "running" ? 1000 : null));
   const r = run.data;
+  const pipelines = useAsync(api.pipelines, []);
   if (run.error) return <div role="alert" className="alert alert-error">{run.error.message}</div>;
   if (!r) return <span className="loading loading-spinner" />;
   return (
@@ -116,14 +156,17 @@ export default function RunDetail() {
       <Link to="/" className="btn btn-ghost btn-sm"><ArrowLeft size={16} /> Accueil</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold font-mono">{r.id}</h1>
-        <StatusBadge status={r.status} />
+        <StatusBadge status={r.status} reprise={!!r.resume} />
       </div>
+      <Notices r={r} me={me} />
       <div className="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300 w-full">
         <div className="stat"><div className="stat-title">Pipeline</div><div className="stat-value text-lg">{r.pipeline}</div></div>
         <div className="stat"><div className="stat-title">Déclencheur</div><div className="stat-value text-lg">{r.trigger.actor}</div><div className="stat-desc">{r.trigger.kind}</div></div>
         <div className="stat"><div className="stat-title">Début</div><div className="stat-value text-lg">{fmtDate(r.started_at)}</div></div>
         <div className="stat"><div className="stat-title">Durée</div><div className="stat-value text-lg">{fmtDuration(r.started_at, r.finished_at)}</div></div>
       </div>
+
+      <EntreesRun run={r} spec={pipelines.data?.find((p) => p.id === r.pipeline)} />
 
       {r.report && <ReportTabs r={r} tab={tab} setTab={setTab} picked={picked} setPicked={setPicked} />}
     </div>

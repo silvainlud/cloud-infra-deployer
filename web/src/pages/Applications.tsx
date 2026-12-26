@@ -2,11 +2,12 @@
 // Chaque carte est reliée au diagramme (même ressource Coolify : état, domaines, lien vers la stack). Le changement est une tâche
 // (`deploiement-application`, POST /api/tasks) : elle se retrouve avec ses traces dans l'historique. L'état courant vient de la tâche
 // `applications-lecture`, le dernier changement de la recherche de tâches (GET /api/tasks) : plus de route /api/applications.
-import { ExternalLink, GitBranch, Globe, Network, Rocket, Search, TriangleAlert } from "lucide-react";
+import { ExternalLink, GitBranch, Globe, Lock, Network, Rocket, Search, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { StatusBadge } from "../components/Badges";
+import { Debloquer } from "../components/Debloquer";
 import StackIcon from "../components/StackIcon";
 import { StateDot } from "../diagram/nodes";
 import { STATE_STYLE, stackOf } from "../diagram/status";
@@ -77,7 +78,8 @@ interface Linked { stack: string | null; resource: ResourceStatus | null }
 
 function Card({ app, canDeploy, linked }: { app: Application; canDeploy: boolean; linked: Linked }) {
   const last = app.dernier;
-  const busy = last?.statut === "running";
+  const busy = last?.statut === "running" || !!app.verrou;
+  const lock = app.verrou;
   const r = linked.resource;
   const state = r?.state;
   const domains = (r?.exposures ?? []).slice(0, 3);
@@ -107,6 +109,22 @@ function Card({ app, canDeploy, linked }: { app: Application; canDeploy: boolean
         {domains.length > 0 && (
           <div className="flex flex-wrap gap-x-3 gap-y-1">
             {domains.map((d) => <a key={d.url} className="link link-hover text-xs inline-flex items-center gap-1" href={d.url} target="_blank" rel="noreferrer"><Globe size={12} />{d.url.replace(/^https?:\/\//, "")}</a>)}
+          </div>
+        )}
+
+        {lock && (
+          <div role="status" className="rounded-lg border border-warning/60 bg-warning/10 px-3 py-2 text-sm space-y-2" data-testid="verrou">
+            <div className="flex items-start gap-2">
+              <Lock size={15} className="mt-0.5 shrink-0 text-warning" />
+              <div className="min-w-0">
+                <div className="font-medium">Un déploiement tient le verrou</div>
+                <div className="text-xs text-base-content/70">
+                  Depuis {fmtDate(lock.depuis)}, lancé par {lock.acteur}
+                  {lock.tache ? <> · <Link className="link link-primary" to={`/runs/${lock.tache}`} data-testid="verrou-tache">tâche {lock.tache}</Link></> : <> · déploiement {lock.deploiement}</>}
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end"><Debloquer alias={app.alias} canUnlock={canDeploy} holder={lock.tache ? `la tâche ${lock.tache}` : `le déploiement ${lock.deploiement}`} /></div>
           </div>
         )}
 

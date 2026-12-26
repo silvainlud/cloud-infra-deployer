@@ -2,6 +2,7 @@
 import http.server, json, os, sys
 DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
 SC=sys.argv[2] if len(sys.argv)>2 else 'operateur'
+
 APPS=[
  {'alias':'api-prod','uuid':'aaaaaaaa','serveur':'project','coolify':'PROJECT','variable':'IMAGE_TAG','motif':'^[0-9]+\\.[0-9]+\\.[0-9]+$','rollback':True,
   'depots':[{'nom':'silvainlud/api','url':'https://github.com/silvainlud/api'}],'coolify_url':'https://coolify.example.eu','valeur_courante':'1.4.1',
@@ -11,6 +12,16 @@ APPS=[
 ]
 DEPOT={'revision':{'sha':'e54139c0a1b2c3d4e5f60718293a4b5c6d7e8f90','court':'e54139c','sujet':'feat','date':'2026-01-01T00:00:00+00:00','date_source':'commit','cible':'6f1c2a'},
  'age_secondes':240,'seuil_secondes':900,'perime':False,'synchro':{'disponible':True,'raison':None,'cible':None}}
+if SC.startswith('verrou'):  # api-prod : un déploiement tient le verrou (tâche run-tient)
+    APPS[0]['verrou']={'deploiement':'dep_abc','tache':'run-tient','depuis':'2026-01-02T09:00:00Z','acteur':'Ludwig','statut':'en_cours'}
+RUNS={
+ 'run-tient':{'id':'run-tient','pipeline':'deploiement-application','status':'running','params':{'ressource':'api-prod','valeur':'1.5.0'},'resume':None,'events':[],'report':None},
+ 'run-reprise':{'id':'run-reprise','pipeline':'deploiement-application','status':'running','params':{'ressource':'deployer','valeur':'v1.1.0'},
+   'resume':{'kind':'redeploiement','step':'redeploiement-declenche','deployment_id':'dep_x','resource':'deployer','expected_version':'v1.1.0','at':'2026-01-02T09:00:00Z','deadline':'2026-01-02T09:30:00Z'},'events':[],'report':None},
+ 'run-interrompue':{'id':'run-interrompue','pipeline':'deploiement-application','status':'interrupted','params':{'ressource':'deployer','valeur':'v1.1.0'},'resume':None,
+   'events':[{'at':'2026-01-02T09:05:00Z','level':'error','step':'reprise','message':'interrompue manuellement par Ludwig (déblocage de deployer)'}],
+   'report':{'summary':'interrompue : interrompue manuellement par Ludwig (déblocage de deployer)','steps':[],'findings':[]}},
+}
 CALLS=[]
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(s,*a,**k): super().__init__(*a,directory=DIST,**k)
@@ -25,7 +36,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             CALLS.append(body); return s.j({'id':'run-20260102-000000-000','pipeline':body['pipeline'],'statut':'running'},202)
         s.j({'code':'x','message':'refusé'},400)
     def do_GET(s):
-        if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='lecteur' else 'operator'})
+        if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC in ('lecteur','verrou-lecteur') else 'operator'})
         if s.path=='/api/tasks/read-apps-1/result':
             r={'actif':False,'raison':'/data/repo/current/src/project/deployer/config/ressources.yaml est absent du dépôt lu','applications':[]} if SC=='inactif' else {'actif':True,'applications':APPS}
             return s.j({'id':'read-apps-1','pipeline':'applications-lecture','statut':'succeeded','termine':True,'resultat':r})
@@ -35,6 +46,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path=='/api/diagram': return s.j({'diagram':{'serveurs':{},'proxy':'','bases':{},'externes':{},'flux':[]},'catalog':{'nodes':{},'revision':None},'findings':[],'findings_run':None})
         if s.path=='/api/diagram/status': return s.j({'generated_at':'2026-01-01T00:00:00Z','unreachable':{},'resources':[{'path':'project/api','team':'PROJECT','uuid':'aaaaaaaa','kind':'application','name':'api','state':'running','health':'healthy','raw_status':'running:healthy','updated_at':None,'last_online_at':None,'url':None,'domains':['https://api.example.eu'],'exposures':[{'url':'https://api.example.eu','port':None,'service':None,'source':'coolify'}],'middlewares':[]}]})
         if s.path=='/api/depot': return s.j(DEPOT)
+        if s.path.startswith('/api/tasks/') and s.path.split('/')[-1] in RUNS:
+            r=RUNS[s.path.split('/')[-1]]; return s.j({**r,'trigger':{'kind':'manual','actor':'Ludwig'},'started_at':'2026-01-02T09:00:00Z','finished_at':None if r['status']=='running' else '2026-01-02T09:05:00Z'})
         if s.path.startswith('/api/tasks/'): return s.j({'id':s.path.split('/')[-1],'pipeline':'deploiement-application','trigger':{'kind':'manual','actor':'Dev'},'status':'running','started_at':'2026-01-02T00:00:00Z','finished_at':None,'events':[],'report':None,'params':{'ressource':'api-prod','valeur':'1.5.0'}})
         if s.path=='/_calls': return s.j(CALLS)
         if s.path.startswith('/api/'): return s.j([],200)

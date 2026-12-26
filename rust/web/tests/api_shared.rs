@@ -157,5 +157,5 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|x| x["id"] == "dep-1" && x["status"] == "failed"));
+        .any(|x| x["id"] == "dep-1" && x["status"] == "interrupted"));
 }

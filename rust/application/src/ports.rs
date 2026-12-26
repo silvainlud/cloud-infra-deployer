@@ -62,6 +62,10 @@ pub trait RunStore: Send + Sync {
     async fn get(&self, id: &str) -> Result<Option<Run>, AppError>;
     /// Les plus récents d'abord.
     async fn list(&self, limit: usize) -> Result<Vec<Run>, AppError>;
+    /// Runs « en cours » de CE processus qui portent un point de reprise : à reprendre au démarrage (voir `RunService::resume_pending`).
+    async fn resumable(&self) -> Result<Vec<Run>, AppError> {
+        Ok(vec![])
+    }
 }
 
 pub trait Clock: Send + Sync {

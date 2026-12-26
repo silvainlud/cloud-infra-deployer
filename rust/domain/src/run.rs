@@ -10,6 +10,8 @@ pub enum RunStatus {
     Running,
     Succeeded,
     Failed,
+    /// Arrêtée avant sa fin sans que son résultat soit connu (arrêt ou redémarrage du service) ; la cause est dans les traces.
+    Interrupted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +92,29 @@ pub struct Trigger {
     pub actor: String,
 }
 
+/// Point de reprise d'une tâche que le redémarrage du service ne doit pas perdre : le deployer qui se redéploie lui-même. Écrit dans la
+/// base avant le déclenchement du déploiement Coolify ; au démarrage suivant, le service relit la tâche « en cours » qui le porte et la
+/// termine (version attendue, `/healthz`) au lieu de la laisser bloquée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    /// Nature du point de reprise (`redeploiement`).
+    pub kind: String,
+    /// Dernière étape atteinte avant la coupure (`redeploiement-declenche`).
+    pub step: String,
+    /// Identifiant du déploiement dans l'état d'idempotence (`dep_…`).
+    pub deployment_id: String,
+    /// Alias de la ressource de `ressources.yaml`.
+    pub resource: String,
+    /// Version (valeur de la variable) que le service doit annoncer une fois redéployé.
+    pub expected_version: String,
+    pub at: DateTime<Utc>,
+    /// Au-delà, la reprise n'attend plus et conclut à l'échec.
+    pub deadline: DateTime<Utc>,
+}
+
+pub const RESUME_REDEPLOY: &str = "redeploiement";
+pub const RESUME_STEP_TRIGGERED: &str = "redeploiement-declenche";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
@@ -103,6 +128,9 @@ pub struct Run {
     /// Entrées validées de la tâche (jamais de secret) ; `null` si la pipeline n'en prend pas.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub params: serde_json::Value,
+    /// Point de reprise : présent tant que la tâche attend d'être reprise après un redémarrage voulu du service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<Resume>,
 }
 
 impl Run {
@@ -117,6 +145,7 @@ impl Run {
             events: vec![],
             report: None,
             params: serde_json::Value::Null,
+            resume: None,
         }
     }
 
@@ -144,6 +173,21 @@ impl Run {
         self.status = status;
         self.finished_at = Some(now);
         self.report = Some(report);
+        self.resume = None;
+    }
+
+    /// Termine la tâche à l'état « interrompue » avec la cause : trace d'erreur, constat et rapport (les étapes déjà connues sont gardées).
+    pub fn interrupt(&mut self, now: DateTime<Utc>, cause: &str) {
+        self.log(now, Level::Error, "reprise", cause);
+        let mut report = self.report.take().unwrap_or_default();
+        report.summary = format!("interrompue : {cause}");
+        report.findings.push(Finding::new(
+            "tache-interrompue",
+            crate::Severity::Error,
+            self.pipeline.clone(),
+            cause,
+        ));
+        self.finish(now, RunStatus::Interrupted, report);
     }
 }
 
