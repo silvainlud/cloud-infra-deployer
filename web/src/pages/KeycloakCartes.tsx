@@ -1,6 +1,6 @@
 // Cartes de la page Keycloak : un client = une carte (icône de la ressource liée, nom, pastilles, redirections dépliables).
 // Aucune table. Les cartes « Système » n'ont aucune action ; « Non lié » propose Lier (suppression désactivée : l'écriture n'existe pas encore).
-import { AppWindow, Bot, ChevronDown, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 , UserCheck } from "lucide-react";
+import { AppWindow, Bot, Check, Copy, Globe, KeyRound, Link2, Lock, Network, ServerCog, ShieldAlert, Trash2 , UserCheck } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import StackIcon from "../components/StackIcon";
@@ -37,17 +37,20 @@ function Pastille({ children, ton = "ghost", titre, teinte }: { children: React.
 }
 
 function Redirections({ urls }: { urls: string[] }) {
-  const [ouvert, setOuvert] = useState(false);
+  const [copie, setCopie] = useState<string>();
   if (urls.length === 0) return null;
+  const visibles = urls.slice(0, 3), reste = urls.slice(3);
+  const copier = (u: string) => void navigator.clipboard?.writeText(u).then(() => { setCopie(u); setTimeout(() => setCopie(undefined), 1500); });
   return (
-    <div className="text-xs">
-      <button type="button" className="inline-flex items-center gap-1 text-base-content/70 hover:text-base-content focus-visible:outline-2 outline-primary rounded"
-        aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)} data-testid="redirections">
-        <Globe size={12} /><span className="truncate max-w-56">{hote(urls[0])}</span>{urls.length > 1 && <span className="text-base-content/50">+{urls.length - 1}</span>}
-        <ChevronDown size={12} className={`transition-transform ${ouvert ? "rotate-180" : ""}`} />
-      </button>
-      {ouvert && <ul className="mt-1 space-y-0.5 pl-4 font-mono text-[11px] text-base-content/70 break-all">{urls.map((u) => <li key={u}>{u}</li>)}</ul>}
-    </div>
+    <ul className="flex flex-wrap gap-1.5" aria-label="Redirections" data-testid="redirections">
+      {visibles.map((u) => (
+        <li key={u} className="keycloak-url" title={u}>
+          <Globe size={11} className="text-base-content/60 shrink-0" /><span className="truncate max-w-48 font-mono">{hote(u)}</span>
+          <button type="button" className="btn btn-ghost btn-xs btn-circle size-5 min-h-0" aria-label={`Copier ${u}`} onClick={() => copier(u)}>{copie === u ? <Check size={11} /> : <Copy size={11} />}</button>
+        </li>
+      ))}
+      {reste.length > 0 && <li className="keycloak-url pr-2" title={reste.join("\n")}>+{reste.length} autres</li>}
+    </ul>
   );
 }
 

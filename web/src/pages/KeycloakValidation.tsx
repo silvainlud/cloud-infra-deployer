@@ -1,9 +1,10 @@
 // Assistant « Valider le brouillon » des liens Keycloak (pleine page, étape dans l'URL ?etape=liens|diffs|verifs|pr) :
 // 1 Liens (cartes par ressource, retrait possible) › 2 Modifications (diff par fichier) › 3 Vérifications › 4 Pull request (création puis résultat).
 // Ne parle que du brouillon des liens Keycloak : rien n'est écrit dans Keycloak ; seule la pull request modifie cloud-infra.
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, CircleCheck, CircleX, ExternalLink, FileCode, GitPullRequest, KeyRound, ListChecks, Loader2, ShieldCheck, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, CircleCheck, CircleX, ExternalLink, FileCode, GitPullRequest, ListChecks, Loader2, ShieldCheck, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api";
+import FicheEntree, { type EntreeFiche } from "./KeycloakFiche";
 import KeycloakEtapes from "./KeycloakEtapes";
 import DiffView from "../components/DiffView";
 import StackIcon from "../components/StackIcon";
@@ -20,7 +21,7 @@ interface Verif { id: string; niveau: "ok" | "warn" | "error"; titre: string; te
 const ressourceDe = (f: string) => f.replace(/^src\//, "").replace(/\/keycloak\.yaml$/, "");
 function lignes(diff: string) { const l = diff.split("\n"); return { plus: l.filter((x) => x.startsWith("+") && !x.startsWith("+++")).length, moins: l.filter((x) => x.startsWith("-") && !x.startsWith("---")).length }; }
 
-interface EntreeYaml { id: string; realm: string; client_id: string; profil?: string; sections: { cle: string; texte: string }[] }
+type EntreeYaml = EntreeFiche;
 /** Entrées ajoutées par un diff (lignes « + »), découpées en sections (clé de premier niveau) : lecture sans diff brut. */
 function entreesAjoutees(diff: string): EntreeYaml[] {
   const ajoutees = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1));
@@ -33,28 +34,6 @@ function entreesAjoutees(diff: string): EntreeYaml[] {
     return { id: val("id"), realm: val("realm"), client_id: val("client_id"), profil: val("profil") || undefined,
       sections: blocs.filter((b) => !["id", "realm", "client_id", "mode"].includes(b.cle)).map((b) => ({ cle: b.cle, texte: b.lignes.map((x) => x.slice(4)).join("\n") })) };
   });
-}
-
-const SECTIONS: Record<string, string> = { nom: "Nom", profil: "Profil", urls: "URL et redirections", roles: "Rôles du client", mappers: "Mappers", representation: "Configuration complète (representation)" };
-
-function CarteEntree({ e }: { e: EntreeYaml }) {
-  return (
-    <div className="rounded-box bg-base-200/40 ring-1 ring-base-300/60 p-3 space-y-2" data-testid="entree-ajoutee">
-      <div className="flex flex-wrap items-center gap-2">
-        <KeyRound size={14} className="text-primary" aria-hidden /><span className="font-semibold text-sm">{e.client_id}</span>
-        <span className="badge badge-ghost badge-sm">{e.realm}</span>
-        {e.profil && <span className="badge badge-soft badge-info badge-sm">{e.profil}</span>}
-        <span className="badge badge-ghost badge-sm">observe</span>
-      </div>
-      {e.sections.length === 0 && <p className="text-xs text-base-content/60">Identité seule (la configuration complète n'a pas pu être lue).</p>}
-      {e.sections.map((x) => (
-        <details key={x.cle} className="rounded-box border border-base-300 bg-base-100">
-          <summary className="cursor-pointer px-3 py-1.5 text-xs font-medium">{SECTIONS[x.cle] ?? x.cle}</summary>
-          <pre className="px-3 pb-2 text-xs font-mono overflow-x-auto text-base-content/80">{x.texte}</pre>
-        </details>
-      ))}
-    </div>
-  );
 }
 
 function verifier(d: ConformiteTracking, peut: boolean): Verif[] {
@@ -130,7 +109,7 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
                     </div>
                     {brut.has(f.fichier)
                       ? <DiffView diff={d.apercu.find((a) => a.fichier === f.fichier)?.diff ?? ""} testId="diff-global" />
-                      : <div className="space-y-2">{entreesAjoutees(d.apercu.find((a) => a.fichier === f.fichier)?.diff ?? "").map((e, i) => <CarteEntree key={i} e={e} />)}</div>}
+                      : <div className="space-y-2">{entreesAjoutees(d.apercu.find((a) => a.fichier === f.fichier)?.diff ?? "").map((e, i) => <FicheEntree key={i} e={e} />)}</div>}
                     <p className="text-xs text-base-content/60">Lien en mode <code>observe</code> : le client est reconnu, rien n'est modifié dans Keycloak.</p>
                   </li>
                 );
@@ -144,13 +123,13 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
         <div className="space-y-3" data-testid="etape-diffs">
           <h2 className="font-semibold">Modifications du dépôt</h2>
           {d.apercu.length === 0 && <p className="alert text-sm">Aucun fichier modifié.</p>}
-          {d.apercu.map((f, i) => {
+          {d.apercu.map((f) => {
             const n = lignes(f.diff);
             return (
-              <details key={f.fichier} open={i === 0} className="rounded-box border border-base-300 bg-base-100" data-testid="diff-fichier">
-                <summary className="cursor-pointer px-3 py-2 flex items-center gap-2 text-sm"><FileCode size={15} className="text-primary shrink-0" /><span className="font-mono truncate flex-1">{f.fichier}</span><span className="text-success text-xs">+{n.plus}</span>{n.moins > 0 && <span className="text-error text-xs">−{n.moins}</span>}</summary>
-                <div className="px-3 pb-3"><DiffView diff={f.diff} testId="diff-global" /></div>
-              </details>
+              <section key={f.fichier} className="rounded-box border border-base-300 bg-base-100 overflow-hidden" data-testid="diff-fichier" aria-label={f.fichier}>
+                <h3 className="px-3 py-2 flex items-center gap-2 text-sm bg-base-200/60 border-b border-base-300"><span className="keycloak-pastille keycloak-fiche-icone" data-ton="primary" aria-hidden><FileCode size={14} /></span><span className="font-mono truncate flex-1">{f.fichier}</span><span className="text-success text-xs">+{n.plus}</span>{n.moins > 0 && <span className="text-error text-xs">−{n.moins}</span>}</h3>
+                <div className="p-3"><DiffView diff={f.diff} testId="diff-global" /></div>
+              </section>
             );
           })}
         </div>

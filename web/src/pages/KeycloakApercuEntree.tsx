@@ -1,13 +1,13 @@
 // Entrée keycloak.yaml générée pour un lien + rapport de reprise : ce qui est déduit, repris tel quel, ou non repris (jamais en silence).
-// Sections repliables (<details>) ; aucune valeur secrète n'existe dans ces données (retirées côté serveur).
+// Aucun repli : légende en pastilles et lignes visibles ; aucune valeur secrète n'existe dans ces données (retirées côté serveur).
 import { CircleSlash, Copy, FileCode, Sparkles, Equal } from "lucide-react";
 import { useState } from "react";
 import type { LienPrepare, LigneRapport } from "../keycloakApi";
 
 const ORIGINES = {
-  deduit: { titre: "Déduit", aide: "calculé à partir de Keycloak (profil, racine, formes abrégées)", Icone: Sparkles, ton: "text-info" },
-  repris: { titre: "Repris tel quel", aide: "valeur de Keycloak recopiée dans le fichier", Icone: Equal, ton: "text-success" },
-  non_repris: { titre: "Non repris", aide: "ne peut pas ou ne doit pas être écrit dans le fichier", Icone: CircleSlash, ton: "text-ambre" },
+  deduit: { titre: "Déduit", aide: "calculé à partir de Keycloak (profil, racine, formes abrégées)", Icone: Sparkles, teinte: "info", couleur: "var(--color-info)" },
+  repris: { titre: "Repris tel quel", aide: "valeur de Keycloak recopiée dans le fichier", Icone: Equal, teinte: "primary", couleur: "var(--color-success)" },
+  non_repris: { titre: "Non repris", aide: "ne peut pas ou ne doit pas être écrit dans le fichier", Icone: CircleSlash, teinte: "neutre", couleur: "color-mix(in oklab, var(--color-warning) 85%, var(--color-base-content))" },
 } as const;
 
 export default function KeycloakApercuEntree({ lien }: { lien: LienPrepare }) {
@@ -17,21 +17,26 @@ export default function KeycloakApercuEntree({ lien }: { lien: LienPrepare }) {
     <div className="space-y-3" data-testid="apercu-entree">
       <div className="flex flex-wrap items-center gap-2 text-sm"><FileCode size={15} className="text-primary" /><span className="font-mono break-all">{lien.fichier}</span>
         <button className="btn btn-xs btn-ghost ml-auto" onClick={() => void navigator.clipboard?.writeText(lien.entree).then(() => setCopie(true))}><Copy size={12} />{copie ? "Copié" : "Copier l'entrée"}</button></div>
-      <details open className="rounded-box border border-base-300">
-        <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Entrée générée ({lien.entree.trim().split("\n").length} lignes, aucun secret)</summary>
-        <pre className="bg-base-200 p-3 text-xs overflow-x-auto max-h-96 rounded-b-box" data-testid="entree-yaml">{lien.entree}</pre>
-      </details>
-      {groupes.map(({ o, lignes }) => {
-        const m = ORIGINES[o];
-        return (
-          <details key={o} open={o === "non_repris"} className="rounded-box border border-base-300" data-testid={`rapport-${o}`}>
-            <summary className={`cursor-pointer px-3 py-2 text-sm font-medium flex items-center gap-2 ${m.ton}`}><m.Icone size={15} />{m.titre} ({lignes.length})<span className="text-xs font-normal text-base-content/60">— {m.aide}</span></summary>
-            <ul className="divide-y divide-base-300 text-xs">
-              {lignes.map((l, i) => <li key={i} className="px-3 py-1.5 flex flex-wrap gap-x-2"><span className="font-mono text-base-content/70">{l.section}</span><span className="break-all">{l.detail}</span></li>)}
-            </ul>
-          </details>
-        );
-      })}
+      <section aria-label="Entrée générée" className="rounded-box border border-base-300 overflow-hidden">
+        <h3 className="px-3 py-2 text-sm font-medium bg-base-200/60 border-b border-base-300">Entrée générée <span className="font-normal text-base-content/70">({lien.entree.trim().split("\n").length} lignes, aucun secret)</span></h3>
+        <pre className="p-3 text-xs overflow-x-auto max-h-96" data-testid="entree-yaml">{lien.entree}</pre>
+      </section>
+      <section aria-label="Rapport de reprise" className="space-y-3" data-testid="rapport">
+        <ul className="flex flex-wrap gap-2" aria-label="Légende">
+          {groupes.map(({ o, lignes }) => { const m = ORIGINES[o]; return <li key={o} className={`keycloak-legende keycloak-pastille`} data-ton={m.teinte}><m.Icone size={13} />{m.titre} · {lignes.length}</li>; })}
+        </ul>
+        {groupes.map(({ o, lignes }) => {
+          const m = ORIGINES[o];
+          return (
+            <div key={o} data-testid={`rapport-${o}`} className="space-y-1.5">
+              <p className="text-xs text-base-content/70">{m.titre} : {m.aide}</p>
+              <ul className="space-y-1">
+                {lignes.map((l, i) => <li key={i} className="keycloak-puce flex flex-wrap gap-x-2" style={{ ["--keycloak-puce" as string]: m.couleur }}><span className="font-mono text-base-content/70">{l.section}</span><span className="break-all">{l.detail}</span></li>)}
+              </ul>
+            </div>
+          );
+        })}
+      </section>
     </div>
   );
 }

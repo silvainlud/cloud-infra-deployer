@@ -24,17 +24,13 @@ type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
 const famille = (l: LigneClient): Famille => (l.classe.classe === "non_lie" && l.ressource ? "gere" : l.classe.classe);
 const GRILLE_DENSE = "grid gap-3 md:grid-cols-2 2xl:grid-cols-3 items-start";
 
-function Section({ id, icone: Icone, titre, n, ton = "", children, repliable = false, ouvert = true }: {
-  id: string; icone: typeof Boxes; titre: string; n: number; ton?: string; children: ReactNode; repliable?: boolean; ouvert?: boolean;
-}) {
-  const entete = <span className={`flex items-center gap-2 text-sm font-medium ${ton}`}><Icone size={15} />{titre}<span className="badge badge-sm badge-ghost">{n}</span></span>;
-  if (repliable) return (
-    <details className="group space-y-2" open={ouvert} data-testid={id}>
-      <summary className="cursor-pointer list-none select-none rounded focus-visible:outline-2 outline-primary [&::-webkit-details-marker]:hidden">{entete}</summary>
-      <div className="pt-2 space-y-3">{children}</div>
-    </details>
+function Section({ id, icone: Icone, titre, n, ton = "", children }: { id: string; icone: typeof Boxes; titre: string; n: number; ton?: string; children: ReactNode }) {
+  return (
+    <section className="space-y-2" data-testid={id}>
+      <h3 className={`flex items-center gap-2 text-sm font-medium ${ton}`}><Icone size={15} />{titre}<span className="badge badge-sm badge-ghost">{n}</span></h3>
+      {children}
+    </section>
   );
-  return <section className="space-y-2" data-testid={id}>{entete}{children}</section>;
 }
 
 /** Cause lisible d'un accès refusé : le serveur envoie déjà le diagnostic ; on ajoute l'action à faire quand on la reconnaît. */
@@ -182,7 +178,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
               </Section>
             )}
             {systeme.length > 0 && (
-              <Section id="onglet-systeme" icone={Lock} titre="Système (lecture seule)" n={systeme.length} repliable ouvert={filtre === "systeme" || !!q}>
+              <Section id="onglet-systeme" icone={Lock} titre="Système (lecture seule)" n={systeme.length} ton="text-base-content/80">
                 <p className="text-xs text-base-content/60 flex items-center gap-1"><Lock size={12} />Ces clients ne sont jamais modifiés par le deployer : aucune action n'est proposée.</p>
                 <div className={GRILLE_DENSE}>{systeme.map(carte)}</div>
               </Section>
