@@ -14,6 +14,8 @@ const REFRESH_SYNC_MS = 4_000;
 
 type Sev = "bad" | "warn" | "unknown" | "ok";
 const SEV_ORDER: Sev[] = ["bad", "warn", "unknown", "ok"];
+const SEV_ACCENT: Record<Sev, string> = { bad: "ui-erreur", warn: "ui-examiner", unknown: "ui-neutre", ok: "ui-ok" };
+const SEV_TON: Record<Sev, string> = { bad: "bad", warn: "warn", unknown: "neutre", ok: "ok" };
 const SEV_STYLE: Record<Sev, { label: string; badge: string; dot: string; bar: string; text: string }> = {
   bad: { label: "En échec", badge: "badge-error", dot: "bg-error", bar: "bg-error", text: "text-error" },
   warn: { label: "À surveiller", badge: "badge-warning", dot: "bg-warning", bar: "bg-warning", text: "text-warning" },
@@ -110,19 +112,19 @@ function SevBar({ jobs }: { jobs: BackupJob[] }) {
 }
 
 function ToolChip({ name, reach, why }: { name: string; reach: ToolReach; why?: string }) {
-  const m = { ok: ["badge-success", "joignable"], injoignable: ["badge-error", "injoignable"], non_configure: ["badge-ghost", "non configuré"] }[reach];
-  return <span className={`badge badge-soft ${m[0]} gap-1.5`} title={why ? `${name} : ${why}` : `${name} : ${m[1]}`}><span className="font-medium">{name}</span>{m[1]}</span>;
+  const m = { ok: ["ok", "joignable"], injoignable: ["bad", "injoignable"], non_configure: ["neutre", "non configuré"] }[reach];
+  return <span className="ui-pastille" data-ton={m[0]} title={why ? `${name} : ${why}` : `${name} : ${m[1]}`}><span className="font-semibold">{name}</span>{m[1]}</span>;
 }
 
 function ToolBadge({ tool }: { tool: BackupJob["tool"] }) {
   return tool === "databasus"
-    ? <span className="badge badge-sm badge-info badge-soft gap-1"><Database size={11} />Databasus</span>
-    : <span className="badge badge-sm badge-secondary badge-soft gap-1"><FolderArchive size={11} />Zerobyte</span>;
+    ? <span className="ui-pastille" data-ton="info"><Database size={11} />Databasus</span>
+    : <span className="ui-pastille" data-ton="primary"><FolderArchive size={11} />Zerobyte</span>;
 }
 
 function HcBadge({ state }: { state: HcState }) {
-  const m = { up: ["badge-success", <CheckCircle2 key="i" size={12} />], late: ["badge-warning", <Clock key="i" size={12} />], down: ["badge-error", <XCircle key="i" size={12} />], new: ["badge-ghost", <CircleHelp key="i" size={12} />], paused: ["badge-ghost", <PauseCircle key="i" size={12} />], unknown: ["badge-ghost", <CircleHelp key="i" size={12} />] }[state];
-  return <span className={`badge badge-sm badge-soft gap-1 whitespace-nowrap ${m[0]}`}>{m[1]}{HC_LABEL[state]}</span>;
+  const m = { up: ["ok", <CheckCircle2 key="i" size={12} />], late: ["warn", <Clock key="i" size={12} />], down: ["bad", <XCircle key="i" size={12} />], new: ["neutre", <CircleHelp key="i" size={12} />], paused: ["neutre", <PauseCircle key="i" size={12} />], unknown: ["neutre", <CircleHelp key="i" size={12} />] }[state];
+  return <span className="ui-pastille whitespace-nowrap" data-ton={m[0] as string}>{m[1]}{HC_LABEL[state]}</span>;
 }
 
 function Row({ k, children }: { k: string; children: ReactNode }) {
@@ -158,7 +160,7 @@ function Detail({ job, siblings, onPick, onClose }: { job: BackupJob; siblings: 
       <div className="p-4 border-b border-base-300 flex items-start gap-3">
         <ResLogo job={job} size={44} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 mb-1"><ToolBadge tool={job.tool} /><span className={`badge badge-sm badge-soft ${SEV_STYLE[sev].badge}`}>{SEV_STYLE[sev].label}</span></div>
+          <div className="flex items-center gap-1.5 mb-1"><ToolBadge tool={job.tool} /><span className="ui-pastille" data-ton={SEV_TON[sev]}>{SEV_STYLE[sev].label}</span></div>
           <h2 className="font-semibold text-lg leading-tight truncate" title={job.nom}>{job.nom}</h2>
           <p className="text-xs text-base-content/55 font-mono truncate" title={job.id}>{job.namespace} / {job.id}</p>
         </div>
@@ -327,7 +329,7 @@ function GlobalStatus({ view }: { view: BackupsView }) {
   const tone = jobs.length === 0 ? "text-base-content/50 bg-base-200" : worst === "ok" ? "text-success bg-success/10" : worst === "bad" ? "text-error bg-error/10" : worst === "warn" ? "text-warning bg-warning/10" : "text-base-content/60 bg-base-200";
   const last = jobs.map((j) => j.last_run.at).filter((x): x is string => !!x).sort().pop() ?? null;
   return (
-    <section className="bg-base-100 border border-base-300 rounded-box p-5 space-y-4" aria-label="État global">
+    <section className={`bg-base-100 border border-base-300 p-5 space-y-4 ui-carte ui-entree ${jobs.length === 0 ? "ui-neutre" : SEV_ACCENT[worst]}`} aria-label="État global">
       <div className="flex flex-wrap items-center gap-4">
         <span className={`grid place-items-center w-14 h-14 rounded-box ${tone}`}>{icon}</span>
         <div className="min-w-0">
@@ -352,7 +354,7 @@ function GlobalStatus({ view }: { view: BackupsView }) {
               <div className="flex items-center gap-2"><ToolBadge tool={t} /><span className="text-xs text-base-content/55">{TOOL_HINT[t]}</span></div>
               <div className="flex items-baseline gap-2"><span className="text-lg font-semibold tabular-nums">{tj.length}</span><span className="text-xs text-base-content/60">jobs · dernière {ago(lastT)}</span></div>
               <div className="flex flex-wrap gap-1.5 text-xs">
-                {SEV_ORDER.filter((s) => tc[s] > 0).map((s) => <span key={s} className={`badge badge-xs badge-soft ${SEV_STYLE[s].badge}`}>{tc[s]} {SEV_STYLE[s].label.toLowerCase()}</span>)}
+                {SEV_ORDER.filter((s) => tc[s] > 0).map((s) => <span key={s} className="ui-pastille" data-ton={SEV_TON[s]}>{tc[s]} {SEV_STYLE[s].label.toLowerCase()}</span>)}
                 {tj.length === 0 && <span className="text-base-content/45">aucun job</span>}
               </div>
             </div>
@@ -377,7 +379,7 @@ function SyncPanel({ view, me, onOpen }: { view: BackupsView; me: Me; onOpen: ()
   const last = view.sync.last;
   const history = view.sync.history ?? [];
   return (
-    <section className="bg-base-100 border border-base-300 rounded-box p-5 space-y-3" aria-label="Synchronisation">
+    <section className="bg-base-100 border border-base-300 p-5 space-y-3 ui-carte ui-neutre" aria-label="Synchronisation">
       <div>
         <h2 className="font-semibold">Synchronisation</h2>
         <p className="text-xs text-base-content/55">Aligne Databasus, Zerobyte et Healthchecks sur <code>jobs.yaml</code>.</p>
@@ -417,13 +419,13 @@ function NamespaceCard({ id, nom, jobs, orphans }: { id: string; nom: string; jo
   const tools = TOOLS.filter((t) => jobs.some((j) => j.tool === t));
   const nbRes = new Set(jobs.map(resKey)).size;
   return (
-    <Link to={`?ns=${encodeURIComponent(id)}`} className="group block bg-base-100 border border-base-300 rounded-box p-4 space-y-3 transition hover:border-primary/60 hover:shadow-md focus-visible:outline-2 focus-visible:outline-primary" aria-label={`Namespace ${nom} : ${SEV_STYLE[worst].label}, ${plural(nbRes, "ressource")}`}>
+    <Link to={`?ns=${encodeURIComponent(id)}`} className={`group block bg-base-100 border border-base-300 p-4 space-y-3 ui-carte ui-entree ${SEV_ACCENT[worst]} focus-visible:outline-2 focus-visible:outline-primary`} aria-label={`Namespace ${nom} : ${SEV_STYLE[worst].label}, ${plural(nbRes, "ressource")}`}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold leading-tight truncate" title={nom}>{nom}</h3>
           <p className="text-xs text-base-content/50 font-mono truncate">{id}</p>
         </div>
-        <span className={`badge badge-sm badge-soft gap-1.5 ${SEV_STYLE[worst].badge}`}><SevDot sev={worst} />{SEV_STYLE[worst].label}</span>
+        <span className="ui-pastille" data-ton={SEV_TON[worst]}><SevDot sev={worst} />{SEV_STYLE[worst].label}</span>
       </div>
       <LogoStrip jobs={jobs} />
       <SevBar jobs={jobs} />
@@ -444,14 +446,14 @@ function NamespaceCard({ id, nom, jobs, orphans }: { id: string; nom: string; jo
 function ResourceGroup({ g, sel, onSel }: { g: { key: string; nom: string; jobs: BackupJob[] }; sel: string | null; onSel: (id: string | null) => void }) {
   const act = g.jobs.filter((j) => j.active), gw = worstOf(act);
   return (
-    <section className="min-w-0 bg-base-100 border border-base-300 rounded-box p-4 space-y-3" aria-label={g.nom}>
+    <section className={`min-w-0 bg-base-100 border border-base-300 p-4 space-y-3 ui-carte ${SEV_ACCENT[gw]}`} aria-label={g.nom}>
       <div className="flex items-center gap-3">
         <ResLogo job={g.jobs[0]} size={48} />
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold leading-tight truncate" title={g.nom}>{g.nom}</h3>
           <p className="text-xs text-base-content/50 font-mono truncate" title={g.key}>{g.key}</p>
         </div>
-        <span className={`badge badge-sm badge-soft gap-1.5 shrink-0 ${SEV_STYLE[gw].badge}`}><SevDot sev={gw} />{SEV_STYLE[gw].label}</span>
+        <span className="ui-pastille shrink-0" data-ton={SEV_TON[gw]}><SevDot sev={gw} />{SEV_STYLE[gw].label}</span>
       </div>
       <SevBar jobs={g.jobs} />
       <ul className="space-y-1">
@@ -460,7 +462,7 @@ function ResourceGroup({ g, sel, onSel }: { g: { key: string; nom: string; jobs:
           return (
             <li key={j.id}>
               <button type="button" data-job={j.id} aria-pressed={selected} onClick={() => onSel(selected ? null : j.id)}
-                className={`w-full min-w-0 text-left rounded-lg px-2.5 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 transition ${selected ? "bg-primary/10 ring-2 ring-primary/40" : "bg-base-200/60 hover:bg-base-200"} ${j.active ? "" : "opacity-60"}`}>
+                className={`w-full min-w-0 text-left rounded-lg border-l-4 px-2.5 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 transition ${severity(j) === "bad" ? "border-l-error" : severity(j) === "warn" ? "border-l-warning" : severity(j) === "ok" ? "border-l-success" : "border-l-base-300"} ${selected ? "bg-primary/10 ring-2 ring-primary/40" : "bg-base-200/60 hover:bg-base-200"} ${j.active ? "" : "opacity-60"}`}>
                 <SevDot sev={severity(j)} />
                 <ToolBadge tool={j.tool} />
                 <span className="font-medium text-sm truncate min-w-0 flex-1 basis-32" title={j.nom}>{j.nom}</span>
@@ -505,14 +507,14 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
       <nav className="flex items-center gap-2 text-sm" aria-label="Fil d'Ariane">
         <Link to="?" className="btn btn-ghost btn-sm gap-1"><ChevronLeft size={15} />Tous les namespaces</Link>
       </nav>
-      <section className="bg-base-100 border border-base-300 rounded-box p-4 space-y-3">
+      <section className={`bg-base-100 border border-base-300 p-4 space-y-3 ui-carte ${SEV_ACCENT[worst]}`}>
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0">
             <h2 className="text-xl font-semibold leading-tight">{ns?.nom ?? id}</h2>
             <p className="text-xs text-base-content/50 font-mono">{id}</p>
           </div>
           <LogoStrip jobs={all} max={8} />
-          <span className={`badge badge-soft gap-1.5 ml-auto ${SEV_STYLE[worst].badge}`}><SevDot sev={worst} />{SEV_STYLE[worst].label}</span>
+          <span className="ui-pastille ml-auto" data-ton={SEV_TON[worst]}><SevDot sev={worst} />{SEV_STYLE[worst].label}</span>
         </div>
         <SevBar jobs={all} />
         <div className="flex flex-wrap gap-2 items-center">
@@ -535,7 +537,7 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
             {groups.map((g) => <ResourceGroup key={g.key} g={g} sel={sel} onSel={onSel} />)}
           </div>
           {jobs.length === 0 && (
-            <div className="bg-base-100 border border-dashed border-base-300 rounded-box py-10 text-center text-base-content/60 text-sm">
+            <div className="ui-vide py-10 text-center text-base-content/70 text-sm">
               {all.length === 0 ? "Aucune ressource dans ce namespace." : "Aucune ressource ne correspond aux filtres."}
               {all.length > 0 && <button className="btn btn-link btn-sm" onClick={() => { setTool("all"); setSev("all"); setQ(""); }}>Réinitialiser les filtres</button>}
             </div>
@@ -614,7 +616,7 @@ export default function Backups({ me }: { me: Me }) {
           <section className="space-y-2" aria-label="Namespaces">
             <h2 className="text-sm font-semibold uppercase tracking-wide text-base-content/55">Namespaces · {view.namespaces.length}</h2>
             {view.namespaces.length === 0
-              ? <div className="bg-base-100 border border-dashed border-base-300 rounded-box py-10 text-center text-sm text-base-content/60">Aucun job de sauvegarde défini dans jobs.yaml.</div>
+              ? <div className="ui-vide py-10 text-center text-sm text-base-content/70">Aucun job de sauvegarde défini dans jobs.yaml.</div>
               : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {view.namespaces.map((n) => <NamespaceCard key={n.id} id={n.id} nom={n.nom} jobs={view.jobs.filter((j) => j.namespace === n.id)} orphans={orphans.filter((o) => o.namespace === n.id).length} />)}
                 </div>}
