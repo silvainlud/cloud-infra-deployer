@@ -140,6 +140,10 @@ async fn submit(
         crate::keycloak_api::authorize(&st, &s, need)?;
         crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
         actor_of(&s)
+    } else if let Some(need) = deployer_domain::cluster::exigence(&req.pipeline) {
+        // Pipelines de clusters : administrateur du cluster, mode d'écriture, ré-authentification, confirmation forte.
+        crate::cluster_api::admettre(&st, &s, &headers, &req.pipeline, &req.params, need).await?;
+        actor_of(&s)
     } else if st.runs.open_to_viewers(&req.pipeline)
         && s.role.is_some_and(|r| r.allows(Action::View))
     {

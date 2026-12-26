@@ -2140,6 +2140,100 @@
           }
         }
       }
+    },
+    "/api/clusters": {
+      "get": {
+        "tags": [
+          "Clusters"
+        ],
+        "operationId": "listerClusters",
+        "summary": "Clusters redémarrables",
+        "description": "Définitions de clusters lues dans le dépôt (une par fichier `config/clusters/<nom>.yaml`), problèmes de définition, dernier état gardé, opération en cours et droit de lancer de l'utilisateur. Lecture seule ; l'état à jour se lit par la tâche `cluster-lecture`.",
+        "responses": {
+          "200": {
+            "description": "Clusters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité non montée"
+          }
+        }
+      }
+    },
+    "/api/clusters/{nom}": {
+      "get": {
+        "tags": [
+          "Clusters"
+        ],
+        "operationId": "lireCluster",
+        "summary": "Un cluster",
+        "description": "Définition (membres, ressources, contrôles, ordre, délais), dernier état, dernières opérations (avec « reprenable ») et liens Coolify. Lecture seule.",
+        "parameters": [
+          {
+            "name": "nom",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cluster",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Cluster inconnu, ou fonctionnalité non montée"
+          }
+        }
+      }
+    },
+    "/api/clusters/audit": {
+      "get": {
+        "tags": [
+          "Clusters"
+        ],
+        "operationId": "auditClusters",
+        "summary": "Audit des clusters",
+        "description": "Entrées du journal chaîné du domaine `cluster` (intention, membre, fin) et état de la chaîne de hachage. Administrateur seulement.",
+        "responses": {
+          "200": {
+            "description": "Entrées d'audit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle administrateur requis"
+          }
+        }
+      }
     }
   },
   "tags": [
@@ -2182,6 +2276,10 @@
     {
       "name": "Santé",
       "description": "Sonde de vivacité, sans authentification."
+    },
+    {
+      "name": "Clusters",
+      "description": "Redémarrage de clusters membre par membre (tâches `cluster-lecture` et `cluster-redemarrage`)."
     }
   ]
 }

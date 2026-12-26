@@ -42,6 +42,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/keycloak/inventaire"),
     ("GET", "/api/keycloak/liens"),
     ("GET", "/api/keycloak/clients/{realm}/{client_id}"),
+    ("GET", "/api/clusters"),
+    ("GET", "/api/clusters/audit"),
+    ("GET", "/api/clusters/{nom}"),
     ("GET", "/api/depot"),
     ("POST", "/api/depot/webhook"),
 ];
@@ -69,6 +72,8 @@ pub struct OperationViews {
     pub deployments: Option<Arc<deployer_application::deploy::DeploymentService>>,
     /// Clients Keycloak (inventaire, liens) : lecture seule ; absent si la fonctionnalité n'est pas montée. Jamais sur l'écoute GitHub.
     pub keycloak: Option<Arc<crate::keycloak_api::KeycloakWeb>>,
+    /// Redémarrage de clusters : état, admission des pipelines `cluster-*`. Jamais sur l'écoute GitHub.
+    pub clusters: Option<Arc<crate::cluster_api::ClusterWeb>>,
 }
 
 pub struct AppState {
@@ -226,6 +231,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::confirmations_api::routes())
         .merge(crate::depot_api::routes())
         .merge(crate::keycloak_api::routes())
+        .merge(crate::cluster_api::routes())
         .merge(crate::compliance_api::routes());
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {

@@ -7,6 +7,7 @@ pub mod cli_backups;
 pub mod cli_clusters;
 pub mod cli_crons;
 pub mod cli_keycloak;
+pub mod cluster_api;
 pub mod compliance_api;
 pub mod config;
 pub mod confirmations_api;

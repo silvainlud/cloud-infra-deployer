@@ -229,6 +229,7 @@ async fn start_gateway(
         compliance: None,
         deployments: None,
         keycloak: None,
+        clusters: None,
     };
     Ok(GatewayParts {
         listener,
@@ -396,6 +397,20 @@ async fn serve() {
     )
     .unwrap_or_else(|e| fail(&e));
     tracing::info!(mode = ?keycloak.service.mode, "gestion des clients Keycloak montée");
+    // Clusters redémarrables (spec CLUSTERS-REDEMARRAGE.md) : pipelines `cluster-*` de l'interface seulement, mode `lecture` par défaut.
+    let clusters = deployer_web::cluster_api::build(
+        &cfg.infra_dir,
+        db.clone(),
+        deployer_web::backups_ui::process_env_arc(),
+        std::env::vars().collect(),
+        cfg.operator_groups
+            .iter()
+            .chain(keycloak.policy.admin_groups.iter())
+            .cloned()
+            .collect(),
+    )
+    .unwrap_or_else(|e| fail(&e));
+    tracing::info!(mode = ?clusters.service.config().mode, "redémarrage de clusters monté");
     // Répartiteur de tâches : toute action d'exécution est une pipeline enregistrée ici (voir `POST /api/tasks`).
     let mut pipelines = PipelineRegistry::default()
         .with(Arc::new(ConsistencyPipeline {
@@ -412,6 +427,9 @@ async fn serve() {
             service: compliance.tracking.clone(),
         }));
     pipelines = deployer_web::keycloak_api::register(pipelines, &keycloak);
+    pipelines = deployer_web::cluster_api::register(pipelines, &clusters);
+    // Définitions lues avant la première requête (validation des entrées, conflits déclarés).
+    clusters.service.rafraichir().await;
     if let Some(ui) = &backups_ui {
         pipelines = pipelines
             .with(Arc::new(
@@ -571,6 +589,7 @@ async fn serve() {
         });
     }
     state.operations.keycloak = Some(keycloak);
+    state.operations.clusters = Some(clusters);
     state.operations.confirmations = Some(confirmations);
     state.operations.compliance = Some(compliance);
     state.operations.depot = Some(depot);

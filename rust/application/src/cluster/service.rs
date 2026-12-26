@@ -35,8 +35,13 @@ pub struct ConfigCluster {
 }
 
 impl ConfigCluster {
+    /// Mode d'un cluster : surcharge `DEPLOYER_CLUSTER_<NOM>_MODE` (clé normalisée, voir `cle_env`) sinon le mode global.
     pub fn mode_de(&self, cluster: &str) -> ModeEcriture {
-        self.modes.get(cluster).copied().unwrap_or(self.mode)
+        self.modes
+            .get(&deployer_domain::cluster::cle_env(cluster))
+            .or_else(|| self.modes.get(cluster))
+            .copied()
+            .unwrap_or(self.mode)
     }
 }
 

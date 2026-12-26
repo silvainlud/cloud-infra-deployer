@@ -26,3 +26,53 @@ pub use crate::keycloak::Mode as ModeEcriture;
 pub fn mot_de_confirmation(m: Mode) -> &'static str {
     m.nom()
 }
+
+/// Droit exigé pour une pipeline `cluster-*` : toute pipeline inconnue de ce préfixe exige l'administrateur (refus par défaut) ;
+/// `cluster-lecture` est ouverte aux lecteurs. `None` : ce n'est pas une pipeline de cluster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exigence {
+    Lecteur,
+    Administrateur,
+}
+
+pub fn exigence(pipeline: &str) -> Option<Exigence> {
+    if !pipeline.starts_with("cluster-") {
+        return None;
+    }
+    Some(if pipeline == PIPELINE_CLUSTER_LECTURE {
+        Exigence::Lecteur
+    } else {
+        Exigence::Administrateur
+    })
+}
+
+/// `deployer-keycloak` → `DEPLOYER_KEYCLOAK` : suffixe des variables `DEPLOYER_CLUSTER_<NOM>_…`.
+pub fn cle_env(cluster: &str) -> String {
+    cluster
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exigences_et_cle_d_environnement() {
+        assert_eq!(exigence("cluster-lecture"), Some(Exigence::Lecteur));
+        assert_eq!(
+            exigence("cluster-redemarrage"),
+            Some(Exigence::Administrateur)
+        );
+        assert_eq!(exigence("cluster-nouvelle"), Some(Exigence::Administrateur));
+        assert_eq!(exigence("keycloak-lecture"), None);
+        assert_eq!(cle_env("pg-replica"), "PG_REPLICA");
+    }
+}
