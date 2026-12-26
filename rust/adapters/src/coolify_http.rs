@@ -14,12 +14,14 @@ pub struct TeamAccess {
     pub token: String,
 }
 
+/// Clé (équipe, type) → lecture et instant de lecture.
+type ObservedCache = BTreeMap<(String, &'static str), (std::time::Instant, Vec<Observed>)>;
+
 pub struct HttpCoolify {
     teams: BTreeMap<String, TeamAccess>,
     http: reqwest::Client,
     /// Lecture détaillée par équipe, gardée quelques secondes : la page lance plusieurs lectures à la fois et Coolify limite le débit (429).
-    observed_cache:
-        tokio::sync::Mutex<BTreeMap<(String, &'static str), (std::time::Instant, Vec<Observed>)>>,
+    observed_cache: tokio::sync::Mutex<ObservedCache>,
     /// Attente de base avant de réessayer après un 429 (doublée à chaque essai, avec un peu de gigue).
     retry_base: Duration,
 }

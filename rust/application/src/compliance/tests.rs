@@ -204,7 +204,10 @@ async fn each_page_has_its_own_draft_and_its_own_pull_request() {
     // deux suivis séparés : chacun ne voit que son brouillon
     let t = w.compliance.tracking().await.unwrap();
     assert_eq!((t.total, t.sources.len(), t.apercu.len()), (1, 1, 1));
-    assert!(t.apercu[0].fichier.ends_with(".coolify.yaml") && t.apercu[0].diff.contains("+  .: { uuid: uuid-ui-00001"));
+    assert!(
+        t.apercu[0].fichier.ends_with(".coolify.yaml")
+            && t.apercu[0].diff.contains("+  .: { uuid: uuid-ui-00001")
+    );
     let c = w.compliance_conf.tracking().await.unwrap();
     assert_eq!((c.total, c.sources.len(), c.apercu.len()), (1, 1, 1));
     assert_eq!(c.apercu[0].fichier, "diagrammes/reseau.yaml");
@@ -216,7 +219,10 @@ async fn each_page_has_its_own_draft_and_its_own_pull_request() {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].changes.len(), 1);
         assert!(sent[0].changes[0].path.ends_with(".coolify.yaml"));
-        assert!(sent[0].body.contains("Liaisons .coolify.yaml") && !sent[0].body.contains("Confirmations"));
+        assert!(
+            sent[0].body.contains("Liaisons .coolify.yaml")
+                && !sent[0].body.contains("Confirmations")
+        );
     }
     // les confirmations restent au brouillon, sans PR liée
     let c = w.compliance_conf.tracking().await.unwrap();
@@ -237,7 +243,10 @@ async fn each_page_has_its_own_draft_and_its_own_pull_request() {
     let pr2 = w.conf.propose("alice").await.unwrap();
     assert!(pr2.branch.starts_with("confirmations/") && pr2.url != pr.url);
     let sent = w.prs.proposals.lock().unwrap();
-    assert!(sent[1].changes.iter().all(|c| c.path == "diagrammes/reseau.yaml"));
+    assert!(sent[1]
+        .changes
+        .iter()
+        .all(|c| c.path == "diagrammes/reseau.yaml"));
 }
 
 #[tokio::test]

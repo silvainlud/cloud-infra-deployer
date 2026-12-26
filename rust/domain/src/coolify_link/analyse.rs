@@ -869,7 +869,7 @@ mod tests {
         );
         let r = &analyse(
             &[stack("data2/immich")],
-            &[f.clone()],
+            std::slice::from_ref(&f),
             &inv(vec![o.clone()]),
         )[0];
         assert!(
@@ -928,7 +928,8 @@ mod tests {
             "  hub: { uuid: uuid-a-00001, type: application, nom: x }\n",
         );
         let st = stack("project/s");
-        let e = propose_choice(&st, &[f.clone()], &i, "infra", "uuid-b-00001").unwrap_err();
+        let e =
+            propose_choice(&st, std::slice::from_ref(&f), &i, "infra", "uuid-b-00001").unwrap_err();
         assert!(e.contains("équipe"));
         let e = propose_choice(&st, &[f], &i, "projet", "uuid-a-00001").unwrap_err();
         assert!(e.contains("project/hub"));

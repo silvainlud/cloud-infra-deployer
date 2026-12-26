@@ -144,8 +144,10 @@ impl ComplianceService {
         }
         let now = self.clock.now();
         let mut changes = vec![];
-        let mut body =
-            format!("Pull request « {} » proposée depuis le deployer par {by}.\n", self.portee.titre);
+        let mut body = format!(
+            "Pull request « {} » proposée depuis le deployer par {by}.\n",
+            self.portee.titre
+        );
         let mut resume = vec![];
         for (_, libelle, p) in &g.proposal_parts {
             if p.nombre == 0 {
@@ -165,7 +167,11 @@ impl ComplianceService {
                 resume.join(", ")
             ),
             body,
-            commit_message: format!("chore: {} cloud-infra ({})", self.portee.titre.to_lowercase(), resume.join(", ")),
+            commit_message: format!(
+                "chore: {} cloud-infra ({})",
+                self.portee.titre.to_lowercase(),
+                resume.join(", ")
+            ),
             changes,
         };
         let pr = self
