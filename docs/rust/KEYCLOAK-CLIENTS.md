@@ -282,7 +282,7 @@ Règles :
 - Validation : voir §6.5 (ressource inconnue ou sans `.coolify.yaml`, variable absente du compose / `stack.env`, doublon, avertissement si la variable est aussi dans `stack.env`).
 - Une variable Coolify non listée n'est jamais modifiée ni supprimée.
 - Écriture dans la **ressource** (variables de l'application ou du service Compose), jamais dans les variables partagées d'équipe ou d'environnement ; l'écriture ne redéploie pas : l'interface propose le redéploiement (§10, rotation).
-- **État affiché** `ok` / `divergent` / `absent` pour **chaque variable listée**, calculé en mémoire par comparaison avec Coolify ; l'interface montre les noms et l'état, **jamais les valeurs**.
+- **État affiché** `ok` / `divergent` / `absent` pour **chaque variable listée**, calculé en mémoire par comparaison avec Coolify ; l'interface montre les noms et l'état, **jamais les valeurs**. **Échec partiel** sur plusieurs ressources (décidé le 26/12) : la ressource en échec passe `divergent`, les écritures déjà faites restent, aucun retour arrière ; reprise manuelle depuis l'interface.
 - Variables **du deployer lui-même** (hors stacks gérées) : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID`, `KEYCLOAK_ACCES_<REALM>_CLE_PRIVEE` (clé privée *Signed JWT*, `private_key_jwt` dès le début ; pas de secret client simple) et `DEPLOYER_KEYCLOAK_MODE` (§8.1, §9.4) ; posées à la main dans Coolify, jamais écrites par le deployer.
 
 ## 7. Modèle de données (SQLite, migrations suivantes de la base partagée)
@@ -297,7 +297,7 @@ Aucun secret, aucune valeur de secret, aucune empreinte de secret.
 | `kc_roles` | `realm`, `client_id`, `role`, `gere_par_deployer` | rôles de client créés par le deployer (seuls ceux-là sont supprimables avec `supprimer_orphelins`) |
 | `kc_secrets_etat` | `realm`, `client_id`, `ressource`, `variable` (une ligne par ressource + variable listée), `etat` (`ok`/`divergent`/`absent`/`inconnu`), `verifie_a`, `ecrit_a` | **état seulement**, jamais la valeur (clé primaire : les quatre premières colonnes) |
 | `kc_plans` | `id`, `empreinte` (sha-256 du plan canonique), `commit`, `cree_par`, `cree_a`, `expire_a`, `statut` | plans proposés ; un plan expire (15 min) et ne s'applique qu'une fois |
-| `kc_audit` | `id`, `at`, `acteur`, `role`, `ip`, `action`, `realm`, `client_id`, `diff_redige`, `resultat`, `run_id`, `plan_id`, `hash_prec`, `hash` | journal **append-only** : triggers SQL qui refusent `UPDATE`/`DELETE`, chaînage de hachages (détection d'altération) ; **rétention séparée des runs** (2 ans, à confirmer) |
+| `kc_audit` | `id`, `at`, `acteur`, `role`, `ip`, `action`, `realm`, `client_id`, `diff_redige`, `resultat`, `run_id`, `plan_id`, `hash_prec`, `hash` | journal **append-only** : triggers SQL qui refusent `UPDATE`/`DELETE`, chaînage de hachages (détection d'altération) ; **rétention séparée des runs** (2 ans, décidé le 26/12 ; lecture réservée à l'administrateur Keycloak, §8.4) |
 
 Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'audit Keycloak est une table à part pour survivre à la purge de 90 jours. `params` des tâches Keycloak ne contiennent que identifiants logiques et empreinte de plan.
 Étant dans la base sauvegardée par Databasus/Zerobyte, ces tables ne contiennent par conception rien de sensible (le diff est **rédigé** : valeurs de secret et jetons remplacés par `«masqué»`).
@@ -330,7 +330,8 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 - **Au-delà des seuils (§5.3)** : plus de 10 clients modifiés ou plus d'1 suppression dans une exécution ne sont pas refusés mais exigent une **validation supplémentaire** : second écran avec la liste récapitulative des changements, saisie d'un mot de confirmation, ré-authentification récente. Le serveur exige la preuve de cette validation (jeton lié à l'empreinte du plan) et **refuse l'application sans elle** (`403 validation_supplementaire_requise`).
 - **Pas de suppression** d'un client qui porte des rôles encore affectés à des utilisateurs sans alerte rouge ; après suppression, la variable Coolify liée n'est **pas** effacée (affichée comme « secret orphelin »).
 - **Verrou** : une seule tâche Keycloak à la fois (verrou à bail comme les sauvegardes), seuils de validation supplémentaire du §5.3.
-- Option à décider (§13) : **deux personnes** pour les actions critiques (inutile tant que l'utilisateur est seul).
+- **Une personne suffit** (décidé le 26/12) : confirmation par saisie et ré-authentification récente ; l'option « deux personnes » reste une extension future, sans objet tant que l'utilisateur est seul.
+- **Suppression d'un client lié à une stack déployée** (décidé le 26/12) : avertissement seulement, sans blocage ; elle passe après confirmation forte et la variable de secret est signalée « secret orphelin ».
 
 ### 8.3 Écrans (menu « Keycloak », navigation par realm)
 
@@ -413,7 +414,7 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 | Destination | variables listées dans `injection` (§6.6), écrites dans la ressource Coolify désignée ; instance, équipe, uuid, projet et environnement viennent du `.coolify.yaml` de la stack ; la variable doit **déjà exister** dans le compose / `stack.env` (le deployer n'invente aucun nom) ; plusieurs ressources possibles pour un même secret |
 | Comparaison | état « ok » = valeur Keycloak identique à la valeur Coolify, comparées **en mémoire** (jeton Coolify `read:sensitive`, déjà utilisé pour les sauvegardes) ; temps constant ; rien n'est conservé |
 | Rotation | jamais automatique ; `keycloak-secret` (administrateur) : régénère, écrit dans Coolify, **puis** propose le redéploiement de la ressource (le secret change immédiatement côté Keycloak : l'application est en échec jusqu'au redéploiement ; l'écran l'avertit). Piste : politique de rotation Keycloak (client policy `secret-rotation`, ancien secret valable un délai) **(à vérifier)** pour supprimer la coupure |
-| Jeton Coolify | l'écriture de variables exige un jeton `write` (donc large : l'API Coolify n'a pas de droit « variables seulement ») ; jeton réservé à la paire INFRA/PROJECT déjà utilisée par le deployer, rotation planifiée, **non** exposé à la tâche GitHub (les tâches 8081 n'y ont pas accès) |
+| Jeton Coolify | l'écriture de variables exige un jeton `write` (donc large : l'API Coolify n'a pas de droit « variables seulement ») ; **décidé le 26/12 : on réutilise le jeton du déploiement** (pas de jeton dédié ; le risque d'un jeton `write` large servant à tout est assumé) ; jeton réservé à la paire INFRA/PROJECT déjà utilisée par le deployer, rotation planifiée, **non** exposé à la tâche GitHub (les tâches 8081 n'y ont pas accès) |
 | Sauvegardes | la base SQLite sauvegardée ne contient aucun secret (§7) ; les secrets d'accès aux realms sont dans les variables Coolify du deployer (déjà sauvegardées/protégées côté Coolify, pas dans le dépôt) |
 
 ## 11. Modèle de menaces
@@ -459,15 +460,15 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 4. **Mode d'authentification du client d'accès** — **Décidé le 26/12** : `private_key_jwt` (clé signée) dès le début, pas de secret client simple.
 5. **`keycloak-restrict-client-auth`** : que restreint exactement ce provider (IP ? type de client ?) ; peut-il limiter les clients d'accès au tailnet ?
 6. **FGAP v2** — **Décidé le 26/12** : à tester d'abord sur un Keycloak jetable à l'étape 0, décision après essai. Question initiale : accepter le geste manuel supplémentaire à chaque nouveau client géré en échange de la limite de portée de `manage-clients` ?
-7. **Deux personnes** pour les actions critiques : utile ou superflu (utilisateur unique) ?
-8. **Rétention de l'audit Keycloak** (2 ans proposés) et accès en lecture à l'audit (administrateur seul ?).
-9. **Coolify** : un jeton `write` dédié (nouvelle équipe ou jeton séparé) pour l'écriture des secrets, plutôt que de réutiliser celui du déploiement ?
-10. **Suppression d'un client lié à une stack déployée** : exiger que la ressource Coolify liée soit arrêtée ou que la variable de secret soit vidée au préalable ?
+7. **Deux personnes** pour les actions critiques — **Décidé le 26/12** : non, une personne suffit (confirmation par saisie + ré-authentification récente). Question initiale : utile ou superflu (utilisateur unique) ?
+8. **Rétention de l'audit Keycloak** — **Décidé le 26/12** : conservé 2 ans, lisible par l'administrateur Keycloak seul.
+9. **Coolify** — **Décidé le 26/12** : on réutilise le jeton du déploiement (risque d'un jeton large assumé). Question initiale : un jeton `write` dédié (nouvelle équipe ou jeton séparé) pour l'écriture des secrets, plutôt que de réutiliser celui du déploiement ?
+10. **Suppression d'un client lié à une stack déployée** — **Décidé le 26/12** : avertir seulement (confirmation forte, variable signalée « secret orphelin », pas de blocage). Question initiale : exiger que la ressource Coolify liée soit arrêtée ou que la variable de secret soit vidée au préalable ?
 11. **Rotation** — **Décidé le 26/12** : coupure courte acceptée (redéploiement) ; la politique `secret-rotation` reste une piste ultérieure. Question initiale : acceptable avec coupure courte (redéploiement), ou veux-tu la politique `secret-rotation` de Keycloak (à tester) ?
-12. **Confirmation par PR** : certains changements (redirections) doivent-ils passer par une pull request revue avant d'être **plan-ables**, comme Confirmations, ou la relecture du diff dans l'interface suffit-elle ?
-13. **Client `deployer`** : le client de connexion à l'interface est système donc non géré par le deployer : accepté (création manuelle, documentée) ?
-14. **Mention dans la doc** : `KEYCLOAK-CLIENT.md` par stack reste la documentation humaine ; faut-il la générer depuis `keycloak.yaml` plus tard ?
-15. **Échec partiel d'une injection multi-ressources** : si l'écriture réussit sur une ressource et échoue sur l'autre, état `divergent` affiché et reprise manuelle, ou retour arrière du secret ?
+12. **Confirmation par PR** — **Décidé le 26/12** : non, le plan relu et confirmé dans l'interface suffit. Question initiale : certains changements (redirections) doivent-ils passer par une pull request revue avant d'être **plan-ables**, comme Confirmations, ou la relecture du diff dans l'interface suffit-elle ?
+13. **Client `deployer`** — **Décidé le 26/12** : oui, création manuelle, client système documenté (§5.2). Question initiale : le client de connexion à l'interface est système donc non géré par le deployer : accepté (création manuelle, documentée) ?
+14. **Mention dans la doc** — **Décidé le 26/12** : oui, génération depuis `keycloak.yaml` plus tard (évolution ultérieure). Question initiale : `KEYCLOAK-CLIENT.md` par stack reste la documentation humaine ; faut-il la générer depuis `keycloak.yaml` plus tard ?
+15. **Échec partiel d'une injection multi-ressources** — **Décidé le 26/12** : état `divergent` affiché sur la ressource en échec, reprise manuelle, aucun retour arrière. Question initiale : si l'écriture réussit sur une ressource et échoue sur l'autre, état `divergent` affiché et reprise manuelle, ou retour arrière du secret ?
 
 ## 14. Tests prévus (à écrire avec les étapes)
 
