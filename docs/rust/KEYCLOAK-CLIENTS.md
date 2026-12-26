@@ -150,9 +150,9 @@ clients:
     profil: web-confidentiel      # web-confidentiel | spa-public-pkce | service | bearer
     urls:
       racine: https://dozzle.silvain.eu
-      redirections: [https://dozzle.silvain.eu/api/auth/callback]
-      deconnexion:  [https://dozzle.silvain.eu/login]
-      origines:     [https://dozzle.silvain.eu]    # défaut : [racine]
+      redirections: [/api/auth/callback]   # chemin relatif = résolu sur racine (implicite) ; une URL complète reste admise
+      deconnexion:  [/login]
+      origines:     [https://dozzle.silvain.eu]    # défaut : origine (schéma + hôte) de racine
     injection:                    # variables Coolify alimentées (détail §6.6) ; absent pour une stack configurée à la main
       coolify: INFRA
       ressource: sauzxqgxemwyjdd0blovklpe
@@ -169,7 +169,7 @@ clients:
     client_id: bield
     ressource: project/bield
     profil: web-confidentiel
-    urls: { racine: https://bield.silvain.eu, redirections: [https://bield.silvain.eu/auth/oidc/callback] }
+    urls: { racine: https://bield.silvain.eu, redirections: [/auth/oidc/callback] }
     injection: { coolify: PROJECT, ressource: <uuid>, variables: { client_secret: BIELD_OIDC_CLIENT_SECRET } }
     mappers:
       - roles-realm: { claim: roles, multivalue: true, id_token: true }   # « juste un mapper de rôles », rien d'autre
@@ -180,11 +180,13 @@ clients:
     client_id: deployer
     ressource: project/deployer
     profil: web-confidentiel
-    urls: { racine: https://deploy.project.silvain.eu, redirections: [https://deploy.project.silvain.eu/auth/callback] }
+    urls: { racine: https://deploy.project.silvain.eu, redirections: [/auth/callback] }
     mappers:
       - groupes: { claim: groups, chemin_complet: false, id_token: true }
     protection: critique          # confirmation forte ; le client est de toute façon système (§5.2) : exemple, ne serait pas géré
 ```
+
+**URLs relatives à `racine`** : toute entrée de `redirections` ou `deconnexion` qui commence par `/` est résolue sur `racine` (`racine` + chemin) ; une entrée sans `/` initial doit être une URL complète. `racine` est donc écrite **une seule fois** par client. Règles : la résolution est faite par le deployer avant toute vérification (les interdits du §5.3 s'appliquent aux URLs **résolues**) ; le plan et le diff affichent toujours les URLs résolues, jamais la forme abrégée seule ; `racine` doit être une URL `https://` sans paramètre ni fragment ; un chemin contenant `..`, `//` ou `*` hors dernier segment est refusé ; une URL complète vers un autre hôte que celui de `racine` reste possible mais est signalée dans le plan (exception visible, comme un changement de `redirections`, T1). Valeurs implicites sans rien écrire : `origines` = origine de `racine` ; `url racine` du client Keycloak (`baseUrl`, `rootUrl`) = `racine`.
 
 (`deployer` est un client **système** : l'exemple ci-dessus ne sera donc pas appliqué ; le deployer le signale. L'interface se documente toujours dans `KEYCLOAK-CLIENT.md`.)
 
