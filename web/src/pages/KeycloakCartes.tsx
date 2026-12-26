@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import StackIcon from "../components/StackIcon";
 import { logoFor } from "../diagram/logos";
-import { RAISONS_SYSTEME, type LigneClient } from "../keycloakApi";
+import { RAISONS_SYSTEME, type LigneClient, type LigneVariable } from "../keycloakApi";
 
 export type Famille = "gere" | "non_lie" | "a_examiner" | "systeme";
 
@@ -50,8 +50,8 @@ function Redirections({ urls }: { urls: string[] }) {
   );
 }
 
-export function CarteClient({ l, famille, peutLier, onLier }: {
-  l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void;
+export function CarteClient({ l, famille, peutLier, onLier, variables = [] }: {
+  l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void; variables?: LigneVariable[];
 }) {
   const sys = famille === "systeme";
   const raison = l.classe.classe === "systeme" ? (RAISONS_SYSTEME[l.classe.raison] ?? l.classe.raison) : l.classe.classe === "a_examiner" ? l.classe.raison : null;
@@ -76,6 +76,17 @@ export function CarteClient({ l, famille, peutLier, onLier }: {
           {l.client.compte_de_service && <Pastille titre="Compte de service activé"><Bot size={11} />service</Pastille>}
         </div>
         <Redirections urls={l.client.redirections} />
+        {variables.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Variables injectées" data-testid={`variables-${l.client.client_id}`}>
+            {variables.map((v) => (
+              <li key={`${v.ressource}:${v.variable}`}>
+                <Pastille ton={v.etat === "ok" ? "ok" : "warn"} titre={`${v.ressource} · ${v.information}${v.confidentielle ? " (secret)" : ""}`}>
+                  {v.confidentielle ? <KeyRound size={11} /> : <Link2 size={11} />}<span className="font-mono">{v.variable}</span> · {v.etat === "ok" ? "ok" : v.etat === "divergent" ? "divergent" : "absent"}
+                </Pastille>
+              </li>
+            ))}
+          </ul>
+        )}
         {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-warning" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
         {(ressource || famille === "non_lie") && (
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-base-300/70 min-h-9">

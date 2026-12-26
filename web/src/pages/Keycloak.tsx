@@ -9,7 +9,7 @@ import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import { NodeIcon } from "../diagram/icons";
-import { keycloakApi, type InventaireRealm, type LigneClient, type StatutKeycloak } from "../keycloakApi";
+import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
 import { CarteClient, EtatVide, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import ValidationBrouillon from "../components/ValidationBrouillon";
 import KeycloakPlan from "./KeycloakPlan";
@@ -70,7 +70,17 @@ function CarteRealm({ r, onOuvrir }: { r: InventaireRealm; onOuvrir: () => void 
   );
 }
 
-function Realm({ r, filtre, requete, peutLier, onLier }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void }) {
+function Realm({ r, filtre, requete, peutLier, onLier, mode }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; mode: string }) {
+  // État des variables injectées : indisponible (injection non configurée, mode off) = rien d'affiché, sans bruit.
+  const vars = useAsync(() => keycloakApi.variables().catch(() => [] as LigneVariable[]), [r.realm]);
+  const duRealm = (vars.data ?? []).filter((v) => v.realm === r.realm);
+  const aReprendre = duRealm.filter((v) => v.etat !== "ok").length;
+  const [reprise, setReprise] = useState<string>();
+  const reprendre = async () => {
+    setReprise("en cours…");
+    try { const x = await keycloakApi.injecter(); setReprise(`${x.ecrites.length} variable(s) écrite(s)`); } catch (e) { setReprise((e as Error).message); }
+    void vars.reload();
+  };
   const q = requete.trim().toLowerCase();
   const visibles = r.clients.filter((l) => !q || [l.client.client_id, l.client.nom ?? "", l.ressource ?? "", l.classe.classe === "gere" ? (l.classe.ressource ?? "") : ""].some((s) => s.toLowerCase().includes(q)));
   const de = (f: Famille) => visibles.filter((l) => famille(l) === f);
@@ -79,11 +89,19 @@ function Realm({ r, filtre, requete, peutLier, onLier }: { r: InventaireRealm; f
   const montre = (f: Filtre) => filtre === "tout" || filtre === f;
   const parRessource = new Map<string, LigneClient[]>();
   for (const l of geres) { const k = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null) ?? "sans ressource"; parRessource.set(k, [...(parRessource.get(k) ?? []), l]); }
-  const carte = (l: LigneClient) => <CarteClient key={l.client.uuid} l={l} famille={famille(l)} peutLier={peutLier} onLier={() => onLier({ realm: r.realm, client_id: l.client.client_id })} />;
+  const carte = (l: LigneClient) => <CarteClient key={l.client.uuid} l={l} famille={famille(l)} peutLier={peutLier} variables={duRealm.filter((v) => v.client_id === l.client.client_id)} onLier={() => onLier({ realm: r.realm, client_id: l.client.client_id })} />;
   const rien = !r.erreur && [montre("a_examiner") && examiner.length, montre("non_lies") && nonLies.length, montre("geres") && geres.length, montre("systeme") && systeme.length].every((n) => !n);
   const aide = r.erreur ? indice(r.erreur) : null;
   return (
     <section className="space-y-4" data-testid={`realm-${r.realm}`}>
+      {aReprendre > 0 && (
+        <div role="status" className="alert alert-warning text-sm items-center" data-testid="variables-divergentes">
+          <TriangleAlert size={16} /><span className="flex-1">{aReprendre} variable(s) injectée(s) absente(s) ou divergente(s) dans Coolify.{reprise && <> {reprise}</>}</span>
+          {mode === "ecriture" && peutLier
+            ? <button className="btn btn-sm" onClick={() => void reprendre()} data-testid="reprendre-injection">Reprendre</button>
+            : <span className="text-xs">Mode écriture et droit opérateur requis pour reprendre.</span>}
+        </div>
+      )}
       <header className="rounded-box border border-base-300 bg-gradient-to-br from-base-100 to-base-200/60 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="grid place-items-center size-11 rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20" aria-hidden><KeyRound size={22} /></div>
@@ -256,7 +274,7 @@ export default function Keycloak() {
               ))}
             </div>
           </div>
-          <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} />
+          <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} mode={s.mode} />
         </>
       )}
       {barre}

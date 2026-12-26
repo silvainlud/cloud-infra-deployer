@@ -27,6 +27,8 @@ export interface DeclarationKeycloak { fichier: string; id: string; realm: strin
 export type ActionPlan = "creer" | "mettre_a_jour" | "conforme" | "adoption_requise" | "refuse";
 export interface LignePlan { realm: string; client_id: string; id: string; fichier: string; action: ActionPlan; raison: string | null; ecarts: { champ: string; actuel: string; voulu: string }[] }
 export interface PlanKeycloak { lignes: LignePlan[]; empreinte: string; cree_a: string; expire_a: string }
+export type EtatVariable = "ok" | "divergent" | "absent";
+export interface LigneVariable { realm: string; client_id: string; ressource: string; variable: string; information: string; confidentielle: boolean; etat: EtatVariable }
 export interface EntreeAuditKeycloak { id: number; at: string; acteur: string; role: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; hash: string }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string }
 
@@ -78,6 +80,10 @@ export const keycloakApi = {
   planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
   /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */
   appliquer: (empreinte: string, confirmation_forte: boolean) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte }),
+  /** État ok/divergent/absent des variables injectées (noms et états, jamais de valeur). */
+  variables: () => request<{ variables: LigneVariable[] }>("/api/keycloak/variables").then((r) => r.variables),
+  /** Tâche `keycloak-injection` : écrit les variables absentes ou divergentes (mode écriture) ; relancée = « Reprendre ». */
+  injecter: () => runTask<{ ecrites: string[] }>("keycloak-injection"),
   /** Journal d'audit (administrateur Keycloak) et état de la chaîne de hachage. */
   audit: () => request<{ entrees: EntreeAuditKeycloak[]; chaine: { intacte: boolean; premiere_alteree?: number } }>("/api/keycloak/audit"),
   /** Suivi du brouillon : aperçu du diff, publication possible, dernière pull request ; `fichiers` = brouillons en attente. */

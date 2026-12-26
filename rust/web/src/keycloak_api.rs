@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use deployer_adapters::{
-    FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteKcAudit, SqliteLinkDraftStore,
+    CoolifyEnvs, FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteKcAudit, SqliteLinkDraftStore,
 };
 use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
@@ -67,11 +67,19 @@ pub fn build(
             mode,
             reader,
             config.clone(),
-            repo,
+            repo.clone(),
             Arc::new(SystemClock),
             vec![],
         )
-        .avec_ecriture(http, audit.clone()),
+        .avec_ecriture(http.clone(), audit.clone())
+        .avec_injection(
+            http,
+            Arc::new(CoolifyEnvs::new(
+                repo,
+                env.clone(),
+                deployer_adapters::coolify_deployer::DEFAULT_ENVS_PATH,
+            )),
+        ),
     );
     let brouillon = Arc::new(KeycloakLinkDrafts::new(
         service.clone(),

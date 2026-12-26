@@ -3,6 +3,7 @@
 pub mod backup_http;
 pub mod confirm_fs;
 pub mod coolify_deployer;
+pub mod coolify_envs;
 pub mod coolify_http;
 pub mod coolify_services;
 pub mod crons_fs;
@@ -27,6 +28,7 @@ pub mod zerobyte_http;
 
 pub use confirm_fs::FsConfigSource;
 pub use coolify_deployer::HttpCoolifyDeployer;
+pub use coolify_envs::CoolifyEnvs;
 pub use coolify_http::HttpCoolify;
 pub use databasus_http::HttpDatabasus;
 pub use depot_fs::FsDepot;
