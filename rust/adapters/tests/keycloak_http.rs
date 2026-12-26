@@ -234,3 +234,36 @@ async fn refus_401_de_l_api_admin_indique_les_iss_sans_le_jeton() {
         assert!(!m.contains(s), "fuite");
     }
 }
+
+#[tokio::test]
+async fn refus_401_signale_le_scope_kc_admin_api_absent() {
+    use base64::Engine;
+    let b = |v: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+    let jwt = format!(
+        "{}.{}.sig",
+        b(&json!({"alg": "RS256"})),
+        b(&json!({"iss": "x", "aud": ["realm-management", "account"], "scope": "profile email"}))
+    );
+    let app = Router::new()
+        .route(
+            "/realms/{realm}/protocol/openid-connect/token",
+            post(move || {
+                let j = jwt.clone();
+                async move { Json(json!({"access_token": j, "expires_in": 60})) }
+            }),
+        )
+        .route(
+            "/admin/realms/{realm}/clients",
+            get(|| async { StatusCode::UNAUTHORIZED }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let e = lecteur(&url, Some(SECRET_CLIENT))
+        .clients("Silvain.Eu")
+        .await
+        .unwrap_err();
+    let m = format!("{e:?}");
+    assert!(m.contains("scope kc-admin-api absent du jeton"), "{m}");
+    assert!(m.contains("audience de l'API Admin absente"), "{m}");
+}

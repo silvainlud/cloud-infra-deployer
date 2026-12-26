@@ -224,6 +224,37 @@ fn revendications(jwt: &str) -> Option<serde_json::Value> {
     serde_json::from_slice(&octets).ok()
 }
 
+/// Keycloak >= 26.8.2 : l'API Admin exige le scope `kc-admin-api` et l'audience `<frontend>/admin/realms/<realm>` dans le jeton.
+/// Renvoie une indication explicite (début de phrase compris) quand l'un des deux manque, sinon rien.
+fn cause_audience(rev: Option<&serde_json::Value>, realm: &str) -> String {
+    let Some(v) = rev else { return String::new() };
+    let scope_ok = v
+        .get("scope")
+        .and_then(|s| s.as_str())
+        .is_some_and(|s| s.split_whitespace().any(|x| x == "kc-admin-api"));
+    let suffixe = format!("/admin/realms/{realm}");
+    let aud_ok = match v.get("aud") {
+        Some(serde_json::Value::String(a)) => a.ends_with(&suffixe),
+        Some(serde_json::Value::Array(l)) => l
+            .iter()
+            .filter_map(|a| a.as_str())
+            .any(|a| a.ends_with(&suffixe)),
+        _ => false,
+    };
+    let mut manque = vec![];
+    if !scope_ok {
+        manque.push("scope kc-admin-api absent du jeton");
+    }
+    if !aud_ok {
+        manque.push("audience de l'API Admin absente du jeton");
+    }
+    if manque.is_empty() {
+        String::new()
+    } else {
+        format!(" : {} (Keycloak >= 26.8.2 : ajouter le client scope kc-admin-api en Default au client d'accès)", manque.join(" et "))
+    }
+}
+
 /// Seuls `exp`, `iat`, `azp`, `typ`, `aud` et la présence de `sid` sont repris ; jamais le jeton ni d'autre champ.
 fn champs_diag(v: &serde_json::Value) -> String {
     let f = |k: &str| match v.get(k) {
@@ -317,12 +348,13 @@ impl KeycloakReader for HttpKeycloak {
                     let champs = rev.as_ref().map(champs_diag).unwrap_or_else(|| "jeton illisible".into());
                     let age = age.map(|a| format!("{a} s")).unwrap_or_else(|| "?".into());
                     tracing::warn!(realm, attendu = %attendu, recu = iss.as_deref().unwrap_or("illisible"), age_s = %age, jeton = %champs, reponse = %en_tetes, "Keycloak : l'API Admin refuse le jeton (401)");
+                    let cause = cause_audience(rev.as_ref(), realm);
                     let diag = match iss {
                         Some(i) if i == attendu => format!("iss conforme ({i})"),
                         Some(i) => format!("iss du jeton : {i} ; attendu : {attendu}"),
                         None => format!("iss illisible ; attendu : {attendu}"),
                     };
-                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401) ; {diag} ; jeton ({champs}) obtenu il y a {age} ; réponse ({en_tetes})")));
+                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401){cause} ; {diag} ; jeton ({champs}) obtenu il y a {age} ; réponse ({en_tetes})")));
                 }
                 403 => return Err(KeycloakError::Refuse(format!("realm {realm} : droits insuffisants (le client d'accès doit porter view-clients)"))),
                 404 => return Err(KeycloakError::Autre(format!("realm {realm} : introuvable"))),
