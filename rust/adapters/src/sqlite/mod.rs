@@ -70,6 +70,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "resume",
         include_str!("../../migrations/0008_resume.sql"),
     ),
+    (
+        9,
+        "deploiement_unique",
+        include_str!("../../migrations/0009_deploiement_unique.sql"),
+    ),
 ];
 
 /// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.

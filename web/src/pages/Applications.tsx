@@ -1,6 +1,6 @@
 // Page Applications : applications enregistrées dans ressources.yaml dont la version (tag) se change depuis l'interface.
 // Chaque carte est reliée au diagramme (même ressource Coolify : état, domaines, lien vers la stack). Le changement est une tâche
-// (`deploiement-application`, POST /api/tasks) : elle se retrouve avec ses traces dans l'historique. L'état courant vient de la tâche
+// (`deploiement`, POST /api/tasks) : elle se retrouve avec ses traces dans l'historique. L'état courant vient de la tâche
 // `applications-lecture`, le dernier changement de la recherche de tâches (GET /api/tasks) : plus de route /api/applications.
 import { ExternalLink, GitBranch, Globe, Lock, Network, Rocket, Search, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -35,7 +35,7 @@ function ChangeVersion({ app, canDeploy, busy }: { app: Application; canDeploy: 
   const submit = async () => {
     setSending(true); setError(undefined);
     try {
-      const { id } = await api.submitTask("deploiement-application", { ressource: app.alias, valeur: v });
+      const { id } = await api.submitTask("deploiement", { ressource: app.alias, valeur: v });
       nav(`/runs/${id}`);
     } catch (e) { setError(e instanceof ApiError ? e.message : (e as Error).message); }
     finally { setSending(false); }
@@ -152,7 +152,7 @@ function Card({ app, canDeploy, linked }: { app: Application; canDeploy: boolean
 }
 
 export default function Applications({ me }: { me: Me }) {
-  // État courant : tâche `applications-lecture` ; historique des changements : recherche de tâches `deploiement-application`.
+  // État courant : tâche `applications-lecture` ; historique des changements : recherche de tâches `deploiement`.
   const read = useAsync(api.applicationsRead, []);
   const hist = useAsync(api.deployments, [], (d) => (d?.some((t) => t.status === "running") ? 3000 : null));
   const busyNow = !!hist.data?.some((t) => t.status === "running");

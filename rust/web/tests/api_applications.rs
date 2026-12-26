@@ -1,4 +1,4 @@
-//! Page Applications : lecture par la tâche `applications-lecture`, changement de version par `deploiement-application`, historique par
+//! Page Applications : lecture par la tâche `applications-lecture`, changement de version par `deploiement`, historique par
 //! la recherche `GET /api/tasks` (plus de route `/api/applications`).
 
 use axum::body::Body;
@@ -62,7 +62,7 @@ fn env_with(active: bool) -> Env {
         })
         .unwrap(),
     );
-    let mut pipeline = DeployApplicationPipeline::new(service.clone());
+    let mut pipeline = github_pipelines::DeployPipeline::new(service.clone());
     pipeline.poll = Duration::from_millis(5);
     let run_service = RunService::new(
         PipelineRegistry::default()
@@ -199,10 +199,10 @@ async fn sans_ressources_yaml_la_lecture_reussit_et_dit_pourquoi() {
 #[tokio::test]
 async fn un_lecteur_ne_peut_pas_deployer_et_une_valeur_invalide_est_refusee() {
     let e = env();
-    let task = r#"{"pipeline":"deploiement-application","params":{"ressource":"api-prod","valeur":"2.0"}}"#;
+    let task = r#"{"pipeline":"deploiement","params":{"ressource":"api-prod","valeur":"2.0"}}"#;
     let (s, _) = call(&e, &e.viewer, "POST", "/api/tasks", Some(task)).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
-    let bad = r#"{"pipeline":"deploiement-application","params":{"ressource":"api-prod","valeur":"latest"}}"#;
+    let bad = r#"{"pipeline":"deploiement","params":{"ressource":"api-prod","valeur":"latest"}}"#;
     let (s, v) = call(&e, &e.operator, "POST", "/api/tasks", Some(bad)).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(v["code"], "entrees_invalides");
@@ -217,7 +217,7 @@ async fn un_lecteur_ne_peut_pas_deployer_et_une_valeur_invalide_est_refusee() {
 #[tokio::test]
 async fn changement_de_version_de_bout_en_bout() {
     let e = env();
-    let task = r#"{"pipeline":"deploiement-application","params":{"ressource":"api-prod","valeur":"2.0"}}"#;
+    let task = r#"{"pipeline":"deploiement","params":{"ressource":"api-prod","valeur":"2.0"}}"#;
     let (s, v) = call(&e, &e.operator, "POST", "/api/tasks", Some(task)).await;
     assert_eq!(s, StatusCode::ACCEPTED);
     let result = v["resultat"].as_str().unwrap().to_string();
@@ -242,7 +242,7 @@ async fn changement_de_version_de_bout_en_bout() {
         &e,
         &e.viewer,
         "GET",
-        "/api/tasks?pipeline=deploiement-application&ressource=api-prod&statut=succeeded&avec=resultat",
+        "/api/tasks?pipeline=deploiement&ressource=api-prod&statut=succeeded&avec=resultat",
         None,
     )
     .await;
@@ -266,7 +266,7 @@ async fn la_recherche_filtre_trie_et_pagine() {
     run_task(
         &e,
         &e.operator,
-        "deploiement-application",
+        "deploiement",
         r#"{"ressource":"api-prod","valeur":"2.0"}"#,
     )
     .await;
@@ -278,7 +278,7 @@ async fn la_recherche_filtre_trie_et_pagine() {
     let (_, v) = get("").await;
     assert_eq!(v["total"], 4);
     // Plusieurs types (OU) et un seul type.
-    let (_, v) = get("pipeline=applications-lecture,deploiement-application").await;
+    let (_, v) = get("pipeline=applications-lecture,deploiement").await;
     assert_eq!(v["total"], 4);
     let (_, v) = get("pipeline=applications-lecture").await;
     assert_eq!(v["total"], 3);
@@ -313,7 +313,7 @@ async fn la_recherche_filtre_trie_et_pagine() {
     // Sans `avec=resultat`, pas de résultat ; avec, il est joint.
     let (_, v) = get("limit=1").await;
     assert!(v["taches"][0].get("resultat").is_none());
-    let (_, v) = get("pipeline=deploiement-application&avec=resultat").await;
+    let (_, v) = get("pipeline=deploiement&avec=resultat").await;
     assert_eq!(v["taches"][0]["resultat"]["valeur"], "2.0");
     // Filtres invalides : 400 `filtre_invalide`.
     for q in [

@@ -1,5 +1,5 @@
-//! Tâches soumises par les workflows GitHub (`POST /api/tasks` sur le port exposé à GitHub, jeton OIDC) : déployer une ressource,
-//! revenir en arrière, synchroniser les sauvegardes, la configuration Traefik, le compose du proxy Traefik et les crons.
+//! Tâches soumises par les workflows GitHub (`POST /api/tasks` sur le port exposé à GitHub, jeton OIDC) : déployer une ressource
+//! (la pipeline `deploiement` est aussi celle de la page Applications), revenir en arrière, synchroniser les sauvegardes, la configuration Traefik, le compose du proxy Traefik et les crons.
 //!
 //! Chaque action est une pipeline. L'admission (`Pipeline::admit`) refuse avant toute exécution ce que la liste blanche ne permet
 //! pas (403, sans dire pourquoi) et ce qui dépasse la limite de débit (429) ; l'exécution lance l'opération du gestionnaire
@@ -230,6 +230,7 @@ fn deployment_report(
     result["valeur"] = json!(rec.value);
     result["ancienne_valeur"] = json!(rec.previous_known.then(|| rec.previous_value.clone()));
     result["deploiement_coolify"] = json!(rec.deploy_uuid);
+    result["revision"] = json!(rec.commit);
     Report {
         summary: if succeeded {
             format!("{} : {verb} en {}", rec.alias, rec.value)
@@ -279,9 +280,77 @@ impl DeployPipeline {
         vec![
             InputSpec::new("ressource", "string", true, "Alias de la ressource dans ressources.yaml."),
             InputSpec::new("valeur", "string", true, "Nouvelle valeur de la variable déclarée pour la ressource (le nom de la variable n'est pas une entrée)."),
-            InputSpec::new("cle_idempotence", "string", true, "Clé d'idempotence (1 à 128 caractères : lettres, chiffres, . _ : -) : une même clé avec les mêmes entrées rejoue le déploiement déjà demandé."),
-            InputSpec::new("rollback", "boolean", false, "Mémoriser l'ancienne valeur pour permettre un retour arrière (la variable doit l'autoriser)."),
+            InputSpec::new("cle_idempotence", "string", false, "Workflows GitHub : obligatoire (1 à 128 caractères : lettres, chiffres, . _ : -) ; une même clé avec les mêmes entrées rejoue le déploiement déjà demandé. Interface : refusée."),
+            InputSpec::new("rollback", "boolean", false, "Workflows GitHub : mémoriser l'ancienne valeur pour permettre un retour arrière (la variable doit l'autoriser). Interface : refusée."),
         ]
+    }
+
+    /// Déploiement demandé par un opérateur de l'interface (aucun jeton GitHub) : même verrou par ressource, même suivi, même rapport.
+    async fn execute_manual(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let text = |k: &str| {
+            ctx.params()
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let (alias, value) = (text("ressource"), text("valeur"));
+        let timer = ctx.begin_step("Déclenchement");
+        let id = match self
+            .gate
+            .service
+            .start_manual_with(&alias, &value, &ctx.actor(), Some(ctx))
+            .await
+        {
+            Ok(id) => {
+                ctx.end_step(
+                    timer,
+                    StepOutcome::ok(format!("variable écrite, déploiement lancé ({id})")),
+                );
+                id
+            }
+            Err(e) => {
+                let (code, status, message) = match e {
+                    DeployError::Conflict(m) | DeployError::Locked { message: m, .. } => {
+                        ("deja_en_cours", 409, m)
+                    }
+                    DeployError::ValueRejected(m) => ("valeur_refusee", 422, m),
+                    DeployError::NotFound => {
+                        ("ressource_inconnue", 404, "ressource inconnue".into())
+                    }
+                    DeployError::CoolifyUnavailable(m) => ("coolify_indisponible", 502, m),
+                    other => ("deploiement_impossible", 500, format!("{other:?}")),
+                };
+                ctx.end_step(timer, StepOutcome::failed(message.clone()));
+                return Ok(refusal(ctx, code, status, message));
+            }
+        };
+        self.follow_and_report(ctx, &id).await
+    }
+
+    /// Suit le déploiement `id` jusqu'à son état final et en dresse le rapport.
+    async fn follow_and_report(&self, ctx: &RunContext, id: &str) -> Result<Report, AppError> {
+        let timer = ctx.begin_step("Suivi du déploiement");
+        let (rec, lost) = follow_to_end(ctx, &self.gate.service, id, self.poll).await?;
+        let ok = lost.is_none() && rec.status == DeployStatus::Done;
+        ctx.end_step(
+            timer,
+            if ok {
+                StepOutcome::ok(format!(
+                    "terminé : état Coolify « {} », santé « {} »",
+                    rec.coolify_state, rec.health
+                ))
+            } else {
+                StepOutcome::failed(format!("{:?}", rec.status))
+            },
+        );
+        Ok(deployment_report(
+            ctx,
+            &self.gate.service,
+            &rec,
+            lost,
+            "déployée",
+        ))
     }
 }
 
@@ -290,8 +359,8 @@ impl Pipeline for DeployPipeline {
     fn spec(&self) -> PipelineSpec {
         PipelineSpec {
             id: DEPLOY.into(),
-            title: "Déploiement d'une ressource (workflow GitHub)".into(),
-            description: "Met à jour la variable d'une ressource Coolify de ressources.yaml, déclenche le déploiement et le suit jusqu'à la santé. Réservée aux workflows GitHub autorisés pour la ressource (dépôt, ref, environnement, workflow)."
+            title: "Déploiement d'une application".into(),
+            description: "Met à jour la variable d'une ressource Coolify de ressources.yaml, déclenche le déploiement et le suit jusqu'à la santé. Lancée depuis la page Applications (rôle opérateur) ou par un workflow GitHub autorisé pour la ressource (dépôt, ref, environnement, workflow)."
                 .into(),
             launchable: true,
             read_only: false,
@@ -300,10 +369,33 @@ impl Pipeline for DeployPipeline {
     }
 
     fn audience(&self) -> Audience {
-        Audience::Github
+        Audience::Both
+    }
+
+    /// Entrées d'un déploiement lancé depuis l'interface : alias connu, valeur conforme au motif, rien de propre aux workflows.
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        let ok = validate_inputs(&Self::inputs(), params)?;
+        let get = |k: &str| ok.get(k).and_then(Value::as_str).unwrap_or("").trim();
+        let (alias, value) = (get("ressource"), get("valeur"));
+        if ok.get("cle_idempotence").is_some() || ok.get("rollback").is_some() {
+            return Err(vec![
+                "cle_idempotence et rollback ne s'appliquent qu'aux workflows GitHub".into(),
+            ]);
+        }
+        if value.is_empty() {
+            return Err(vec!["valeur : ne peut pas être vide".into()]);
+        }
+        self.gate
+            .service
+            .check_manual(alias, value)
+            .map_err(|m| vec![m])?;
+        Ok(json!({"ressource": alias, "valeur": value}))
     }
 
     fn admit(&self, claims: Option<&Claims>, params: &Value) -> Result<Value, TaskError> {
+        let Some(_) = claims else {
+            return self.validate(params).map_err(TaskError::Invalid);
+        };
         let cl = claims_of(claims)?;
         let ok = validate_inputs(&Self::inputs(), params).map_err(TaskError::Invalid)?;
         too_large(&ok, MAX_DEPLOY)?;
@@ -327,7 +419,7 @@ impl Pipeline for DeployPipeline {
 
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
         let Some(cl) = ctx.claims().cloned() else {
-            return Ok(refusal(ctx, "non_autorise", 403, "non autorisé".into()));
+            return self.execute_manual(ctx).await;
         };
         let d: Demand = serde_json::from_value(ctx.params().clone())
             .map_err(|e| AppError::Other(format!("entrées illisibles : {e}")))?;
@@ -365,27 +457,7 @@ impl Pipeline for DeployPipeline {
             }),
         );
 
-        let timer = ctx.begin_step("Suivi du déploiement");
-        let (rec, lost) = follow_to_end(ctx, &self.gate.service, &id, self.poll).await?;
-        let ok = lost.is_none() && rec.status == DeployStatus::Done;
-        ctx.end_step(
-            timer,
-            if ok {
-                StepOutcome::ok(format!(
-                    "terminé : état Coolify « {} », santé « {} »",
-                    rec.coolify_state, rec.health
-                ))
-            } else {
-                StepOutcome::failed(format!("{:?}", rec.status))
-            },
-        );
-        Ok(deployment_report(
-            ctx,
-            &self.gate.service,
-            &rec,
-            lost,
-            "déployée",
-        ))
+        self.follow_and_report(ctx, &id).await
     }
 
     fn on_finished(&self, run: &Run) {

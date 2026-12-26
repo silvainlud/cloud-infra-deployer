@@ -45,7 +45,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     await p.screenshot({ path: C + 'applications-refus.png' });
   } else {
     const calls = await (await p.request.get(BASE + '/_calls')).json();
-    chk('tâche créée via POST /api/tasks', calls.length === 1 && calls[0].pipeline === 'deploiement-application' && calls[0].params.ressource === 'api-prod' && calls[0].params.valeur === '1.5.0');
+    chk('tâche créée via POST /api/tasks', calls.length === 1 && calls[0].pipeline === 'deploiement' && calls[0].params.ressource === 'api-prod' && calls[0].params.valeur === '1.5.0');
     chk('redirection vers l\'exécution', new URL(p.url()).pathname === '/runs/run-20260102-000000-000');
   }
   await b.close(); process.exit(ok ? 0 : 1);

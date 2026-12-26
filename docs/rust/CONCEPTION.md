@@ -41,11 +41,11 @@ registre de `main.rs`. Les pipelines actuelles :
 | `depot-synchronisation` | met à jour le clone cloud-infra lu (`DepotService::sync_now`) | aucune |
 | `confirmations-pull-request` | pull request des décisions « à confirmer » | aucune |
 | `conformite-pull-request` | pull request unique du menu Conformité | aucune |
-| `deploiement-application` | change la version d'une application de `ressources.yaml` (écrit la variable dans Coolify, déclenche le déploiement, suit la santé) ; page Applications | `ressource`, `valeur` (obligatoires, `valeur` contrôlée par le motif de la variable) |
+| `deploiement` | **pipeline unique de déploiement** : change la version d'une application de `ressources.yaml` (écrit la variable dans Coolify, déclenche le déploiement, suit la santé) ; lancée par la page Applications (session opérateur) et par l'action `deployer` (jeton OIDC) | `ressource`, `valeur` (obligatoires, `valeur` contrôlée par le motif de la variable) ; `cle_idempotence` (obligatoire pour un workflow, refusée à l'interface), `rollback` (workflow seulement) |
 
-Page **Applications** : un changement de version est la tâche `deploiement-application` (entrées contrôlées avant la ligne : alias connu, valeur conforme au motif).
+Page **Applications** : un changement de version est la tâche `deploiement` (entrées contrôlées avant la ligne : alias connu, valeur conforme au motif). La pipeline `deploiement-application` a été fusionnée dans `deploiement` : la migration SQLite 9 rattache l'historique existant au nouveau nom ; `trigger.kind` (`manual` ou `github`) distingue l'origine.
 Elle réutilise le `DeploymentService` du proxy : même verrou par ressource (un déploiement actif à la fois, GitHub ou interface), même suivi Coolify et même critère de
-santé ; le déploiement n'a pas de seconde ligne d'historique (ses traces sont recopiées dans la tâche). Le répartiteur n'exécute qu'une tâche de cette pipeline à la fois.
+santé ; le déploiement n'a pas de seconde ligne d'historique (ses traces sont recopiées dans la tâche). Le répartiteur n'exécute qu'une tâche de déploiement à la fois par ressource.
 Le service de déploiement est donc construit avant le répartiteur (`main.rs`), l'écoute GitHub n'étant servie qu'ensuite.
 
 **Tout ce qui s'exécute est une tâche**, une pipeline par action, y compris ce que lancent les workflows GitHub (voir la section suivante) : il n'existe plus
@@ -73,7 +73,7 @@ le code HTTP historique, et le rapport un constat d'erreur. Le front suit `POST 
 
 | Page | Historique (`GET /api/tasks`) | État courant (tâche de lecture, rôle lecteur) |
 |---|---|---|
-| Applications | `pipeline=deploiement-application` (le dernier changement par application : `ressource=<alias>&limit=1`) | `applications-lecture` : applications de `ressources.yaml`, version lue dans Coolify, liens ; `actif: false` + `raison` si le fichier manque |
+| Applications | `pipeline=deploiement` (le dernier changement par application : `ressource=<alias>&limit=1`) | `applications-lecture` : applications de `ressources.yaml`, version lue dans Coolify, liens ; `actif: false` + `raison` si le fichier manque |
 | Crons | `pipeline=crons-synchronisation&avec=resultat` : le résultat enregistré porte `rapport` (éléments, avertissements, échecs), sans URL de ping | aucun : les crons n'ont pas d'état hors de leurs synchronisations (le planning vit dans Healthchecks) |
 | Sauvegardes | `pipeline=sauvegardes-sync&avec=resultat` : le résultat est l'opération (éléments, échecs) | `sauvegardes-lecture` : jobs de `jobs.yaml`, état Databasus/Zerobyte, checks Healthchecks, orphelins |
 
@@ -87,7 +87,7 @@ Le contrat complet (création, lecture, résultat, entrées de chaque pipeline, 
 Le port exposé à GitHub (8081) sert les mêmes routes de tâches que l'interface, mais authentifiées par le **jeton OIDC de GitHub Actions** (RS256, JWKS en cache,
 `iss`, `aud`, `exp`/`nbf` ±60 s, `repository_owner_id` de confiance) et non par la session Keycloak : `GET /healthz`, `GET /api/pipelines`, `POST /api/tasks`,
 `GET /api/tasks/{id}` et `GET /api/tasks/{id}/result`. Rien d'autre n'y est servi. Chaque pipeline porte une **audience** : une session ne lance que les pipelines
-de l'interface, un jeton GitHub que celles des workflows (403 `non_autorise` sinon). Un jeton ne lit que les tâches lancées par son dépôt (404 sinon).
+de l'interface, un jeton GitHub que celles des workflows (403 `non_autorise` sinon) ; seule `deploiement` sert les deux publics (admission différente : revendications OIDC et liste blanche pour un workflow, motif de la variable pour la session). Un jeton ne lit que les tâches lancées par son dépôt (404 sinon).
 
 | Pipeline (workflow GitHub) | Action | Entrées | Exclusion |
 |---|---|---|---|

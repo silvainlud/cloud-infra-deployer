@@ -544,7 +544,7 @@ async fn the_list_of_github_pipelines_documents_their_inputs_and_the_ui_does_not
     assert_eq!(first["required"], true);
     assert!(first["description"].as_str().is_some_and(|d| !d.is_empty()));
     assert!(first.get("type").is_none());
-    // Côté interface : seulement les tâches d'interface, et jamais une tâche réservée aux workflows.
+    // Côté interface : les tâches d'interface et le déploiement, jamais une tâche réservée aux workflows.
     let ui = send(
         &e.ui,
         "GET",
@@ -560,13 +560,24 @@ async fn the_list_of_github_pipelines_documents_their_inputs_and_the_ui_does_not
         .iter()
         .map(|p| p["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ui_ids, ["verification-coherence"]);
+    // `deploiement` est la seule pipeline commune aux deux publics (page Applications et workflows).
+    assert_eq!(ui_ids, ["deploiement", "verification-coherence"]);
     let r = send(
         &e.ui,
         "POST",
         "/api/tasks",
         (None, Some(&e.op_cookie)),
         Some(&task("deploiement", &params("api-prod", "1", "k"))),
+    )
+    .await;
+    // Les entrées propres aux workflows (clé d'idempotence) sont refusées à la session ; une pipeline de workflow, elle, reste fermée.
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json);
+    let r = send(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.op_cookie)),
+        Some(&task("deploiement-retour-arriere", &json!({"id": "x"}))),
     )
     .await;
     assert_eq!(

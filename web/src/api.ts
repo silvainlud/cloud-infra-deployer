@@ -83,8 +83,8 @@ export const api = {
   launch: (id: string) => submitTask(id, {}),
   /** État courant des applications : tâche `applications-lecture` (ouverte au rôle lecteur). `actif: false` + `raison` sans ressources.yaml. */
   applicationsRead: () => runTask<{ actif: boolean; raison?: string | null; applications: ApplicationRead[] }>("applications-lecture"),
-  /** Changements de version : la recherche de tâches `deploiement-application`, les plus récents d'abord. */
-  deployments: () => searchTasks({ pipeline: "deploiement-application", limit: 200 }).then((r) => r.taches),
+  /** Changements de version : la recherche de tâches `deploiement`, les plus récents d'abord. */
+  deployments: () => searchTasks({ pipeline: "deploiement", limit: 200 }).then((r) => r.taches),
   submitTask,
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),

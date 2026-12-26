@@ -6,19 +6,19 @@ NOW=datetime.now(timezone.utc).replace(microsecond=0)  # les fenêtres 24 h / 7 
 PIPES=[{'id':'coherence','title':'Cohérence cloud-infra','description':'Compare reseau.yaml, les compose et Coolify','launchable':True,'read_only':True},
  {'id':'traefik-sync','title':'Synchronisation Traefik','description':'Applique les routes dynamiques','launchable':True,'read_only':False},
  {'id':'sauvegardes-sync','title':'Synchronisation des sauvegardes','description':'Databasus, Zerobyte, Healthchecks','launchable':True,'read_only':False,'inputs':[{'name':'apply','kind':'boolean','required':False,'description':'Appliquer les écarts ; absent = simulation.'},{'name':'supprimer_orphelins','kind':'boolean','required':False,'description':'Supprimer les orphelins.'}]},
- {'id':'deploiement-application','title':'Déploiement d\'une application','description':'Change la variable de version et déploie','launchable':True,'read_only':False,'inputs':[{'name':'ressource','kind':'string','required':True,'description':'Alias dans ressources.yaml.'},{'name':'valeur','kind':'string','required':True,'description':'Nouvelle valeur de la variable.'}]}]
+ {'id':'deploiement','title':'Déploiement d\'une application','description':'Change la variable de version et déploie','launchable':True,'read_only':False,'inputs':[{'name':'ressource','kind':'string','required':True,'description':'Alias dans ressources.yaml.'},{'name':'valeur','kind':'string','required':True,'description':'Nouvelle valeur de la variable.'}]}]
 def mk(i,pipe,status,mins,actor,kind):
     start=NOW-timedelta(minutes=mins)
     return {'id':'run-%03d'%i,'pipeline':pipe,'trigger':{'kind':kind,'actor':actor},'status':status,'started_at':iso(start),'finished_at':None if status=='running' else iso(start+timedelta(seconds=42)),'summary':{'succeeded':'3 étapes, aucun écart','failed':'2 constats : project/bield (erreur)','running':None,'interrupted':None}[status]}
 RUNS=[mk(1,'coherence','succeeded',5,'Ludwig','manual'),mk(2,'traefik-sync','failed',30,'github-actions','webhook'),mk(3,'sauvegardes-sync','running',1,'Ludwig','manual'),mk(4,'coherence','succeeded',240,'planificateur','schedule'),mk(5,'coherence','failed',900,'Ludwig','manual')]
 # Historique varié pour les filtres, la pagination et le bilan : 7 jours de tâches (pipelines, acteurs, origines, états, ressources).
 random.seed(7)
-_P=['coherence','traefik-sync','sauvegardes-sync','deploiement-application','crons-synchronisation']
+_P=['coherence','traefik-sync','sauvegardes-sync','deploiement','crons-synchronisation']
 _A=[('Ludwig','manual'),('Alice','manual'),('github-actions','github'),('planificateur','schedule'),('silvainlud/api','github')]
 for _i in range(6,50):
     _pipe=random.choice(_P); _a,_k=random.choice(_A); _st=random.choices(['succeeded','failed','interrupted'],[7,2,1])[0]
     _r=mk(_i,_pipe,_st,random.randint(10,7*24*60-60),_a,_k)
-    if _pipe=='deploiement-application':
+    if _pipe=='deploiement':
         _r['params']={'ressource':random.choice(['api-prod','hub','keycloak']),'valeur':'1.%d'%_i}; _r['summary']='déploiement de %s'%_r['params']['ressource']
     if _st=='interrupted': _r['summary']='interrompue par un redémarrage'
     RUNS.append(_r)

@@ -9,8 +9,7 @@ mod resume;
 mod service;
 
 pub use application_pipeline::{
-    DeployApplicationPipeline, ReadApplicationsPipeline, UnlockPipeline, DEPLOY_APPLICATION,
-    READ_APPLICATIONS, UNLOCK,
+    ReadApplicationsPipeline, UnlockPipeline, READ_APPLICATIONS, UNLOCK,
 };
 pub use diagnostic::diagnose_resource;
 pub use ports::{

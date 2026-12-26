@@ -32,13 +32,13 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('entrées attendues listées', (await fiche.locator('[data-testid=entree-attendue]').count()) === 2);
   await p.getByTestId('entrees-coherence').locator('summary').click(); await p.waitForTimeout(250);
   chk('pipeline sans entrée', /aucune entrée/.test(await p.getByTestId('entrees-coherence').innerText()));
-  const dep = p.getByTestId('entrees-deploiement-application');
+  const dep = p.getByTestId('entrees-deploiement');
   await dep.locator('summary').click(); await p.waitForTimeout(250);
   const corps = JSON.parse(await dep.getByTestId('corps-exemple').innerText());
-  chk('corps d\'exemple : pipeline et entrées obligatoires', corps.pipeline === 'deploiement-application' && Object.keys(corps.params).join() === 'ressource,valeur');
+  chk('corps d\'exemple : pipeline et entrées obligatoires', corps.pipeline === 'deploiement' && Object.keys(corps.params).join() === 'ressource,valeur');
   await dep.getByTestId('copier-corps').click();
   const clip = await p.evaluate(() => navigator.clipboard.readText()).catch(() => null);
-  chk('corps copié', clip === null || JSON.parse(clip).pipeline === 'deploiement-application');
+  chk('corps copié', clip === null || JSON.parse(clip).pipeline === 'deploiement');
   chk('pipeline à entrées obligatoires sans bouton Lancer', (await p.getByTestId('pipelines-a-entrees').getByRole('button', { name: /Lancer/ }).count()) === 0);
   await p.screenshot({ path: C + 'entrees-fiche.png', fullPage: true });
   await b.close(); process.exit(ok ? 0 : 1);

@@ -1,4 +1,4 @@
-//! Pipeline `deploiement-application` : changement de version d'une application depuis l'interface, via le répartiteur de tâches.
+//! Pipeline `deploiement` : changement de version d'une application depuis l'interface, via le répartiteur de tâches.
 
 use chrono::Utc;
 use deployer_application::deploy::fakes::*;
@@ -50,7 +50,7 @@ fn env() -> Env {
         })
         .unwrap(),
     );
-    let mut pipeline = DeployApplicationPipeline::new(service.clone());
+    let mut pipeline = github_pipelines::DeployPipeline::new(service.clone());
     pipeline.poll = Duration::from_millis(5);
     let runs = RunService::new(
         PipelineRegistry::default().with(Arc::new(pipeline)),
@@ -102,7 +102,11 @@ async fn les_entrees_sont_validees_avant_la_creation_de_la_ligne() {
             "entrée inconnue : x",
         ),
     ] {
-        match e.runs.submit(DEPLOY_APPLICATION, operator(), params).await {
+        match e
+            .runs
+            .submit(github_pipelines::DEPLOY, operator(), params)
+            .await
+        {
             Err(TaskError::Invalid(p)) => {
                 assert!(p.join(" ").contains(attendu), "{p:?} / {attendu}")
             }
@@ -123,7 +127,7 @@ async fn deploiement_reussi_trace_et_resultat() {
     let id = e
         .runs
         .submit(
-            DEPLOY_APPLICATION,
+            github_pipelines::DEPLOY,
             operator(),
             json!({"ressource": "api-prod", "valeur": " 2.0 "}),
         )
@@ -150,7 +154,7 @@ async fn deploiement_reussi_trace_et_resultat() {
     // une seule ligne d'historique : la tâche, pas un second run « deploiement »
     let all = e.history.0.lock().unwrap();
     assert!(
-        all.iter().all(|r| r.pipeline == DEPLOY_APPLICATION),
+        all.iter().all(|r| r.pipeline == github_pipelines::DEPLOY),
         "{:?}",
         all.iter().map(|r| &r.pipeline).collect::<Vec<_>>()
     );
@@ -163,7 +167,7 @@ async fn deploiement_echoue_si_coolify_echoue() {
     let id = e
         .runs
         .submit(
-            DEPLOY_APPLICATION,
+            github_pipelines::DEPLOY,
             operator(),
             json!({"ressource": "api-prod", "valeur": "2.0"}),
         )
@@ -173,7 +177,7 @@ async fn deploiement_echoue_si_coolify_echoue() {
     assert_eq!(run.status, RunStatus::Failed);
     let rep = run.report.unwrap();
     assert!(rep.findings.iter().any(|f| f.code == "deploiement-echec"));
-    assert_eq!(rep.result["statut"], "failed");
+    assert_eq!(rep.result["statut"], "echec");
 }
 
 #[tokio::test]
@@ -187,7 +191,7 @@ async fn refus_si_un_deploiement_est_deja_actif() {
     let id = e
         .runs
         .submit(
-            DEPLOY_APPLICATION,
+            github_pipelines::DEPLOY,
             operator(),
             json!({"ressource": "api-prod", "valeur": "3.0"}),
         )

@@ -77,7 +77,7 @@ fn boot(path: &std::path::Path, coolify: &Arc<FakeCoolify>, version: &str) -> Bo
             probe: Arc::new(Healthz(Mutex::new(version.into()))),
         }),
     );
-    let mut deploy = DeployApplicationPipeline::new(service.clone());
+    let mut deploy = github_pipelines::DeployPipeline::new(service.clone());
     deploy.poll = Duration::from_millis(5);
     let runs = RunService::new(
         PipelineRegistry::default()
@@ -133,7 +133,7 @@ fn first_process_killed_after_trigger(
         let id = b
             .runs
             .submit(
-                DEPLOY_APPLICATION,
+                github_pipelines::DEPLOY,
                 operator(),
                 json!({"ressource": "deployer", "valeur": "v1.1.0"}),
             )
@@ -212,7 +212,7 @@ fn killed_then_restarted_on_the_new_version_the_task_succeeds() {
         let run = settled(&b, &id).await;
         assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.report);
         let rep = run.report.unwrap();
-        assert_eq!(rep.result["statut"], "done");
+        assert_eq!(rep.result["statut"], "termine");
         assert_eq!(rep.result["valeur"], "v1.1.0");
         assert_eq!(rep.result["ancienne_valeur"], "v1.0.0");
         assert!(rep
@@ -230,7 +230,7 @@ fn killed_then_restarted_on_the_new_version_the_task_succeeds() {
         assert!(b
             .runs
             .submit(
-                DEPLOY_APPLICATION,
+                github_pipelines::DEPLOY,
                 operator(),
                 json!({"ressource": "deployer", "valeur": "v1.2.0"})
             )
@@ -278,7 +278,7 @@ fn killed_then_coolify_failed_the_task_fails() {
         b.runs.resume_pending().await.unwrap();
         let run = settled(&b, &id).await;
         assert_eq!(run.status, RunStatus::Failed);
-        assert_eq!(run.report.unwrap().result["statut"], "failed");
+        assert_eq!(run.report.unwrap().result["statut"], "echec");
     });
 }
 
@@ -295,7 +295,7 @@ fn another_task_killed_without_checkpoint_becomes_interrupted_and_frees_the_lock
         let id = b
             .runs
             .submit(
-                DEPLOY_APPLICATION,
+                github_pipelines::DEPLOY,
                 operator(),
                 json!({"ressource": "autre", "valeur": "2"}),
             )
@@ -354,7 +354,7 @@ fn a_graceful_stop_interrupts_running_tasks_but_not_the_one_waiting_for_its_resu
         let autre = b
             .runs
             .submit(
-                DEPLOY_APPLICATION,
+                github_pipelines::DEPLOY,
                 operator(),
                 json!({"ressource": "autre", "valeur": "2"}),
             )
@@ -363,12 +363,12 @@ fn a_graceful_stop_interrupts_running_tasks_but_not_the_one_waiting_for_its_resu
         let moi = b
             .runs
             .submit(
-                DEPLOY_APPLICATION,
+                github_pipelines::DEPLOY,
                 operator(),
-                json!({"ressource": "deployer", "valeur": "v1.1.0"}),
+                json!({"ressource": "autre", "valeur": "3"}),
             )
             .await;
-        // une seule tâche de cette pipeline à la fois : la seconde est refusée avec la tâche détentrice nommée
+        // une seule tâche de déploiement à la fois par ressource : la seconde est refusée avec la tâche détentrice nommée
         let msg = moi.unwrap_err().to_string();
         assert!(msg.contains(&autre) && msg.contains("/runs/"), "{msg}");
         let n = b.runs.interrupt_running("arrêt du service demandé").await;
@@ -395,7 +395,7 @@ fn unlock_interrupts_the_holder_frees_the_lock_and_is_traced() {
         let held = b
             .runs
             .submit(
-                DEPLOY_APPLICATION,
+                github_pipelines::DEPLOY,
                 operator(),
                 json!({"ressource": "autre", "valeur": "2"}),
             )

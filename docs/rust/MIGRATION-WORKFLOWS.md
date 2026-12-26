@@ -35,6 +35,8 @@ Côté autorisation, **rien à changer** dans `config/ressources.yaml` pour la m
 
 À vérifier dans `ressources.yaml` : `depots` doit être le nom **réel** du dépôt tel que GitHub le met dans le claim `repository` (aujourd'hui `silvainlud/riftbound-tracker-api`, `…-react`, `…-batch` et `Silvain-EU-Riftbound-Tracker/riftbound-tracker-mcp`). Si un dépôt a été transféré dans l'organisation `Silvain-EU-Riftbound-Tracker`, la liste doit suivre, sinon 403 quel que soit le tag. Le workflow `riftbound-batch` est aussi limité par `crons.workflows: [.github/workflows/ci.yml@refs/heads/main]`.
 
+**Déploiement : une seule pipeline.** `deploiement` sert à la fois l'action `deployer` et la page Applications ; l'ancienne `deploiement-application` (page Applications) a disparu. Aucun changement pour les workflows enfants : l'action, ses entrées, ses sorties et le chemin `POST /api/tasks` (`"pipeline": "deploiement"`) sont inchangés. Seuls les scripts qui interrogeaient `GET /api/tasks?pipeline=deploiement-application` doivent filtrer sur `pipeline=deploiement` (l'historique existant est rattaché à `deploiement` par la migration SQLite 9 ; `origine=github` ou `origine=manual` sépare les deux sources). Le champ `statut` du résultat d'un déploiement lancé depuis l'interface prend les valeurs françaises de la pipeline GitHub (`termine`, `echec`…).
+
 Pipelines appelées par chaque action (visibles dans l'interface, onglet Pipelines) : `deployer` → `deploiement` (et `deploiement-retour-arriere` pour le rollback), `crons` → `crons-synchronisation`, `sauvegardes` → `sauvegardes-synchronisation`, `traefik` → `traefik-synchronisation`, `traefik-proxy` → `traefik-proxy`.
 
 ## 3. Avant / après (dépôt enfant type)

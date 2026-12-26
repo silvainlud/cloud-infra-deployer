@@ -324,7 +324,7 @@ async fn serve() {
         })
     };
     // Proxy de déploiement GitHub : activé quand le dépôt lu contient `ressources.yaml`. Démarré avant le répartiteur, car le service de
-    // déploiement sert aussi la pipeline `deploiement-application` (page Applications) : un seul verrou par ressource pour les deux entrées.
+    // déploiement sert aussi les déploiements de la page Applications : un seul verrou par ressource pour les deux entrées.
     // Fichier absent ou invalide : le service démarre quand même, sans proxy, et la page Applications dit pourquoi.
     let resources_file = deployer_web::gateway_config::resources_file_in(&cfg.infra_dir);
     let traefik_file = deployer_web::gateway_config::traefik_file_in(&cfg.infra_dir);
@@ -408,11 +408,8 @@ async fn serve() {
     ));
     if let Some(g) = &gateway {
         use deployer_application::deploy::github_pipelines as gh;
-        // Déploiement depuis la page Applications (session de l'interface) ; l'identique pour les workflows GitHub plus bas.
+        // Une seule pipeline de déploiement (`deploiement`) : lancée par la page Applications (session) ou par un workflow GitHub (jeton OIDC).
         pipelines = pipelines
-            .with(Arc::new(
-                deployer_application::deploy::DeployApplicationPipeline::new(g.service.clone()),
-            ))
             .with(Arc::new(deployer_application::deploy::UnlockPipeline {
                 service: g.service.clone(),
             }))

@@ -229,12 +229,14 @@ impl RunService {
         } else {
             Audience::Interface
         };
-        if pipeline.audience() != expected {
+        if !pipeline.audience().serves(expected) {
             return Err(TaskError::Forbidden(match expected {
                 Audience::Github => {
                     "cette tâche n'est pas lançable depuis un workflow GitHub".into()
                 }
-                Audience::Interface => "cette tâche est réservée aux workflows GitHub".into(),
+                Audience::Interface | Audience::Both => {
+                    "cette tâche est réservée aux workflows GitHub".into()
+                }
             }));
         }
         // 2. admission : droits, limite de débit, validation des entrées

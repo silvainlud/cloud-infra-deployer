@@ -274,11 +274,20 @@ pub fn parallel_key(id: &str) -> String {
     )
 }
 
-/// Qui peut soumettre une tâche : la session de l'interface, ou un workflow GitHub (jeton OIDC, revendications épinglées).
+/// Qui peut soumettre une tâche : la session de l'interface, ou un workflow GitHub (jeton OIDC, revendications épinglées), ou les deux
+/// (le déploiement : même pipeline, admission différente selon l'appelant).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Audience {
     Interface,
     Github,
+    Both,
+}
+
+impl Audience {
+    /// La pipeline de ce public peut être lancée par `caller` (`Interface` ou `Github`).
+    pub fn serves(self, caller: Audience) -> bool {
+        self == Audience::Both || self == caller
+    }
 }
 
 #[async_trait]
@@ -409,7 +418,7 @@ impl PipelineRegistry {
     pub fn specs_for(&self, audience: Audience) -> Vec<PipelineSpec> {
         self.items
             .iter()
-            .filter(|p| p.audience() == audience)
+            .filter(|p| p.audience().serves(audience))
             .map(|p| p.spec())
             .collect()
     }

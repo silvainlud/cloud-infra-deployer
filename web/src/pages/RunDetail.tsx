@@ -106,7 +106,7 @@ function ReportTabs({ r, tab, setTab, picked, setPicked }: { r: Run; tab: Tab; s
 }
 
 /** Types de tâche qui prennent le verrou d'une ressource (un seul déploiement actif par ressource). */
-const DEPLOY_TASKS = ["deploiement", "deploiement-application"];
+const DEPLOY_TASKS = ["deploiement"];
 
 /** Ce que la tâche dit d'elle-même quand elle ne suit pas le cours normal : interruption (cause), attente de reprise, verrou tenu. */
 function Notices({ r, me }: { r: Run; me: Me }) {
