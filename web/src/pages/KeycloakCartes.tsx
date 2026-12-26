@@ -145,7 +145,6 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [], admi
               : <span className="text-xs text-base-content/50" data-testid="ressource-liee">Aucune ressource liée</span>}
             {famille === "non_lie" && (
               <div className="flex items-center gap-1.5 shrink-0">
-                <span className="tooltip tooltip-left" data-tip="Suppression indisponible : l'écriture n'existe pas encore"><button className="btn btn-sm btn-ghost btn-square" disabled aria-label={`Supprimer ${l.client.client_id} (indisponible)`}><Trash2 size={14} /></button></span>
                 {peutLier
                   ? <button className="btn btn-sm btn-primary btn-soft" onClick={onLier} data-testid={`lier-${l.client.client_id}`}><Link2 size={14} /> Lier</button>
                   : <span className="tooltip tooltip-left" data-tip="Droit opérateur Keycloak requis"><button className="btn btn-sm btn-soft" disabled><Link2 size={14} /> Lier</button></span>}
