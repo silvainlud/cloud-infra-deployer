@@ -75,6 +75,7 @@ struct Env {
     lecteur: String,
     op_deployer: String,
     op_keycloak: String,
+    admin_keycloak: String,
 }
 
 fn qui(n: &str, groups: &[&str]) -> Identity {
@@ -88,6 +89,10 @@ fn qui(n: &str, groups: &[&str]) -> Identity {
 }
 
 fn env(mode: Mode) -> Env {
+    env_avec(mode, 600_000)
+}
+
+fn env_avec(mode: Mode, reauth_s: u64) -> Env {
     let mut dozzle = client("dozzle");
     dozzle.attributs.insert(ATTR_GERE.into(), "true".into());
     dozzle.attributs.insert(ATTR_ID.into(), "dozzle".into());
@@ -136,6 +141,7 @@ fn env(mode: Mode) -> Env {
         audit: Arc::new(MemAudit::default()),
         brouillon,
         suivi,
+        reauth: std::time::Duration::from_millis(reauth_s),
         policy: KeycloakPolicy {
             operator_groups: vec!["deployer-keycloak".into()],
             admin_groups: vec!["deployer-keycloak-admin".into()],
@@ -201,6 +207,11 @@ fn env(mode: Mode) -> Env {
         qui("kc", &["deployer-keycloak"]),
         Some(Role::Viewer),
     );
+    let admin_keycloak = mk(
+        &sessions,
+        qui("adm", &["deployer-keycloak-admin"]),
+        Some(Role::Viewer),
+    );
     let repo = Arc::new(Repo);
     let mut state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
@@ -232,6 +243,7 @@ fn env(mode: Mode) -> Env {
         lecteur,
         op_deployer,
         op_keycloak,
+        admin_keycloak,
     }
 }
 
@@ -587,4 +599,34 @@ async fn mode_off_refuse_et_les_routes_exigent_une_session() {
         let (s, _) = envoyer(&e.ui, "GET", uri, (None, None), None).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED, "{uri}");
     }
+}
+
+#[tokio::test]
+async fn adoption_et_suppression_exigent_une_connexion_recente() {
+    let e = env_avec(Mode::Ecriture, 5);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    for p in ["keycloak-adoption", "keycloak-suppression"] {
+        let (s, r) = lancer(
+            &e,
+            &e.admin_keycloak,
+            p,
+            json!({"realm": "Silvain.Eu", "client_id": "bield", "confirmation": "bield"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{p} {r}");
+        assert_eq!(r["code"], "validation_supplementaire_requise", "{r}");
+    }
+    // les autres pipelines Keycloak n'exigent pas de nouvelle connexion
+    let (s, _) = lancer(&e, &e.admin_keycloak, "keycloak-plan", json!({})).await;
+    assert_eq!(s, StatusCode::OK);
+    // connexion récente : l'action est admise (puis refusée par le service : pas d'écriture montée ici)
+    let e = env(Mode::Ecriture);
+    let (s, _) = lancer(
+        &e,
+        &e.admin_keycloak,
+        "keycloak-adoption",
+        json!({"realm": "Silvain.Eu", "client_id": "bield"}),
+    )
+    .await;
+    assert_ne!(s, StatusCode::FORBIDDEN);
 }

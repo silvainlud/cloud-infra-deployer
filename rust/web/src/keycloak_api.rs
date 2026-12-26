@@ -38,6 +38,8 @@ pub struct KeycloakWeb {
     pub audit: Arc<dyn AuditStore>,
     pub suivi: Arc<ComplianceService>,
     pub policy: KeycloakPolicy,
+    /// Ancienneté maximale de la connexion pour adopter ou supprimer un client (ré-authentification récente).
+    pub reauth: std::time::Duration,
 }
 
 fn liste(valeur: Option<String>, defaut: &str) -> Vec<String> {
@@ -104,6 +106,12 @@ pub fn build(
         brouillon,
         audit,
         suivi,
+        reauth: std::time::Duration::from_secs(
+            60 * env("DEPLOYER_KEYCLOAK_REAUTH_MINUTES")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|m| *m > 0)
+                .unwrap_or(10),
+        ),
         policy: KeycloakPolicy {
             operator_groups: liste(
                 env("DEPLOYER_KEYCLOAK_OPERATOR_GROUPS"),
@@ -157,6 +165,44 @@ fn role_keycloak(st: &Shared, s: &Session) -> Option<KeycloakRole> {
         return Some(KeycloakRole::Admin);
     }
     kc.policy.role_for(&s.identity)
+}
+
+/// Validation supplémentaire (§5.3) : adopter ou supprimer un client exige une connexion récente. Au-delà, `403
+/// validation_supplementaire_requise` : l'interface renvoie vers `/auth/login?reauth=1` (nouvelle saisie des identifiants). Sans OIDC
+/// (développement local), la connexion est considérée récente.
+pub(crate) fn exiger_reauth(
+    st: &Shared,
+    headers: &axum::http::HeaderMap,
+    pipeline: &str,
+) -> Result<(), ApiError> {
+    use deployer_domain::keycloak::{PIPELINE_ADOPTION, PIPELINE_SUPPRESSION};
+    if pipeline != PIPELINE_ADOPTION && pipeline != PIPELINE_SUPPRESSION {
+        return Ok(());
+    }
+    let Some(kc) = st.operations.keycloak.as_ref() else {
+        return Ok(());
+    };
+    if matches!(st.auth, crate::auth::AuthMode::Dev(_)) {
+        return Ok(());
+    }
+    let age = crate::auth::cookie_value(
+        headers
+            .get(axum::http::header::COOKIE)
+            .and_then(|v| v.to_str().ok()),
+        crate::auth::COOKIE,
+    )
+    .and_then(|id| st.sessions.age(&id));
+    match age {
+        Some(a) if a <= kc.reauth => Ok(()),
+        _ => Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "validation_supplementaire_requise",
+            format!(
+                "action sensible : reconnectez-vous (connexion de moins de {} minutes requise)",
+                kc.reauth.as_secs() / 60
+            ),
+        )),
+    }
 }
 
 /// Droit de lancer une pipeline Keycloak : refus par défaut.

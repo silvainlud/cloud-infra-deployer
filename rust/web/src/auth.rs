@@ -63,6 +63,15 @@ impl Sessions {
             .map(|(s, _)| s.clone())
     }
 
+    /// Âge de la session = temps écoulé depuis la connexion (une session n'est jamais prolongée : se reconnecter en crée une nouvelle).
+    pub fn age(&self, id: &str) -> Option<Duration> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|(_, t)| t.elapsed())
+    }
+
     pub fn destroy(&self, id: &str) {
         self.sessions.lock().unwrap().remove(id);
     }

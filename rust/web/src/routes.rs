@@ -240,6 +240,8 @@ async fn healthz(State(st): State<Shared>) -> Json<serde_json::Value> {
 #[derive(Deserialize)]
 struct LoginQuery {
     next: Option<String>,
+    /// `1` : force une nouvelle saisie des identifiants (ré-authentification avant une action sensible).
+    reauth: Option<String>,
 }
 
 async fn login(State(st): State<Shared>, Query(q): Query<LoginQuery>) -> Response {
@@ -258,7 +260,11 @@ async fn login(State(st): State<Shared>, Query(q): Query<LoginQuery>) -> Respons
             h.insert(header::SET_COOKIE, session_cookie(&id, 8 * 3600, false));
             (h, Redirect::to(next.as_deref().unwrap_or("/"))).into_response()
         }
-        AuthMode::Oidc(c) => match c.begin().await {
+        AuthMode::Oidc(c) => match if q.reauth.as_deref() == Some("1") {
+            c.begin_reauth().await
+        } else {
+            c.begin().await
+        } {
             Ok((url, pending)) => {
                 st.sessions.remember_login(pending);
                 let mut h = HeaderMap::new();

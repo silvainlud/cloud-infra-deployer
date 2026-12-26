@@ -135,6 +135,7 @@ async fn submit(
     let actor = if let Some(need) = deployer_domain::keycloak::requirement(&req.pipeline) {
         // Pipelines Keycloak : droits propres (groupes dédiés), distincts du rôle opérateur historique.
         crate::keycloak_api::authorize(&st, &s, need)?;
+        crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
         actor_of(&s)
     } else if st.runs.open_to_viewers(&req.pipeline)
         && s.role.is_some_and(|r| r.allows(Action::View))

@@ -97,6 +97,15 @@ impl OidcClient {
 
     /// URL de redirection vers Keycloak et valeurs à conserver côté serveur jusqu'au retour.
     pub async fn begin(&self) -> Result<(String, PendingLogin), OidcError> {
+        self.begin_avec(false).await
+    }
+
+    /// Nouvelle authentification forcée (`prompt=login`, `max_age=0`) : ré-authentification récente avant une action sensible.
+    pub async fn begin_reauth(&self) -> Result<(String, PendingLogin), OidcError> {
+        self.begin_avec(true).await
+    }
+
+    async fn begin_avec(&self, reauth: bool) -> Result<(String, PendingLogin), OidcError> {
         let d = self.discovery().await?;
         let pending = PendingLogin {
             state: random_b64(24),
@@ -115,6 +124,11 @@ impl OidcClient {
             .append_pair("nonce", &pending.nonce)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
+        if reauth {
+            url.query_pairs_mut()
+                .append_pair("prompt", "login")
+                .append_pair("max_age", "0");
+        }
         Ok((url.to_string(), pending))
     }
 
