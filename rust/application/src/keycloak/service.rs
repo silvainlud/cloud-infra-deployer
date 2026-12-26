@@ -45,6 +45,12 @@ pub enum LienError {
     PlanPerime,
     #[error("{n} changements dépassent le seuil de {seuil} : confirmation forte requise")]
     ConfirmationRequise { n: usize, seuil: usize },
+    #[error("{deja} écriture(s) sur 24 h + {n} dépassent le plafond de {plafond} : confirmation forte requise")]
+    PlafondJournalier {
+        deja: usize,
+        n: usize,
+        plafond: usize,
+    },
     #[error("écriture interrompue après {} changement(s) ; échec : {echec}", .fait.len())]
     EcritureEchouee { fait: Vec<String>, echec: String },
     #[error("configuration invalide : {}", .0.join(" ; "))]
@@ -73,6 +79,7 @@ impl LienError {
             LienError::PlanDejaApplique => "plan_deja_applique",
             LienError::PlanPerime => "plan_perime",
             LienError::ConfirmationRequise { .. } => "confirmation_requise",
+            LienError::PlafondJournalier { .. } => "plafond_journalier",
             LienError::EcritureEchouee { .. } => "ecriture_echouee",
             LienError::FichierNonModifiable(_) => "fichier_non_modifiable",
             LienError::Keycloak(_) => "keycloak_indisponible",
@@ -92,6 +99,7 @@ impl LienError {
             | LienError::PlanDejaApplique
             | LienError::PlanPerime
             | LienError::ConfirmationRequise { .. }
+            | LienError::PlafondJournalier { .. }
             | LienError::FichierNonModifiable(_) => 409,
             LienError::RealmNonCouvert(_) | LienError::RessourceInconnue(_) => 422,
             LienError::ClientIntrouvable(_) => 404,
@@ -415,6 +423,7 @@ impl KeycloakService {
             gerees,
             prot,
             seuil: central.validation_supplementaire.clients_modifies_plus_de as usize,
+            par_jour: central.validation_supplementaire.ecritures_par_jour as usize,
         })
     }
 
@@ -456,6 +465,20 @@ impl KeycloakService {
                 n,
                 seuil: frais.seuil,
             });
+        }
+        // plafond journalier : une validation supplémentaire, jamais un blocage
+        let ecrites = self.ecriture.as_ref().map(|(_, a)| a.clone());
+        if let Some(a) = &ecrites {
+            let deja = a
+                .ecritures_depuis(self.clock.now() - chrono::Duration::hours(24))
+                .map_err(|e| LienError::Interne(e.to_string()))?;
+            if deja + n > frais.par_jour && !confirmation_forte {
+                return Err(LienError::PlafondJournalier {
+                    deja,
+                    n,
+                    plafond: frais.par_jour,
+                });
+            }
         }
         let interne = |e: crate::AppError| LienError::Interne(e.to_string());
         let note = |action: &str, realm: &str, client: &str, diff: String, resultat: String| {
@@ -681,6 +704,7 @@ struct Calcul {
     gerees: Vec<(String, ClientDecl)>,
     prot: Protections,
     seuil: usize,
+    par_jour: usize,
 }
 
 /// Changement du dépôt qui lie un client : fichier cible, entrée ajoutée, contenu complet et diff.

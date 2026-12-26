@@ -74,6 +74,9 @@ impl ConfigSource for FakeConfigSource {
     }
 }
 
+/// Actions d'écriture comptées par le plafond journalier.
+pub const ACTIONS_ECRITURE: &[&str] = &["creer", "mettre_a_jour", "adopter", "supprimer"];
+
 /// Faux écrivain : enregistre les appels ; peut échouer sur un `client_id` donné.
 #[derive(Default)]
 pub struct FakeWriter {
@@ -143,6 +146,19 @@ impl AuditStore for MemAudit {
     }
     fn verifier(&self) -> Result<Result<(), i64>, AppError> {
         Ok(verifier_chaine(&self.0.lock().unwrap()))
+    }
+    fn ecritures_depuis(&self, depuis: chrono::DateTime<chrono::Utc>) -> Result<usize, AppError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| {
+                e.entree.at >= depuis
+                    && e.entree.resultat == "ok"
+                    && ACTIONS_ECRITURE.contains(&e.entree.action.as_str())
+            })
+            .count())
     }
 }
 

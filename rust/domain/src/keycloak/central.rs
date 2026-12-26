@@ -49,10 +49,17 @@ pub struct Seuils {
     pub clients_modifies_plus_de: u32,
     #[serde(default = "un")]
     pub suppressions_plus_de: u32,
+    /// Plafond d'écritures réussies (clients créés, modifiés, adoptés, supprimés) sur 24 h glissantes : au-delà, confirmation forte
+    /// (jamais un blocage).
+    #[serde(default = "cinquante")]
+    pub ecritures_par_jour: u32,
 }
 
 fn dix() -> u32 {
     10
+}
+fn cinquante() -> u32 {
+    50
 }
 fn un() -> u32 {
     1
@@ -63,6 +70,7 @@ impl Default for Seuils {
         Seuils {
             clients_modifies_plus_de: 10,
             suppressions_plus_de: 1,
+            ecritures_par_jour: 50,
         }
     }
 }

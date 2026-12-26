@@ -95,6 +95,8 @@ pub trait AuditStore: Send + Sync {
     fn dernieres(&self, limite: usize) -> Result<Vec<EntreeAudit>, AppError>;
     /// Vérifie le chaînage complet ; `Err(id)` : première entrée altérée.
     fn verifier(&self) -> Result<Result<(), i64>, AppError>;
+    /// Écritures réussies (création, mise à jour, adoption, suppression) depuis `depuis` : base du plafond journalier.
+    fn ecritures_depuis(&self, depuis: chrono::DateTime<chrono::Utc>) -> Result<usize, AppError>;
 }
 
 /// Lecture du secret d'un client **géré** (jamais d'un autre type de client). Le secret n'existe qu'en mémoire, le temps d'une écriture.

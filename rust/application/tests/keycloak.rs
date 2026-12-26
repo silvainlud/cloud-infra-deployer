@@ -740,3 +740,46 @@ async fn le_plan_et_son_etat_applique_survivent_a_un_redemarrage() {
         LienError::PlanDejaApplique
     );
 }
+
+#[tokio::test]
+async fn le_plafond_journalier_demande_une_confirmation_forte_sans_bloquer() {
+    let e = prepare(Mode::Ecriture);
+    // 49 écritures réussies dans les dernières 24 h ; le plan en ajoute 2 : 51 > 50
+    for i in 0..49 {
+        e.audit
+            .ajouter(&deployer_domain::keycloak::NouvelleEntree {
+                at: chrono::Utc::now() - chrono::Duration::hours(1),
+                acteur: "x".into(),
+                role: "op".into(),
+                action: "mettre_a_jour".into(),
+                realm: "R".into(),
+                client_id: format!("c{i}"),
+                diff_redige: String::new(),
+                resultat: "ok".into(),
+                plan: String::new(),
+            })
+            .unwrap();
+    }
+    let p = e.service.planifier().await.unwrap();
+    assert!(matches!(
+        e.service
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::PlafondJournalier {
+            deja: 49,
+            n: 2,
+            plafond: 50
+        }
+    ));
+    assert!(e.writer.appels().is_empty());
+    // avec la confirmation forte, l'écriture n'est pas bloquée
+    assert_eq!(
+        e.service
+            .appliquer(&p.empreinte, true, "x", "op")
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}

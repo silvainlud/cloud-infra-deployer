@@ -23,6 +23,7 @@ export default function KeycloakPlan({ peut, mode, admin }: { peut: boolean; mod
   };
   const [saisie, setSaisie] = useState("");
   const [forte, setForte] = useState(false);
+  const [besoinForte, setBesoinForte] = useState(false);
   const [applique, setApplique] = useState<string[]>();
   const [audit, setAudit] = useState<Awaited<ReturnType<typeof keycloakApi.audit>>>();
   const nb = plan ? plan.lignes.filter((l) => l.action === "creer" || l.action === "mettre_a_jour").length : 0;
@@ -30,7 +31,7 @@ export default function KeycloakPlan({ peut, mode, admin }: { peut: boolean; mod
     if (!plan) return;
     setCalcul(true); setErreur(undefined);
     try { const r = await keycloakApi.appliquer(plan.empreinte, forte); setApplique(r.appliques); setPlan(undefined); setSaisie(""); if (admin) setAudit(await keycloakApi.audit()); }
-    catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); } finally { setCalcul(false); }
+    catch (e) { if (e instanceof ApiError && (e.code === "plafond_journalier" || e.code === "confirmation_requise")) setBesoinForte(true); setErreur(e instanceof ApiError ? e.message : (e as Error).message); } finally { setCalcul(false); }
   };
   const expire = plan ? new Date(plan.expire_a).getTime() <= Date.now() : false;
   return (
@@ -68,8 +69,8 @@ export default function KeycloakPlan({ peut, mode, admin }: { peut: boolean; mod
                   <label className="block">Tapez les 8 premiers caractères de l'empreinte (<code>{plan.empreinte.slice(0, 8)}</code>) pour confirmer
                     <input className="input input-sm input-bordered w-full sm:max-w-xs mt-1 font-mono" value={saisie} onChange={(e) => setSaisie(e.target.value.trim())} data-testid="plan-confirmation" />
                   </label>
-                  {nb > 10 && <label className="flex items-center gap-2"><input type="checkbox" className="checkbox checkbox-sm" checked={forte} onChange={(e) => setForte(e.target.checked)} data-testid="plan-forte" />Confirmation forte : plus de 10 changements</label>}
-                  <button className="btn btn-sm btn-warning" disabled={!peut || calcul || expire || saisie !== plan.empreinte.slice(0, 8) || (nb > 10 && !forte)} onClick={() => void appliquer()} data-testid="appliquer-plan">Appliquer le plan</button>
+                  {(nb > 10 || besoinForte) && <label className="flex items-center gap-2"><input type="checkbox" className="checkbox checkbox-sm" checked={forte} onChange={(e) => setForte(e.target.checked)} data-testid="plan-forte" />Confirmation forte : seuil de changements ou plafond journalier dépassé</label>}
+                  <button className="btn btn-sm btn-warning" disabled={!peut || calcul || expire || saisie !== plan.empreinte.slice(0, 8) || ((nb > 10 || besoinForte) && !forte)} onClick={() => void appliquer()} data-testid="appliquer-plan">Appliquer le plan</button>
                 </div>
               )
               : <p className="text-xs text-base-content/60" data-testid="plan-lecture">Mode {mode} : l'application est désactivée (DEPLOYER_KEYCLOAK_MODE=ecriture requis, réglé dans Coolify).</p>

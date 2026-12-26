@@ -90,6 +90,19 @@ impl AuditStore for SqliteKcAudit {
         )
     }
 
+    fn ecritures_depuis(&self, depuis: chrono::DateTime<chrono::Utc>) -> Result<usize, AppError> {
+        let n: i64 = self
+            .db
+            .lock()
+            .query_row(
+                "SELECT COUNT(*) FROM kc_audit WHERE at >= ?1 AND resultat = 'ok' AND action IN ('creer','mettre_a_jour','adopter','supprimer')",
+                [ts(depuis)],
+                |r| r.get(0),
+            )
+            .map_err(se)?;
+        Ok(n as usize)
+    }
+
     fn verifier(&self) -> Result<Result<(), i64>, AppError> {
         let v = self.lire(
             &format!("SELECT {COLONNES} FROM kc_audit WHERE id > ?1 ORDER BY id"),
