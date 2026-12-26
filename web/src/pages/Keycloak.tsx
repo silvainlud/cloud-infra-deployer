@@ -1,5 +1,5 @@
 // Page Keycloak (étapes 1 et 2) : clients de chaque realm couvert, présentés en cartes (jamais en tableau), classés
-// À examiner / Non liés / Gérés / Système. Lecture seule côté Keycloak : « Lire Keycloak » lance la tâche `keycloak-lecture`,
+// À examiner / Non liés / Liés / Système. Lecture seule côté Keycloak : « Lire Keycloak » lance la tâche `keycloak-lecture`,
 // « Lier » la tâche `keycloak-lien` (base du deployer seulement). Les cartes Système n'ont aucune action.
 // Aucun secret n'existe dans les données reçues.
 import { Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
@@ -15,7 +15,8 @@ import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 
 type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
 
-const famille = (l: LigneClient): Famille => l.classe.classe;
+/** Un client non lié mais déclaré `mode: observe` dans le dépôt est « lié » (carte et filtre « Liés »). */
+const famille = (l: LigneClient): Famille => (l.classe.classe === "non_lie" && l.ressource ? "gere" : l.classe.classe);
 const GRILLE = "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
 
 function Section({ id, icone: Icone, titre, n, ton = "", children, repliable = false, ouvert = true }: {
@@ -61,7 +62,7 @@ function CarteRealm({ r, onOuvrir }: { r: InventaireRealm; onOuvrir: () => void 
       </div>
       {r.erreur
         ? <p className="flex items-start gap-2 text-sm text-error"><TriangleAlert size={15} className="mt-0.5 shrink-0" />Accès refusé : ouvrir pour voir la cause.</p>
-        : <div className="flex flex-wrap gap-2"><Compteur icone={ShieldCheck} n={n("gere")} label="gérés" ton="text-success" /><Compteur icone={Unlink} n={n("non_lie")} label="non liés" ton="text-info" />{n("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={n("a_examiner")} label="à examiner" ton="text-warning" />}<Compteur icone={Lock} n={n("systeme")} label="système" ton="text-base-content/70" /></div>}
+        : <div className="flex flex-wrap gap-2"><Compteur icone={ShieldCheck} n={n("gere")} label="liés" ton="text-success" /><Compteur icone={Unlink} n={n("non_lie")} label="non liés" ton="text-info" />{n("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={n("a_examiner")} label="à examiner" ton="text-warning" />}<Compteur icone={Lock} n={n("systeme")} label="système" ton="text-base-content/70" /></div>}
       <AccesKeycloak r={r} />
     </button>
   );
@@ -89,7 +90,7 @@ function Realm({ r, filtre, requete, peutLier, onLier }: { r: InventaireRealm; f
             <p className="text-xs text-base-content/60">{r.clients.length} client{r.clients.length > 1 ? "s" : ""} · realm couvert</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 ml-auto">
-            <Compteur icone={ShieldCheck} n={tous("gere")} label="gérés" ton="text-success" />
+            <Compteur icone={ShieldCheck} n={tous("gere")} label="liés" ton="text-success" />
             <Compteur icone={Unlink} n={tous("non_lie")} label="non liés" ton="text-info" />
             {tous("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={tous("a_examiner")} label="à examiner" ton="text-warning" />}
             <Compteur icone={Lock} n={tous("systeme")} label="système" ton="text-base-content/70" />
@@ -122,7 +123,7 @@ function Realm({ r, filtre, requete, peutLier, onLier }: { r: InventaireRealm; f
               </Section>
             )}
             {montre("geres") && (geres.length > 0 || filtre === "geres") && (
-              <Section id="onglet-geres" icone={ShieldCheck} titre="Gérés par le deployer" n={geres.length} ton="text-success">
+              <Section id="onglet-geres" icone={ShieldCheck} titre="Liés à une ressource" n={geres.length} ton="text-success">
                 {geres.length === 0
                   ? <EtatVide icone={ShieldCheck} titre="Aucun client géré" texte={<>Le deployer n'en gère aucun à ce stade : les clients se déclarent dans un <code>keycloak.yaml</code> de stack.</>} />
                   : [...parRessource.entries()].map(([res, ls]) => (
@@ -181,9 +182,9 @@ export default function Keycloak() {
   const compte = (f: Famille) => (courant?.clients ?? []).filter((l) => famille(l) === f).length;
   const filtres: [Filtre, string, typeof Boxes, number | null][] = [
     ["tout", "Tous", Boxes, null], ["a_examiner", "À examiner", ShieldAlert, compte("a_examiner")], ["non_lies", "Non liés", Unlink, compte("non_lie")],
-    ["geres", "Gérés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
+    ["geres", "Liés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
   ];
-  if (lier && inventaire) return <KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onTermine={() => { void inv.reload(); void statut.reload(); }} />;
+  if (lier && inventaire) return <KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} />;
   const precedent = memo.lire();
   return (
     <div className="space-y-5">

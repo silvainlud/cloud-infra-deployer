@@ -19,7 +19,11 @@ export interface LigneClient { client: ClientKeycloak; classe: ClasseKeycloak; r
 export interface InventaireRealm { realm: string; couvert: boolean; erreur: string | null; clients: LigneClient[] }
 export interface InventaireKeycloak { lu_a: string; realms: InventaireRealm[]; problemes: string[] }
 export interface StatutKeycloak { actif: boolean; mode: ModeKeycloak; role_keycloak: RoleKeycloak; inventaire_lu_a: string | null }
-export interface LienKeycloak { realm: string; client_id: string; ressource: string; cree_par: string; cree_a: string }
+/** Lien déduit d'un keycloak.yaml du dépôt (aucune base). `observe` : simple lien, rien n'est géré. */
+export interface LienKeycloak { realm: string; client_id: string; ressource: string | null; fichier: string; observe: boolean }
+export interface DeclarationKeycloak { fichier: string; id: string; realm: string; client_id: string; nom: string | null; mode: "observe" | "gere"; profil: string | null; ressource: string | null; racine: string | null }
+/** Changement du dépôt préparé par la tâche `keycloak-lien-brouillon` (rien n'est écrit). */
+export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string }
 
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
 export const RAISONS_SYSTEME: Record<string, string> = {
@@ -61,7 +65,8 @@ export const keycloakApi = {
   inventaire: async () => (await request<{ mode: ModeKeycloak; inventaire: InventaireKeycloak | null }>("/api/keycloak/inventaire")).inventaire,
   /** Tâche `keycloak-lecture` : lit Keycloak (lecture seule) et renvoie l'inventaire classé. */
   lire: async () => (await runTask<{ mode: ModeKeycloak; inventaire: InventaireKeycloak }>("keycloak-lecture")).inventaire,
-  liens: async () => (await request<{ liens: LienKeycloak[] }>("/api/keycloak/liens")).liens,
-  /** Tâche `keycloak-lien` : écrit dans la base du deployer seulement, jamais dans Keycloak. */
-  lier: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienKeycloak }>("keycloak-lien", { realm, client_id, ressource }),
+  /** Liens et déclarations lus dans les keycloak.yaml du dépôt (aucun appel à Keycloak). */
+  liens: () => request<{ liens: LienKeycloak[]; declarations: DeclarationKeycloak[]; problemes: string[] }>("/api/keycloak/liens"),
+  /** Tâche `keycloak-lien-brouillon` : prépare l'ajout du client au keycloak.yaml de la stack ; n'écrit ni Keycloak, ni la base, ni le dépôt. */
+  preparerLien: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
 };

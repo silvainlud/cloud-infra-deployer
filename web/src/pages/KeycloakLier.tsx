@@ -1,12 +1,13 @@
 // Assistant « Lier un client » (pleine page, pas de modale) : 1 Client › 2 Ressource › 3 Vérifications › 4 Récapitulatif › Résultat.
-// Rien n'est écrit dans Keycloak : seule la liaison (base du deployer) est créée, par la tâche `keycloak-lien`. Les saisies sont gardées
+// Rien n'est écrit (ni Keycloak, ni base, ni dépôt) : la tâche `keycloak-lien-brouillon` prépare l'ajout du client au keycloak.yaml de la
+// stack (fichier cible, texte et diff) ; le lien n'existe qu'une fois ce changement fusionné dans cloud-infra. Les saisies sont gardées
 // quand on revient en arrière. Cartes à choix unique (boutons radio natifs : flèches, Espace), recherche à chaque étape.
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleX, ClipboardCheck, Info, KeyRound, Link2, Lock, Network, PackageSearch, Search, ShieldCheck, TriangleAlert, Unlink } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, FileCode, CircleCheck, CircleX, ClipboardCheck, Info, KeyRound, Link2, Lock, Network, PackageSearch, Search, ShieldCheck, TriangleAlert, Unlink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
 import StackIcon from "../components/StackIcon";
-import { keycloakApi, type InventaireKeycloak, type LigneClient } from "../keycloakApi";
+import { keycloakApi, type InventaireKeycloak, type LienPrepare, type LigneClient } from "../keycloakApi";
 import { IconeClient, typeClient } from "./KeycloakCartes";
 
 const ETAPES = [
@@ -43,10 +44,10 @@ function Verif({ niveau, children }: { niveau: "ok" | "warn" | "error" | "info";
   return <li className="flex items-start gap-2 text-sm" data-niveau={niveau}><Icone size={16} className={`mt-0.5 shrink-0 ${ton}`} /><span>{children}</span></li>;
 }
 
-export default function KeycloakLier({ inventaire, ressources, realm, initial, peutLier, mode, onFermer, onTermine }: {
-  inventaire: InventaireKeycloak; ressources: string[]; realm?: string; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void; onTermine: () => void;
+export default function KeycloakLier({ inventaire, ressources, realm, initial, peutLier, mode, onFermer }: {
+  inventaire: InventaireKeycloak; ressources: string[]; realm?: string; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void;
 }) {
-  const candidats: Choix[] = useMemo(() => inventaire.realms.filter((r) => !r.erreur && (!realm || r.realm === realm)).flatMap((r) => r.clients.filter((l) => l.classe.classe === "non_lie").map((l) => ({ realm: r.realm, ligne: l }))), [inventaire]);
+  const candidats: Choix[] = useMemo(() => inventaire.realms.filter((r) => !r.erreur && (!realm || r.realm === realm)).flatMap((r) => r.clients.filter((l) => l.classe.classe === "non_lie" && !l.ressource).map((l) => ({ realm: r.realm, ligne: l }))), [inventaire, realm]);
   const [etape, setEtape] = useState(initial ? 1 : 0);
   const [clef, setClef] = useState(initial ? `${initial.realm}/${initial.client_id}` : "");
   const [ressource, setRessource] = useState("");
@@ -55,7 +56,8 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
   const [q2, setQ2] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string>();
-  const [fait, setFait] = useState<string>();
+  const [fait, setFait] = useState<LienPrepare>();
+  const [copie, setCopie] = useState<string>();
   const choix = candidats.find((c) => `${c.realm}/${c.ligne.client.client_id}` === clef);
   const cible = (ressource || libre.trim());
   const liees = useMemo(() => inventaire.realms.flatMap((r) => r.clients.filter((l) => l.ressource && l.client.client_id !== choix?.ligne.client.client_id).map((l) => ({ realm: r.realm, client: l.client.client_id, ressource: l.ressource as string }))), [inventaire, choix]);
@@ -71,14 +73,14 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
   const verifs: { niveau: "ok" | "warn" | "error" | "info"; texte: React.ReactNode }[] = [];
   if (choix) {
     verifs.push(choix.ligne.classe.classe === "non_lie" ? { niveau: "ok", texte: <>Le client <code>{choix.ligne.client.client_id}</code> n'est pas un client système : il peut être lié.</> } : { niveau: "error", texte: "Ce client est protégé : il ne peut pas être lié." });
-    verifs.push(peutLier ? { niveau: "ok", texte: "Droit opérateur Keycloak : vous pouvez créer le lien." } : { niveau: "error", texte: "Le droit opérateur Keycloak est requis pour créer un lien." });
-    if (choix.ligne.ressource) verifs.push({ niveau: "warn", texte: <>Ce client est déjà lié à <code>{choix.ligne.ressource}</code> : le lien sera remplacé (un client n'a qu'un lien).</> });
+    verifs.push(peutLier ? { niveau: "ok", texte: "Droit opérateur Keycloak : vous pouvez préparer le lien." } : { niveau: "error", texte: "Le droit opérateur Keycloak est requis pour préparer un lien." });
     if (cible) {
       const autres = liees.filter((x) => x.ressource === cible);
       verifs.push(stacks.length === 0 || stacks.includes(cible) ? { niveau: "ok", texte: <>La ressource <code>{cible}</code> existe au catalogue.</> } : { niveau: "warn", texte: <><code>{cible}</code> n'est pas dans le catalogue chargé : le serveur la vérifiera.</> });
       if (autres.length) verifs.push({ niveau: "info", texte: <>Cette ressource a déjà {autres.length} autre{autres.length > 1 ? "s" : ""} client{autres.length > 1 ? "s" : ""} lié{autres.length > 1 ? "s" : ""} : {autres.map((x) => x.client).join(", ")}.</> });
     }
-    verifs.push({ niveau: "info", texte: mode === "ecriture" ? "Mode écriture : cet assistant ne crée pourtant que le lien dans le deployer." : "Mode lecture : aucune écriture dans Keycloak. Seule la liaison est créée dans la base du deployer." });
+    if (cible) verifs.push({ niveau: "info", texte: <>Le lien sera une entrée <code>mode: observe</code> dans <code className="break-all">src/{cible}/keycloak.yaml</code> du dépôt cloud-infra.</> });
+    verifs.push({ niveau: "info", texte: <>{mode === "ecriture" ? "Mode écriture : cet assistant ne modifie pourtant rien." : "Mode lecture."} Aucune écriture dans Keycloak, dans la base ou dans le dépôt : le changement est préparé, pas appliqué.</> });
   }
   const bloque = verifs.some((v) => v.niveau === "error");
   const peutSuivre = etape === 0 ? !!choix : etape === 1 ? !!cible : etape === 2 ? !bloque : false;
@@ -86,10 +88,11 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
   const valider = async () => {
     if (!choix || !cible) return;
     setEnvoi(true); setErreur(undefined);
-    try { await keycloakApi.lier(choix.realm, choix.ligne.client.client_id, cible); setFait(cible); onTermine(); }
+    try { setFait(await keycloakApi.preparerLien(choix.realm, choix.ligne.client.client_id, cible)); }
     catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); }
     finally { setEnvoi(false); }
   };
+  const copier = async (nom: string, texte: string) => { try { await navigator.clipboard.writeText(texte); setCopie(nom); setTimeout(() => setCopie(undefined), 2000); } catch { setErreur("Copie impossible : sélectionne le texte et copie-le à la main."); } };
   const recommencer = () => { setFait(undefined); setClef(""); setRessource(""); setLibre(""); setQ1(""); setQ2(""); setEtape(0); };
 
   return (
@@ -109,16 +112,30 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
       )}
 
       <div className="rounded-box border border-base-300 bg-base-100 p-4 sm:p-6 space-y-4 min-h-72">
-        {fait && choix ? (
-          <div className="text-center py-6 space-y-3" role="status" data-testid="assistant-resultat">
-            <div className="mx-auto grid place-items-center size-14 rounded-full bg-success/15 text-success"><CircleCheck size={30} /></div>
-            <h2 className="text-lg font-semibold">Lien créé</h2>
-            <p className="text-sm text-base-content/70 flex flex-wrap items-center justify-center gap-2">
-              <span className="font-mono">{choix.ligne.client.client_id}</span><ArrowRight size={14} />
-              <Link className="link link-primary inline-flex items-center gap-1.5" to={`/diagramme?focus=${encodeURIComponent(fait)}`} data-testid="resultat-ressource"><StackIcon stack={fait} server={fait.split("/")[0]} size={16} /><span className="font-mono">{fait}</span><Network size={13} /></Link>
-            </p>
-            <p className="text-xs text-base-content/60">Rien n'a été modifié dans Keycloak.</p>
-            <div className="flex flex-wrap justify-center gap-2 pt-2">
+        {fait ? (
+          <div className="space-y-4" role="status" data-testid="assistant-resultat">
+            <div className="text-center space-y-2">
+              <div className="mx-auto grid place-items-center size-14 rounded-full bg-success/15 text-success"><CircleCheck size={30} /></div>
+              <h2 className="text-lg font-semibold">Changement du dépôt prêt</h2>
+              <p className="text-sm text-base-content/70 flex flex-wrap items-center justify-center gap-2">
+                <span className="font-mono">{fait.client_id}</span><ArrowRight size={14} />
+                <Link className="link link-primary inline-flex items-center gap-1.5" to={`/diagramme?focus=${encodeURIComponent(fait.ressource)}`} data-testid="resultat-ressource"><StackIcon stack={fait.ressource} server={fait.ressource.split("/")[0]} size={16} /><span className="font-mono">{fait.ressource}</span><Network size={13} /></Link>
+              </p>
+              <p className="text-xs text-base-content/60">Rien n'a été écrit : ni Keycloak, ni la base, ni le dépôt. Le lien existera une fois ce changement fusionné dans cloud-infra.</p>
+            </div>
+            <div className="rounded-box border border-base-300 p-3 space-y-2 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <FileCode size={15} className="text-primary" /><span className="font-mono break-all" data-testid="resultat-fichier">{fait.fichier}</span>
+                <span className={`badge badge-sm ${fait.nouveau ? "badge-success badge-soft" : "badge-info badge-soft"}`}>{fait.nouveau ? "fichier à créer" : "entrée à ajouter"}</span>
+              </div>
+              <pre className="rounded-box bg-base-200 p-3 text-xs overflow-x-auto" data-testid="resultat-diff">{fait.diff.split("\n").map((l, i) => <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "text-success" : l.startsWith("-") && !l.startsWith("---") ? "text-error" : "text-base-content/70"}>{l || " "}</div>)}</pre>
+              <div className="flex flex-wrap gap-2">
+                <button className="btn btn-sm btn-primary" onClick={() => void copier("entree", fait.entree)} data-testid="copier-entree"><Copy size={14} />{copie === "entree" ? "Copié" : "Copier l'entrée"}</button>
+                <button className="btn btn-sm btn-soft" onClick={() => void copier("fichier", fait.contenu)} data-testid="copier-fichier"><Copy size={14} />{copie === "fichier" ? "Copié" : "Copier le fichier complet"}</button>
+              </div>
+            </div>
+            {erreur && <div role="alert" className="alert alert-error text-sm"><CircleX size={16} />{erreur}</div>}
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
               <button className="btn btn-primary btn-sm" onClick={onFermer} data-testid="assistant-terminer">Retour aux clients</button>
               <button className="btn btn-ghost btn-sm" onClick={recommencer}>Lier un autre client</button>
             </div>
@@ -181,8 +198,8 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
               <div className="flex items-center gap-3"><div className="grid place-items-center size-12 rounded-xl bg-base-100 ring-1 ring-base-300" aria-hidden><StackIcon stack={cible} server={cible.split("/")[0]} size={26} /></div><div><div className="font-semibold">{cible.split("/").slice(1).join("/") || cible}</div><div className="font-mono text-xs text-base-content/60">{cible}</div></div></div>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 text-sm">
-              <div className="rounded-box border border-success/30 bg-success/5 p-3 space-y-1"><p className="font-medium text-success flex items-center gap-1.5"><Check size={14} />Sera fait</p><p>Un lien est enregistré dans la base du deployer (tâche <code>keycloak-lien</code>, tracée dans l'historique).</p></div>
-              <div className="rounded-box border border-base-300 p-3 space-y-1"><p className="font-medium flex items-center gap-1.5"><Lock size={14} />Ne sera pas fait</p><p>Aucune écriture dans Keycloak : ni le client, ni ses attributs, ni ses secrets ne sont touchés.</p></div>
+              <div className="rounded-box border border-success/30 bg-success/5 p-3 space-y-1"><p className="font-medium text-success flex items-center gap-1.5"><Check size={14} />Sera fait</p><p>Le changement du <code>keycloak.yaml</code> de la stack est préparé (fichier, entrée, diff) pour être proposé dans cloud-infra. Il n'est appliqué qu'une fois fusionné.</p></div>
+              <div className="rounded-box border border-base-300 p-3 space-y-1"><p className="font-medium flex items-center gap-1.5"><Lock size={14} />Ne sera pas fait</p><p>Aucune écriture : ni dans Keycloak (client, attributs, secrets), ni dans la base, ni dans le dépôt.</p></div>
             </div>
             {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lien"><CircleX size={16} />{erreur}</div>}
           </div>
@@ -194,7 +211,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
           <button className="btn btn-ghost" onClick={() => (etape === 0 ? onFermer() : setEtape(etape - 1))} disabled={envoi} data-testid="assistant-precedent"><ArrowLeft size={15} />{etape === 0 ? "Annuler" : "Précédent"}</button>
           {etape < 3
             ? <button className="btn btn-primary" onClick={() => setEtape(etape + 1)} disabled={!peutSuivre} data-testid="assistant-suivant">Suivant <ArrowRight size={15} /></button>
-            : <button className="btn btn-primary" onClick={() => void valider()} disabled={envoi || !cible || bloque} data-testid="confirmer-lien">{envoi ? <span className="loading loading-spinner loading-sm" /> : <Link2 size={15} />} Créer le lien</button>}
+            : <button className="btn btn-primary" onClick={() => void valider()} disabled={envoi || !cible || bloque} data-testid="confirmer-lien">{envoi ? <span className="loading loading-spinner loading-sm" /> : <Link2 size={15} />} Préparer le changement</button>}
         </footer>
       )}
     </section>

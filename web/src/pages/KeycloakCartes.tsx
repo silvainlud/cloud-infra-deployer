@@ -72,6 +72,7 @@ export function CarteClient({ l, famille, peutLier, onLier }: {
           <Pastille>{l.client.bearer_only ? <ServerCog size={11} /> : l.client.public ? <Globe size={11} /> : <KeyRound size={11} />}{typeClient(l)}</Pastille>
           <Pastille>{l.client.protocole}</Pastille>
           <Pastille ton={l.client.actif ? "ok" : "ghost"}><span className={`size-1.5 rounded-full ${l.client.actif ? "bg-success" : "bg-base-content/40"}`} />{l.client.actif ? "actif" : "désactivé"}</Pastille>
+          {l.classe.classe === "non_lie" && l.ressource && <Pastille ton="ok" titre="Déclaré mode: observe dans un keycloak.yaml du dépôt : lié, jamais modifié par le deployer"><Link2 size={11} />lié · observé</Pastille>}
           {l.client.compte_de_service && <Pastille titre="Compte de service activé"><Bot size={11} />service</Pastille>}
         </div>
         <Redirections urls={l.client.redirections} />
