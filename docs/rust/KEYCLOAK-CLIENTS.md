@@ -208,6 +208,42 @@ Un champ hors liste = erreur de validation avec le chemin fautif (jamais ignoré
 - Commande locale `valider-keycloak <fichiers…> [--central f]` (comme `valider-crons`) : schéma, unicité des `id` et `client_id` par realm, realms connus, interdits du §5.3, destinations de secret connues du catalogue, aucun client système visé.
 - La **même validation** s'exécute à la planification, sur ce que le deployer lit **dans son clone** : une validation côté dépôt ne dispense jamais d'une validation côté deployer.
 
+### 6.6 Variables d'environnement injectées dans les ressources Coolify
+
+Principe : le deployer **n'invente aucun nom de variable**. Chaque variable qu'il écrit est déclarée dans `keycloak.yaml`, doit déjà exister dans le `compose.yaml` de la stack, et seules les variables déclarées sont écrites (liste fermée par client, vérifiée par `valider-keycloak`).
+
+```yaml
+    injection:                     # absent = rien n'est écrit dans Coolify (le client est créé, la stack est configurée à la main)
+      coolify: INFRA               # équipe (paire COOLIFY_<NOM>_URL / _TOKEN)
+      ressource: sauzxqgxemwyjdd0blovklpe
+      variables:                   # clé = information Keycloak, valeur = nom de la variable Coolify
+        client_secret: DOZZLE_AUTH_OIDC_CLIENT_SECRET   # secret : sensible, voir §10
+        client_id:     DOZZLE_AUTH_OIDC_CLIENT_ID       # non secret
+        issuer:        DOZZLE_AUTH_OIDC_ISSUER          # https://auth.silvain.eu/realms/<realm>
+```
+
+Informations injectables (liste fermée) :
+
+| Clé | Contenu | Sensible | Remarque |
+|---|---|---|---|
+| `client_secret` | secret du client (profil confidentiel uniquement) | **oui** | marqué « secret » côté Coolify ; jamais lu en retour par l'interface |
+| `client_id` | `clientId` Keycloak | non | |
+| `issuer` | `<base_url>/realms/<realm>` | non | calculé depuis le fichier central, jamais depuis une entrée utilisateur |
+| `realm` | nom du realm | non | |
+| `discovery_url` | `<issuer>/.well-known/openid-configuration` | non | |
+| `redirect_uri` | première URI de redirection déclarée | non | pour les applications qui la demandent |
+| `jwks_url` | `<issuer>/protocol/openid-connect/certs` | non | pour les clients `bearer` / `service` |
+
+Règles :
+
+- **Seul `client_secret` est secret** ; les autres sont écrites en clair (non sensibles, affichables).
+- Les noms de variables suivent la convention **déjà utilisée par la stack** (ex. `OIDC_CLIENT_SECRET`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, `BIELD_OIDC_CLIENT_SECRET`) : le compose reste la référence, le deployer s'y adapte, pas l'inverse.
+- Une variable absente du compose (nom inconnu) ou déjà gérée par une autre entrée est **refusée à la validation** ; une variable de Coolify non déclarée n'est jamais modifiée ni supprimée.
+- Un client **public** (`spa-public-pkce`) n'a pas de `client_secret` : le déclarer est une erreur.
+- Écriture dans la **ressource** Coolify (variables de l'application ou du service Compose), jamais dans les variables partagées d'équipe ni d'environnement ; l'écriture ne redéploie pas : l'interface propose le redéploiement (§10, rotation).
+- Aperçu du plan : l'interface liste les **noms** de variables et leur état (`ok` / `divergent` / `absent`), jamais les valeurs, y compris pour les variables non secrètes (une seule règle d'affichage).
+- Variables **du deployer lui-même** (hors stacks gérées) : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID`, `KEYCLOAK_ACCES_<REALM>_SECRET` (ou clé privée *Signed JWT*) et `DEPLOYER_KEYCLOAK_MODE` (§8.1, §9.4) ; elles sont posées à la main dans Coolify, jamais écrites par le deployer.
+
 ## 7. Modèle de données (SQLite, migrations suivantes de la base partagée)
 
 Aucun secret, aucune valeur de secret, aucune empreinte de secret.
