@@ -39,7 +39,7 @@ export const RAISONS_SYSTEME: Record<string, string> = {
   integre: "client intégré de Keycloak", client_de_realm: "client de realm (…-realm)", bearer_only: "client bearer-only natif",
   acces_deployer: "client d'accès du deployer", interface_deployer: "client de connexion à l'interface du deployer",
   realm_master: "realm master (non couvert)", fichier_central: "protégé par le fichier central", marquage_manuel: "marqué deployer.systeme dans Keycloak",
-  compte_de_service_admin: "compte de service avec un rôle realm-management",
+  compte_de_service_admin: "compte de service avec un rôle realm-management", redirige_vers_keycloak: "redirige vers Keycloak lui-même",
 };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

@@ -116,6 +116,8 @@ Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, cré�
 5. **Ceux qui portent un attribut `deployer.systeme=true`** (marquage manuel dans Keycloak, optionnel).
 6. Les clients dont un **service account** porte un rôle `realm-management` (ils peuvent administrer Keycloak : calculés à la lecture, **(à vérifier)** qu'une lecture avec `view-clients` seul suffit à le voir ; sinon, s'en tenir aux listes 1 à 5).
 
+7. **Tout client dont une URL pointe vers Keycloak lui-même** (26/12/2026) : redirections, `rootUrl`, `baseUrl`, `adminUrl` ou URI de retour après déconnexion dont **l'hôte** est exactement celui de `KEYCLOAK_BASE_URL` (comparaison après analyse de l'URL, schémas `http` et `https`, casse et point final ignorés, port ignoré ; ni « contient », ni sous-domaine : `auth.silvain.eu.evil.com` et `sub.auth.silvain.eu` ne correspondent pas ; une URL relative ou d'un autre schéma non plus). Motif affiché : « redirige vers Keycloak lui-même ». Même priorité que les autres règles système : elle gagne sur `deployer.managed` et sur une déclaration, donc plan « refusé », écriture, adoption et suppression refusées, client non liable. L'adresse est un **paramètre** de la classification (le domaine ne lit pas l'environnement) ; sans `KEYCLOAK_BASE_URL`, la règle est inactive et l'inventaire le signale.
+
 Les listes 1 et 2 sont **dans le code** (constantes + tests) ; le fichier de configuration n'en retire rien. Une raison est affichée pour chaque client système (« intégré », « accès du deployer », « fichier central »).
 
 ### 5.3 Seuils de validation supplémentaire et garde-fous globaux
@@ -639,3 +641,8 @@ Lier un client (assistant « Lier », tâche `keycloak-lien-brouillon`) ne produ
 **Interface.** L'étape « Récapitulatif » de l'assistant appelle la même tâche avec `apercu: true` (rien n'est mis au brouillon) : l'entrée complète et le rapport (sections repliables déduit / repris / non repris) sont montrés avant l'ajout, puis de nouveau dans le résultat.
 
 **Non vérifié.** La lecture détaillée contre un vrai Keycloak (testée contre un faux serveur HTTP local) ; les droits nécessaires à la lecture des rôles de client ; la forme exacte des mappers réels du realm.
+
+
+## Classification : `headscale-realm-keycloak` et règle « redirige vers Keycloak » (26/12/2026)
+
+`headscale-realm-keycloak` est ajouté à `systeme:` du fichier central de cloud-infra (il ne finit pas par `-realm` : la règle codée en dur ne le couvrait pas). Règle générale ajoutée en §5.2, point 7. À savoir : la règle repose sur `KEYCLOAK_BASE_URL` seul (pas sur `base_url` du fichier central) ; les port et schéma ne sont pas comparés, par prudence, un client dont une URL vise cet hôte est protégé quel que soit le port.

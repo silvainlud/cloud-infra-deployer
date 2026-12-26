@@ -23,6 +23,9 @@ pub struct ClientObserve {
     pub bearer_only: bool,
     pub compte_de_service: bool,
     pub redirections: Vec<String>,
+    /// Autres URL du client (rootUrl, baseUrl, adminUrl, URI de retour après déconnexion) : servent à reconnaître un client qui
+    /// pointe vers Keycloak lui-même.
+    pub autres_urls: Vec<String>,
     /// Attributs `deployer.*` uniquement.
     pub attributs: BTreeMap<String, String>,
     /// Le compte de service porte un rôle `realm-management` ; `None` si la lecture ne permet pas de le savoir (non vérifié).

@@ -42,6 +42,10 @@ pub trait KeycloakReader: Send + Sync {
     fn acces_client_id(&self, _realm: &str) -> Option<String> {
         None
     }
+    /// Adresse de Keycloak (`KEYCLOAK_BASE_URL`) : un client dont une URL pointe vers son hôte est système. `None` : variable absente.
+    fn url_keycloak(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Fichiers de configuration lus dans le clone du dépôt.

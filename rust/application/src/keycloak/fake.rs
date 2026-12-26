@@ -16,12 +16,15 @@ pub struct FakeKeycloak {
     pub realms: Mutex<BTreeMap<String, Result<Vec<ClientObserve>, KeycloakError>>>,
     pub appels: Mutex<Vec<String>>,
     /// Détails simulés par `(realm, uuid)`.
+    /// Adresse de Keycloak simulée (`KEYCLOAK_BASE_URL`) ; `Some(https://auth.silvain.eu)` par défaut.
+    pub url: Mutex<Option<String>>,
     pub details: Mutex<BTreeMap<(String, String), Result<DetailClient, KeycloakError>>>,
 }
 
 impl FakeKeycloak {
     pub fn avec(realm: &str, clients: Vec<ClientObserve>) -> Self {
         let f = FakeKeycloak::default();
+        *f.url.lock().unwrap() = Some("https://auth.silvain.eu".into());
         f.definir(realm, Ok(clients));
         f
     }
@@ -53,6 +56,9 @@ impl KeycloakReader for FakeKeycloak {
                     "realm {realm} inconnu du faux"
                 )))
             })
+    }
+    fn url_keycloak(&self) -> Option<String> {
+        self.url.lock().unwrap().clone()
     }
     async fn detail(&self, realm: &str, uuid: &str) -> Result<Option<DetailClient>, KeycloakError> {
         self.appels

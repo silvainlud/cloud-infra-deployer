@@ -304,6 +304,7 @@ async fn preparer_refuse_systeme_gere_a_examiner_et_entrees_inconnues() {
 #[tokio::test]
 async fn fichier_central_absent_ne_couvre_aucun_realm() {
     let kc = Arc::new(FakeKeycloak::default());
+    *kc.url.lock().unwrap() = Some("https://auth.silvain.eu".into());
     let service = KeycloakService::new(
         Mode::Lecture,
         kc.clone(),
@@ -1011,4 +1012,49 @@ async fn le_lien_reprend_toute_la_configuration_du_client_sans_aucun_secret() {
         .profil
         .is_none());
     assert!(q.rapport[0].detail.contains("impossible"));
+}
+
+#[tokio::test]
+async fn un_client_qui_redirige_vers_keycloak_est_systeme_et_l_absence_de_l_adresse_est_signalee() {
+    let e = env(Mode::Ecriture);
+    let mut piege = client("Silvain.Eu", "piege");
+    piege.redirections = vec!["https://auth.silvain.eu/realms/x/cb".into()];
+    piege.attributs.insert(ATTR_GERE.into(), "true".into());
+    piege.attributs.insert(ATTR_ID.into(), "piege".into());
+    let mut voisin = client("Silvain.Eu", "voisin");
+    voisin.redirections = vec!["https://auth.silvain.eu.evil.com/cb".into()];
+    e.kc.definir("Silvain.Eu", Ok(vec![piege, voisin]));
+    let inv = e.service.inventaire().await.unwrap();
+    let lignes = &inv.realms[0].clients;
+    let classe = |id: &str| {
+        lignes
+            .iter()
+            .find(|l| l.client.client_id == id)
+            .unwrap()
+            .classe
+            .nom()
+    };
+    assert_eq!((classe("piege"), classe("voisin")), ("systeme", "non_lie"));
+    // un client système n'est pas liable
+    assert!(matches!(
+        e.service.preparer_lien("Silvain.Eu", "piege", "project/bield").await.unwrap_err(),
+        LienError::Systeme(m) if m.contains("redirige vers Keycloak")
+    ));
+    assert!(inv
+        .problemes
+        .iter()
+        .all(|p| !p.contains("KEYCLOAK_BASE_URL")));
+    // adresse absente : la règle ne s'applique plus et l'inventaire le dit
+    *e.kc.url.lock().unwrap() = None;
+    let inv = e.service.inventaire().await.unwrap();
+    assert!(inv
+        .problemes
+        .iter()
+        .any(|p| p.contains("KEYCLOAK_BASE_URL absente")));
+    let l = inv.realms[0]
+        .clients
+        .iter()
+        .find(|l| l.client.client_id == "voisin")
+        .unwrap();
+    assert_eq!(l.classe.nom(), "non_lie");
 }

@@ -36,6 +36,7 @@ pub enum RaisonSysteme {
     FichierCentral,
     MarquageManuel,
     CompteDeServiceAdmin,
+    RedirigeVersKeycloak,
 }
 
 impl RaisonSysteme {
@@ -52,6 +53,7 @@ impl RaisonSysteme {
             RaisonSysteme::CompteDeServiceAdmin => {
                 "compte de service avec un rôle realm-management"
             }
+            RaisonSysteme::RedirigeVersKeycloak => "redirige vers Keycloak lui-même",
         }
     }
 }
@@ -134,6 +136,8 @@ pub struct Protections {
     pub interface: String,
     /// Motifs du fichier central (`client_id` exacts ou avec `*`).
     pub motifs: Vec<String>,
+    /// Hôtes de Keycloak (minuscules, sans point final) : une URL du client qui y pointe le rend système. Vide : règle inactive.
+    pub hotes_keycloak: Vec<String>,
 }
 
 impl Default for Protections {
@@ -142,6 +146,7 @@ impl Default for Protections {
             acces: BTreeSet::from([super::ACCES_CLIENT_ID_PAR_DEFAUT.to_string()]),
             interface: DEPLOYER_UI_CLIENT.to_string(),
             motifs: vec![],
+            hotes_keycloak: vec![],
         }
     }
 }
@@ -162,8 +167,36 @@ impl Protections {
             acces,
             interface: DEPLOYER_UI_CLIENT.to_string(),
             motifs: c.systeme.clone(),
+            hotes_keycloak: vec![],
         }
     }
+    /// Ajoute l'hôte de `KEYCLOAK_BASE_URL` (paramètre pur : le domaine ne lit jamais l'environnement). Adresse illisible : sans effet.
+    pub fn avec_url_keycloak(mut self, url: &str) -> Self {
+        if let Some(h) = hote_http(url) {
+            if !self.hotes_keycloak.contains(&h) {
+                self.hotes_keycloak.push(h);
+            }
+        }
+        self
+    }
+}
+
+/// Hôte d'une URL http(s), comparable : minuscules, sans point final. Autre schéma ou URL relative : `None`.
+fn hote_http(u: &str) -> Option<String> {
+    let p = url::Url::parse(u.trim()).ok()?;
+    if !matches!(p.scheme(), "http" | "https") {
+        return None;
+    }
+    Some(p.host_str()?.trim_end_matches('.').to_ascii_lowercase())
+}
+
+fn pointe_vers_keycloak(c: &ClientObserve, p: &Protections) -> bool {
+    !p.hotes_keycloak.is_empty()
+        && c.redirections
+            .iter()
+            .chain(c.autres_urls.iter())
+            .filter_map(|u| hote_http(u))
+            .any(|h| p.hotes_keycloak.contains(&h))
 }
 
 /// Un client déclaré dans un `keycloak.yaml`.
@@ -256,6 +289,9 @@ fn raison_systeme(c: &ClientObserve, p: &Protections) -> Option<RaisonSysteme> {
     if p.motifs.iter().any(|m| motif_correspond(m, id)) {
         return Some(RaisonSysteme::FichierCentral);
     }
+    if pointe_vers_keycloak(c, p) {
+        return Some(RaisonSysteme::RedirigeVersKeycloak);
+    }
     if c.attribut_vrai(ATTR_SYSTEME) {
         return Some(RaisonSysteme::MarquageManuel);
     }
@@ -315,6 +351,7 @@ pub fn classify(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keycloak::StackFile;
 
     fn client(realm: &str, client_id: &str) -> ClientObserve {
         ClientObserve {
@@ -460,5 +497,85 @@ mod tests {
             classify(&a, &decls.avec_observes(std::slice::from_ref(&a)), &p).nom(),
             "gere"
         );
+    }
+
+    fn vers(urls: &[&str], autres: &[&str]) -> ClientObserve {
+        let mut c = client("Silvain.Eu", "app");
+        c.redirections = urls.iter().map(|u| u.to_string()).collect();
+        c.autres_urls = autres.iter().map(|u| u.to_string()).collect();
+        c
+    }
+    fn prot_kc() -> Protections {
+        Protections::default().avec_url_keycloak("https://auth.silvain.eu")
+    }
+
+    #[test]
+    fn une_url_vers_l_hote_de_keycloak_rend_le_client_systeme() {
+        let p = prot_kc();
+        let d = Declarations::default();
+        for ok in [
+            "https://auth.silvain.eu",
+            "https://auth.silvain.eu/realms/x/account",
+            "https://auth.silvain.eu:443/cb",
+            "https://auth.silvain.eu:8443/cb",
+            "http://auth.silvain.eu/cb",
+            "https://AUTH.Silvain.EU/cb",
+            "https://auth.silvain.eu./cb",
+            "https://auth.silvain.eu/*",
+        ] {
+            let c = vers(&[ok], &[]);
+            match classify(&c, &d, &p) {
+                Classe::Systeme { raison } => {
+                    assert_eq!(raison, RaisonSysteme::RedirigeVersKeycloak, "{ok}")
+                }
+                x => panic!("{ok} : {x:?}"),
+            }
+        }
+        // les autres URL du client comptent aussi (rootUrl, baseUrl, adminUrl, déconnexion)
+        assert!(classify(&vers(&[], &["https://auth.silvain.eu/admin"]), &d, &p).est_systeme());
+    }
+
+    #[test]
+    fn hote_voisin_sous_domaine_piege_relatif_et_autre_schema_ne_correspondent_pas() {
+        let p = prot_kc();
+        let d = Declarations::default();
+        for ko in [
+            "https://auth.silvain.eu.evil.com/cb",
+            "https://evil.com/auth.silvain.eu",
+            "https://evil.com/?u=https://auth.silvain.eu",
+            "https://sub.auth.silvain.eu/cb",
+            "https://xauth.silvain.eu/cb",
+            "https://auth.silvain.eu@evil.com/cb",
+            "/cb",
+            "auth.silvain.eu/cb",
+            "app://auth.silvain.eu/cb",
+            "javascript://auth.silvain.eu/%0aalert(1)",
+            "",
+        ] {
+            let c = vers(&[ko], &[]);
+            assert_eq!(classify(&c, &d, &p), Classe::NonLie, "{ko}");
+        }
+    }
+
+    #[test]
+    fn la_regle_est_inactive_sans_adresse_de_keycloak_et_ignore_une_adresse_illisible() {
+        let d = Declarations::default();
+        let c = vers(&["https://auth.silvain.eu/cb"], &[]);
+        assert_eq!(classify(&c, &d, &Protections::default()), Classe::NonLie);
+        let p = Protections::default().avec_url_keycloak("pas une url");
+        assert_eq!(classify(&c, &d, &p), Classe::NonLie);
+    }
+
+    #[test]
+    fn un_client_declare_et_marque_qui_redirige_vers_keycloak_reste_systeme() {
+        let p = prot_kc();
+        let decls = Declarations::new(vec![decl("Silvain.Eu", "app", "app")]);
+        let mut c = marque(client("Silvain.Eu", "app"), Some("app"));
+        c.redirections = vec!["https://auth.silvain.eu/cb".into()];
+        assert!(classify(&c, &decls, &p).est_systeme());
+        // les écritures (création/adoption/suppression) sont donc refusées par les gardes existantes
+        let d = StackFile::from_yaml("version: 1\nclients:\n  - {id: app, realm: Silvain.Eu, client_id: app, profil: web-confidentiel, urls: {racine: 'https://app.silvain.eu'}}\n").unwrap().clients.remove(0);
+        assert!(crate::keycloak::a_adopter(&d, &c, &p).is_err());
+        assert!(crate::keycloak::a_supprimer(&c, &decls, &p, "app").is_err());
     }
 }

@@ -270,6 +270,10 @@ impl KeycloakService {
                 ..Default::default()
             },
         };
+        let protections = match self.reader.url_keycloak() {
+            Some(u) => protections.avec_url_keycloak(&u),
+            None => protections,
+        };
         (cfg, Declarations::new(declares), protections, problemes)
     }
 
@@ -319,6 +323,9 @@ impl KeycloakService {
         let (cfg, decls, prot, mut problemes) = self.contexte().await;
         let liens = liens_de(&cfg.stacks);
         let mut realms = vec![];
+        if self.reader.url_keycloak().is_none() {
+            problemes.push("KEYCLOAK_BASE_URL absente : la règle « un client dont une URL pointe vers Keycloak est système » n'est pas appliquée".into());
+        }
         match &cfg.central {
             None => problemes.push(
                 "fichier central keycloak.yaml absent ou invalide : aucun realm couvert".into(),

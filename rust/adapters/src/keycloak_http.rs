@@ -76,6 +76,12 @@ struct ClientJson {
     #[serde(default)]
     redirect_uris: Option<Vec<String>>,
     #[serde(default)]
+    root_url: Option<String>,
+    #[serde(default)]
+    base_url: Option<String>,
+    #[serde(default)]
+    admin_url: Option<String>,
+    #[serde(default)]
     attributes: Option<BTreeMap<String, serde_json::Value>>,
 }
 
@@ -100,6 +106,21 @@ fn observe(realm: &str, c: ClientJson) -> ClientObserve {
         bearer_only: c.bearer_only.unwrap_or(false),
         compte_de_service: c.service_accounts_enabled.unwrap_or(false),
         redirections: c.redirect_uris.unwrap_or_default(),
+        autres_urls: c
+            .root_url
+            .into_iter()
+            .chain(c.base_url)
+            .chain(c.admin_url)
+            .chain(
+                c.attributes
+                    .iter()
+                    .flatten()
+                    .filter(|(k, _)| k.as_str() == "post.logout.redirect.uris")
+                    .filter_map(|(_, v)| v.as_str())
+                    .flat_map(|t| t.split("##").map(String::from).collect::<Vec<_>>()),
+            )
+            .filter(|u| !u.is_empty())
+            .collect(),
         // seuls les attributs du deployer sont gardés
         attributs: c
             .attributes
@@ -319,6 +340,10 @@ impl KeycloakReader for HttpKeycloak {
             ))
             .filter(|s| !s.is_empty())
         })
+    }
+
+    fn url_keycloak(&self) -> Option<String> {
+        self.base.clone().ok()
     }
 
     async fn detail(&self, realm: &str, uuid: &str) -> Result<Option<DetailClient>, KeycloakError> {
