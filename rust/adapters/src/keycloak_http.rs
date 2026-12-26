@@ -131,7 +131,7 @@ impl HttpKeycloak {
     pub fn new(env: EnvFn) -> Self {
         let base = match env("KEYCLOAK_BASE_URL") {
             Some(b) => base_valide(&b),
-            None => Err("KEYCLOAK_BASE_URL absent".into()),
+            None => Err("KEYCLOAK_BASE_URL absent ou vide (variable d'environnement ou .env.local ; une valeur vide compte comme absente)".into()),
         };
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
@@ -150,7 +150,7 @@ impl HttpKeycloak {
     fn identifiants(&self, realm: &str) -> Result<(String, Secret), KeycloakError> {
         let cle = realm_env_key(realm);
         let secret = (self.env)(&format!("KEYCLOAK_ACCES_{cle}_SECRET")).filter(|s| !s.is_empty()).ok_or_else(|| {
-            KeycloakError::NonConfigure(format!("realm {realm} : variable KEYCLOAK_ACCES_{cle}_SECRET absente (client d'accès non configuré)"))
+            KeycloakError::NonConfigure(format!("realm {realm} : variable KEYCLOAK_ACCES_{cle}_SECRET absente ou vide (client d'accès non configuré)"))
         })?;
         let id = (self.env)(&format!("KEYCLOAK_ACCES_{cle}_CLIENT_ID"))
             .filter(|s| !s.is_empty())
