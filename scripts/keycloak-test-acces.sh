@@ -71,6 +71,12 @@ ra = c.get("resource_access") or {}
 aud = c.get("aud")
 print("iss:", c.get("iss")); print("azp:", c.get("azp")); print("typ:", c.get("typ"))
 print("aud:", ",".join(aud) if isinstance(aud, list) else aud)
+lst = aud if isinstance(aud, list) else ([aud] if aud else [])
+sc = (c.get("scope") or "").split()
+print("scope:", " ".join(sc) or "(aucun)")
+print("kc-admin-api (scope):", "oui" if "kc-admin-api" in sc else "NON : à ajouter en Default au client (Keycloak >= 26.8.2)")
+adm = [x for x in lst if "/admin/realms/" in str(x)]
+print("aud API Admin:", ",".join(adm) if adm else "ABSENTE : attendue https://<keycloak>/admin/realms/<realm>")
 print("exp-iat:", (c["exp"] - c["iat"]) if "exp" in c and "iat" in c else "?", "s")
 print("sid:", "oui" if "sid" in c else "non")
 print("resource_access:", ",".join(sorted(ra)) or "(aucune)")
