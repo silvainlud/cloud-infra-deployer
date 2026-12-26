@@ -11,7 +11,7 @@ Rien n'est partagé entre les deux pages : ni lien de navigation, ni compteur, n
   étaient déjà séparés en base.
 - **Suivi distinct** : `GET /api/conformite/coolify/suivi` (liens) et `GET /api/confirmations/suivi` (confirmations) : compte, aperçu du diff, dernière pull
   request, raison d'un éventuel blocage. Chacun est un `ComplianceService` à une seule source (`Portee` : préfixe de branche, titre, message « vide »).
-- **Pull request distincte** : pipeline `liens-coolify-pull-request` (branche `liens-coolify/AAAAMMJJ-HHMMSS`) et `confirmations-pull-request` (branche
+- **Pull request distincte** : pipeline `liens-coolify-pull-request` (branche `liens-coolify/AAAAMMJJ-HHMMSS`) et `confirmations-pull-request` (branche Le client GitHub n'accepte que les préfixes `liens-coolify/`, `confirmations/` et (anciennes branches) `conformite/`, sans joker.
   `confirmations/…`). Chaque PR ne contient que son brouillon. L'ancienne pipeline unique `conformite-pull-request` et `GET /api/conformite` n'existent plus.
 - Les deux pages partagent seulement l'adaptateur GitHub (`DEPLOY_GITHUB_*`). Le menu Traefik reste une page de consultation.
 

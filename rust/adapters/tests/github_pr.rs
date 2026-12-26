@@ -149,13 +149,34 @@ async fn refuses_to_write_the_base_branch_or_a_foreign_prefix() {
     let f = fake();
     let url = serve(f.clone()).await;
     let gh = GithubPullRequests::new(&url, "o/r", "main", Some(TOKEN.into()));
-    for b in ["main", "release", "confirmations/../main"] {
+    for b in [
+        "main",
+        "release",
+        "autre/x",
+        "liens-coolify/../main",
+        "confirmations/../main",
+    ] {
         assert!(
             matches!(gh.propose(&proposal(b)).await, Err(PublishError::Remote(_))),
             "{b}"
         );
     }
     assert!(f.calls.lock().unwrap().is_empty(), "aucun appel réseau");
+}
+
+#[tokio::test]
+async fn accepts_the_three_allowed_branch_prefixes() {
+    for b in [
+        "liens-coolify/20261226-142301",
+        "confirmations/x",
+        "conformite/x",
+    ] {
+        let f = fake();
+        let url = serve(f.clone()).await;
+        let gh = GithubPullRequests::new(&url, "o/r", "main", Some(TOKEN.into()));
+        let r = gh.propose(&proposal(b)).await;
+        assert!(r.is_ok(), "{b} : {r:?}");
+    }
 }
 
 #[tokio::test]

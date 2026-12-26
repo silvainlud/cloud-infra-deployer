@@ -2,7 +2,7 @@
 //! propre pull request : les liaisons `.coolify.yaml` et les confirmations. Aucun changement de l'un n'entre dans la PR de l'autre.
 //!
 //! cloud-infra n'est jamais écrit directement : les sources produisent des `FileChange` (avant/après) et seul le port
-//! `PullRequestPublisher` les publie, sur une branche `conformite/…`.
+//! `PullRequestPublisher` les publie, sur une branche `liens-coolify/…` ou `confirmations/…` (`conformite/…` accepté pour les anciennes).
 
 mod links;
 mod tracking;

@@ -1,6 +1,6 @@
 //! Publication d'une pull request sur GitHub (API REST) : branche, **un seul commit** (API « git data ») et pull request.
 //!
-//! Garanties : aucun push sur la branche de base (la branche proposée doit être sous `confirmations/` et différer de la base) ; le
+//! Garanties : aucun push sur la branche de base (la branche proposée doit être sous `liens-coolify/`, `confirmations/` (ou l'ancien `conformite/`) et différer de la base) ; le
 //! jeton ne vit que dans ce client (jamais dans une erreur, un journal ni `status`) ; avant d'écrire, chaque fichier est relu sur la
 //! base distante et doit être identique à ce que l'interface a lu, sinon rien n'est créé (`Diverged`).
 
@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 pub const DEFAULT_API: &str = "https://api.github.com";
-const BRANCH_PREFIXES: [&str; 2] = ["confirmations/", "conformite/"];
+/// Préfixes autorisés : liens Coolify, confirmations, et `conformite/` (anciennes branches, compatibilité). Pas de joker.
+const BRANCH_PREFIXES: [&str; 3] = ["liens-coolify/", "confirmations/", "conformite/"];
 
 pub struct GithubPullRequests {
     api: String,
