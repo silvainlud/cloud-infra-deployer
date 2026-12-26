@@ -37,6 +37,11 @@ pub fn origin(raw: &str) -> Option<String> {
     })
 }
 
+/// Adresse (schéma, hôte, port) à montrer à l'utilisateur pour une instance Coolify : la publique si renseignée et lisible, sinon celle de l'API.
+pub fn coolify_public_origin(public: Option<&str>, api: &str) -> Option<String> {
+    public.and_then(origin).or_else(|| origin(api))
+}
+
 impl RunLinks {
     pub fn from_env(get: &dyn Fn(&str) -> Option<String>) -> Self {
         let mut coolify: Vec<(String, String)> = std::env::vars()
@@ -46,7 +51,15 @@ impl RunLinks {
                     .strip_prefix("COOLIFY_")?
                     .strip_suffix("_URL")?
                     .to_string();
-                let u = origin(&get(&k)?)?;
+                // `COOLIFY_<NOM>_PUBLIC_URL` n'est pas une équipe : c'est l'adresse publique de `<NOM>`.
+                if t.ends_with("_PUBLIC") {
+                    return None;
+                }
+                // Lien ouvert par l'utilisateur : l'adresse publique si elle existe, sinon celle de l'API.
+                let u = coolify_public_origin(
+                    get(&format!("COOLIFY_{t}_PUBLIC_URL")).as_deref(),
+                    &get(&k)?,
+                )?;
                 Some((t, u))
             })
             .collect();
@@ -220,6 +233,26 @@ fn urlencode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coolify_links_prefer_the_public_address_and_fall_back_to_the_api_one() {
+        assert_eq!(
+            coolify_public_origin(
+                Some("https://coolify.silvain.eu/"),
+                "http://host.docker.internal:8000"
+            )
+            .unwrap(),
+            "https://coolify.silvain.eu"
+        );
+        assert_eq!(
+            coolify_public_origin(None, "http://host.docker.internal:8000").unwrap(),
+            "http://host.docker.internal:8000"
+        );
+        assert_eq!(
+            coolify_public_origin(Some("  "), "http://10.0.0.2:8000/api/").unwrap(),
+            "http://10.0.0.2:8000"
+        );
+    }
 
     fn links() -> RunLinks {
         RunLinks {

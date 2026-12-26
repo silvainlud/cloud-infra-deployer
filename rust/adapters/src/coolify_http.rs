@@ -10,7 +10,10 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub struct TeamAccess {
+    /// Adresse utilisée par le deployer pour appeler l'API (VPN, réseau Docker…).
     pub base: String,
+    /// Adresse publique, celle que l'utilisateur ouvre dans son navigateur (liens de l'interface). Même valeur que `base` si non configurée.
+    pub public: String,
     pub token: String,
 }
 
@@ -140,6 +143,14 @@ pub fn resource_url(
     }
 }
 
+/// Adresse publique d'une instance Coolify : `COOLIFY_<NOM>_PUBLIC_URL` si renseignée (slash final et `/api` retirés), sinon l'adresse d'API.
+pub fn public_base(public: Option<&str>, api_base: &str) -> String {
+    match public.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => normalize_base(p),
+        None => api_base.to_string(),
+    }
+}
+
 /// Même normalisation que le deployer Go : tolère `/`, `/api` et `/api/v1` en fin d'URL.
 pub fn normalize_base(base: &str) -> String {
     let mut b = crate::backup_http::normalize_url("COOLIFY_<NOM>_URL", base);
@@ -181,15 +192,21 @@ impl HttpCoolify {
                     std::env::var(format!("COOLIFY_{key}_URL")),
                     std::env::var(format!("COOLIFY_{key}_TOKEN")),
                 ) {
-                    (Ok(url), Ok(token)) => Some((url, token)),
+                    (Ok(url), Ok(token)) => Some((
+                        url,
+                        token,
+                        std::env::var(format!("COOLIFY_{key}_PUBLIC_URL")).ok(),
+                    )),
                     _ => None,
                 }
             });
-            if let Some((url, token)) = found {
+            if let Some((url, token, public)) = found {
+                let base = normalize_base(&url);
                 teams.insert(
                     t.clone(),
                     TeamAccess {
-                        base: normalize_base(&url),
+                        public: public_base(public.as_deref(), &base),
+                        base,
                         token,
                     },
                 );
@@ -361,7 +378,7 @@ impl HttpCoolify {
                 let env = i.environment_id.and_then(|id| envs.get(&id));
                 snap.items.push(StatusItem {
                     team: t.clone(),
-                    url: Some(resource_url(&access.base, kind, &i.uuid, env)),
+                    url: Some(resource_url(&access.public, kind, &i.uuid, env)),
                     uuid: i.uuid,
                     name: i.name,
                     kind,
@@ -523,6 +540,43 @@ pub fn split_domains(fqdn: Option<&str>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_public_url_falls_back_to_the_api_url_and_is_cleaned() {
+        assert_eq!(
+            public_base(None, "http://host.docker.internal:8000"),
+            "http://host.docker.internal:8000"
+        );
+        assert_eq!(
+            public_base(Some("  "), "http://api:8000"),
+            "http://api:8000"
+        );
+        assert_eq!(
+            public_base(Some("https://coolify.silvain.eu/"), "http://api:8000"),
+            "https://coolify.silvain.eu"
+        );
+        assert_eq!(
+            public_base(
+                Some("https://coolify.silvain.eu/api/v1/"),
+                "http://api:8000"
+            ),
+            "https://coolify.silvain.eu"
+        );
+    }
+
+    #[test]
+    fn resource_links_use_the_public_address() {
+        let env = ("proj".to_string(), Some("env".to_string()));
+        assert_eq!(
+            resource_url(
+                "https://coolify.silvain.eu",
+                CoolifyKind::Application,
+                "u1",
+                Some(&env)
+            ),
+            "https://coolify.silvain.eu/project/proj/environment/env/application/u1"
+        );
+    }
+
+    #[test]
     fn team_names_map_to_env_suffixes() {
         assert_eq!(team_env_keys("projet"), ["PROJECT", "PROJET"]);
         assert_eq!(team_env_keys("infra"), ["INFRA"]);
@@ -633,6 +687,7 @@ mod tests {
             [(
                 "projet".to_string(),
                 TeamAccess {
+                    public: "https://public.example".into(),
                     base,
                     token: "t".into(),
                 },
@@ -696,6 +751,7 @@ mod tests {
             [(
                 "projet".to_string(),
                 TeamAccess {
+                    public: "https://public.example".into(),
                     base,
                     token: "t".into(),
                 },

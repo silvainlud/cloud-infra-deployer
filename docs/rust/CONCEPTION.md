@@ -133,7 +133,7 @@ Règles : champs inconnus refusés, un déploiement actif par ressource, limitat
 
 Chaque déploiement est une exécution de l'historique de l'interface (déclencheur `github` + dépôt), avec ses traces et un rapport.
 
-Variables : `DEPLOY_LISTEN`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`.
+Variables : `DEPLOY_LISTEN`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`, et facultativement `COOLIFY_<NOM>_PUBLIC_URL` (adresse publique de Coolify pour les liens de l'interface ; les appels API gardent `COOLIFY_<NOM>_URL`, VPN ou réseau Docker ; repli sur `_URL` si absente).
 
 Démarrage : `deployer-web serve` (défaut), un seul processus : interface et API sur `DEPLOYER_LISTEN` (8080), et, si le dépôt lu contient `src/project/deployer/config/ressources.yaml`, l'écoute GitHub sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, l'écoute GitHub est exposée. Le sous-commande `gateway` n'existe plus.
 
