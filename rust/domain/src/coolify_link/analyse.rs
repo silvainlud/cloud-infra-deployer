@@ -72,6 +72,16 @@ pub struct StackReport {
     pub proposition: Option<Proposition>,
 }
 
+/// Nom d'équipe tel qu'on l'affiche : l'équipe du serveur `project` s'écrit `projet` dans les `.coolify.yaml` existants (identifiant
+/// conservé tel quel, jamais réécrit) mais s'appelle `project` partout ailleurs (serveur, `COOLIFY_PROJECT_*`, `src/project/`).
+pub fn team_label(id: &str) -> &str {
+    if id.eq_ignore_ascii_case("projet") {
+        "project"
+    } else {
+        id
+    }
+}
+
 fn kind_str(k: CoolifyKind) -> &'static str {
     match k {
         CoolifyKind::Application => "application",
@@ -268,7 +278,7 @@ fn one(
         };
         rep.anomalies.push(Anomaly {
             code: "coolify-injoignable",
-            message: format!("équipe « {team} » illisible : {reason}"),
+            message: format!("équipe « {} » illisible : {reason}", team_label(team)),
             gravite: "avertissement",
         });
     } else {
@@ -278,8 +288,9 @@ fn one(
                 rep.anomalies.push(err(
                     "uuid-inconnu",
                     format!(
-                        "la ressource {} n'existe pas dans l'équipe Coolify « {team} »",
-                        e.uuid
+                        "la ressource {} n'existe pas dans l'équipe Coolify « {} »",
+                        e.uuid,
+                        team_label(team)
                     ),
                 ));
                 let cands = candidates(stack, inv, &used_elsewhere, Some(team));
@@ -432,7 +443,12 @@ pub fn propose_choice(
         .resources
         .iter()
         .find(|o| o.team == team && o.uuid == uuid)
-        .ok_or_else(|| format!("ressource {uuid} introuvable dans l'équipe Coolify « {team} »"))?;
+        .ok_or_else(|| {
+            format!(
+                "ressource {uuid} introuvable dans l'équipe Coolify « {} »",
+                team_label(team)
+            )
+        })?;
     let parent = stack.path.rsplit_once('/').map(|(p, _)| p);
     let (file, key) = match files.iter().find(|f| f.dir == stack.path) {
         Some(f) => (Some(f), ".".to_string()),
@@ -454,8 +470,9 @@ pub fn propose_choice(
     if let Some(d) = &doc {
         if d.coolify != team {
             return Err(format!(
-                "le fichier concerne l'équipe « {} » : une ressource de l'équipe « {team} » ne peut pas y figurer",
-                d.coolify
+                "le fichier concerne l'équipe « {} » : une ressource de l'équipe « {} » ne peut pas y figurer",
+                team_label(&d.coolify),
+                team_label(team)
             ));
         }
     } else if o.project.is_none() || o.environment.is_none() {
@@ -551,7 +568,7 @@ fn build(
             "créer le fichier avec la ressource « {} » ({}) de l'équipe {}",
             o.name,
             kind_str(o.kind),
-            o.team
+            team_label(&o.team)
         ),
         Some(_) => format!(
             "aligner l'entrée « {key_used} » sur la ressource Coolify « {} » ({})",
@@ -825,6 +842,20 @@ mod tests {
             .anomalies
             .iter()
             .any(|a| a.code == "serveur-different-du-dossier"));
+    }
+
+    #[test]
+    fn the_projet_team_is_shown_as_project_but_stored_unchanged() {
+        assert_eq!(
+            (team_label("projet"), team_label("infra")),
+            ("project", "infra")
+        );
+        let i = inv(vec![obs("projet", "uuid-a-00001", "x", None, None)]);
+        let p = propose_choice(&stack("project/s"), &[], &i, "projet", "uuid-a-00001")
+            .unwrap()
+            .unwrap();
+        assert!(p.apres.contains("coolify: projet\n"), "{}", p.apres);
+        assert!(p.explication.contains("équipe project") && !p.explication.contains("projet"));
     }
 
     #[test]

@@ -32,6 +32,12 @@ l'équipe, le projet et l'environnement de la ressource choisie.
 le retrait retire tout le fichier. Un brouillon est **obsolète** si le fichier a changé dans le dépôt depuis la décision, et disparaît une fois la pull request fusionnée
 (le clone contient alors le texte proposé). Jamais d'écriture sur le disque de cloud-infra.
 
+## Nom de l'équipe « project »
+
+L'équipe Coolify du serveur `project` s'appelle **project** partout (interface, messages, API d'affichage, docs, `COOLIFY_PROJECT_*`). Seul l'**identifiant stocké**
+dans `coolify:` des `.coolify.yaml` existants reste `projet` : il n'est jamais réécrit (les fichiers et le schéma sont inchangés) et `normalize_team` le rattache à
+`PROJECT`. L'affichage passe par `team_label` (Rust) et `equipeLabel` (web) ; les requêtes (`equipe=projet`) gardent l'identifiant.
+
 ## API
 
 `GET /api/conformite` (suivi), la tâche `conformite-pull-request` (`POST /api/tasks`, opérateur), `GET /api/conformite/coolify`, `GET /api/conformite/coolify/ressources` (liste de choix), `GET /api/conformite/coolify/apercu?stack&equipe&uuid`, `PUT /api/conformite/coolify/brouillon` (opérateur ; `ressource: {equipe, uuid}` optionnel pour un choix manuel).

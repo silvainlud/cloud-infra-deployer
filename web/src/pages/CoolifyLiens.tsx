@@ -6,6 +6,7 @@ import { api, ApiError } from "../api";
 import DiffView, { lineDiff } from "../components/DiffView";
 import IconeTooltip from "../components/IconeTooltip";
 import StackIcon from "../components/StackIcon";
+import { equipeLabel } from "../format";
 import { useAsync } from "../hooks";
 import type { LienEtat, LienProposition, LienRessource, LienStack } from "../types";
 import type { ConformiteCtx } from "./Conformite";
@@ -41,7 +42,7 @@ function Choix({ s, busy, ressources, onClose, onDraft }: { s: LienStack; busy: 
         <select className="select select-sm select-bordered flex-1 min-w-0" aria-label="Ressource Coolify" value={sel} onChange={(e) => pick(e.target.value)} data-testid="liste-ressources">
           <option value="">Choisir une ressource Coolify…</option>
           {equipes.map((t) => (
-            <optgroup key={t} label={`Équipe ${t}`}>
+            <optgroup key={t} label={`Équipe ${equipeLabel(t)}`}>
               {ressources.filter((x) => x.equipe === t).map((x) => (
                 <option key={cle(x)} value={cle(x)} disabled={!!x.liee_a && x.liee_a !== s.stack}>{libelle(x)}{x.liee_a && x.liee_a !== s.stack ? ` (déjà liée : ${x.liee_a})` : ""}</option>
               ))}
@@ -78,7 +79,7 @@ function Card({ s, canEdit, busy, ressources, onDraft }: { s: LienStack; canEdit
           <h3 className="font-mono text-sm font-semibold flex-1 truncate" title={s.stack}>{s.stack}</h3>
           <IconeTooltip icon={e.icon} tone={e.tone} size={18} label={e.label} detail={e.detail} testId="etat-lien" data={{ etat: s.etat }} />
         </div>
-        {s.ressource && <div className="text-xs text-base-content/70">Ressource <code>{s.ressource.nom || s.ressource.uuid}</code> · {s.ressource.type} · équipe {s.equipe}</div>}
+        {s.ressource && <div className="text-xs text-base-content/70">Ressource <code>{s.ressource.nom || s.ressource.uuid}</code> · {s.ressource.type} · équipe {equipeLabel(s.equipe ?? "")}</div>}
         {s.anomalies.length > 0 && (
           <ul className="text-xs space-y-1" data-testid="anomalies">
             {s.anomalies.map((a) => (
@@ -159,7 +160,7 @@ export default function CoolifyLiens() {
         {r.non_verifiables > 0 && <span className="badge badge-ghost">{r.non_verifiables} non vérifiables</span>}
       </div>
       {Object.entries(v.equipes_illisibles).map(([t, m]) => (
-        <div key={t} role="note" className="alert alert-soft text-sm" data-testid="equipe-illisible"><CloudOff size={16} /> Équipe Coolify « {t} » illisible : {m}. Seuls les contrôles locaux ont été faits pour ses stacks.</div>
+        <div key={t} role="note" className="alert alert-soft text-sm" data-testid="equipe-illisible"><CloudOff size={16} /> Équipe Coolify « {equipeLabel(t)} » illisible : {m}. Seuls les contrôles locaux ont été faits pour ses stacks.</div>
       ))}
       <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
         {([["tous", "Toutes"], ["a_corriger", "À corriger"], ["lies", "Liées"]] as [Filter, string][]).map(([id, l]) => (

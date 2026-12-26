@@ -5,8 +5,8 @@ mod analyse;
 mod doc;
 
 pub use analyse::{
-    analyse, choices, propose_choice, Anomaly, Candidate, Choice, LinkFile, LinkState, Proposition,
-    StackInput, StackReport,
+    analyse, choices, propose_choice, team_label, Anomaly, Candidate, Choice, LinkFile, LinkState,
+    Proposition, StackInput, StackReport,
 };
 pub use doc::{render, LinkDoc, Named, Res};
 
