@@ -45,6 +45,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
           <Route path="/keycloak" element={<Keycloak />} />
+          <Route path="/keycloak/:realm" element={<Keycloak />} />
           <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
           <Route path="/conformite" element={<Navigate to="/liens-coolify" replace />} />
