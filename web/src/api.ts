@@ -1,4 +1,4 @@
-import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
+import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -118,6 +118,8 @@ export const api = {
   depot: () => request<DepotState>("/api/depot"),
   conformite: () => request<ConformiteTracking>("/api/conformite"),
   conformiteCoolify: () => request<LiensView>("/api/conformite/coolify"),
+  conformiteLocal: () => request<LiensLocal>("/api/conformite/coolify/local"),
+  conformiteEtape: (equipe?: string) => request<LiensEtape>(`/api/conformite/coolify/etape${equipe ? `?${new URLSearchParams({ equipe })}` : ""}`),
   conformiteRessources: () => request<LienRessources>("/api/conformite/coolify/ressources"),
   conformiteApercu: (stack: string, equipe: string, uuid: string) => request<LienProposition>(`/api/conformite/coolify/apercu?${new URLSearchParams({ stack, equipe, uuid })}`),
   conformiteBrouillon: (stack: string, action: "ajouter" | "retirer", ressource?: { equipe: string; uuid: string }) => request<{ ok: boolean }>("/api/conformite/coolify/brouillon", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ stack, action, ressource }) }),

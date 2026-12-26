@@ -1,5 +1,5 @@
 # API simulée du menu Conformité : sert web/dist. Usage : python3 web/tests/mock/fmock.py 8765 [operator|viewer|sans-jeton]
-import http.server, json, os, sys
+import http.server, json, os, sys, time, copy
 DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
 SC=sys.argv[2] if len(sys.argv)>2 else 'operator'
 HUB='version: 1\nserveur: project\ncoolify: projet\nprojet: { nom: Hub, uuid: proj-hub-0001 }\nenvironnement: { nom: production, uuid: env-hub-00001 }\nressources:\n  .: { uuid: uuid-hub-0001, type: application, nom: hub }\n'
@@ -76,6 +76,21 @@ class H(http.server.SimpleHTTPRequestHandler):
             r=RES['t']; return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'failed' if 'erreur' in r else 'succeeded','termine':True,'resultat':r})
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='viewer' else 'operator'})
         if s.path=='/api/conformite': return s.j(tracking())
+        if s.path=='/api/conformite/coolify/local':
+            v=view(); st=[]
+            for x in copy.deepcopy(v['stacks']):
+                if x['etat']=='illisible': pass
+                elif x['equipe']: x['attente']=x['equipe']
+                else: x['attente']='*'
+                x['anomalies']=[a for a in x['anomalies'] if a['code']!='coolify-injoignable']; x['candidats']=[]; x['proposition']=None
+                st.append(x)
+            return s.j({'stacks':st,'equipes':['infra','projet'],'manquantes':True})
+        if s.path.startswith('/api/conformite/coolify/etape'):
+            t=s.path.split('equipe=')[1] if 'equipe=' in s.path else None
+            time.sleep(0.6 if t=='infra' else 0.2)
+            v=view(); sel=[x for x in v['stacks'] if (x['equipe']==t if t else (not x['equipe'] and x['etat']!='illisible'))]
+            ill={'projet':'GET /api/v1/applications : HTTP 429 : Coolify limite le débit des requêtes, attendez quelques secondes avant de réessayer'} if t=='projet' else {}
+            return s.j({'stacks':sel,'equipes_illisibles':ill})
         if s.path=='/api/conformite/coolify/ressources': return s.j({'ressources':[
             {'equipe':'infra','uuid':'nbwg3pgawe6jivmv6zgwuftw','nom':'immich','type':'application','serveur':'data2','projet':'Immich','environnement':'production','liee_a':'data2/immich'},
             {'equipe':'infra','uuid':'uuid-libre-001','nom':'libre','type':'service','serveur':'data2','projet':'Divers','environnement':'production','liee_a':None}],'equipes_illisibles':{}})

@@ -1593,6 +1593,72 @@
         }
       }
     },
+    "/api/conformite/coolify/local": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireLiaisonsLocal",
+        "summary": "Liaisons .coolify.yaml : étape locale",
+        "description": "Chargement progressif, étape 1 : stacks et contrôles locaux sans appel à Coolify (`stacks` avec `attente` = équipe dont la lecture complète la carte, `*` pour une stack sans fichier ; `equipes` à lire ensuite ; `manquantes`). Lecture seule, tout compte autorisé.",
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "$ref": "#/components/responses/MenuNonConfigure"
+          }
+        }
+      }
+    },
+    "/api/conformite/coolify/etape": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireLiaisonsEtape",
+        "summary": "Liaisons .coolify.yaml : étape Coolify d'une équipe",
+        "description": "Chargement progressif, étape 2 : cartes complétées avec Coolify pour l'équipe `equipe` ; sans `equipe`, cartes des stacks sans fichier (toutes les équipes). Une équipe illisible (429…) n'apparaît que dans `equipes_illisibles`. Lectures Coolify mises en cache quelques secondes et partagées avec les autres routes. Lecture seule.",
+        "parameters": [
+          {
+            "name": "equipe",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "$ref": "#/components/responses/MenuNonConfigure"
+          }
+        }
+      }
+    },
     "/api/conformite/coolify/ressources": {
       "get": {
         "tags": [

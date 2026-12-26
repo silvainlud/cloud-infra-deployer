@@ -151,7 +151,11 @@ export interface LienStack {
   ressource: { uuid: string; type: string; nom: string } | null; anomalies: LienAnomalie[]; candidats: LienCandidat[];
   proposition: { fichier: string; avant: string | null; apres: string; explication: string } | null;
   brouillon: "en_attente" | "propose" | "obsolete" | null; pr: string | null;
+  /** Chargement progressif : équipe dont la lecture Coolify complète encore la carte (`*` : toutes). */
+  attente?: string;
 }
+export interface LiensLocal { stacks: LienStack[]; equipes: string[]; manquantes: boolean }
+export interface LiensEtape { stacks: LienStack[]; equipes_illisibles: Record<string, string> }
 export interface LienRessource { equipe: string; uuid: string; nom: string; type: string; serveur: string | null; projet: string | null; environnement: string | null; liee_a: string | null }
 export interface LienRessources { ressources: LienRessource[]; equipes_illisibles: Record<string, string> }
 export interface LienProposition { fichier: string; avant: string | null; apres: string; explication: string }

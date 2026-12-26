@@ -49,6 +49,27 @@ pub struct StackView {
     pub rapport: StackReport,
     pub brouillon: Option<DraftState>,
     pub pr: Option<String>,
+    /// Chargement progressif : équipe dont la lecture Coolify est attendue pour compléter la carte (`*` : toutes, pour proposer
+    /// une ressource à une stack sans fichier). Absent quand la carte est complète.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attente: Option<String>,
+}
+
+/// Première étape du chargement : stacks et contrôles locaux, sans aucun appel à Coolify.
+#[derive(Debug, Clone, Serialize)]
+pub struct LinksLocal {
+    pub stacks: Vec<StackView>,
+    /// Équipes à lire ensuite, une étape par équipe.
+    pub equipes: Vec<String>,
+    /// Y a-t-il des stacks sans fichier (étape finale `equipe` absente).
+    pub manquantes: bool,
+}
+
+/// Étape Coolify d'une équipe (ou, sans équipe, des stacks sans fichier) : les cartes complétées.
+#[derive(Debug, Clone, Serialize)]
+pub struct LinksStep {
+    pub stacks: Vec<StackView>,
+    pub equipes_illisibles: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -83,6 +104,15 @@ struct Snapshot {
     observed: deployer_domain::coolify_link::ObservedInventory,
 }
 
+fn view(r: StackReport, d: Option<&(LinkDraft, DraftState)>) -> StackView {
+    StackView {
+        brouillon: d.map(|(_, s)| *s),
+        pr: d.and_then(|(d, _)| d.pr_url.clone()),
+        rapport: r,
+        attente: None,
+    }
+}
+
 fn file_path(dir: &str) -> String {
     format!("src/{dir}/.coolify.yaml")
 }
@@ -102,7 +132,8 @@ impl LinksService {
         }
     }
 
-    async fn snapshot(&self) -> Result<Snapshot, AppError> {
+    /// Ce qui se lit sans Coolify : stacks, fichiers `.coolify.yaml`, équipes nommées (fichiers et configuration).
+    async fn local(&self) -> Result<(Vec<StackInput>, Vec<LinkFile>, Vec<String>), AppError> {
         let catalog = self.repo.catalog().await?;
         let stacks: Vec<StackInput> = catalog
             .nodes
@@ -127,7 +158,11 @@ impl LinksService {
                 .map(|d| d.coolify),
         );
         teams.extend(self.coolify.teams());
-        let teams: Vec<String> = teams.into_iter().collect();
+        Ok((stacks, files, teams.into_iter().collect()))
+    }
+
+    async fn snapshot(&self) -> Result<Snapshot, AppError> {
+        let (stacks, files, teams) = self.local().await?;
         let observed = self.coolify.observed(&teams).await;
         Ok(Snapshot {
             stacks,
@@ -181,11 +216,7 @@ impl LinksService {
                     LinkState::NonVerifiable => resume.non_verifiables += 1,
                 }
                 let d = drafts.iter().find(|(d, _)| d.stacks.contains(&r.stack));
-                StackView {
-                    brouillon: d.map(|(_, s)| *s),
-                    pr: d.and_then(|(d, _)| d.pr_url.clone()),
-                    rapport: r,
-                }
+                view(r, d)
             })
             .collect::<Vec<_>>();
         resume.brouillons = drafts
@@ -197,6 +228,73 @@ impl LinksService {
             stacks,
             resume,
             equipes_illisibles: snap.observed.unreachable,
+        })
+    }
+
+    /// Étape 1 : stacks et contrôles locaux (fichier illisible, liaison manquante…), sans Coolify. Les cartes encore à compléter
+    /// portent `attente` ; les anomalies qui dépendent de Coolify n'y figurent pas.
+    pub async fn overview_local(&self) -> Result<LinksLocal, AppError> {
+        let (stacks, files, _) = self.local().await?;
+        let drafts = self.drafts(&files)?;
+        let none = deployer_domain::coolify_link::ObservedInventory::default();
+        let mut equipes = BTreeSet::new();
+        let mut manquantes = false;
+        let views = analyse(&stacks, &files, &none)
+            .into_iter()
+            .map(|mut r| {
+                r.anomalies.retain(|a| a.code != "coolify-injoignable");
+                r.candidats.clear();
+                r.proposition = None;
+                let attente = match (r.etat, r.equipe.clone()) {
+                    (LinkState::Illisible, _) => None,
+                    (_, Some(t)) => {
+                        equipes.insert(t.clone());
+                        Some(t)
+                    }
+                    (_, None) => {
+                        manquantes = true;
+                        Some("*".to_string())
+                    }
+                };
+                let d = drafts.iter().find(|(d, _)| d.stacks.contains(&r.stack));
+                StackView {
+                    attente,
+                    ..view(r, d)
+                }
+            })
+            .collect();
+        Ok(LinksLocal {
+            stacks: views,
+            equipes: equipes.into_iter().collect(),
+            manquantes,
+        })
+    }
+
+    /// Étape 2 : cartes d'une équipe complétées avec Coolify (lecture partagée et mise en cache avec les autres appels) ; sans
+    /// équipe, cartes des stacks sans fichier, qui cherchent leur ressource dans toutes les équipes. Une équipe illisible (429…)
+    /// n'est qu'une entrée de `equipes_illisibles` : les autres étapes ne sont pas touchées.
+    pub async fn overview_step(&self, team: Option<&str>) -> Result<LinksStep, AppError> {
+        let (stacks, files, all) = self.local().await?;
+        let teams: Vec<String> = match team {
+            Some(t) => vec![t.to_string()],
+            None => all,
+        };
+        let observed = self.coolify.observed(&teams).await;
+        let drafts = self.drafts(&files)?;
+        let out = analyse(&stacks, &files, &observed)
+            .into_iter()
+            .filter(|r| match team {
+                Some(t) => r.equipe.as_deref() == Some(t),
+                None => r.equipe.is_none() && r.etat != LinkState::Illisible,
+            })
+            .map(|r| {
+                let d = drafts.iter().find(|(d, _)| d.stacks.contains(&r.stack));
+                view(r, d)
+            })
+            .collect();
+        Ok(LinksStep {
+            stacks: out,
+            equipes_illisibles: observed.unreachable,
         })
     }
 

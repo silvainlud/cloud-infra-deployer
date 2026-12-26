@@ -20,6 +20,8 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/conformite", get(tracking))
         .route("/api/conformite/coolify", get(coolify_overview))
+        .route("/api/conformite/coolify/local", get(coolify_local))
+        .route("/api/conformite/coolify/etape", get(coolify_step))
         .route("/api/conformite/coolify/ressources", get(coolify_resources))
         .route("/api/conformite/coolify/apercu", get(coolify_preview))
         .route("/api/conformite/coolify/brouillon", put(coolify_draft))
@@ -112,6 +114,39 @@ async fn coolify_overview(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     Ok(Json(json!(c.links.overview().await.map_err(app_err)?)))
+}
+
+/// Chargement progressif, étape 1 : stacks et contrôles locaux, sans appel à Coolify.
+async fn coolify_local(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    Ok(Json(json!(c
+        .links
+        .overview_local()
+        .await
+        .map_err(app_err)?)))
+}
+
+#[derive(Deserialize)]
+struct StepQuery {
+    /// Équipe à lire ; absente : les stacks sans fichier (toutes les équipes).
+    equipe: Option<String>,
+}
+
+/// Chargement progressif, étape 2 : cartes d'une équipe complétées avec Coolify.
+async fn coolify_step(
+    State(st): State<Shared>,
+    _a: Authed,
+    Query(q): Query<StepQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    Ok(Json(json!(c
+        .links
+        .overview_step(q.equipe.as_deref())
+        .await
+        .map_err(app_err)?)))
 }
 
 /// Ressources Coolify de toutes les équipes configurées, pour la liste de choix (jetons jamais exposés).

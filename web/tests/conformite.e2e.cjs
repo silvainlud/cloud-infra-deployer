@@ -10,7 +10,12 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   const p = await (await b.newContext({ viewport: { width: 1440, height: 1100 }, colorScheme: 'dark' })).newPage();
   p.on('pageerror', (e) => { console.log('pageerror', e.message); ok = false; });
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));
-  await p.goto(BASE + '/conformite'); await p.waitForTimeout(1000);
+  await p.goto(BASE + '/conformite'); await p.waitForTimeout(350);
+  chk('chargement progressif : cartes locales déjà là, en cours de lecture Coolify', (await p.getByTestId('carte-lien').count()) === 6 && (await p.locator('[data-etat=en_cours]').count()) >= 1 && (await p.getByTestId('squelette').count()) >= 1);
+  chk('indicateur par équipe pendant la lecture', (await p.locator('[data-testid=equipe-etat][data-etat=en_cours]').count()) >= 1);
+  chk('carte illisible déjà complète (contrôle local)', (await p.locator('[data-stack="data2/warpgate"]').getAttribute('data-etat')) === 'illisible');
+  await p.waitForTimeout(900);
+  chk('équipe en 429 isolée : indicateur illisible, autre équipe ok', (await p.locator('[data-testid=equipe-etat][data-equipe=projet]').getAttribute('data-etat')) === 'illisible' && (await p.locator('[data-testid=equipe-etat][data-equipe=infra]').getAttribute('data-etat')) === 'ok' && /429/.test(await p.getByTestId('equipe-illisible').first().innerText()));
   chk('redirection vers les liaisons .coolify.yaml', p.url().endsWith('/conformite/coolify'));
   const nav = p.locator('nav[aria-label=Principal]');
   chk('menu Conformité actif dans la barre latérale, avec ses sous-pages', (await nav.locator('a[aria-label=Conformité][aria-current=page]').count()) === 1 && (await nav.locator('a[aria-label="Liaisons Coolify"][aria-current=page]').count()) === 1 && (await nav.locator('a[aria-label=Confirmations]').count()) === 1);

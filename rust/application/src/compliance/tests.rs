@@ -329,3 +329,29 @@ async fn a_hand_picked_resource_is_previewed_then_drafted_without_duplicating_th
     assert_eq!(d.len(), 1);
     assert_eq!(d[0].stacks, vec!["project/deployer/ui".to_string()]);
 }
+
+#[tokio::test]
+async fn the_overview_loads_in_steps_local_first_then_one_step_per_team() {
+    let w = world(FakePullRequests::default());
+    let l = w.links.overview_local().await.unwrap();
+    // Aucun appel Coolify : la stack liée attend son équipe, celle sans fichier attend toutes les équipes.
+    let wait = |l: &LinksLocal, s: &str| {
+        l.stacks
+            .iter()
+            .find(|v| v.rapport.stack == s)
+            .unwrap()
+            .attente
+            .clone()
+    };
+    assert_eq!(wait(&l, "project/hub").as_deref(), Some("projet"));
+    assert_eq!(wait(&l, "project/deployer/ui").as_deref(), Some("*"));
+    assert_eq!(l.equipes, vec!["projet".to_string()]);
+    assert!(l.manquantes);
+    assert!(l.stacks.iter().all(|v| v.rapport.proposition.is_none()));
+    let t = w.links.overview_step(Some("projet")).await.unwrap();
+    assert_eq!(t.stacks.len(), 1);
+    assert!(t.stacks[0].attente.is_none() && t.stacks[0].rapport.stack == "project/hub");
+    let m = w.links.overview_step(None).await.unwrap();
+    assert_eq!(m.stacks.len(), 1);
+    assert!(m.stacks[0].rapport.proposition.is_some());
+}
