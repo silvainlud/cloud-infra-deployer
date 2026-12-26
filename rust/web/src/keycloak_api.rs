@@ -20,6 +20,9 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
 
+/// Lecture d'une variable d'environnement (injectable en test).
+type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub struct KeycloakWeb {
     pub service: Arc<KeycloakService>,
     pub policy: KeycloakPolicy,
@@ -41,7 +44,7 @@ pub fn build(
     infra_dir: &Path,
     db: SqliteDb,
     repo: Arc<dyn InfraRepo>,
-    env: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    env: EnvLookup,
 ) -> Result<Arc<KeycloakWeb>, String> {
     let mode = Mode::parse(env("DEPLOYER_KEYCLOAK_MODE").as_deref())?;
     let reader: Arc<dyn KeycloakReader> = Arc::new(HttpKeycloak::new(env.clone()));

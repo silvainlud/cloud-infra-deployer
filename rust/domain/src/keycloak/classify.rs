@@ -457,7 +457,7 @@ mod tests {
         let avec = decls.clone().avec_observes(&[a.clone(), b]);
         assert_eq!(classify(&a, &avec, &p).nom(), "a_examiner");
         assert_eq!(
-            classify(&a, &decls.avec_observes(&[a.clone()]), &p).nom(),
+            classify(&a, &decls.avec_observes(std::slice::from_ref(&a)), &p).nom(),
             "gere"
         );
     }
