@@ -205,6 +205,17 @@ impl HttpKeycloak {
     }
 }
 
+/// `iss` lu dans la partie centrale (non vérifiée) d'un jeton JWT ; sert au seul diagnostic, jamais d'autre champ ni du jeton.
+fn iss_du_jeton(jwt: &str) -> Option<String> {
+    use base64::Engine;
+    let charge = jwt.split('.').nth(1)?;
+    let octets = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(charge.trim_end_matches('='))
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&octets).ok()?;
+    v.get("iss")?.as_str().map(str::to_string)
+}
+
 /// Message réseau sans l'adresse complète ni le détail du transport (rien de sensible ne doit remonter).
 fn erreur_reseau(e: &reqwest::Error) -> String {
     if e.is_timeout() {
@@ -251,7 +262,15 @@ impl KeycloakReader for HttpKeycloak {
                 200 => {}
                 401 => {
                     self.jetons.lock().unwrap().remove(realm);
-                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401)")));
+                    let attendu = format!("{base}/realms/{realm}");
+                    let recu = iss_du_jeton(jeton.expose());
+                    tracing::warn!(realm, attendu = %attendu, recu = recu.as_deref().unwrap_or("illisible"), "Keycloak : l'API Admin refuse le jeton (401)");
+                    let diag = match recu {
+                        Some(iss) if iss == attendu => format!("iss du jeton conforme ({iss}) : voir le journal d'événements Keycloak du realm"),
+                        Some(iss) => format!("iss du jeton : {iss} ; attendu : {attendu} (vérifier « Frontend URL » du realm et le hostname de Keycloak)"),
+                        None => format!("iss du jeton illisible ; attendu : {attendu}"),
+                    };
+                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401) ; {diag}")));
                 }
                 403 => return Err(KeycloakError::Refuse(format!("realm {realm} : droits insuffisants (le client d'accès doit porter view-clients)"))),
                 404 => return Err(KeycloakError::Autre(format!("realm {realm} : introuvable"))),

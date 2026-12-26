@@ -175,3 +175,44 @@ async fn adresse_de_base_exigee_en_https_ou_boucle_locale() {
         );
     }
 }
+
+#[tokio::test]
+async fn refus_401_de_l_api_admin_indique_les_iss_sans_le_jeton() {
+    use base64::Engine;
+    let b = |v: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string());
+    let jwt = format!(
+        "{}.{}.SENTINELLE-signature",
+        b(&json!({"alg": "RS256"})),
+        b(&json!({"iss": "https://interne.example/realms/Silvain.Eu"}))
+    );
+    let jwt2 = jwt.clone();
+    let app = Router::new()
+        .route(
+            "/realms/{realm}/protocol/openid-connect/token",
+            post(move || {
+                let j = jwt2.clone();
+                async move { Json(json!({"access_token": j, "expires_in": 60})) }
+            }),
+        )
+        .route(
+            "/admin/realms/{realm}/clients",
+            get(|| async { StatusCode::UNAUTHORIZED }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let e = lecteur(&url, Some(SECRET_CLIENT))
+        .clients("Silvain.Eu")
+        .await
+        .unwrap_err();
+    let m = format!("{e:?}");
+    assert!(matches!(e, KeycloakError::Refuse(_)), "{m}");
+    assert!(
+        m.contains("https://interne.example/realms/Silvain.Eu"),
+        "{m}"
+    );
+    assert!(m.contains(&format!("{url}/realms/Silvain.Eu")), "{m}");
+    for s in [SECRET_CLIENT, "SENTINELLE-signature", &jwt] {
+        assert!(!m.contains(s), "fuite");
+    }
+}
