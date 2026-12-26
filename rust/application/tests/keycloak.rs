@@ -916,3 +916,28 @@ async fn les_seuils_comptent_les_lignes_selectionnees() {
         3
     );
 }
+
+#[tokio::test]
+async fn l_injection_selective_n_ecrit_que_les_variables_cochees() {
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    assert!(e
+        .service
+        .injecter_selection("x", "op", Some(&["data2/dozzle:INCONNUE".to_string()]))
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("inconnue"));
+    assert!(e
+        .service
+        .injecter_selection("x", "op", Some(&[]))
+        .await
+        .is_err());
+    assert!(coolify.ecritures.lock().unwrap().is_empty());
+    let f = e
+        .service
+        .injecter_selection("x", "op", Some(&["project/bield:OIDC_ISSUER".to_string()]))
+        .await
+        .unwrap();
+    assert_eq!(f, vec!["project/bield:OIDC_ISSUER"]);
+    assert_eq!(coolify.ecritures.lock().unwrap().len(), 1);
+}

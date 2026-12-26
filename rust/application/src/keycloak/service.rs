@@ -1181,12 +1181,13 @@ impl KeycloakService {
 
     /// État `ok` / `divergent` / `absent` de chaque variable listée (lecture seule ; aucune valeur n'est renvoyée).
     pub async fn etat_variables(&self) -> Result<Vec<LigneVariable>, LienError> {
-        self.parcourir_variables(None).await.map(|(l, _)| l)
+        self.parcourir_variables(None, None).await.map(|(l, _)| l)
     }
 
     async fn parcourir_variables(
         &self,
         ecrire: Option<(&str, &str)>,
+        selection: Option<&[String]>,
     ) -> Result<(Vec<LigneVariable>, Vec<String>), LienError> {
         if self.mode == Mode::Off {
             return Err(LienError::ModeOff);
@@ -1200,6 +1201,25 @@ impl KeycloakService {
             cfg.central.map(|x| x.base_url).unwrap_or_default()
         };
         let audit = self.ecriture.as_ref().map(|(_, a)| a.clone());
+        // sélection : identifiants `ressource:variable` ; un identifiant inconnu est refusé avant toute écriture
+        if let Some(sel) = selection {
+            let connus: Vec<String> = c
+                .gerees
+                .iter()
+                .flat_map(|(_, d)| cibles(d))
+                .map(|t| format!("{}:{}", t.ressource, t.variable))
+                .collect();
+            if sel.is_empty() {
+                return Err(LienError::SelectionInvalide(
+                    "aucune variable sélectionnée".into(),
+                ));
+            }
+            if let Some(x) = sel.iter().find(|x| !connus.contains(x)) {
+                return Err(LienError::SelectionInvalide(format!(
+                    "{x} : variable inconnue"
+                )));
+            }
+        }
         let mut lignes = vec![];
         let mut faits = vec![];
         for (_, decl) in &c.gerees {
@@ -1235,12 +1255,11 @@ impl KeycloakService {
                     coolify: coolify_res,
                     motif,
                 };
+                let choisie = selection
+                    .is_none_or(|s| s.contains(&format!("{}:{}", cible.ressource, cible.variable)));
                 if let (Some((acteur, role)), true) = (
                     ecrire,
-                    matches!(
-                        etat,
-                        EtatVariable::Absent | EtatVariable::Divergent | EtatVariable::Illisible
-                    ),
+                    choisie && matches!(etat, EtatVariable::Absent | EtatVariable::Divergent),
                 ) {
                     if !matches!(vivant, Classe::Gere(_)) {
                         return Err(LienError::Interne(format!(
@@ -1330,10 +1349,20 @@ impl KeycloakService {
         acteur: &str,
         role: &str,
     ) -> Result<Vec<String>, LienError> {
+        self.injecter_selection(acteur, role, None).await
+    }
+
+    /// Comme `injecter_variables`, limité aux variables cochées (`ressource:variable`) ; inconnue ou vide : 400.
+    pub async fn injecter_selection(
+        &self,
+        acteur: &str,
+        role: &str,
+        selection: Option<&[String]>,
+    ) -> Result<Vec<String>, LienError> {
         if self.mode != Mode::Ecriture {
             return Err(LienError::ModeNonEcriture);
         }
-        self.parcourir_variables(Some((acteur, role)))
+        self.parcourir_variables(Some((acteur, role)), selection)
             .await
             .map(|(_, f)| f)
     }

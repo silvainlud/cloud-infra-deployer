@@ -422,22 +422,37 @@ impl Pipeline for KeycloakInjectionPipeline {
             description: "Écrit dans les ressources Coolify les variables listées dans keycloak.yaml qui sont absentes ou divergentes (le secret est relu dans Keycloak à chaque essai, jamais conservé ni journalisé). Trois essais par variable ; ne redéploie pas. Exige DEPLOYER_KEYCLOAK_MODE=ecriture.".into(),
             launchable: true,
             read_only: false,
-            inputs: vec![],
+            inputs: vec![InputSpec::new("lignes", "array", false, "Variables à écrire (ressource:variable) ; absent = toutes les variables absentes ou divergentes.")],
         }
     }
     fn concurrency_key(&self, _p: &Value) -> String {
         "keycloak".into()
     }
     fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
-        crate::pipelines::validate_inputs(&self.spec().inputs, params)
+        let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
+        match v.get("lignes").filter(|l| !l.is_null()) {
+            Some(l) if !l.as_array().is_some_and(|a| a.iter().all(Value::is_string)) => Err(vec![
+                "lignes : liste de chaînes (ressource:variable) attendue".into(),
+            ]),
+            _ => Ok(v),
+        }
     }
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
         let par = ctx.actor();
+        let selection: Option<Vec<String>> = ctx
+            .params()
+            .get("lignes")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            });
         let r: Result<_, LienError> = ctx
             .step_with("Écriture des variables", async {
                 match self
                     .service
-                    .injecter_variables(&par, "operateur-keycloak")
+                    .injecter_selection(&par, "operateur-keycloak", selection.as_deref())
                     .await
                 {
                     Ok(f) => {
