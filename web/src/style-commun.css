@@ -38,7 +38,7 @@
 
 /* Fil d'Ariane : même rendu que le hero Keycloak (daisyUI breadcrumbs, lien puis page courante en gras) ; pas de teinte propre, donc le contraste suit le thème. */
 /* daisyUI met overflow-x:auto sur .breadcrumbs : une barre de défilement apparaît dès que la ligne déborde d'un pixel. On passe en retour à la ligne. */
-.ui-ariane.breadcrumbs { overflow: visible; max-width: 100%; }
+.ui-ariane.breadcrumbs { overflow: visible; width: max-content; max-width: 100%; }
 .ui-ariane.breadcrumbs > ul, .ui-ariane.breadcrumbs > ol { flex-wrap: wrap; min-height: 1.5rem; line-height: 1.5rem; row-gap: .125rem; }
 .ui-ariane.breadcrumbs > ul > li { min-width: 0; line-height: 1.5rem; }
 .ui-ariane [aria-current="page"] { color: var(--color-base-content); }
