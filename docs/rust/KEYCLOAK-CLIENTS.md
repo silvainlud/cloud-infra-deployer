@@ -153,10 +153,10 @@ clients:
       deconnexion:  [{racine}/login]       # placeholder {racine} équivalent à /login
       # origines : défaut = origine de racine (schéma + hôte + port, sans chemin)
       # hotes_supplementaires: [autre.silvain.eu]   # seulement si une URL absolue sort de l'hôte de racine
-    ressources:                   # une ou plusieurs ressources liées (détail §6.6)
-      - ressource: data2/dozzle   # stack du catalogue / clé de ressources.yaml : donne l'instance Coolify, l'équipe et l'uuid
-        variables:                # variable déclarée = variable écrite (pas de drapeau « écrire »)
-          client_secret: DOZZLE_AUTH_OIDC_CLIENT_SECRET
+    injection:                    # variables Coolify alimentées (détail §6.6) ; liste de cibles
+      - ressource: data2/dozzle   # stack du catalogue / clé de ressources.yaml ; tout le reste vient du .coolify.yaml
+        variables:                # nom de variable → information ; listée = écrite
+          DOZZLE_AUTH_OIDC_CLIENT_SECRET: secret
     rotation: manuelle            # manuelle (défaut) ; pas de rotation automatique
     roles:                        # rôles de CLIENT
       client: [viewer, download, actions, shell, notifications, all]
@@ -169,7 +169,9 @@ clients:
     client_id: bield
     profil: web-confidentiel
     urls: { racine: https://bield.silvain.eu, redirection: /auth/oidc/callback }   # forme courte, une seule redirection
-    ressources: [{ ressource: project/bield, variables: { client_secret: BIELD_OIDC_CLIENT_SECRET } }]
+    injection:
+      - ressource: project/bield
+        variables: { BIELD_OIDC_CLIENT_SECRET: secret }
     mappers:
       - roles-realm: { claim: roles, multivalue: true, id_token: true }   # « juste un mapper de rôles », rien d'autre
     prerequis:                    # vérifié en lecture seule, jamais créé par le deployer
@@ -177,7 +179,7 @@ clients:
   - id: deployer-ui
     realm: Silvain.Eu
     client_id: deployer
-    ressources: [project/deployer]   # liaison seule : aucune variable, rien n'est écrit
+    ressource: project/deployer      # liaison seule (pas d'`injection`) : rien n'est écrit
     profil: web-confidentiel
     urls: { racine: https://deploy.project.silvain.eu, redirection: /auth/callback }
     mappers:
@@ -232,49 +234,56 @@ Un champ hors liste = erreur de validation avec le chemin fautif (jamais ignoré
 ### 6.5 Validation
 
 - Commande locale `valider-keycloak <fichiers…> [--central f]` (comme `valider-crons`) : schéma, unicité des `id` et `client_id` par realm, realms connus, interdits du §5.3, destinations de secret connues du catalogue, aucun client système visé.
-- Ressources et variables : chaque `ressource` doit exister dans le catalogue ; seules les variables **déclarées** sont écrites ; une variable déclarée qui n'existe pas dans le compose de la stack, ou déjà déclarée par un autre client, est refusée ; `client_secret` sur un client public est refusé.
+- Injection : `ressource` inconnue du catalogue, ou sans `.coolify.yaml` (non liée à Coolify) = **erreur** ; nom de variable absent du compose / `stack.env` de la ressource = **erreur** ; **doublon** de nom dans une même ressource = erreur (aussi entre deux clients) ; information inconnue ou `secret` sur un client public = erreur ; variable listée qui existe aussi dans `stack.env` = **avertissement du plan** (la valeur Coolify prime : la retirer de `stack.env`).
 - La **même validation** s'exécute à la planification, sur ce que le deployer lit **dans son clone** : une validation côté dépôt ne dispense jamais d'une validation côté deployer.
 
 ### 6.6 Variables d'environnement injectées dans les ressources Coolify
 
-Principe : le deployer **n'invente aucun nom de variable**. Un client pointe vers **une ou plusieurs ressources** (`ressources:`), et sous chaque ressource il liste les variables à alimenter. **Il n'y a pas de drapeau « écrire »** : une variable présente dans le fichier est une variable écrite ; absente du fichier, elle n'est jamais touchée. Le nom doit déjà exister dans le `compose.yaml` de la stack (vérifié par `valider-keycloak`).
+Principe : le deployer **n'invente aucun nom de variable**. `injection` est une **liste de cibles** ; chaque cible pointe vers **une ressource** (`ressource:`) ou **plusieurs** (`ressources: [...]`), et sous elle la table `variables:` associe un **nom de variable** à une **information** Keycloak.
 
-La **référence de ressource** (`data2/dozzle`, ou une clé de `ressources.yaml`) fait aussi le lien avec l'instance : elle donne l'instance Coolify, l'équipe (`INFRA` / `PROJECT`), l'uuid de la ressource et la page de l'interface vers laquelle pointe le client. Aucune équipe ni aucun uuid n'est répété dans `keycloak.yaml`.
+**Règle : une variable listée est écrite.** Il n'y a ni statut « écrire / vérifier » ni valeur par défaut cachée : ce qu'on ne veut pas écrire, on ne le liste pas (les valeurs fixes restent dans `stack.env`).
 
 ```yaml
-    ressources:
-      - ressource: data2/dozzle                 # lien + instance
+    injection:
+      - ressource: data2/dozzle                  # une ressource
         variables:
-          client_secret: DOZZLE_AUTH_OIDC_CLIENT_SECRET
-          client_id:     DOZZLE_AUTH_OIDC_CLIENT_ID
-          issuer:        DOZZLE_AUTH_OIDC_ISSUER
-      - ressource: project/dozzle-agent         # même client, seconde ressource, autres noms de variables
+          DOZZLE_AUTH_OIDC_CLIENT_SECRET: secret
+          DOZZLE_AUTH_OIDC_CLIENT_ID: client_id
+          DOZZLE_AUTH_OIDC_ISSUER: issuer
+      - ressources: [project/dozzle-agent, project/dozzle-agent-2]   # même table pour plusieurs ressources
         variables:
-          client_secret: AGENT_OIDC_SECRET
-      - ressource: project/deployer             # liaison seule (pas de `variables`) : rien n'est écrit
+          AGENT_OIDC_SECRET: secret              # même secret écrit dans deux ressources
+          AGENT_OIDC_ISSUER: issuer
 ```
 
-Informations injectables (liste fermée) :
+Les noms de variable peuvent différer d'une cible à l'autre. **Le lien de ressource fournit tout le reste** : l'instance et l'équipe Coolify, l'uuid de la ressource, le projet et l'environnement viennent du `.coolify.yaml` de la stack ; **aucune clé `coolify:` ni aucun uuid dans `keycloak.yaml`**. La même référence relie le client à la page de la ressource dans l'interface.
 
-| Clé | Contenu | Sensible | Remarque |
-|---|---|---|---|
-| `client_secret` | secret du client (profil confidentiel uniquement) | **oui** | marqué « secret » côté Coolify ; jamais lu en retour par l'interface |
-| `client_id` | `clientId` Keycloak | non | |
-| `issuer` | `<base_url>/realms/<realm>` | non | calculé depuis le fichier central, jamais depuis une entrée utilisateur |
-| `realm` | nom du realm | non | |
-| `discovery_url` | `<issuer>/.well-known/openid-configuration` | non | |
-| `redirect_uri` | première URI de redirection déclarée | non | pour les applications qui la demandent |
-| `jwks_url` | `<issuer>/protocol/openid-connect/certs` | non | pour les clients `bearer` / `service` |
+Informations disponibles (liste fermée) :
+
+| Information | Contenu | Confidentiel |
+|---|---|---|
+| `secret` | secret du client (profil confidentiel seulement) | **oui** : variable de runtime Coolify marquée secrète, jamais relue ni affichée |
+| `client_id` | `clientId` Keycloak | non |
+| `issuer` | `<base_url>/realms/<realm>` | non |
+| `realm` | nom du realm | non |
+| `url_discovery` | `<issuer>/.well-known/openid-configuration` | non |
+| `url_jwks` | `<issuer>/protocol/openid-connect/certs` | non |
+| `url_token` | `<issuer>/protocol/openid-connect/token` | non |
+| `url_userinfo` | `<issuer>/protocol/openid-connect/userinfo` | non |
+| `url_auth` | `<issuer>/protocol/openid-connect/auth` | non |
+| `redirection` | première URL de redirection **résolue** (§6.2) | non |
+| `jwt_audience` | audience attendue des jetons (le `client_id`, ou l'audience du mapper `audience`) | non |
+
+Les URL sont calculées depuis le fichier central (`base_url`) et le realm, jamais depuis une entrée utilisateur. Seul `secret` est confidentiel ; les autres sont écrites en clair.
 
 Règles :
 
-- **Seul `client_secret` est secret** (marqué comme tel dans Coolify) ; les autres informations sont non sensibles, mais toutes suivent la même règle : déclarée = écrite.
-- Les noms de variables suivent la convention **déjà utilisée par la stack** (ex. `OIDC_CLIENT_SECRET`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, `BIELD_OIDC_CLIENT_SECRET`) : le compose reste la référence, le deployer s'y adapte, pas l'inverse.
-- Une variable absente du compose (nom inconnu) ou déjà déclarée par une autre entrée est **refusée à la validation** ; une variable de Coolify non déclarée n'est jamais modifiée ni supprimée.
-- Un client **public** (`spa-public-pkce`) n'a pas de `client_secret` : le déclarer est une erreur.
-- Écriture dans la **ressource** Coolify (variables de l'application ou du service Compose), jamais dans les variables partagées d'équipe ni d'environnement ; l'écriture ne redéploie pas : l'interface propose le redéploiement (§10, rotation).
-- Aperçu du plan : l'interface liste les **noms** de variables et leur état (`ok` / `divergent` / `absent`), jamais les valeurs, y compris pour les variables non secrètes (une seule règle d'affichage).
-- Variables **du deployer lui-même** (hors stacks gérées) : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID`, `KEYCLOAK_ACCES_<REALM>_SECRET` (ou clé privée *Signed JWT*) et `DEPLOYER_KEYCLOAK_MODE` (§8.1, §9.4) ; elles sont posées à la main dans Coolify, jamais écrites par le deployer.
+- Les noms de variables suivent la convention **déjà utilisée par la stack** : le compose reste la référence, le deployer s'y adapte.
+- Validation : voir §6.5 (ressource inconnue ou sans `.coolify.yaml`, variable absente du compose / `stack.env`, doublon, avertissement si la variable est aussi dans `stack.env`).
+- Une variable Coolify non listée n'est jamais modifiée ni supprimée.
+- Écriture dans la **ressource** (variables de l'application ou du service Compose), jamais dans les variables partagées d'équipe ou d'environnement ; l'écriture ne redéploie pas : l'interface propose le redéploiement (§10, rotation).
+- **État affiché** `ok` / `divergent` / `absent` pour **chaque variable listée**, calculé en mémoire par comparaison avec Coolify ; l'interface montre les noms et l'état, **jamais les valeurs**.
+- Variables **du deployer lui-même** (hors stacks gérées) : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID`, `KEYCLOAK_ACCES_<REALM>_SECRET` (ou clé privée *Signed JWT*) et `DEPLOYER_KEYCLOAK_MODE` (§8.1, §9.4) ; posées à la main dans Coolify, jamais écrites par le deployer.
 
 ## 7. Modèle de données (SQLite, migrations suivantes de la base partagée)
 
@@ -286,7 +295,7 @@ Aucun secret, aucune valeur de secret, aucune empreinte de secret.
 | `kc_clients` | `realm`, `uuid_kc` (PK composite), `client_id`, `classe`, `raison_classe`, `id_logique` (nullable), `ressource` (nullable), `mode_lien` (`aucun`/`observe`/`gere`), `vu_a`, `absent_depuis` | cache d'affichage et de liens, reconstructible ; **jamais** utilisé pour autoriser une écriture (la propriété vit dans Keycloak, attribut `deployer.managed`, et la classe est recalculée sur le client vivant) |
 | `kc_liens` | `realm`, `client_id`, `ressource`, `cree_par`, `cree_a` | liens manuels (client non lié → ressource) sans effet sur Keycloak |
 | `kc_roles` | `realm`, `client_id`, `role`, `gere_par_deployer` | rôles de client créés par le deployer (seuls ceux-là sont supprimables avec `supprimer_orphelins`) |
-| `kc_secrets_etat` | `realm`, `client_id`, `etat` (`ok`/`divergent`/`absent`/`inconnu`), `verifie_a`, `ecrit_a`, `cible` (équipe, ressource, variable) | **état seulement** du secret, jamais la valeur |
+| `kc_secrets_etat` | `realm`, `client_id`, `ressource`, `variable` (une ligne par ressource + variable listée), `etat` (`ok`/`divergent`/`absent`/`inconnu`), `verifie_a`, `ecrit_a` | **état seulement**, jamais la valeur (clé primaire : les quatre premières colonnes) |
 | `kc_plans` | `id`, `empreinte` (sha-256 du plan canonique), `commit`, `cree_par`, `cree_a`, `expire_a`, `statut` | plans proposés ; un plan expire (15 min) et ne s'applique qu'une fois |
 | `kc_audit` | `id`, `at`, `acteur`, `role`, `ip`, `action`, `realm`, `client_id`, `diff_redige`, `resultat`, `run_id`, `plan_id`, `hash_prec`, `hash` | journal **append-only** : triggers SQL qui refusent `UPDATE`/`DELETE`, chaînage de hachages (détection d'altération) ; **rétention séparée des runs** (2 ans, à confirmer) |
 
@@ -401,7 +410,7 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 | Jamais journalisé | type `Secret` (Rust) : `Debug`/`Display` rédigés, `zeroize` à la libération ; couche de rédaction pour `tracing` ; les corps des endpoints `client-secret` et des jetons ne sont **jamais** journalisés ; messages d'erreur nettoyés |
 | Jamais persisté | pas de colonne, pas de fichier, pas de brouillon ; les rapports de tâche ne contiennent que des états |
 | Source unique | Keycloak génère ; le deployer lit **au moment de l'écriture dans Coolify** et oublie |
-| Destination | variable Coolify de la ressource (équipe `INFRA` ou `PROJECT`, comme `HC_API_KEY_*` et `ressources.yaml`) ; la variable doit **déjà exister** dans le compose de la stack (le deployer l'écrit, ne crée pas de nom nouveau sans déclaration) |
+| Destination | variables listées dans `injection` (§6.6), écrites dans la ressource Coolify désignée ; instance, équipe, uuid, projet et environnement viennent du `.coolify.yaml` de la stack ; la variable doit **déjà exister** dans le compose / `stack.env` (le deployer n'invente aucun nom) ; plusieurs ressources possibles pour un même secret |
 | Comparaison | état « ok » = valeur Keycloak identique à la valeur Coolify, comparées **en mémoire** (jeton Coolify `read:sensitive`, déjà utilisé pour les sauvegardes) ; temps constant ; rien n'est conservé |
 | Rotation | jamais automatique ; `keycloak-secret` (administrateur) : régénère, écrit dans Coolify, **puis** propose le redéploiement de la ressource (le secret change immédiatement côté Keycloak : l'application est en échec jusqu'au redéploiement ; l'écran l'avertit). Piste : politique de rotation Keycloak (client policy `secret-rotation`, ancien secret valable un délai) **(à vérifier)** pour supprimer la coupure |
 | Jeton Coolify | l'écriture de variables exige un jeton `write` (donc large : l'API Coolify n'a pas de droit « variables seulement ») ; jeton réservé à la paire INFRA/PROJECT déjà utilisée par le deployer, rotation planifiée, **non** exposé à la tâche GitHub (les tâches 8081 n'y ont pas accès) |
@@ -458,6 +467,7 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 12. **Confirmation par PR** : certains changements (redirections) doivent-ils passer par une pull request revue avant d'être **plan-ables**, comme Confirmations, ou la relecture du diff dans l'interface suffit-elle ?
 13. **Client `deployer`** : le client de connexion à l'interface est système donc non géré par le deployer : accepté (création manuelle, documentée) ?
 14. **Mention dans la doc** : `KEYCLOAK-CLIENT.md` par stack reste la documentation humaine ; faut-il la générer depuis `keycloak.yaml` plus tard ?
+15. **Échec partiel d'une injection multi-ressources** : si l'écriture réussit sur une ressource et échoue sur l'autre, état `divergent` affiché et reprise manuelle, ou retour arrière du secret ?
 
 ## 14. Tests prévus (à écrire avec les étapes)
 
