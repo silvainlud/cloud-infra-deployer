@@ -19,7 +19,7 @@ avant l'étape correspondante (voir « Découpage »).
 
 - Aujourd'hui, chaque stack documente son client à la main dans `src/<serveur>/<stack>/KEYCLOAK-CLIENT.md` (`dozzle`, `deployer`, `bield`, plus hub, riftbound…) : « rien de ceci n'est dans le dépôt, ni le secret ».
   Les secrets vivent dans des variables Coolify (`OIDC_CLIENT_SECRET`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, `BIELD_OIDC_CLIENT_SECRET`…).
-- Realms rencontrés : `Silvain.Eu` (principal) et `headScale.silvain.eu` (Bield ; **décidé le 26/12** : les deux realms sont couverts, un client d'accès chacun, Bield reste dans `headScale.silvain.eu`) ; `master` existe forcément. Keycloak : `quay.io/keycloak/keycloak:26.8.2`, deux nœuds (data2, project), `auth.silvain.eu`.
+- Realms rencontrés : `Silvain.Eu` (principal) et `headScale.silvain.eu` (Bield) et `riftbound` (API, MCP, front, batch Riftbound) ; **décidé le 26/12** : les **trois** realms sont couverts, un client d'accès chacun, Bield reste dans `headScale.silvain.eu` ; `master` existe forcément. Keycloak : `quay.io/keycloak/keycloak:26.8.2`, deux nœuds (data2, project), `auth.silvain.eu`.
 - Trois formes de configuration à couvrir, vues dans ces fichiers : client confidentiel standard flow + PKCE, **mapper Group Membership** (`groups`, deployer),
   **mapper User Realm Role** (`roles`, Bield), **mapper Client Roles + User Attribute agrégé** (Dozzle), plus des **rôles de client** (Dozzle : `viewer`, `download`, `actions`, `shell`, `notifications`, `all`).
 - `commun/keycloak/provider/` contient `keycloak-restrict-client-auth.jar` : un provider qui restreint l'authentification des clients. Je ne l'ai pas lu : **à vérifier** s'il permet de limiter les clients d'accès du deployer à l'IP tailnet de `project` (voir §9).
@@ -357,7 +357,7 @@ L'opérateur actuel (`deployer-admins`) **n'a pas** ces droits : la fonctionnali
 
 ### 9.1 Principe
 
-- **Un client d'accès par realm couvert**, créé **dans ce realm** (pas dans `master`) : `deployer-acces` (nom proposé), confidentiel, **service account uniquement**.
+- **Un client d'accès par realm couvert** (trois : `Silvain.Eu`, `headScale.silvain.eu`, `riftbound`), créé **dans ce realm** (pas dans `master`) : `deployer-acces` (nom proposé), confidentiel, **service account uniquement**.
 - Réglages : `serviceAccountsEnabled=true`, **standard flow, implicit, direct access grants, device : tous désactivés**, pas de redirect URI, client authentication activée, durée du jeton d'accès courte (60 s), pas de refresh.
 - Ce client est **distinct** du client `deployer` (connexion des utilisateurs à l'interface) : on ne les fusionne jamais.
 - Le service account ne porte **aucun autre rôle** que ceux ci-dessous. Surtout pas `realm-admin`.
@@ -455,7 +455,7 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 
 *Les choix des §3.1 à §3.4 sont décidés (voir §4) ; restent ouvertes les questions ci-dessous.*
 
-1. **Realms à couvrir** — **Décidé le 26/12** : `Silvain.Eu` et `headScale.silvain.eu`, deux clients d'accès ; Bield reste dans `headScale.silvain.eu`.
+1. **Realms à couvrir** — **Décidé le 26/12** : trois realms : `Silvain.Eu`, `headScale.silvain.eu` et `riftbound` (trouvé dans le dépôt, carte du 13:20), donc trois clients d'accès ; Bield reste dans `headScale.silvain.eu`. Les clients Riftbound (mcp, front, batch, admin de l'API) sont gérés depuis le realm `riftbound`.
 2. **Rôles et groupes** — **Décidé le 26/12** : non, vérification seule (paliers `view-clients` / `manage-clients`, `view-realm` au besoin ; groupes et rôles créés à la main). Question initiale : acceptes-tu que le deployer ne crée jamais groupes ni rôles de realm (création manuelle, vérification seule) ? Sinon il faudrait `manage-realm`/`manage-users`, ce qui élargit beaucoup les droits.
 3. **Clients des autres stacks** (hub, riftbound, losc, warpgate, healthchecks, paperless…) : à lister pour préparer les `keycloak.yaml` et l'inventaire des non liés au premier passage.
 4. **Mode d'authentification du client d'accès** — **Décidé le 26/12** : secret client au démarrage, puis clé signée (`private_key_jwt`) à l'étape de durcissement (réponse corrigée par l'utilisateur à 13:15, remplace « clé signée dès le début »).
@@ -512,12 +512,12 @@ Hors compose, configurés dans l'application (rien à relever dans le dépôt) :
 
 ### Points à confirmer
 
-1. **Un troisième realm : `riftbound`** (clients 11, 12, 14 ; peut-être 13 et 15). Il ne figurait pas dans la décision de la Q1 (deux realms). À couvrir ou non ? Il faudrait alors un troisième client d'accès.
+1. **Realm `riftbound`** (clients 11, 12, 14 ; peut-être 13 et 15) : **couvert** (décidé le 26/12, Q1 : trois realms, un troisième client d'accès à créer dans `riftbound`). Reste à confirmer le realm exact des clients 13 et 15.
 2. **Dozzle** : `dozzle-data2-silvain-eu` (`stack.env`) contre `dozzle` (`KEYCLOAK-CLIENT.md`, `endpoint.md`, et `resource_access.dozzle.roles` attendu par Dozzle). Quel est l'identifiant réel ? Les rôles sont lus sur le client nommé `dozzle`.
 3. **Wallos** : `wallos` (`stack.env`) contre `wallos-git-silvain-eu` (`README.md`).
 4. **Headscale/Headplane** : un seul client `heascale-git-silvain-eu` (faute de frappe probable, mais à vérifier tel quel) pour deux services, donc deux redirect URI ; redirect de headscale non précisé.
 5. **`ragnamod-Infomaniak-public-cloud`** : realm et type non précisés (le nom suggère « public » mais un secret est utilisé).
-6. **Client du front, client admin et client batch Riftbound** : identifiants hors dépôt. Le client admin (`KEYCLOAK_ADMIN_CLIENT_SECRET`) administre sans doute Keycloak : s'il porte des rôles `realm-management`, il est **système** (§5.2, point 6) et en lecture seule pour le deployer.
+6. **Client du front, client admin et client batch Riftbound** : identifiants hors dépôt. Le client admin (`KEYCLOAK_ADMIN_CLIENT_SECRET`, « probablement système », à confirmer) administre sans doute Keycloak : s'il porte des rôles `realm-management`, il est **système** (§5.2, point 6) et en lecture seule pour le deployer.
 7. **Realm de `deployer`, `hub`, `dozzle`, `paperless`** : `Silvain.Eu` déduit des URL d'issuer ; les `KEYCLOAK-CLIENT.md` de dozzle et deployer disent encore « à confirmer ».
 8. **Types** (public ou confidentiel, PKCE) et mappers : seuls dozzle, deployer et bield les documentent ; les autres sont déduits des variables.
 9. **Noms de ressource** : les clients `*-git-silvain-eu` (hub, wallos, headscale) portent l'ancien nom de domaine `git.silvain.eu`, qui doit disparaître : renommer ou conserver ?
