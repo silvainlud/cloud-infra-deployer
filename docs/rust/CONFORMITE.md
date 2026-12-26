@@ -32,6 +32,14 @@ l'équipe, le projet et l'environnement de la ressource choisie.
 le retrait retire tout le fichier. Un brouillon est **obsolète** si le fichier a changé dans le dépôt depuis la décision, et disparaît une fois la pull request fusionnée
 (le clone contient alors le texte proposé). Jamais d'écriture sur le disque de cloud-infra.
 
+## Chargement progressif
+
+La page n'attend pas Coolify : `GET /api/conformite/coolify/local` rend tout de suite les stacks et les contrôles locaux (cartes avec squelette, `attente` = équipe
+attendue), puis une requête `GET /api/conformite/coolify/etape?equipe=<id>` **par équipe** complète ses cartes, et une dernière (sans `equipe`) propose une
+ressource aux stacks sans fichier. Un indicateur par équipe (en cours, ok, illisible) ; une équipe en erreur (429…) n'affecte que ses cartes. Côté serveur, les
+listings Coolify (un par équipe et par type, 30 s) sont partagés entre ces étapes, la liste de choix et l'aperçu ; HTTP 429 : 3 reprises avec attente
+(`Retry-After` ou délai doublé avec gigue). `GET /api/conformite/coolify` (vue complète) reste disponible.
+
 ## Nom de l'équipe « project »
 
 L'équipe Coolify du serveur `project` s'appelle **project** partout (interface, messages, API d'affichage, docs, `COOLIFY_PROJECT_*`). Seul l'**identifiant stocké**
