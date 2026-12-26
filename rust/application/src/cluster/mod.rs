@@ -4,6 +4,7 @@ mod fake;
 mod pipelines;
 mod ports;
 mod service;
+mod surveillance;
 
 pub use fake::{
     CommandeMonde, ComportementMonde, FakeControles, FakeCoolifyCluster, FakeDepotClusters, Monde,
@@ -15,3 +16,4 @@ pub use service::{
     VueMembre, VueRessource, PHASE_ACTION, PHASE_CONTROLES, PHASE_CONVERGENCE, PHASE_SANTE,
     PHASE_STABILISATION, TOUR,
 };
+pub use surveillance::{Verification, VueSurveillance};

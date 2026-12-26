@@ -408,6 +408,7 @@ async fn un_cluster(
         "mode_ecriture": cw.service.config().mode_de(&nom),
         "peut_lancer": cw.peut_lancer(&st, &s, def),
         "en_operation": cw.service.en_operation(&nom),
+        "surveillance": cw.service.surveillance(&nom),
         "derniers": derniers,
         "liens_coolify": liens,
     })))

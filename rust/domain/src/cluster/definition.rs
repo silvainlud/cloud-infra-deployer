@@ -208,6 +208,31 @@ impl Default for Seuils {
     }
 }
 
+/// Surveillance après un redémarrage ou un redéploiement réussi : relecture seule de l'état, à intervalle fixe, pendant une durée
+/// bornée. `duree_min: 0` la désactive. Jamais d'écriture ni de redémarrage automatique.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Surveillance {
+    #[serde(default = "surv_intervalle")]
+    pub intervalle_min: u64,
+    #[serde(default = "surv_duree")]
+    pub duree_min: u64,
+}
+fn surv_intervalle() -> u64 {
+    15
+}
+fn surv_duree() -> u64 {
+    120
+}
+impl Default for Surveillance {
+    fn default() -> Self {
+        Self {
+            intervalle_min: surv_intervalle(),
+            duree_min: surv_duree(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Compatibilite {
@@ -243,6 +268,8 @@ pub struct Cluster {
     pub delais: Delais,
     #[serde(default)]
     pub seuils: Seuils,
+    #[serde(default)]
+    pub surveillance: Surveillance,
     #[serde(default)]
     pub compatibilite: Option<Compatibilite>,
 }
@@ -408,6 +435,19 @@ impl Cluster {
             if v == 0 || v > 24 * 3600 {
                 p.push(format!("delais.{nom} : entre 1 s et 86400 s"));
             }
+        }
+        if self.surveillance.intervalle_min == 0 || self.surveillance.intervalle_min > 1440 {
+            p.push("surveillance.intervalle_min : entre 1 et 1440 minutes".into());
+        }
+        if self.surveillance.duree_min > 1440 {
+            p.push(
+                "surveillance.duree_min : 1440 minutes au plus (0 = pas de surveillance)".into(),
+            );
+        }
+        if self.surveillance.duree_min > 0
+            && self.surveillance.duree_min < self.surveillance.intervalle_min
+        {
+            p.push("surveillance.duree_min : au moins un intervalle (ou 0 pour désactiver)".into());
         }
         if self.delais.stabilisation > 3600 {
             p.push("delais.stabilisation : 3600 s au plus".into());

@@ -176,13 +176,15 @@ pub struct ClusterService {
     depot: Arc<dyn DepotClusters>,
     coolify: Arc<dyn CoolifyCluster>,
     controles: Arc<dyn Controles>,
-    audit: Arc<dyn AuditStore>,
+    pub(super) audit: Arc<dyn AuditStore>,
     store: Arc<dyn RunStore>,
-    clock: Arc<dyn Clock>,
+    pub(super) clock: Arc<dyn Clock>,
     config: ConfigCluster,
     defs: Mutex<ClustersLus>,
     etats: Mutex<BTreeMap<String, VueCluster>>,
     en_cours: Mutex<BTreeMap<String, EnOperation>>,
+    /// Surveillance après opération : (génération, état), voir `surveillance.rs`.
+    pub(super) surveillances: Mutex<BTreeMap<String, (u64, super::surveillance::VueSurveillance)>>,
 }
 
 /// Nom d'une étape par membre et phase : sert aussi à reconnaître, à la reprise, les membres terminés.
@@ -216,6 +218,7 @@ impl ClusterService {
             defs: Mutex::new(ClustersLus::default()),
             etats: Mutex::new(BTreeMap::new()),
             en_cours: Mutex::new(BTreeMap::new()),
+            surveillances: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -836,6 +839,7 @@ impl ClusterService {
             }
         }
         if ecriture {
+            self.arreter_surveillance(&d.cluster, "une nouvelle opération a démarré");
             self.en_cours.lock().unwrap().insert(
                 d.cluster.clone(),
                 EnOperation {

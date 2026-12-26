@@ -267,7 +267,18 @@ impl Pipeline for ClusterRestartPipeline {
         v
     }
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
-        self.service.executer(ctx).await
+        let r = self.service.executer(ctx).await?;
+        // Surveillance (lecture seule) d'une opération réussie ; un aperçu n'écrit rien et n'en déclenche pas.
+        if let Ok(d) = Demande::depuis(ctx.params()) {
+            if !d.apercu
+                && r.steps
+                    .iter()
+                    .all(|s| s.status != deployer_domain::StepStatus::Failed)
+            {
+                self.service.surveiller(&d.cluster, &ctx.run_id());
+            }
+        }
+        Ok(r)
     }
 }
 

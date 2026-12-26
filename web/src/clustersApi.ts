@@ -29,9 +29,14 @@ export interface DefinitionCluster {
   droits: { lancer: string[] }; exclusions: unknown[]; ordre: Record<string, string[]>;
   membres: Record<string, { titre: string; hote?: string | null; ressources: unknown; controles: string[] }>; groupe: string | null;
 }
+export interface VerificationSurveillance { at: string; ok: boolean; etat: EtatGlobalCluster; resume: string; causes: string[]; ignoree: boolean }
+export interface SurveillanceCluster {
+  active: boolean; run_id: string; debut: string; intervalle_min: number; duree_min: number; prochaine: string | null;
+  alerte: boolean; arret: string | null; historique: VerificationSurveillance[];
+}
 export interface DetailCluster {
   definition: DefinitionCluster; etat: VueCluster | null; mode_ecriture: ModeEcritureCluster; peut_lancer: boolean;
-  en_operation: EnOperationCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>;
+  en_operation: EnOperationCluster | null; surveillance: SurveillanceCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

@@ -236,7 +236,8 @@ async fn redemarrage_nominal_keycloak_secondaire_d_abord() {
             "cluster.membre:ok",
             "cluster.membre:tentative",
             "cluster.membre:ok",
-            "cluster.fin:ok"
+            "cluster.fin:ok",
+            "cluster.surveillance:ok"
         ]
     );
     assert!(v.iter().all(|x| x.entree.domaine == "cluster"
@@ -954,4 +955,126 @@ async fn un_seul_redemarrage_par_cluster_mais_deux_clusters_en_parallele() {
             .unwrap();
         assert_eq!(r.status, RunStatus::Succeeded);
     }
+}
+
+// ---------------------------------------------------------------- surveillance après opération (lecture seule)
+
+const MIN: Duration = Duration::from_secs(60);
+
+#[tokio::test(start_paused = true)]
+async fn surveillance_relit_toutes_les_15_min_pendant_2_h_puis_s_arrete() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    let r = lancer(&e, params("keycloak", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded);
+    let commandes = e.monde.commandes().len();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    // Relecture immédiate, puis la suivante seulement 15 min plus tard.
+    let s = e.svc.surveillance("keycloak").unwrap();
+    assert!(s.active);
+    assert_eq!((s.intervalle_min, s.duree_min), (15, 120));
+    assert_eq!(s.historique.len(), 1);
+    tokio::time::sleep(14 * MIN).await;
+    assert_eq!(e.svc.surveillance("keycloak").unwrap().historique.len(), 1);
+    tokio::time::sleep(MIN).await;
+    assert_eq!(e.svc.surveillance("keycloak").unwrap().historique.len(), 2);
+    // 2 h : 0, 15, …, 120 min = 9 relectures, puis arrêt.
+    tokio::time::sleep(110 * MIN).await;
+    let s = e.svc.surveillance("keycloak").unwrap();
+    assert!(!s.active);
+    assert_eq!(s.historique.len(), 9, "{:?}", s.historique);
+    assert!(s.historique.iter().all(|v| v.ok) && !s.alerte);
+    assert_eq!(s.arret.as_deref(), Some("durée de surveillance écoulée"));
+    // Lecture seule : aucune commande Coolify supplémentaire, aucun redémarrage automatique.
+    assert_eq!(e.monde.commandes().len(), commandes);
+}
+
+#[tokio::test(start_paused = true)]
+async fn surveillance_alerte_quand_un_controle_echoue_puis_se_retablit() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    lancer(&e, params("keycloak", json!({}))).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(!e.svc.surveillance("keycloak").unwrap().alerte);
+    e.monde.panne(KC_DATA2);
+    tokio::time::sleep(15 * MIN).await;
+    let s = e.svc.surveillance("keycloak").unwrap();
+    assert!(s.alerte, "{:?}", s.historique);
+    assert!(!s.historique[0].ok && !s.historique[0].causes.is_empty());
+    let audit: Vec<String> = e
+        .audit
+        .dernieres(50)
+        .unwrap()
+        .iter()
+        .map(|x| format!("{}:{}", x.entree.action, x.entree.resultat))
+        .collect();
+    assert!(
+        audit.contains(&"cluster.surveillance:alerte".to_string()),
+        "{audit:?}"
+    );
+    e.monde.reparer(KC_DATA2);
+    tokio::time::sleep(15 * MIN).await;
+    let s = e.svc.surveillance("keycloak").unwrap();
+    assert!(!s.alerte && s.historique[0].ok);
+}
+
+#[tokio::test(start_paused = true)]
+async fn surveillance_desactivee_par_duree_zero_et_jamais_apres_un_apercu() {
+    let t = KEYCLOAK.replace("seuils:", "surveillance: { duree_min: 0 }\nseuils:");
+    let e = env(vec![def("keycloak", &t)], ModeEcriture::Ecriture, vec![]);
+    lancer(&e, params("keycloak", json!({}))).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(e.svc.surveillance("keycloak").is_none());
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    lancer(&e, params("keycloak", json!({"apercu": true}))).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(e.svc.surveillance("keycloak").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn surveillance_personnalisee_et_arretee_par_une_nouvelle_operation() {
+    let t = KEYCLOAK.replace(
+        "seuils:",
+        "surveillance: { intervalle_min: 5, duree_min: 30 }\nseuils:",
+    );
+    let e = env(vec![def("keycloak", &t)], ModeEcriture::Ecriture, vec![]);
+    lancer(&e, params("keycloak", json!({}))).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(e.svc.surveillance("keycloak").unwrap().intervalle_min, 5);
+    tokio::time::sleep(6 * MIN).await;
+    assert_eq!(e.svc.surveillance("keycloak").unwrap().historique.len(), 2);
+    // Une nouvelle opération arrête l'ancienne surveillance, puis en lance une neuve.
+    let id = e
+        .runs
+        .submit(
+            "cluster-redemarrage",
+            Trigger {
+                kind: "manual".into(),
+                actor: "ludwig".into(),
+            },
+            params("keycloak", json!({})),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let s = e.svc.surveillance("keycloak").unwrap();
+    assert!(!s.active);
+    assert_eq!(s.arret.as_deref(), Some("une nouvelle opération a démarré"));
+    e.runs
+        .wait_finished(&id, Duration::from_secs(36_000))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let s = e.svc.surveillance("keycloak").unwrap();
+    assert!(s.active && s.run_id == id && s.historique.len() == 1);
 }

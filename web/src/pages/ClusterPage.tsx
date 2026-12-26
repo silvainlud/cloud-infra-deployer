@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, RefreshCw, RotateCw, 
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Boxes } from "lucide-react";
-import { ETAT_GLOBAL, MODE_ECRITURE, clustersApi, type ControleEvalue, type DetailCluster, type MembreCluster } from "../clustersApi";
+import { ETAT_GLOBAL, MODE_ECRITURE, clustersApi, type ControleEvalue, type DetailCluster, type MembreCluster, type SurveillanceCluster } from "../clustersApi";
 import { fmtDate, fmtTime } from "../format";
 import { useAsync } from "../hooks";
 import { useFilAriane } from "../components/FilAriane";
@@ -63,7 +63,35 @@ function indisponible(d: DetailCluster): string | null {
   return null;
 }
 
-const ACTIONS: Record<string, string> = { "cluster.demarrage": "Démarrage", "cluster.membre": "Membre", "cluster.fin": "Fin" };
+const ACTIONS: Record<string, string> = { "cluster.demarrage": "Démarrage", "cluster.membre": "Membre", "cluster.fin": "Fin", "cluster.surveillance": "Surveillance" };
+
+/** Surveillance après une opération réussie : relectures périodiques (lecture seule), historique et alerte si un contrôle échoue. */
+function Surveillance({ s }: { s: SurveillanceCluster }) {
+  return (
+    <section className="space-y-3" aria-label="Surveillance" data-testid="surveillance">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold">Surveillance</h2>
+        <PastilleUi ton={s.alerte ? "bad" : s.active ? "ok" : "neutre"}>{s.alerte ? "Alerte" : s.active ? "En cours" : "Terminée"}</PastilleUi>
+        <span className="text-xs text-base-content/60">
+          toutes les {s.intervalle_min} min pendant {s.duree_min} min · depuis {fmtDate(s.debut)}
+          {s.active && s.prochaine && <> · prochaine à {fmtTime(s.prochaine)}</>}
+          {s.arret && <> · {s.arret}</>}
+        </span>
+      </div>
+      {s.alerte && <div role="alert" className="alert alert-warning text-sm" data-testid="alerte-surveillance"><AlertTriangle size={16} /><span>La dernière relecture a échoué : {s.historique.find((v) => !v.ignoree)?.resume}. Aucun redémarrage automatique : décidez de l'action.</span></div>}
+      <div className="grid gap-2 md:grid-cols-2">
+        {s.historique.slice(0, 12).map((v, i) => (
+          <article key={`${v.at}-${i}`} className={`card bg-base-100 border border-base-300 ui-carte ui-statique ${v.ignoree ? "ui-neutre" : v.ok ? "ui-ok" : "ui-erreur"}`}>
+            <div className="card-body gap-0.5 p-3 text-sm">
+              <div className="flex items-center justify-between gap-2"><span className="font-medium">{v.resume}</span><span className="text-xs text-base-content/60">{fmtTime(v.at)}</span></div>
+              {v.causes.length > 0 && <ul className="text-xs text-base-content/70 list-disc pl-4">{v.causes.map((c, j) => <li key={j} className="break-words">{c}</li>)}</ul>}
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 /** Journal d'audit des opérations sur ce cluster (administrateur) : entrées chaînées, état de la chaîne. */
 function Audit({ nom }: { nom: string }) {
@@ -94,7 +122,7 @@ function Audit({ nom }: { nom: string }) {
 
 export default function ClusterPage() {
   const { nom = "" } = useParams();
-  const detail = useAsync(() => clustersApi.detail(nom), [nom], (v) => (v?.en_operation ? 4000 : null));
+  const detail = useAsync(() => clustersApi.detail(nom), [nom], (v) => (v?.en_operation ? 4000 : v?.surveillance?.active ? 60000 : null));
   const d = detail.data;
   useFilAriane(d?.definition.titre);
   const [lecture, setLecture] = useState<"idle" | "en_cours" | string>("idle");
@@ -129,6 +157,7 @@ export default function ClusterPage() {
           <span>Redémarrage en cours depuis {fmtTime(d.en_operation.depuis)}. <Link className="link" to={`/runs/${d.en_operation.run_id}`}>Suivre la tâche</Link></span>
         </div>
       )}
+      {d.surveillance?.alerte && <div role="alert" className="alert alert-error text-sm"><AlertTriangle size={16} /><span>Surveillance : un contrôle échoue depuis la dernière relecture ({fmtTime(d.surveillance.historique[0]?.at ?? d.surveillance.debut)}).</span></div>}
       {e?.alerte && <div role="alert" className="alert alert-warning text-sm"><AlertTriangle size={16} /><span>{e.alerte}</span></div>}
       {!e && <EtatVide icon={RotateCw} titre="État non lu">Aucune lecture depuis le démarrage du service : « Lire l'état » interroge Coolify et les contrôles du cluster (lecture seule).</EtatVide>}
       {e && (
@@ -137,6 +166,7 @@ export default function ClusterPage() {
           <div className="grid gap-4 md:grid-cols-2">{e.membres.map((m) => <CarteMembre key={m.id} m={m} liens={d.liens_coolify} />)}</div>
         </section>
       )}
+      {d.surveillance && <Surveillance s={d.surveillance} />}
       <section className="space-y-3" aria-label="Dernières opérations">
         <h2 className="text-lg font-semibold">Dernières opérations</h2>
         {d.derniers.length === 0 && <p className="text-sm text-base-content/60">Aucune opération enregistrée.</p>}

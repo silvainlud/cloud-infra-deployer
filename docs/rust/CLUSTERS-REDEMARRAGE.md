@@ -129,6 +129,7 @@ groupe:                                # convergence du cluster (quorum, §7.3)
   controle: <contrôle>                 # évalué sur CHAQUE membre
 delais: { coolify: 600, sante: 600, convergence: 300, stabilisation: 30, total: 3600 }
 seuils: { operations_par_jour: 3 }
+surveillance: { intervalle_min: 15, duree_min: 120 } # facultatif : valeurs par défaut ; duree_min: 0 désactive
 compatibilite: { type: version, source: …, regle: meme_mineure }   # facultatif (§7.5)
 ```
 
@@ -242,6 +243,21 @@ Mécanismes existants : `Pipeline::concurrency_key` (409 `deja_en_cours`), verro
 - **Autorisées** : `depot-synchronisation`, `crons-synchronisation`, `verification-coherence`, `deploiement*` (sans lien : les ressources de cluster ne sont
   pas dans `ressources.yaml`), toutes les lectures.
 - **Interruption manuelle** d'une tâche bloquée : bouton existant de la page d'une exécution ; `Pipeline::on_finished` libère clé et familles.
+
+### 9 bis. Surveillance après une opération réussie
+
+Après un redémarrage ou un redéploiement **réussi** (jamais après un aperçu ni un échec), le deployer relit l'état du cluster tout de suite, puis
+toutes les `surveillance.intervalle_min` minutes (15) pendant `surveillance.duree_min` minutes (120, soit 9 relectures ; `0` désactive). Choix :
+
+- **Lecture seule** : même lecture que « Lire l'état » (Coolify + contrôles typés), donc aussi en mode `lecture` ; aucune écriture, **aucun redémarrage
+  automatique** ; en cas d'échec, une alerte sur la page `/clusters/<nom>` et dans l'audit, la décision reste humaine.
+- **Pas de conflit avec une écriture** : une relecture est sautée (« opération en cours ») tant qu'une opération tourne sur ce cluster, et une
+  nouvelle opération d'écriture arrête la surveillance précédente ; la sienne la remplace à sa réussite.
+- **Alerte** : la dernière relecture non sautée a un cluster non complet (membre malade, injoignable, convergence manquante). Elle disparaît à la
+  relecture suivante réussie.
+- **Audit** (`cluster.surveillance`, acteur `surveillance`) : début, passage en alerte, fin ; pas une entrée par relecture réussie.
+- **Page** : section « Surveillance » (état, prochaine relecture, historique des 12 dernières relectures en cartes, causes) ; l'historique (200 au
+  plus) est gardé en mémoire et perdu au redémarrage du deployer.
 
 ## 10. Quand le cluster est une dépendance du deployer
 
