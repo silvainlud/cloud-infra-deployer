@@ -32,7 +32,7 @@ pub struct HttpKeycloak {
     base: Result<String, String>,
     env: EnvFn,
     http: reqwest::Client,
-    jetons: Mutex<HashMap<String, (Secret, Instant)>>,
+    jetons: Mutex<HashMap<String, (Secret, Instant, Instant)>>,
 }
 
 impl std::fmt::Debug for HttpKeycloak {
@@ -158,8 +158,17 @@ impl HttpKeycloak {
         Ok((id, Secret::new(secret)))
     }
 
+    /// Secondes écoulées depuis l'obtention du jeton en cache (diagnostic).
+    fn age_du_jeton(&self, realm: &str) -> Option<u64> {
+        self.jetons
+            .lock()
+            .unwrap()
+            .get(realm)
+            .map(|(_, _, o)| o.elapsed().as_secs())
+    }
+
     async fn jeton(&self, base: &str, realm: &str) -> Result<Secret, KeycloakError> {
-        if let Some((j, fin)) = self.jetons.lock().unwrap().get(realm) {
+        if let Some((j, fin, _)) = self.jetons.lock().unwrap().get(realm) {
             if Instant::now() + MARGE < *fin {
                 return Ok(j.clone());
             }
@@ -197,23 +206,61 @@ impl HttpKeycloak {
         })?;
         let duree = Duration::from_secs(j.expires_in.unwrap_or(60).min(300));
         let jeton = Secret::new(j.access_token);
-        self.jetons
-            .lock()
-            .unwrap()
-            .insert(realm.into(), (jeton.clone(), Instant::now() + duree));
+        self.jetons.lock().unwrap().insert(
+            realm.into(),
+            (jeton.clone(), Instant::now() + duree, Instant::now()),
+        );
         Ok(jeton)
     }
 }
 
-/// `iss` lu dans la partie centrale (non vérifiée) d'un jeton JWT ; sert au seul diagnostic, jamais d'autre champ ni du jeton.
-fn iss_du_jeton(jwt: &str) -> Option<String> {
+/// Revendications lues dans la partie centrale (non vérifiée) d'un jeton JWT ; pour le seul diagnostic.
+fn revendications(jwt: &str) -> Option<serde_json::Value> {
     use base64::Engine;
     let charge = jwt.split('.').nth(1)?;
     let octets = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(charge.trim_end_matches('='))
         .ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&octets).ok()?;
-    v.get("iss")?.as_str().map(str::to_string)
+    serde_json::from_slice(&octets).ok()
+}
+
+/// Seuls `exp`, `iat`, `azp`, `typ`, `aud` et la présence de `sid` sont repris ; jamais le jeton ni d'autre champ.
+fn champs_diag(v: &serde_json::Value) -> String {
+    let f = |k: &str| match v.get(k) {
+        Some(serde_json::Value::String(s)) => s.chars().take(60).collect::<String>(),
+        Some(x) => x.to_string().chars().take(60).collect(),
+        None => "-".into(),
+    };
+    format!(
+        "iat={} exp={} azp={} typ={} aud={} sid={}",
+        f("iat"),
+        f("exp"),
+        f("azp"),
+        f("typ"),
+        f("aud"),
+        if v.get("sid").is_some() { "oui" } else { "non" }
+    )
+}
+
+/// En-têtes de réponse utiles au diagnostic d'un refus (jamais de cookie ni de corps), courts et sans caractère de contrôle.
+fn diag_en_tetes(h: &reqwest::header::HeaderMap) -> String {
+    ["www-authenticate", "server", "content-type"]
+        .iter()
+        .map(|n| {
+            let v = h
+                .get(*n)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| {
+                    v.chars()
+                        .filter(|c| !c.is_control())
+                        .take(200)
+                        .collect::<String>()
+                })
+                .unwrap_or_else(|| "-".into());
+            format!("{n}: {v}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ; ")
 }
 
 /// Message réseau sans l'adresse complète ni le détail du transport (rien de sensible ne doit remonter).
@@ -261,16 +308,21 @@ impl KeycloakReader for HttpKeycloak {
             match r.status().as_u16() {
                 200 => {}
                 401 => {
+                    let age = self.age_du_jeton(realm);
+                    let en_tetes = diag_en_tetes(r.headers());
                     self.jetons.lock().unwrap().remove(realm);
                     let attendu = format!("{base}/realms/{realm}");
-                    let recu = iss_du_jeton(jeton.expose());
-                    tracing::warn!(realm, attendu = %attendu, recu = recu.as_deref().unwrap_or("illisible"), "Keycloak : l'API Admin refuse le jeton (401)");
-                    let diag = match recu {
-                        Some(iss) if iss == attendu => format!("iss du jeton conforme ({iss}) : voir le journal d'événements Keycloak du realm"),
-                        Some(iss) => format!("iss du jeton : {iss} ; attendu : {attendu} (vérifier « Frontend URL » du realm et le hostname de Keycloak)"),
-                        None => format!("iss du jeton illisible ; attendu : {attendu}"),
+                    let rev = revendications(jeton.expose());
+                    let iss = rev.as_ref().and_then(|v| v.get("iss")).and_then(|v| v.as_str()).map(str::to_string);
+                    let champs = rev.as_ref().map(champs_diag).unwrap_or_else(|| "jeton illisible".into());
+                    let age = age.map(|a| format!("{a} s")).unwrap_or_else(|| "?".into());
+                    tracing::warn!(realm, attendu = %attendu, recu = iss.as_deref().unwrap_or("illisible"), age_s = %age, jeton = %champs, reponse = %en_tetes, "Keycloak : l'API Admin refuse le jeton (401)");
+                    let diag = match iss {
+                        Some(i) if i == attendu => format!("iss conforme ({i})"),
+                        Some(i) => format!("iss du jeton : {i} ; attendu : {attendu}"),
+                        None => format!("iss illisible ; attendu : {attendu}"),
                     };
-                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401) ; {diag}")));
+                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401) ; {diag} ; jeton ({champs}) obtenu il y a {age} ; réponse ({en_tetes})")));
                 }
                 403 => return Err(KeycloakError::Refuse(format!("realm {realm} : droits insuffisants (le client d'accès doit porter view-clients)"))),
                 404 => return Err(KeycloakError::Autre(format!("realm {realm} : introuvable"))),

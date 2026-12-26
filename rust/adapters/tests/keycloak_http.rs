@@ -183,7 +183,9 @@ async fn refus_401_de_l_api_admin_indique_les_iss_sans_le_jeton() {
     let jwt = format!(
         "{}.{}.SENTINELLE-signature",
         b(&json!({"alg": "RS256"})),
-        b(&json!({"iss": "https://interne.example/realms/Silvain.Eu"}))
+        b(
+            &json!({"iss": "https://interne.example/realms/Silvain.Eu", "azp": "deployer-acces", "typ": "Bearer", "exp": 1, "iat": 0, "email": "SENTINELLE-mail"})
+        )
     );
     let jwt2 = jwt.clone();
     let app = Router::new()
@@ -196,7 +198,12 @@ async fn refus_401_de_l_api_admin_indique_les_iss_sans_le_jeton() {
         )
         .route(
             "/admin/realms/{realm}/clients",
-            get(|| async { StatusCode::UNAUTHORIZED }),
+            get(|| async {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    [("www-authenticate", "Bearer error=\"invalid_token\", error_description=\"Token verification failed\"")],
+                )
+            }),
         );
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -212,7 +219,18 @@ async fn refus_401_de_l_api_admin_indique_les_iss_sans_le_jeton() {
         "{m}"
     );
     assert!(m.contains(&format!("{url}/realms/Silvain.Eu")), "{m}");
-    for s in [SECRET_CLIENT, "SENTINELLE-signature", &jwt] {
+    assert!(
+        m.contains("azp=deployer-acces")
+            && m.contains("invalid_token")
+            && m.contains("obtenu il y a"),
+        "{m}"
+    );
+    for s in [
+        SECRET_CLIENT,
+        "SENTINELLE-signature",
+        "SENTINELLE-mail",
+        &jwt,
+    ] {
         assert!(!m.contains(s), "fuite");
     }
 }
