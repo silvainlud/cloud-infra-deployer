@@ -45,4 +45,6 @@
 .ui-ariane [aria-current="page"] { color: var(--color-base-content); }
 .ui-ariane a { color: var(--color-base-content); }
 
+.ui-grille-sections { display: grid; gap: 2.5rem 1.25rem; }
+
 @media (prefers-reduced-motion: reduce) { .ui-entree { animation: none; } .ui-carte { transition: none; } .ui-carte:hover { transform: none; } }
