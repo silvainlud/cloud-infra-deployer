@@ -1,6 +1,6 @@
 // Page Traefik : routes déclarées dans cloud-infra (par serveur, exposition), fichiers dynamiques parsés, synchronisation (état, historique, comparaison).
-import { FilAriane, SECTION } from "../components/PageHero";
-import { ArrowRight, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
+import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
+import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
 import { ApiError } from "../api";
@@ -37,27 +37,44 @@ const get = <T,>(path: string) =>
     return r.json() as Promise<T>;
   });
 
-/** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (icônes + info-bulles). */
+/** Pastille d'accès : libellé visible + info-bulle (data-tip, title, aria-label) ; le testId reste celui des anciennes icônes. */
+function PastilleInfo({ ton, icon: Icon, label, detail, testId, data, children }: { ton: TonPastille; icon: typeof Globe; label: string; detail?: string; testId?: string; data?: Record<string, string>; children: string }) {
+  const text = detail ? `${label} — ${detail}` : label;
+  return (
+    <span className="ui-pastille tooltip tooltip-top" data-ton={ton} data-tip={text} title={text} aria-label={text} role="img" data-testid={testId}
+      {...Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [`data-${k}`, v]))}><Icon size={12} aria-hidden />{children}</span>
+  );
+}
+
+/** Gravité d'une route, pour la bande latérale : restreint = ok, public = info, à examiner (URL ou DNS manquant), non publiée = neutre. */
+type Accent = "ui-ok" | "ui-info" | "ui-examiner" | "ui-neutre";
+const accentRoute = (r: Route_): Accent =>
+  r.etat === "aucune_exposition" ? "ui-neutre" : r.etat === "url_non_renseignee" || r.dns_headscale === false || r.middlewares_inconnus.length > 0 ? "ui-examiner" : r.reseau === "restreint_vpn" ? "ui-ok" : "ui-info";
+const ORDRE: Accent[] = ["ui-neutre", "ui-ok", "ui-info", "ui-examiner"];
+const pire = (rs: Route_[]): Accent => rs.map(accentRoute).sort((a, b) => ORDRE.indexOf(b) - ORDRE.indexOf(a))[0] ?? "ui-neutre";
+
+/** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (pastilles colorées avec info-bulles). */
 function Acces({ r }: { r: Route_ }) {
   return (
-    <span className="inline-flex items-center gap-1.5" data-testid="acces" data-reseau={r.reseau} data-auth={r.auth}>
+    <span className="inline-flex flex-wrap items-center gap-1.5" data-testid="acces" data-reseau={r.reseau} data-auth={r.auth}>
       {r.reseau === "restreint_vpn"
-        ? <IconeTooltip icon={Lock} tone="ok" label="Accès restreint · VPN requis" detail="réservé au réseau Headscale (middleware private-app)" testId="icone-vpn" />
-        : <IconeTooltip icon={Globe} tone="warn" label="Public" detail="aucun middleware d'accès : joignable depuis Internet" testId="icone-public" />}
-      {r.auth === "oidc_forward_auth" && <IconeTooltip icon={KeyRound} tone="accent" label="Authentification OIDC" detail="un middleware forwardAuth (oauth2-proxy, Keycloak) authentifie l'utilisateur par-dessus" testId="icone-oidc" />}
-      {r.dns_headscale === true && <IconeTooltip icon={Network} tone="info" label="DNS Headscale présent" detail="le domaine figure dans commun/headscale/ips-tailnet.yaml" testId="icone-dns-ok" />}
-      {r.dns_headscale === false && <IconeTooltip icon={TriangleAlert} tone="warn" label="DNS Headscale manquant" detail="un domaine en private-app doit figurer dans commun/headscale/ips-tailnet.yaml, puis make dns" testId="icone-dns-manquant" />}
-      {r.middlewares.length > 0 && <IconeTooltip icon={Layers} label="Middlewares" detail={r.middlewares.join(", ")} />}
-      {r.middlewares_inconnus.map((m) => <IconeTooltip key={m} icon={Puzzle} label={`Middleware non reconnu : ${m}`} detail="affiché tel quel, sans effet sur l'accès" />)}
+        ? <PastilleInfo ton="ok" icon={Lock} label="Accès restreint · VPN requis" detail="réservé au réseau Headscale (middleware private-app)" testId="icone-vpn">VPN requis</PastilleInfo>
+        : <PastilleInfo ton="warn" icon={Globe} label="Public" detail="aucun middleware d'accès : joignable depuis Internet" testId="icone-public">Public</PastilleInfo>}
+      {r.auth === "oidc_forward_auth" && <PastilleInfo ton="primary" icon={KeyRound} label="Authentification OIDC" detail="un middleware forwardAuth (oauth2-proxy, Keycloak) authentifie l'utilisateur par-dessus" testId="icone-oidc">OIDC</PastilleInfo>}
+      {r.dns_headscale === true && <PastilleInfo ton="info" icon={Network} label="DNS Headscale présent" detail="le domaine figure dans commun/headscale/ips-tailnet.yaml" testId="icone-dns-ok">DNS</PastilleInfo>}
+      {r.dns_headscale === false && <PastilleInfo ton="warn" icon={TriangleAlert} label="DNS Headscale manquant" detail="un domaine en private-app doit figurer dans commun/headscale/ips-tailnet.yaml, puis make dns" testId="icone-dns-manquant">DNS manquant</PastilleInfo>}
+      {r.middlewares.length > 0 && <PastilleInfo ton="neutre" icon={Layers} label="Middlewares" detail={r.middlewares.join(", ")}>{`${r.middlewares.length} middleware${r.middlewares.length > 1 ? "s" : ""}`}</PastilleInfo>}
+      {r.middlewares_inconnus.map((m) => <PastilleInfo key={m} ton="warn" icon={Puzzle} label={`Middleware non reconnu : ${m}`} detail="affiché tel quel, sans effet sur l'accès">{m}</PastilleInfo>)}
     </span>
   );
 }
 
-const opCls = (s: string) => (s === "reussi" ? "badge-success" : s === "echec" ? "badge-error" : s === "en_cours" ? "badge-info" : "badge-ghost");
+const opTon = (s: string): TonPastille => (s === "reussi" ? "ok" : s === "echec" ? "bad" : s === "en_cours" ? "info" : "neutre");
+const opAccent = (s: string) => (s === "reussi" ? "ui-ok" : s === "echec" ? "ui-erreur" : s === "en_cours" ? "ui-info" : "ui-neutre");
 
 /* ---------- Routes ---------- */
 function Routes({ d }: { d: Depot }) {
-  if (!d.serveurs.length) return <div className="alert">Aucun <code>endpoint.md</code> trouvé dans le dépôt.</div>;
+  if (!d.serveurs.length) return <EtatVide icon={RouteOff} titre="Aucune route trouvée">Aucun <code>endpoint.md</code> trouvé dans le dépôt.</EtatVide>;
   return (
     <div className="space-y-6" data-testid="routes">
       {d.serveurs.map((s) => {
@@ -65,19 +82,19 @@ function Routes({ d }: { d: Depot }) {
         s.routes.forEach((r) => byStack.set(r.stack, [...(byStack.get(r.stack) ?? []), r]));
         return (
           <section key={s.serveur} className="space-y-3" data-testid={`serveur-${s.serveur}`}>
-            <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="badge badge-sm">{s.routes.length}</span></h2>
+            <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="ui-pastille" data-ton="primary">{s.routes.length} route{s.routes.length > 1 ? "s" : ""}</span></h2>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {[...byStack].map(([stack, rs]) => (
-                <div key={stack} className="rounded-box border border-base-300 bg-base-100 p-3 space-y-2" data-testid="carte-stack">
+                <div key={stack} className={`border border-base-300 bg-base-100 p-3 space-y-2 ui-carte ui-entree ${pire(rs)}`} data-testid="carte-stack">
                   <div className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-medium">{stack}</span></div>
-                                    {rs.map((r, i) => (
-                    <div key={i} className="rounded border border-base-300 px-2 py-1.5 text-sm space-y-0.5">
+                  {rs.map((r, i) => (
+                    <div key={i} className={`rounded-lg border border-base-300 border-l-4 px-2.5 py-2 text-sm space-y-1 ${{ "ui-ok": "border-l-success", "ui-info": "border-l-info", "ui-examiner": "border-l-warning", "ui-neutre": "border-l-base-300" }[accentRoute(r)]}`}>
                       {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a>
-                        : r.etat === "aucune_exposition" ? <span className="text-base-content/50" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
-                        : <span className="text-warning" data-testid="url-non-renseignee">URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
+                        : r.etat === "aucune_exposition" ? <span className="text-base-content/70" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
+                        : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
-                        {r.service && <span className="badge badge-ghost badge-sm gap-1"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
-                        {r.port && <span>port {r.port}</span>}
+                        {r.service && <span className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
+                        {r.port && <span className="ui-pastille" data-ton="neutre">port {r.port}</span>}
                         <Acces r={r} />
                       </div>
                     </div>
@@ -114,29 +131,29 @@ function FileCard({ f, targets, dep }: { f: DynFile; targets: string[]; dep?: Re
   const [open, setOpen] = useState(false);
   const n = (f.routeurs?.length ?? 0) + (f.services?.length ?? 0) + (f.middlewares?.length ?? 0);
   return (
-    <div className="rounded-box border border-base-300 bg-base-100 p-3 space-y-2" data-testid="fichier-dynamique">
+    <div className={`border border-base-300 bg-base-100 p-3 space-y-2 ui-carte ui-entree ${f.erreur ? "ui-erreur" : f.genre === "yaml" ? "ui-ok" : "ui-neutre"}`} data-testid="fichier-dynamique">
       <div className="flex flex-wrap items-center gap-2">
         {f.genre === "yaml" ? <FileCode size={16} className="text-primary" /> : <FileText size={16} className="text-base-content/60" />}
         <span className="font-mono text-sm font-medium">{f.fichier}</span>
         <span className="text-xs text-base-content/60">{f.taille} o</span>
-        {f.genre === "yaml" && !f.erreur && <span className="badge badge-ghost badge-sm">{f.routeurs?.length ?? 0} routeur(s) · {f.services?.length ?? 0} service(s) · {f.middlewares?.length ?? 0} middleware(s)</span>}
+        {f.genre === "yaml" && !f.erreur && <span className="inline-flex flex-wrap gap-1"><span className="ui-pastille" data-ton="primary"><Route size={11} />{f.routeurs?.length ?? 0} routeur(s)</span><span className="ui-pastille" data-ton="info"><Server size={11} />{f.services?.length ?? 0} service(s)</span><span className="ui-pastille" data-ton="neutre"><ShieldCheck size={11} />{f.middlewares?.length ?? 0} middleware(s)</span></span>}
         <span className="ml-auto flex flex-wrap gap-1">{targets.map((t) => <SyncChip key={t} target={t} st={syncOf(f.fichier, t, dep)} />)}</span>
       </div>
       {f.genre === "autre" && <p className="text-xs text-base-content/60">Fichier non YAML (certificat ou autre) : contenu non affiché, écrit tel quel par la synchronisation.</p>}
-      {f.erreur && <p className="text-sm text-error">YAML illisible : {f.erreur}</p>}
+      {f.erreur && <p className="text-sm font-medium flex items-center gap-1.5"><span className="ui-pastille" data-ton="bad"><FileX2 size={12} />YAML illisible</span>{f.erreur}</p>}
       {n > 0 && (
         <>
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOpen(!open)}>{open ? "Masquer le détail" : "Voir le détail"}</button>
           {open && (
             <div className="grid gap-3 lg:grid-cols-3">
               <div className="space-y-2">{f.routeurs?.map((r) => (
-                <div key={r.nom} className="rounded border border-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Route size={14} />{r.nom}</div><KV o={{ règle: r.regle ?? "", service: r.service ?? "", entrées: (r.points_entree ?? []).join(", "), middlewares: (r.middlewares ?? []).join(", "), tls: r.tls ? "oui" : "non" }} /></div>
+                <div key={r.nom} className="rounded-lg border border-base-300 border-l-4 border-l-primary p-2 text-sm"><div className="font-medium flex items-center gap-1"><Route size={14} />{r.nom}</div><KV o={{ règle: r.regle ?? "", service: r.service ?? "", entrées: (r.points_entree ?? []).join(", "), middlewares: (r.middlewares ?? []).join(", "), tls: r.tls ? "oui" : "non" }} /></div>
               ))}</div>
               <div className="space-y-2">{f.services?.map((s) => (
-                <div key={s.nom} className="rounded border border-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Server size={14} />{s.nom}</div><KV o={{ serveurs: s.serveurs.join(", "), ...(s.transport ? { transport: s.transport } : {}) }} /></div>
+                <div key={s.nom} className="rounded-lg border border-base-300 border-l-4 border-l-info p-2 text-sm"><div className="font-medium flex items-center gap-1"><Server size={14} />{s.nom}</div><KV o={{ serveurs: s.serveurs.join(", "), ...(s.transport ? { transport: s.transport } : {}) }} /></div>
               ))}</div>
               <div className="space-y-2">{f.middlewares?.map((m) => (
-                <div key={m.nom} className="rounded border border-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><ShieldCheck size={14} />{m.nom} <span className="badge badge-ghost badge-xs">{m.type}</span></div><KV o={m.parametres} /></div>
+                <div key={m.nom} className="rounded-lg border border-base-300 border-l-4 border-l-base-300 p-2 text-sm"><div className="font-medium flex items-center gap-1"><ShieldCheck size={14} />{m.nom} <span className="ui-pastille" data-ton="neutre">{m.type}</span></div><KV o={m.parametres} /></div>
               ))}</div>
             </div>
           )}
@@ -184,7 +201,7 @@ function Dynamique({ d, targets, dep }: { d?: Dynamic; targets: string[]; dep?: 
   const lots = d?.lots ?? [];
   const lot = lots.find((l) => l.lot === sel) ?? lots[0];
   const g = useMemo(() => (lot ? lotGraph(lot.fichiers) : null), [lot]);
-  if (!d?.present) return <div className="alert" data-testid="dynamique-absent">{d?.note ?? "Aucun fichier dynamique Traefik dans le dépôt."}</div>;
+  if (!d?.present) return <EtatVide icon={FolderOpen} titre="Aucun fichier dynamique" testId="dynamique-absent">{d?.note ?? "Aucun fichier dynamique Traefik dans le dépôt."}</EtatVide>;
   return (
     <div className="space-y-4" data-testid="dynamique">
       <p className="text-sm text-base-content/70">Fichiers de <code>{d.racine}</code>, tels que lus dans le dépôt (lecture seule). Le lot <code>commun</code> vise toutes les cibles ; les autres lots, la cible du même nom. Les valeurs sensibles des middlewares sont masquées.</p>
@@ -196,7 +213,7 @@ function Dynamique({ d, targets, dep }: { d?: Dynamic; targets: string[]; dep?: 
         </div>
       </div>
       {lot && view === "fichiers" && <div className="space-y-3">{lot.fichiers.map((f) => <FileCard key={f.fichier} f={f} targets={lot.lot === "commun" ? targets : [lot.lot]} dep={dep} />)}</div>}
-      {lot && view === "graphe" && g && (g.nodes.length ? <FlowCanvas nodes={g.nodes} edges={g.edges} nodeTypes={dynTypes} height={g.height} minimap={false} /> : <div className="alert">Aucun routeur ni service dans ce lot.</div>)}
+      {lot && view === "graphe" && g && (g.nodes.length ? <FlowCanvas nodes={g.nodes} edges={g.edges} nodeTypes={dynTypes} height={g.height} minimap={false} /> : <EtatVide icon={Inbox} titre="Lot vide">Aucun routeur ni service dans ce lot.</EtatVide>)}
     </div>
   );
 }
@@ -205,14 +222,14 @@ function Dynamique({ d, targets, dep }: { d?: Dynamic; targets: string[]; dep?: 
 function ConfigCard({ c, actif }: { c?: TraefikConfig; actif: boolean }) {
   if (!c) return null;
   return (
-    <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-2" data-testid="traefik-config">
+    <div className={`border border-base-300 bg-base-100 p-4 space-y-2 ui-carte ui-entree ${c.complete && actif ? "ui-ok" : "ui-examiner"}`} data-testid="traefik-config">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-semibold">Synchronisation Traefik</h2>
-        {c.complete && actif ? <span className="badge badge-success">configurée</span> : <span className="badge badge-warning">non configurée</span>}
+        {c.complete && actif ? <span className="ui-pastille" data-ton="ok"><CircleCheck size={12} />configurée</span> : <span className="ui-pastille" data-ton="warn"><TriangleAlert size={12} />non configurée</span>}
       </div>
       {c.complete ? <p className="text-sm text-base-content/70">Variables réglées{c.equipe_coolify ? ` (équipe Coolify ${c.equipe_coolify})` : ""}.</p> : (
         <>
-          <p className="text-sm">Il manque : {c.manquant.map((m) => <code key={m} className="badge badge-outline mr-1 font-mono">{m}</code>)}</p>
+          <p className="text-sm">Il manque : {c.manquant.map((m) => <code key={m} className="ui-pastille mr-1 font-mono" data-ton="warn">{m}</code>)}</p>
           <p className="text-sm text-base-content/70">Exemple pour <code>.env.local</code> (valeurs à remplacer ; ne jamais commiter le jeton) :</p>
           <pre className="bg-neutral text-neutral-content rounded-box p-3 text-xs overflow-x-auto">{c.exemple_env}</pre>
         </>
@@ -228,21 +245,21 @@ function Sync({ v }: { v: View }) {
     <div className="space-y-5" data-testid="synchro">
       <ConfigCard c={v.configuration} actif={v.actif} />
       <div className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-2">
+        <div className="border border-base-300 bg-base-100 p-4 space-y-2 ui-carte ui-neutre">
           <h3 className="font-semibold">Cibles</h3>
-          {targets.length === 0 && <p className="text-sm text-base-content/60">Aucune cible connue.</p>}
+          {targets.length === 0 && <p className="text-sm text-base-content/70">Aucune cible connue.</p>}
           {targets.map((t) => {
             const d = v.deploye?.[t];
             return (
-              <div key={t} className="rounded border border-base-300 px-2 py-1.5 text-sm" data-testid="cible">
-                <div className="flex items-center gap-2"><Server size={14} /><span className="font-mono">{t}</span>{d ? <span className="badge badge-success badge-sm">synchronisée</span> : <span className="badge badge-ghost badge-sm">aucune synchronisation reçue</span>}</div>
+              <div key={t} className={`rounded-lg border border-base-300 border-l-4 px-2.5 py-2 text-sm ${d ? "border-l-success" : "border-l-base-300"}`} data-testid="cible">
+                <div className="flex items-center gap-2"><Server size={14} /><span className="font-mono">{t}</span>{d ? <span className="ui-pastille" data-ton="ok"><CircleCheck size={12} />synchronisée</span> : <span className="ui-pastille" data-ton="neutre"><CircleHelp size={12} />aucune synchronisation reçue</span>}</div>
                 {d && <div className="text-xs text-base-content/70">Dernière réussie : {d.fin ? fmtDate(d.fin) : ""} · commit <code>{d.commit?.slice(0, 7)}</code> · {d.fichiers.length} fichier(s){d.supprimes.length ? ` · ${d.supprimes.length} supprimé(s)` : ""}</div>}
               </div>
             );
           })}
-          <p className="text-xs text-base-content/60">Verrou : {v.verrou?.verrou ? <span className="badge badge-warning badge-sm">{v.verrou.type} {v.verrou.id}</span> : "libre"}</p>
+          <p className="text-xs text-base-content/60">Verrou : {v.verrou?.verrou ? <span className="ui-pastille" data-ton="warn"><Lock size={12} />{v.verrou.type} {v.verrou.id}</span> : "libre"}</p>
         </div>
-        <div className="rounded-box border border-base-300 bg-base-100 p-4 space-y-2">
+        <div className="border border-base-300 bg-base-100 p-4 space-y-2 ui-carte ui-info">
           <h3 className="font-semibold">Prochaine synchronisation</h3>
           {v.simulation && !v.simulation.disponible && <p className="text-sm" data-testid="simulation">Diff non disponible : {v.simulation.raison}.</p>}
           {sync && (
@@ -257,16 +274,16 @@ function Sync({ v }: { v: View }) {
       </div>
       <section className="space-y-2">
         <h3 className="font-semibold">Historique</h3>
-        {v.operations.length === 0 && <p className="text-sm text-base-content/60">Aucune synchronisation Traefik enregistrée : les opérations apparaissent ici quand le workflow du dépôt appelle le proxy.</p>}
+        {v.operations.length === 0 && <EtatVide icon={Inbox} titre="Aucune synchronisation enregistrée">Les opérations apparaissent ici quand le workflow du dépôt appelle le proxy.</EtatVide>}
         <div className="grid gap-2 md:grid-cols-2">
           {v.operations.map((o) => (
-            <div key={o.id} className="rounded-box border border-base-300 bg-base-100 p-3 space-y-1" data-testid="operation">
-              <div className="flex flex-wrap items-center gap-2"><span className={`badge badge-sm ${opCls(o.etat)}`}>{o.etat}</span><span className="badge badge-ghost badge-sm">{o.type}</span><span className="font-mono text-xs">{o.id}</span></div>
+            <div key={o.id} className={`border border-base-300 bg-base-100 p-3 space-y-1 ui-carte ui-entree ${opAccent(o.etat)}`} data-testid="operation">
+              <div className="flex flex-wrap items-center gap-2"><span className="ui-pastille" data-ton={opTon(o.etat)}>{o.etat}</span><span className="ui-pastille" data-ton="neutre">{o.type}</span><span className="font-mono text-xs">{o.id}</span></div>
               <div className="text-xs text-base-content/70">{fmtDate(o.debut)}{o.fin ? ` → ${fmtDate(o.fin)}` : ""}{o.commit ? ` · commit ${o.commit.slice(0, 7)}` : ""}</div>
               {Object.entries(o.cibles).map(([c, r]) => (
-                <div key={c} className="text-sm flex flex-wrap items-center gap-2"><ArrowRight size={12} /><span className="font-mono">{c}</span><span className={`badge badge-sm ${opCls(r.etat)}`}>{r.etat}</span>
+                <div key={c} className="text-sm flex flex-wrap items-center gap-2"><ArrowRight size={12} /><span className="font-mono">{c}</span><span className="ui-pastille" data-ton={opTon(r.etat)}>{r.etat}</span>
                   {r.resultat && <span className="text-xs text-base-content/60">{(r.resultat.ecrits?.length ?? 0)} écrit(s) · {(r.resultat.inchanges?.length ?? 0)} inchangé(s) · {(r.resultat.supprimes?.length ?? 0)} supprimé(s)</span>}
-                  {r.erreur && <span className="text-error text-xs">{r.erreur}</span>}</div>
+                  {r.erreur && <span className="text-xs font-medium">{r.erreur}</span>}</div>
               ))}
             </div>
           ))}
@@ -289,18 +306,15 @@ export default function TraefikPage() {
   const tabs: [Tab, string, number | null][] = [["routes", "Routes", nRoutes], ["dynamique", "Fichiers dynamiques", nFiles], ["synchro", "Synchronisation", d.operations.length]];
   return (
     <div className="space-y-4">
-      <FilAriane chemin={[{ label: SECTION.infrastructure }, { label: "Traefik" }]} />
-      <div className="ui-hero flex flex-wrap items-center gap-3">
-        <span className="ui-hero-icone" aria-hidden><Route size={28} strokeWidth={1.75} /></span>
-        <h1 className="text-2xl font-bold tracking-tight">Traefik</h1>
+      <PageHero icon={Route} titre="Traefik" sousTitre="Routes déclarées, fichiers dynamiques et synchronisation du proxy.">
         {d.actif && d.configuration?.complete
           ? <IconeTooltip icon={CircleCheck} tone="ok" size={20} label="Synchronisation configurée" detail="les variables DEPLOY_TRAEFIK_* sont réglées" testId="synchro-ok" />
           : <IconeTooltip icon={TriangleAlert} tone="warn" size={20} label="Synchronisation non configurée" detail="voir l'onglet Synchronisation pour les variables manquantes" testId="synchro-ko" />}
-      </div>
+      </PageHero>
       <div role="tablist" className="tabs tabs-border">
-        {tabs.map(([k, l, n]) => <button key={k} role="tab" type="button" data-testid={`onglet-${k}`} className={`tab gap-1.5 ${tab === k ? "tab-active" : ""}`} onClick={() => setTab(k)}>{l}{n !== null && <span className="badge badge-sm">{n}</span>}</button>)}
+        {tabs.map(([k, l, n]) => <button key={k} role="tab" type="button" data-testid={`onglet-${k}`} className={`tab gap-1.5 ${tab === k ? "tab-active" : ""}`} onClick={() => setTab(k)}>{l}{n !== null && <span className="ui-pastille" data-ton={tab === k ? "primary" : "neutre"}>{n}</span>}</button>)}
       </div>
-      {tab === "routes" && (d.depot ? <Routes d={d.depot} /> : <div className="alert">Dépôt cloud-infra non configuré (CLOUD_INFRA_DIR).</div>)}
+      {tab === "routes" && (d.depot ? <Routes d={d.depot} /> : <EtatVide icon={FolderOpen} titre="Dépôt non configuré">Dépôt cloud-infra non configuré (<code>CLOUD_INFRA_DIR</code>).</EtatVide>)}
       {tab === "dynamique" && <Dynamique d={d.depot?.dynamique} targets={targets} dep={d.deploye} />}
       {tab === "synchro" && <Sync v={d} />}
     </div>

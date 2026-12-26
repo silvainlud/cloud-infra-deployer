@@ -21,6 +21,7 @@ import Pipelines from "./pages/Pipelines";
 import RunDetail from "./pages/RunDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BarreMobile, Sidebar } from "./components/Sidebar";
+import { BarreFilAriane, FilArianeProvider } from "./components/FilAriane";
 import { DepotBandeau, useDepot } from "./components/DepotFraicheur";
 import type { Me } from "./types";
 
@@ -32,10 +33,12 @@ function Shell({ me }: { me: Me }) {
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [path]);
   return (
+    <FilArianeProvider>
     <div className={`bg-base-200 overflow-x-clip lg:flex ${plein ? "h-dvh" : "min-h-screen"}`}>
       <Sidebar me={me} depot={depot} drawer={drawer} onClose={() => setDrawer(false)} />
       <div className={`flex-1 min-w-0 ${plein ? "flex flex-col min-h-0 h-full" : ""}`}>
       <BarreMobile drawer={drawer} onOpen={() => setDrawer(true)} />
+      <BarreFilAriane />
       <DepotBandeau depot={depot} />
       <main className={plein ? "flex-1 min-h-0 p-2 overflow-auto" : wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <ErrorBoundary key={path}>
@@ -65,6 +68,7 @@ function Shell({ me }: { me: Me }) {
       </main>
       </div>
     </div>
+    </FilArianeProvider>
   );
 }
 
