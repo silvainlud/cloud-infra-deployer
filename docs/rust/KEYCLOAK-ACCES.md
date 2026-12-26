@@ -10,11 +10,12 @@ minimaux, limites de `manage-clients`, Signed JWT au durcissement) est dans `KEY
 2. Credentials : authentification par secret au départ. Copier le secret **directement** dans la variable Coolify du deployer
    `KEYCLOAK_ACCES_<REALM>_SECRET`, sans le conserver ailleurs (`<REALM>` : nom du realm en majuscules, tout caractère non alphanumérique remplacé
    par `_` : `SILVAIN_EU`, `HEADSCALE_SILVAIN_EU`, `RIFTBOUND`).
-3. *Service accounts roles* → *Assign role* → « Filter by clients » → `realm-management` → **`view-clients`** et rien d'autre (palier P0 des étapes 1 à 3).
-4. *Advanced* : durée de vie du jeton d'accès 60 s, pas de refresh.
-5. Contrôle : *Client scopes → Evaluate* sur le service account ne montre que `view-clients` ; `GET /admin/realms/<realm>/users` avec ce jeton doit
+3. *Client scopes* → *Add client scope* → **`kc-admin-api`** → **Default** (obligatoire depuis Keycloak 26.8.2, voir « 401 avec un jeton valide » plus bas).
+4. *Service accounts roles* → *Assign role* → « Filter by clients » → `realm-management` → **`view-clients`** et rien d'autre (palier P0 des étapes 1 à 3).
+5. *Advanced* : durée de vie du jeton d'accès 60 s, pas de refresh.
+6. Contrôle : *Client scopes → Evaluate* sur le service account montre `view-clients`, le scope `kc-admin-api` et l'audience `https://<keycloak>/admin/realms/<realm>` ; `GET /admin/realms/<realm>/users` avec ce jeton doit
    répondre **403**.
-6. Vérifier que `realms:` du fichier central (`src/project/deployer/config/keycloak.yaml`) nomme le realm et que `client_acces` vaut `deployer-acces`
+7. Vérifier que `realms:` du fichier central (`src/project/deployer/config/keycloak.yaml`) nomme le realm et que `client_acces` vaut `deployer-acces`
    (ou `KEYCLOAK_ACCES_<REALM>_CLIENT_ID` si le client porte un autre nom : il est alors protégé comme client système).
 
 ## Valeurs à saisir, realm par realm
@@ -38,6 +39,8 @@ Formulaire *Create client* :
 - **Login settings** : aucune Root URL, aucune redirect URI
 
 Onglet *Credentials* : Client Authenticator « Client Id and Secret » (Signed JWT au durcissement). Le secret va directement dans la variable Coolify.
+
+Onglet *Client scopes* → *Add client scope* → `kc-admin-api` → **Default** (sans lui, l'API Admin répond 401 : voir plus bas).
 
 Onglet *Service accounts roles* → *Assign role* → *Filter by clients* → `realm-management` :
 
@@ -64,3 +67,19 @@ Distinct du client d'accès, créé à la main (confidentiel, standard flow, PKC
 Il est **système** pour le deployer : jamais modifié par lui.
 
 Non vérifié contre un vrai Keycloak 26.8 : voir « État d'avancement » dans `KEYCLOAK-CLIENTS.md`.
+
+## 401 avec un jeton valide : scope `kc-admin-api` absent
+
+**Symptôme** : le jeton s'obtient (200) mais `GET /admin/realms/<realm>/clients` répond `401 {"error":"HTTP 401 Unauthorized"}`, pour tous les realms, alors que `iss`, le secret et les rôles `realm-management` sont corrects. Le journal Keycloak (niveaux `org.keycloak.services.managers:debug` et `org.keycloak.services.resources.admin:debug`) indique `Failed to verify identity token: Expected audience not available in the token`, puis `Token not valid`.
+
+**Cause** (guide de migration officiel de Keycloak, version 26.8.2 : « Admin REST API now enforces an audience check ») : depuis la 26.8.2, l'API Admin exige que le jeton porte à la fois le scope `kc-admin-api` et une audience égale à l'URL de base de l'API Admin du realm (`https://auth.silvain.eu/admin/realms/<realm>`, calculée depuis l'URL frontend configurée). Le client scope intégré `kc-admin-api` est créé à la montée de version dans chaque realm mais n'est assigné qu'à `admin-cli` et `security-admin-console`. Un client personnel ou un service account doit l'avoir en scope par défaut ou optionnel.
+
+**Correction** : *Clients → deployer-acces → Client scopes → Add client scope → `kc-admin-api` → Default*, dans chaque realm. Ne pas désactiver le contrôle côté serveur (`--spi-admin--audience-check-enabled=false`) : fortement déconseillé par Keycloak.
+
+**Contrôle** : `scripts/keycloak-test-acces.sh` affiche `scope` (doit contenir `kc-admin-api`) et la liste `aud` (doit contenir l'URL de l'API Admin du realm).
+
+L'audience dépend de l'URL frontend (`KC_HOSTNAME`) : le jeton et l'appel doivent passer par le même hôte.
+
+## « Full scope allowed »
+
+Keycloak avertit que « Full scope allowed » est déprécié. Pour le désactiver sur `deployer-acces` : *Client scopes → deployer-acces-dedicated → Scope* → désactiver « Full scope allowed », puis y assigner explicitement les rôles `realm-management` utiles (`view-clients` en P0 ; `manage-clients` en P1). Sans cette assignation, le jeton perd ses rôles et l'API Admin répond 403. À faire seulement après avoir validé l'accès avec `kc-admin-api`.
