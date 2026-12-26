@@ -59,9 +59,9 @@ function Compteur({ icone: Icone, n, label, ton }: { icone: typeof Boxes; n: num
 function CarteRealm({ r, onOuvrir }: { r: InventaireRealm; onOuvrir: () => void }) {
   const n = (f: Famille) => r.clients.filter((l) => famille(l) === f).length;
   return (
-    <button type="button" onClick={onOuvrir} className="group text-left rounded-box border border-base-300 bg-gradient-to-br from-base-100 to-base-200/60 p-5 space-y-4 transition-all hover:shadow-md hover:-translate-y-0.5 hover:border-primary/40 focus-visible:outline-2 outline-primary outline-offset-2" data-testid={`carte-realm-${r.realm}`} aria-label={`Ouvrir le realm ${r.realm}`}>
+    <button type="button" onClick={onOuvrir} className={`keycloak-carte keycloak-entree ${r.erreur ? "keycloak-erreur" : n("a_examiner") > 0 ? "keycloak-examiner" : n("non_lie") > 0 ? "keycloak-nonlie" : "keycloak-ok"} group text-left border border-base-300 bg-gradient-to-br from-base-100 to-base-200/60 p-5 space-y-4 transition-all hover:shadow-lg hover:-translate-y-1 hover:border-primary/40 focus-visible:outline-2 outline-primary outline-offset-2`} data-testid={`carte-realm-${r.realm}`} aria-label={`Ouvrir le realm ${r.realm}`}>
       <div className="flex items-center gap-3">
-        <div className="grid place-items-center size-12 rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20" aria-hidden><KeyRound size={24} /></div>
+        <div className="grid place-items-center size-14 rounded-2xl bg-primary/15 text-primary ring-1 ring-primary/30" aria-hidden><KeyRound size={28} /></div>
         <div className="min-w-0 flex-1"><h2 className="text-lg font-semibold leading-tight truncate">{r.realm}</h2><p className="text-xs text-base-content/60">{r.erreur ? "inventaire indisponible" : `${r.clients.length} client${r.clients.length > 1 ? "s" : ""}`}</p></div>
         <ChevronRight size={18} className="text-base-content/40 transition-transform group-hover:translate-x-0.5" aria-hidden />
       </div>
@@ -243,15 +243,15 @@ export default function Keycloak() {
   const precedent = memo.lire();
   return (
     <div className="space-y-5">
-      <header className="flex flex-wrap items-center gap-4">
-        <div className="grid place-items-center size-12 rounded-2xl bg-base-100 ring-1 ring-base-300 shadow-sm" aria-hidden><NodeIcon name="keycloak" kind="stack" size={30} /></div>
+      <header className="keycloak-hero flex flex-wrap items-center gap-4">
+        <div className="grid place-items-center size-16 rounded-2xl bg-base-100 ring-1 ring-base-300 shadow-md relative z-10" aria-hidden><NodeIcon name="keycloak" kind="stack" size={40} /></div>
         <div className="min-w-0">
           <nav aria-label="Fil d'Ariane" className="text-sm breadcrumbs py-0"><ul>
             <li>{realm ? <Link to="/keycloak" data-testid="retour-realms">Keycloak</Link> : <span>Keycloak</span>}</li>
             <li>{realm ? <span aria-current="page" className="font-medium">{realm}</span> : <span>Choisir un realm</span>}</li>
           </ul></nav>
-          <h1 className="text-2xl font-semibold leading-tight">{realm || "Realms"}</h1>
-          <p className="text-base-content/70 text-sm">{realm ? "Clients de ce realm. Lecture seule : rien n'est écrit dans Keycloak depuis cette page." : "Choisis un realm pour voir ses clients. Lecture seule."}</p>
+          <h1 className="text-3xl font-bold tracking-tight leading-tight">{realm || "Realms"}</h1>
+          <p className="text-base-content/70 text-sm">{realm ? "Les clients de ce realm, reliés à vos ressources. Lecture seule : rien n'est écrit dans Keycloak depuis cette page." : "Bienvenue : choisissez un realm pour voir ses clients et leur lien avec vos ressources. Lecture seule."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <span className={`badge badge-sm ${s.mode === "off" ? "badge-ghost" : s.mode === "lecture" ? "badge-info badge-soft" : "badge-warning badge-soft"}`} data-testid="mode">mode {s.mode}</span>
@@ -272,7 +272,7 @@ export default function Keycloak() {
           ? <SqueletteCartes n={3} />
           : <div data-testid="pas-d-inventaire"><EtatVide icone={KeyRound} titre="Aucune lecture depuis le démarrage" texte="« Actualiser » relève les clients de chaque realm couvert, sans rien modifier." /></div>)
       ) : realms.length === 0 ? (
-        <EtatVide icone={Boxes} titre="Aucun realm couvert" texte={<>Voir le fichier central <code>keycloak.yaml</code> du dépôt.</>} />
+        <EtatVide icone={Boxes} titre="Aucun realm pour l'instant" texte={<>Rien n'est encore couvert : déclarez un realm dans le fichier central <code>keycloak.yaml</code> du dépôt.</>} />
       ) : !realm ? (
         <div className="space-y-4" data-testid="niveau-realms">
           {precedent && realms.some((r) => r.realm === precedent) && (

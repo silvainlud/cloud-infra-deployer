@@ -152,10 +152,10 @@ export function CarteRessource({ ressource, clients }: { ressource: string; clie
   const accent = clients.some((c) => c.famille === "a_examiner") ? "border-l-warning" : "border-l-success";
   const titre = `res-${ressource.replace(/\W/g, "-")}`;
   return (
-    <article className={`card bg-base-100 border border-base-300 border-l-4 ${accent} transition-shadow hover:shadow-md`} aria-labelledby={titre} data-testid={`ressource-${ressource}`}>
+    <article className={`card keycloak-entree keycloak-carte bg-base-100 border border-base-300 border-l-4 ${accent} transition-all hover:shadow-lg hover:-translate-y-0.5`} aria-labelledby={titre} data-testid={`ressource-${ressource}`}>
       <div className="card-body p-4 gap-2.5">
         <div className="flex items-center gap-3">
-          <div className="grid place-items-center size-11 shrink-0 rounded-xl bg-base-200 ring-1 ring-base-300" aria-hidden><StackIcon stack={ressource} server={serveur} size={24} /></div>
+          <div className="grid place-items-center size-12 shrink-0 rounded-2xl bg-base-200 ring-1 ring-base-300 shadow-sm" aria-hidden><StackIcon stack={ressource} server={serveur} size={26} /></div>
           <div className="min-w-0 flex-1">
             <h4 id={titre} className="font-semibold leading-tight truncate">{reste.join("/") || ressource}</h4>
             <div className="text-xs text-base-content/60 truncate"><span className="font-mono">{serveur}</span>{multiple && <> · {clients.length} clients</>}</div>
@@ -192,7 +192,7 @@ export function EtatVide({ icone: Icone, titre, texte }: { icone: typeof AppWind
   return (
     <div className="rounded-box border border-dashed border-base-300 bg-base-100/50 px-6 py-10 text-center" data-testid="etat-vide">
       <div className="mx-auto grid place-items-center size-12 rounded-full bg-base-200 text-base-content/60"><Icone size={22} /></div>
-      <p className="mt-3 font-medium">{titre}</p>
+      <p className="mt-3 text-base font-semibold">{titre}</p>
       <p className="mt-1 text-sm text-base-content/60 max-w-md mx-auto">{texte}</p>
     </div>
   );

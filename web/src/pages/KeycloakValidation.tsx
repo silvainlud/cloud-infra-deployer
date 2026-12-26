@@ -99,8 +99,8 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
   return (
     <section className="max-w-3xl mx-auto space-y-5" aria-label="Validation du brouillon Keycloak" data-testid="validation-keycloak">
       <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={onFermer} data-testid="wizard-fermer"><ArrowLeft size={14} />Retour à Keycloak</button>
-      <header className="space-y-1">
-        <h1 className="text-xl font-semibold flex items-center gap-2"><GitPullRequest size={20} className="text-primary" />Valider les liens Keycloak</h1>
+      <header className="keycloak-hero space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><span className="grid place-items-center size-10 rounded-xl bg-primary/15 text-primary"><GitPullRequest size={20} /></span>Valider les liens Keycloak</h1>
         <p className="text-sm text-base-content/70">Les liens du brouillon deviennent une pull request sur cloud-infra. Rien n'est écrit dans Keycloak.</p>
       </header>
       <ol className="steps w-full text-xs" aria-label="Étapes" data-testid="wizard-etapes">
@@ -195,7 +195,7 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
 
       {etape === 3 && pr && (
         <div className="rounded-box border border-success/40 bg-base-100 p-6 text-center space-y-3" role="status" data-testid="etape-resultat">
-          <div className="mx-auto grid place-items-center size-14 rounded-full bg-success/15 text-success"><CircleCheck size={30} /></div>
+          <div className="mx-auto grid place-items-center size-16 rounded-full bg-success/15 text-success keycloak-entree"><CircleCheck size={34} /></div>
           <h2 className="text-lg font-semibold" data-testid="pr-creee">Pull request créée : #{pr.numero}</h2>
           <p className="text-sm text-base-content/70">Branche <span className="font-mono">{pr.branche}</span>. Les liens existeront une fois la pull request fusionnée.</p>
           <div className="flex flex-wrap justify-center gap-2">

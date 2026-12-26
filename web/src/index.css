@@ -66,3 +66,21 @@
 }
 .alerte-ambre > svg { color: color-mix(in oklab, var(--color-warning) 55%, var(--color-base-content)); flex-shrink: 0; }
 .badge.badge-warning.badge-soft { color: color-mix(in oklab, var(--color-warning) 45%, var(--color-base-content)); }
+
+/* Keycloak : chaleur et relief sobres (accents par état, apparition progressive). Préfixe keycloak- ; animations coupées si prefers-reduced-motion. */
+.keycloak-hero {
+  position: relative; overflow: hidden; border-radius: 1.25rem; padding: 1.25rem 1.5rem;
+  border: 1px solid color-mix(in oklab, var(--color-primary) 28%, var(--color-base-300));
+  background: linear-gradient(120deg, color-mix(in oklab, var(--color-primary) 16%, var(--color-base-100)), var(--color-base-100) 65%);
+  box-shadow: 0 6px 24px -14px color-mix(in oklab, var(--color-primary) 60%, transparent);
+}
+.keycloak-hero::after { content: ""; position: absolute; right: -3rem; top: -3rem; width: 11rem; height: 11rem; border-radius: 9999px; background: color-mix(in oklab, var(--color-primary) 14%, transparent); pointer-events: none; }
+.keycloak-carte { border-left-width: 4px; border-radius: 1.1rem; box-shadow: 0 2px 10px -6px rgb(0 0 0 / .5); }
+.keycloak-ok { border-left-color: var(--color-success); }
+.keycloak-examiner { border-left-color: color-mix(in oklab, var(--color-warning) 85%, var(--color-base-content)); }
+.keycloak-nonlie { border-left-color: var(--color-info); }
+.keycloak-erreur { border-left-color: var(--color-error); }
+.keycloak-systeme { border-left-color: color-mix(in oklab, var(--color-base-content) 40%, transparent); }
+.keycloak-entree { animation: keycloak-entree .35s ease-out both; }
+@keyframes keycloak-entree { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .keycloak-entree { animation: none; } .keycloak-carte { transition: none !important; } }
