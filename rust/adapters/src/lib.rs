@@ -14,6 +14,8 @@ pub mod github_oidc;
 pub mod github_pr;
 pub mod healthchecks_http;
 pub mod journal_tracing;
+pub mod keycloak_fs;
+pub mod keycloak_http;
 pub mod oidc;
 pub mod repo_fs;
 pub mod repo_revision;
@@ -34,10 +36,12 @@ pub use github_oidc::{GithubOidcVerifier, HttpJwks};
 pub use github_pr::GithubPullRequests;
 pub use healthchecks_http::{HttpHealthchecks, HttpHealthchecksFactory};
 pub use journal_tracing::TracingJournal;
+pub use keycloak_fs::FsKeycloakConfig;
+pub use keycloak_http::HttpKeycloak;
 pub use repo_fs::FsInfraRepo;
 pub use sqlite::{
-    import_json, SqliteDb, SqliteDeployStateStore, SqliteDraftStore, SqliteLinkDraftStore,
-    SqliteOperationStore, SqliteRunStore,
+    import_json, SqliteDb, SqliteDeployStateStore, SqliteDraftStore, SqliteKcLinkStore,
+    SqliteLinkDraftStore, SqliteOperationStore, SqliteRunStore,
 };
 pub use store_mem::MemRunStore;
 pub use writer_fs::FsWriter;

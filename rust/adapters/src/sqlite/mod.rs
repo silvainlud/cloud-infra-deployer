@@ -14,6 +14,7 @@
 
 mod confirmation_store;
 mod import;
+mod kc_link_store;
 mod link_draft_store;
 mod operation_store;
 mod run_store;
@@ -21,6 +22,7 @@ mod state_store;
 
 pub use confirmation_store::SqliteDraftStore;
 pub use import::{import_json, ImportReport};
+pub use kc_link_store::SqliteKcLinkStore;
 pub use link_draft_store::SqliteLinkDraftStore;
 pub use operation_store::SqliteOperationStore;
 pub use run_store::SqliteRunStore;
@@ -74,6 +76,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         9,
         "deploiement_unique",
         include_str!("../../migrations/0009_deploiement_unique.sql"),
+    ),
+    (
+        10,
+        "kc_liens",
+        include_str!("../../migrations/0010_kc_liens.sql"),
     ),
 ];
 

@@ -1,0 +1,262 @@
+//! Lecture de Keycloak par l'Admin REST API (palier P0 : rôle `view-clients` du client d'accès de chaque realm). **Lecture seule** :
+//! cet adaptateur n'a aucune méthode d'écriture. Un client d'accès par realm, dans ce realm (jamais de compte `master`),
+//! authentification `client_credentials`.
+//!
+//! Variables (posées à la main dans Coolify, jamais écrites par le deployer) : `KEYCLOAK_BASE_URL`,
+//! `KEYCLOAK_ACCES_<REALM>_CLIENT_ID` (défaut `deployer-acces`) et `KEYCLOAK_ACCES_<REALM>_SECRET`.
+//! Le jeton d'accès est court, gardé en mémoire, jamais journalisé ni écrit sur disque. L'adresse de Keycloak ne vient que de
+//! l'environnement : aucune entrée utilisateur ni fichier du dépôt ne peut rediriger les identifiants d'accès.
+//!
+//! Non vérifié contre un vrai Keycloak 26.8 (étape 0 de l'étude) : le palier `view-clients` suffit-il à lister les clients, et la
+//! requête de liste renvoie-t-elle bien les attributs ? Voir `docs/rust/KEYCLOAK-CLIENTS.md`.
+
+use async_trait::async_trait;
+use deployer_application::keycloak::{KeycloakError, KeycloakReader};
+use deployer_domain::keycloak::{
+    realm_env_key, realm_valide, ClientObserve, Secret, ACCES_CLIENT_ID_PAR_DEFAUT,
+};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+const PAGE: usize = 100;
+/// Plafond de clients lus par realm (garde-fou contre une réponse sans fin).
+const MAX_CLIENTS: usize = 5000;
+/// Marge avant l'expiration du jeton : on en redemande un plutôt que d'envoyer un jeton presque périmé.
+const MARGE: Duration = Duration::from_secs(10);
+
+pub struct HttpKeycloak {
+    base: Result<String, String>,
+    env: EnvFn,
+    http: reqwest::Client,
+    jetons: Mutex<HashMap<String, (Secret, Instant)>>,
+}
+
+impl std::fmt::Debug for HttpKeycloak {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpKeycloak")
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Deserialize)]
+struct Jeton {
+    access_token: String,
+    #[serde(default)]
+    expires_in: Option<u64>,
+}
+
+/// Représentation Keycloak d'un client : seuls les champs utiles sont lus. `secret` et `registrationAccessToken` ne sont **pas** déclarés,
+/// donc jamais désérialisés.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientJson {
+    id: String,
+    client_id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(default)]
+    public_client: Option<bool>,
+    #[serde(default)]
+    bearer_only: Option<bool>,
+    #[serde(default)]
+    service_accounts_enabled: Option<bool>,
+    #[serde(default)]
+    redirect_uris: Option<Vec<String>>,
+    #[serde(default)]
+    attributes: Option<BTreeMap<String, serde_json::Value>>,
+}
+
+fn valeur_texte(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn observe(realm: &str, c: ClientJson) -> ClientObserve {
+    ClientObserve {
+        realm: realm.into(),
+        uuid: c.id,
+        client_id: c.client_id,
+        nom: c.name.filter(|n| !n.is_empty()),
+        actif: c.enabled.unwrap_or(true),
+        protocole: c.protocol.unwrap_or_else(|| "openid-connect".into()),
+        public: c.public_client.unwrap_or(false),
+        bearer_only: c.bearer_only.unwrap_or(false),
+        compte_de_service: c.service_accounts_enabled.unwrap_or(false),
+        redirections: c.redirect_uris.unwrap_or_default(),
+        // seuls les attributs du deployer sont gardés
+        attributs: c
+            .attributes
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(k, _)| k.starts_with("deployer."))
+            .filter_map(|(k, v)| valeur_texte(&v).map(|t| (k, t)))
+            .collect(),
+        // Lire les rôles du compte de service demande des droits que `view-clients` seul ne donne peut-être pas : non vérifié.
+        service_realm_management: None,
+    }
+}
+
+/// `https://` obligatoire, sauf boucle locale (essais).
+fn base_valide(brut: &str) -> Result<String, String> {
+    let u = url::Url::parse(brut.trim())
+        .map_err(|_| "KEYCLOAK_BASE_URL : adresse invalide".to_string())?;
+    let local = matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if !(u.scheme() == "https" || (u.scheme() == "http" && local)) {
+        return Err("KEYCLOAK_BASE_URL : https:// attendu".into());
+    }
+    if u.query().is_some()
+        || u.fragment().is_some()
+        || !u.username().is_empty()
+        || u.password().is_some()
+    {
+        return Err("KEYCLOAK_BASE_URL : ni paramètre, ni fragment, ni identifiants".into());
+    }
+    Ok(u.as_str().trim_end_matches('/').to_string())
+}
+
+impl HttpKeycloak {
+    pub fn new(env: EnvFn) -> Self {
+        let base = match env("KEYCLOAK_BASE_URL") {
+            Some(b) => base_valide(&b),
+            None => Err("KEYCLOAK_BASE_URL absent".into()),
+        };
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            // jamais de redirection : les identifiants d'accès ne suivent pas une redirection vers un autre hôte
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client HTTP");
+        HttpKeycloak {
+            base,
+            env,
+            http,
+            jetons: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn identifiants(&self, realm: &str) -> Result<(String, Secret), KeycloakError> {
+        let cle = realm_env_key(realm);
+        let secret = (self.env)(&format!("KEYCLOAK_ACCES_{cle}_SECRET")).filter(|s| !s.is_empty()).ok_or_else(|| {
+            KeycloakError::NonConfigure(format!("realm {realm} : variable KEYCLOAK_ACCES_{cle}_SECRET absente (client d'accès non configuré)"))
+        })?;
+        let id = (self.env)(&format!("KEYCLOAK_ACCES_{cle}_CLIENT_ID"))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| ACCES_CLIENT_ID_PAR_DEFAUT.into());
+        Ok((id, Secret::new(secret)))
+    }
+
+    async fn jeton(&self, base: &str, realm: &str) -> Result<Secret, KeycloakError> {
+        if let Some((j, fin)) = self.jetons.lock().unwrap().get(realm) {
+            if Instant::now() + MARGE < *fin {
+                return Ok(j.clone());
+            }
+        }
+        let (client_id, secret) = self.identifiants(realm)?;
+        let r = self
+            .http
+            .post(format!(
+                "{base}/realms/{realm}/protocol/openid-connect/token"
+            ))
+            .form(&[
+                ("grant_type", "client_credentials"),
+                ("client_id", client_id.as_str()),
+                ("client_secret", secret.expose()),
+            ])
+            .send()
+            .await
+            .map_err(|e| KeycloakError::Injoignable(erreur_reseau(&e)))?;
+        match r.status().as_u16() {
+            200 => {}
+            400 | 401 | 403 => {
+                return Err(KeycloakError::Refuse(format!(
+                    "realm {realm} : le client d'accès a été refusé (statut {})",
+                    r.status().as_u16()
+                )))
+            }
+            s => {
+                return Err(KeycloakError::Autre(format!(
+                    "realm {realm} : jeton refusé (statut {s})"
+                )))
+            }
+        }
+        let j: Jeton = r.json().await.map_err(|_| {
+            KeycloakError::Autre(format!("realm {realm} : réponse du jeton illisible"))
+        })?;
+        let duree = Duration::from_secs(j.expires_in.unwrap_or(60).min(300));
+        let jeton = Secret::new(j.access_token);
+        self.jetons
+            .lock()
+            .unwrap()
+            .insert(realm.into(), (jeton.clone(), Instant::now() + duree));
+        Ok(jeton)
+    }
+}
+
+/// Message réseau sans l'adresse complète ni le détail du transport (rien de sensible ne doit remonter).
+fn erreur_reseau(e: &reqwest::Error) -> String {
+    if e.is_timeout() {
+        "délai dépassé".into()
+    } else if e.is_connect() {
+        "connexion impossible".into()
+    } else {
+        "échec de la requête".into()
+    }
+}
+
+#[async_trait]
+impl KeycloakReader for HttpKeycloak {
+    async fn clients(&self, realm: &str) -> Result<Vec<ClientObserve>, KeycloakError> {
+        if !realm_valide(realm) {
+            return Err(KeycloakError::Autre(format!(
+                "realm {realm:?} : nom non admis"
+            )));
+        }
+        let base = self.base.clone().map_err(KeycloakError::NonConfigure)?;
+        let mut tout = vec![];
+        let mut debut = 0usize;
+        loop {
+            let jeton = self.jeton(&base, realm).await?;
+            let r = self
+                .http
+                .get(format!("{base}/admin/realms/{realm}/clients"))
+                .query(&[("first", debut.to_string()), ("max", PAGE.to_string())])
+                .bearer_auth(jeton.expose())
+                .send()
+                .await
+                .map_err(|e| KeycloakError::Injoignable(erreur_reseau(&e)))?;
+            match r.status().as_u16() {
+                200 => {}
+                401 => {
+                    self.jetons.lock().unwrap().remove(realm);
+                    return Err(KeycloakError::Refuse(format!("realm {realm} : jeton refusé (401)")));
+                }
+                403 => return Err(KeycloakError::Refuse(format!("realm {realm} : droits insuffisants (le client d'accès doit porter view-clients)"))),
+                404 => return Err(KeycloakError::Autre(format!("realm {realm} : introuvable"))),
+                s => return Err(KeycloakError::Autre(format!("realm {realm} : liste des clients refusée (statut {s})"))),
+            }
+            let page: Vec<ClientJson> = r.json().await.map_err(|_| {
+                KeycloakError::Autre(format!("realm {realm} : liste des clients illisible"))
+            })?;
+            let n = page.len();
+            tout.extend(page.into_iter().map(|c| observe(realm, c)));
+            if n < PAGE || tout.len() >= MAX_CLIENTS {
+                break;
+            }
+            debut += n;
+        }
+        Ok(tout)
+    }
+}
