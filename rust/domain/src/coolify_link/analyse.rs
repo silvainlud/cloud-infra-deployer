@@ -82,6 +82,16 @@ pub fn team_label(id: &str) -> &str {
     }
 }
 
+/// La clé de serveur du fichier est cohérente quand elle égale le nom Coolify du serveur ou son premier label DNS
+/// (`data2` pour `data2.silvain.eu`), sans tenir compte de la casse.
+pub fn server_key_matches(coolify_name: &str, key: &str) -> bool {
+    let (n, k) = (coolify_name.trim(), key.trim());
+    n.eq_ignore_ascii_case(k)
+        || n.split('.')
+            .next()
+            .is_some_and(|l| l.eq_ignore_ascii_case(k))
+}
+
 fn kind_str(k: CoolifyKind) -> &'static str {
     match k {
         CoolifyKind::Application => "application",
@@ -356,7 +366,7 @@ fn one(
                     }
                 }
                 if let Some(s) = &o.server {
-                    if !s.eq_ignore_ascii_case(&d.serveur) {
+                    if !server_key_matches(s, &d.serveur) {
                         rep.anomalies.push(Anomaly {
                             code: "serveur-different",
                             message: format!("serveur Coolify « {s} », clé de serveur « {} » dans le fichier (noms différents : à vérifier)", d.serveur),
@@ -842,6 +852,34 @@ mod tests {
             .anomalies
             .iter()
             .any(|a| a.code == "serveur-different-du-dossier"));
+    }
+
+    #[test]
+    fn a_short_server_key_matches_the_full_coolify_name_but_not_another_server() {
+        assert!(server_key_matches("data2.silvain.eu", "data2"));
+        assert!(server_key_matches("Data2", "data2"));
+        assert!(server_key_matches("data2", "data2"));
+        assert!(!server_key_matches("project.silvain.eu", "data2"));
+        let mut o = obs("infra", "uuid-a-00001", "immich", None, None);
+        o.server = Some("data2.silvain.eu".into());
+        let f = file(
+            "data2/immich",
+            "infra",
+            "  .: { uuid: uuid-a-00001, type: application, nom: immich }\n",
+        );
+        let r = &analyse(
+            &[stack("data2/immich")],
+            &[f.clone()],
+            &inv(vec![o.clone()]),
+        )[0];
+        assert!(
+            r.anomalies.iter().all(|a| a.code != "serveur-different"),
+            "{:?}",
+            r.anomalies
+        );
+        o.server = Some("project.silvain.eu".into());
+        let r = &analyse(&[stack("data2/immich")], &[f], &inv(vec![o]))[0];
+        assert!(r.anomalies.iter().any(|a| a.code == "serveur-different"));
     }
 
     #[test]

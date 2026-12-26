@@ -16,7 +16,7 @@ modification à proposer).
 
 Pour chaque stack déployable (dossier avec un compose), l'état est : **lié**, **manquant**, **incohérent**, **illisible** ou **non vérifiable** (API Coolify de
 l'équipe illisible : seuls les contrôles locaux sont faits). Contrôles contre Coolify (lecture seule) : uuid inconnu, type, nom, Base Directory + Docker Compose
-Location (doit désigner `/src/<stack>`), projet, environnement, serveur (avertissement seulement : les noms Coolify peuvent différer des clés du dépôt), et serveur
+Location (doit désigner `/src/<stack>`), projet, environnement, serveur (avertissement seulement ; la clé du fichier est cohérente si elle égale le nom Coolify ou son premier label DNS, `data2` pour `data2.silvain.eu`, sans casse), et serveur
 du fichier ≠ serveur du dossier. La correction proposée est un texte complet (style des fichiers existants, relu par le schéma) :
 - ressource candidate = celle dont Base Directory/Docker Compose Location pointent la stack (100) ou dont le nom est celui de la stack (60) ; proposée seulement si elle est sans ambiguïté et n'est pas déjà liée ailleurs ;
 - stack d'une famille (`src/project/keycloak/{database,keycloak}`) : la clé est ajoutée au fichier du dossier parent, sans toucher aux autres.
