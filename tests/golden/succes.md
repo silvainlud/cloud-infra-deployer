@@ -2,7 +2,7 @@
 
 **Mode** : ✍️ appliqué · **Jobs** : 3/3 ✅ · **Durée** : 42 s
 
-commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/77) · Sync sauvegardes · Databasus v3.67.1 · opération `11c66a684131500a` (à chercher dans les logs de la gateway)
+commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/77) · Sync sauvegardes · Databasus v3.67.1 · [run deployer 11c66a684131500a](https://deploy.project.silvain.eu/runs/11c66a684131500a)
 
 ## 🛠️ À traiter
 

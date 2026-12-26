@@ -2,7 +2,7 @@
 
 **Mode** : ✍️ appliqué · **Jobs** : 1/3 ✅ · 2 ❌ · **Durée** : 42 s
 
-commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/77) · Sync sauvegardes · Databasus v3.67.1 · opération `11c66a684131500a` (à chercher dans les logs de la gateway)
+commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/77) · Sync sauvegardes · Databasus v3.67.1 · run deployer `11c66a684131500a` (à chercher dans les logs de la gateway)
 
 ## 🛠️ À traiter
 
@@ -10,13 +10,13 @@ commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/7
 - Concerné : `base riftbound-mongodb`
 - **Que faire** : vérifier l'utilisateur et le mot de passe lus dans Coolify, et la base d'authentification (auth_database pour MongoDB)
 - Message : `Échec d'une API Databasus [echec_databasus] ; échec d'authentification MongoDB : vérifier l'utilisateur, le mot de passe et la base d'authentification (auth_database, actuellement « admin ») : voir les logs de la gateway (opération 11c66a684131500a)`
-- Logs de la gateway : opération `11c66a684131500a`
+- Logs de la gateway : run deployer `11c66a684131500a`
 
 #### ❌ Base en lecture seule (réplique ?) — 1 élément(s)
 - Concerné : `base keycloak-secondary`
 - **Que faire** : mettre compte_lecture_seule: utiliser_existant sur ce job
 - Message : `Échec d'une API Databasus [echec_databasus] ; la base est en lecture seule (réplique ?) : définir compte_lecture_seule: utiliser_existant pour ce job : voir les logs de la gateway (opération 11c66a684131500a)`
-- Logs de la gateway : opération `11c66a684131500a`
+- Logs de la gateway : run deployer `11c66a684131500a`
 
 #### ⚠️ Aucun canal d'alerte — 3 job(s) : les échecs ne seront pas notifiés
 - infra : 2 · riftbound : 1

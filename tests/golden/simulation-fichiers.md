@@ -2,7 +2,7 @@
 
 **Mode** : 🧪 simulation (appliquer: false) : rien n'a été modifié · **Jobs** : 7/7 ✅ · **Durée** : 12 s
 
-commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/78) · Sync sauvegardes · Databasus 3.67.1 · opération `22d77b795242611b` (à chercher dans les logs de la gateway)
+commit `abc1234` · [exécution](https://github.com/exemple/depot/actions/runs/78) · Sync sauvegardes · Databasus 3.67.1 · run deployer `22d77b795242611b` (à chercher dans les logs de la gateway)
 
 ## 🛠️ À traiter
 
