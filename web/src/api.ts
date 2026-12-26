@@ -42,7 +42,7 @@ const submitTask = (pipeline: string, params: Record<string, unknown>) =>
   request<{ id: string }>("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) });
 
 /** Types de tâche qui ne font que lire l'état courant : écartés des historiques, ils ne sont pas des actions. */
-export const READ_TASKS = ["applications-lecture", "sauvegardes-lecture"];
+export const READ_TASKS = ["applications-lecture", "sauvegardes-lecture", "keycloak-lecture"];
 
 /** Recherche de tâches : `GET /api/tasks` avec ses filtres (type, statut, ressource, origine, dates, tri, pagination). */
 export async function searchTasks<R = unknown>(q: TaskQuery = {}): Promise<TaskSearch<R>> {

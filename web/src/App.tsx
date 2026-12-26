@@ -12,6 +12,7 @@ import Confirmations from "./pages/Confirmations";
 import CoolifyLiens from "./pages/CoolifyLiens";
 import Dashboard from "./pages/Dashboard";
 import Executions from "./pages/Executions";
+import Keycloak from "./pages/Keycloak";
 import Pipelines from "./pages/Pipelines";
 import RunDetail from "./pages/RunDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -43,6 +44,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/traefik" element={<TraefikPage />} />
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
+          <Route path="/keycloak" element={<Keycloak />} />
           <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
           <Route path="/conformite" element={<Navigate to="/liens-coolify" replace />} />

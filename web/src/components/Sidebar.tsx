@@ -1,5 +1,5 @@
 import Logo from "./Logo";
-import { ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, X } from "lucide-react";
+import { ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { api } from "../api";
@@ -22,6 +22,7 @@ const GROUPES: { id: string; label: string; icon: typeof Rocket; children: Entre
     { to: "/traefik", label: "Traefik", icon: Waypoints },
     { to: "/crons", label: "Crons", icon: Timer },
     { to: "/diagramme", label: "Diagramme", icon: Network },
+    { to: "/keycloak", label: "Keycloak", icon: KeyRound },
   ] },
   { id: "conformite", label: "Conformité", icon: FileCheck2, children: [
     { to: "/liens-coolify", label: "Liens Coolify", icon: Link2 },
