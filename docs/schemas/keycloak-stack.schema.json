@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "keycloak-stack.schema.json",
+  "title": "Clients Keycloak d'une stack cloud-infra (keycloak.yaml)",
+  "description": "Emplacement : src/<serveur>/<stack>/keycloak.yaml. Aucun secret. Le deployer rejette toute clé inconnue ; les contrôles inter-fichiers (unicité, realms couverts, ressources du catalogue, clients système) sont faits par `deployer-web valider-keycloak` et à la planification. Schéma : docs/rust/KEYCLOAK-CLIENTS.md §6.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": { "const": 1 },
+    "clients": { "type": "array", "items": { "$ref": "#/$defs/client" } }
+  },
+  "$defs": {
+    "client": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "realm", "client_id"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$", "description": "Identifiant logique, stable, unique dans tout le dépôt (attribut Keycloak deployer.id)." },
+        "realm": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "description": "Realm couvert par le fichier central." },
+        "client_id": { "type": "string", "minLength": 1 },
+        "nom": { "type": "string" },
+        "ressource": { "type": "string", "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){1,2}$", "description": "Ressource du catalogue liée sans injection." },
+        "mode": { "const": "observe", "description": "Simple lien : rien n'est géré ni écrit dans Keycloak ; profil facultatif." },
+        "profil": { "enum": ["web-confidentiel", "spa-public-pkce", "service", "bearer"] },
+        "urls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["racine"],
+          "properties": {
+            "racine": { "type": "string", "format": "uri" },
+            "redirections": { "type": "array", "items": { "type": "string" } },
+            "redirection": { "type": "string" },
+            "deconnexion": { "type": "array", "items": { "type": "string" } },
+            "origines": { "type": "array", "items": { "type": "string" } },
+            "hotes_supplementaires": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "injection": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ressource": { "type": "string" },
+              "ressources": { "type": "array", "items": { "type": "string" } },
+              "variables": { "type": "object", "additionalProperties": { "enum": ["secret", "client_id", "issuer", "realm", "url_realm"] } }
+            }
+          }
+        },
+        "rotation": { "type": "string" },
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "client": { "type": "array", "items": { "type": "string" } },
+            "supprimer_orphelins": { "type": "boolean" }
+          }
+        },
+        "mappers": { "type": "array", "items": { "type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": { "enum": ["groupes", "roles-realm", "roles-client", "attribut", "audience", "complet"] } } },
+        "prerequis": { "type": "object", "additionalProperties": false, "properties": { "roles_realm": { "type": "array", "items": { "type": "string" } } } },
+        "protection": { "type": "string" },
+        "representation": { "type": "object", "description": "Fragment de ClientRepresentation (liste blanche) ; secret, registrationAccessToken, authorizationServicesEnabled interdits." }
+      },
+      "if": { "not": { "required": ["mode"] } },
+      "then": { "required": ["profil"] }
+    }
+  }
+}
