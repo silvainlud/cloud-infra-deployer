@@ -63,6 +63,35 @@ function indisponible(d: DetailCluster): string | null {
   return null;
 }
 
+const ACTIONS: Record<string, string> = { "cluster.demarrage": "Démarrage", "cluster.membre": "Membre", "cluster.fin": "Fin" };
+
+/** Journal d'audit des opérations sur ce cluster (administrateur) : entrées chaînées, état de la chaîne. */
+function Audit({ nom }: { nom: string }) {
+  const a = useAsync(clustersApi.audit, [nom]);
+  const entrees = (a.data?.entrees ?? []).filter((e) => e.realm === nom);
+  return (
+    <section className="space-y-3" aria-label="Audit" data-testid="audit-cluster">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold">Audit</h2>
+        {a.data && <PastilleUi ton={a.data.chaine.intacte ? "ok" : "bad"}>{a.data.chaine.intacte ? "Chaîne intacte" : `Chaîne altérée à l'entrée ${a.data.chaine.premiere_alteree}`}</PastilleUi>}
+      </div>
+      {a.error && <p className="text-sm text-base-content/60">{a.error.message}</p>}
+      {a.data && entrees.length === 0 && <p className="text-sm text-base-content/60">Aucune entrée.</p>}
+      <div className="grid gap-2 md:grid-cols-2">
+        {entrees.slice(0, 20).map((e) => (
+          <article key={e.id} className={`card bg-base-100 border border-base-300 ui-carte ui-statique ${e.resultat === "ok" ? "ui-ok" : "ui-erreur"}`}>
+            <div className="card-body gap-0.5 p-3 text-sm">
+              <div className="flex items-center justify-between gap-2"><span className="font-medium">{ACTIONS[e.action] ?? e.action}{e.client_id && ` · ${e.client_id}`}</span><span className="text-xs text-base-content/60">{fmtDate(e.at)}</span></div>
+              <p className="break-words">{e.diff_redige}</p>
+              <p className="text-xs text-base-content/60">{e.acteur} · {e.resultat}{e.plan && <> · <Link className="link" to={`/runs/${e.plan}`}>tâche</Link></>}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function ClusterPage() {
   const { nom = "" } = useParams();
   const detail = useAsync(() => clustersApi.detail(nom), [nom], (v) => (v?.en_operation ? 4000 : null));
@@ -127,6 +156,7 @@ export default function ClusterPage() {
           ))}
         </div>
       </section>
+      {d.peut_lancer && <Audit nom={nom} />}
     </div>
   );
 }

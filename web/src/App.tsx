@@ -19,6 +19,7 @@ import Executions from "./pages/Executions";
 import Keycloak from "./pages/Keycloak";
 import Clusters from "./pages/Clusters";
 import ClusterPage from "./pages/ClusterPage";
+import ClusterRedemarrage from "./pages/ClusterRedemarrage";
 import { BandeauCluster } from "./components/BandeauCluster";
 import Pipelines from "./pages/Pipelines";
 import RunDetail from "./pages/RunDetail";
@@ -60,6 +61,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/keycloak/:realm" element={<Keycloak />} />
           <Route path="/clusters" element={<Clusters />} />
           <Route path="/clusters/:nom" element={<ClusterPage />} />
+          <Route path="/clusters/:nom/redemarrage" element={<ClusterRedemarrage />} />
           <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/liens-coolify/valider" element={<ValiderLiens me={me} />} />
           <Route path="/liens-coolify/lier" element={<LierStacks me={me} />} />

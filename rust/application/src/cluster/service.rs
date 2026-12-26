@@ -164,6 +164,12 @@ struct ResultatMembre {
     avant: String,
     apres: String,
     duree_s: u64,
+    /// Le membre porte une ressource à impact (aperçu : l'assistant exige alors la confirmation forte).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    impact: bool,
+    /// Stacks touchées, dans l'ordre (aperçu).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    stacks: Vec<String>,
 }
 
 pub struct ClusterService {
@@ -1013,6 +1019,8 @@ impl ClusterService {
                 resultats.push(ResultatMembre {
                     id: a.membre.clone(),
                     statut: "aperçu".into(),
+                    impact: a.ressources.iter().any(|r| r.impact.is_some()),
+                    stacks: a.ressources.iter().map(|r| r.stack.clone()).collect(),
                     ..Default::default()
                 });
             }
@@ -1050,6 +1058,7 @@ impl ClusterService {
                 avant: "terminé avant la reprise".into(),
                 apres: "terminé avant la reprise".into(),
                 duree_s: 0,
+                ..Default::default()
             });
         }
         let commit_visé = if d.mode == Mode::Redeployer {
@@ -1084,6 +1093,7 @@ impl ClusterService {
                         avant: av.clone(),
                         apres: ap.clone(),
                         duree_s: duree,
+                        ..Default::default()
                     });
                     let _ = self.noter(
                         ctx,
@@ -1101,6 +1111,7 @@ impl ClusterService {
                         avant: av,
                         apres: String::new(),
                         duree_s: (Instant::now() - t0).as_secs(),
+                        ..Default::default()
                     });
                     let _ = self.noter(
                         ctx,

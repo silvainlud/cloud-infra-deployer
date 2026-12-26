@@ -44,7 +44,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+export interface ResultatMembreApercu { id: string; statut: string; impact?: boolean; stacks?: string[]; avant?: string; apres?: string; duree_s?: number }
+export interface IssueTache {
+  id: string; statut: "running" | "succeeded" | "failed" | "interrupted"; termine: boolean; resume: string | null;
+  resultat: { membres?: ResultatMembreApercu[]; echec?: { etape: string; cause: string }; erreur?: { code?: string; message?: string; statut?: number } } | null;
+}
+
+export interface EntreeAuditCluster { id: number; at: string; acteur: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; ip?: string | null }
+export interface AuditCluster { entrees: EntreeAuditCluster[]; chaine: { intacte: boolean; premiere_alteree?: number } }
+
 export const clustersApi = {
+  /** Journal d'audit du domaine « cluster » (administrateur) et état de la chaîne de hachage. */
+  audit: () => request<AuditCluster>("/api/clusters/audit"),
+  /** Soumet une tâche `cluster-redemarrage` (aperçu ou réelle) ; un refus d'admission devient une `ApiError` avec son code. */
+  lancer: async (params: Record<string, unknown>): Promise<string> =>
+    (await request<{ id: string }>("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline: "cluster-redemarrage", params }) })).id,
+  issue: async (id: string): Promise<IssueTache> => {
+    const r = await request<Omit<IssueTache, "id"> & { id?: string }>(`/api/tasks/${encodeURIComponent(id)}/result`);
+    return { ...r, id, resume: r.resume ?? null, resultat: r.resultat ?? null };
+  },
   liste: () => request<ListeClusters>("/api/clusters"),
   detail: (nom: string) => request<DetailCluster>(`/api/clusters/${encodeURIComponent(nom)}`),
   /** Tâche `cluster-lecture` : lit l'état réel (Coolify et contrôles) ; lecture seule, ouverte au rôle lecteur. Le résultat est gardé par le service : relire ensuite `detail`. */

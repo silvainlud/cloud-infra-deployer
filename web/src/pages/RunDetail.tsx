@@ -1,7 +1,7 @@
 import { ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
 import { PageHero } from "../components/PageHero";
 import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../api";
 import { SeverityBadge, StatusBadge } from "../components/Badges";
 import { Debloquer } from "../components/Debloquer";
@@ -156,6 +156,12 @@ export default function RunDetail({ me }: { me: Me }) {
     <div className="space-y-6">
       <PageHero icon={Workflow} titre={<span className="font-mono">{r.id}</span>}><StatusBadge status={r.status} reprise={!!r.resume} /></PageHero>
       <Notices r={r} me={me} />
+      {r.pipeline === "cluster-redemarrage" && (r.status === "failed" || r.status === "interrupted") && r.params?.apercu !== true && typeof r.params?.cluster === "string" && (
+        <div role="status" className="alert alert-warning" data-testid="reprendre-cluster">
+          <RotateCw size={18} /><span className="flex-1 text-sm">Le cluster peut être dans un état intermédiaire : la reprise saute les membres déjà terminés et rejoue les vérifications sur l'état réel.</span>
+          <Link className="btn btn-sm cursor-pointer" to={`/clusters/${encodeURIComponent(r.params.cluster)}/redemarrage?mode=${r.params.mode === "redeployer" ? "redeployer" : "redemarrer"}&reprise=${encodeURIComponent(r.id)}`}>Reprendre</Link>
+        </div>
+      )}
       <div className="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300 w-full">
         <div className="stat"><div className="stat-title">Pipeline</div><div className="stat-value text-lg">{r.pipeline}</div></div>
         <div className="stat"><div className="stat-title">Déclencheur</div><div className="stat-value text-lg">{r.trigger.actor}</div><div className="stat-desc">{r.trigger.kind}</div></div>

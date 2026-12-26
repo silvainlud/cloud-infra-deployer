@@ -14,6 +14,7 @@ import { StatusBadge } from "../components/Badges";
 import { ageText, type useDepot } from "../components/DepotFraicheur";
 import { Debloquer } from "../components/Debloquer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { CarteClusters } from "../components/CarteClusters";
 import { PageHero } from "../components/PageHero";
 import { fmtDate, fmtTime } from "../format";
 import { useAsync } from "../hooks";
@@ -353,6 +354,7 @@ export default function Dashboard({ me, depot }: { me: Me; depot: ReturnType<typ
         <SanteCarte depot={depot} service={semaineTasks.error} />
         <AlertesCarte depot={depot} recentes={tasks} now={Date.now()} />
         <VerrousCarte me={me} />
+        <CarteClusters />
         <EnCoursCarte onRunning={setRunning} />
         <ActiviteCarte src={tasks} titres={titres} erreur={semaineTasks.error} />
         <AccesCarte />
