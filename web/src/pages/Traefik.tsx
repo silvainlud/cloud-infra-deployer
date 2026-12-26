@@ -2,6 +2,8 @@
 import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
 import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
+import DrawerRoute from "./traefik/DrawerRoute";
+import { accentRoute, type Route_ } from "./traefik/route";
 import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
 import { ApiError } from "../api";
 import FlowCanvas from "../flow/FlowCanvas";
@@ -14,7 +16,6 @@ import { useAsync } from "../hooks";
 interface TargetResult { etat: string; erreur?: string; resultat?: { ecrits?: string[]; supprimes?: string[]; inchanges?: string[] } }
 interface TraefikOp { id: string; type: string; etat: string; commit?: string; debut: string; fin?: string; cibles: Record<string, TargetResult> }
 interface TraefikConfig { variables: Record<string, boolean>; equipe_coolify: string | null; manquant: string[]; complete: boolean; exemple_env: string }
-interface Route_ { stack: string; service: string | null; domaine: string | null; port: string | null; middlewares: string[]; reseau: "public" | "restreint_vpn"; auth: "aucune" | "oidc_forward_auth"; middlewares_inconnus: string[]; dns_headscale: boolean | null; etat?: "url" | "aucune_exposition" | "url_non_renseignee"; fichier?: string; espace_reserve?: string }
 interface DynRouter { nom: string; protocole: string; regle?: string; service?: string; points_entree?: string[]; middlewares?: string[]; tls?: boolean }
 interface DynService { nom: string; protocole: string; serveurs: string[]; transport?: string }
 interface DynMiddleware { nom: string; protocole: string; type: string; parametres: Record<string, unknown> }
@@ -46,11 +47,6 @@ function PastilleInfo({ ton, icon: Icon, label, detail, testId, data, children }
   );
 }
 
-/** Gravité d'une route, pour la bande latérale : restreint = ok, public = info, à examiner (URL ou DNS manquant), non publiée = neutre. */
-type Accent = "ui-ok" | "ui-info" | "ui-examiner" | "ui-neutre";
-const accentRoute = (r: Route_): Accent =>
-  r.etat === "aucune_exposition" ? "ui-neutre" : r.etat === "url_non_renseignee" || r.dns_headscale === false || r.middlewares_inconnus.length > 0 ? "ui-examiner" : r.reseau === "restreint_vpn" ? "ui-ok" : "ui-info";
-
 /** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (pastilles colorées avec info-bulles). */
 function Acces({ r }: { r: Route_ }) {
   return (
@@ -72,6 +68,7 @@ const opAccent = (s: string) => (s === "reussi" ? "ui-ok" : s === "echec" ? "ui-
 
 /* ---------- Routes ---------- */
 function Routes({ d }: { d: Depot }) {
+  const [ouverte, setOuverte] = useState<{ id: string; r: Route_; serveur: string }>();
   if (!d.serveurs.length) return <EtatVide icon={RouteOff} titre="Aucune route trouvée">Aucun <code>endpoint.md</code> trouvé dans le dépôt.</EtatVide>;
   return (
     <div className="ui-sections" data-testid="routes">
@@ -85,9 +82,13 @@ function Routes({ d }: { d: Depot }) {
               {[...byStack].map(([stack, rs]) => (
                 <div key={stack} className="space-y-2 min-w-0" data-testid="carte-stack">
                   <h3 className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-semibold">{stack}</span></h3>
-                  {rs.map((r, i) => (
-                    <div key={i} className={`border border-base-300 bg-base-100 px-3 py-2.5 text-sm space-y-1.5 ui-carte ui-entree ${accentRoute(r)}`}>
-                      {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a>
+                  {rs.map((r, i) => {
+                    const id = `${s.serveur}/${stack}/${i}`, ouvrir = () => setOuverte({ id, r, serveur: s.serveur });
+                    return (
+                    <div key={i} role="button" tabIndex={0} aria-haspopup="dialog" aria-label={`Détails de la route ${r.domaine ?? r.stack}`} data-testid="carte-route" data-selected={ouverte?.id === id ? "oui" : "non"}
+                      onClick={ouvrir} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); ouvrir(); } }}
+                      className={`border border-base-300 bg-base-100 px-3 py-2.5 text-sm space-y-1.5 ui-carte ui-statique ui-entree cursor-pointer hover:bg-base-200/50 ${accentRoute(r)} ${ouverte?.id === id ? "ui-selectionnee" : ""}`}>
+                      {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all" onClick={(e) => e.stopPropagation()}>{r.domaine}</a>
                         : r.etat === "aucune_exposition" ? <span className="text-base-content/70" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
                         : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
@@ -96,13 +97,15 @@ function Routes({ d }: { d: Depot }) {
                         <Acces r={r} />
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ))}
             </div>
           </section>
         );
       })}
+      {ouverte && <DrawerRoute route={ouverte.r} serveur={ouverte.serveur} onClose={() => setOuverte(undefined)} />}
     </div>
   );
 }

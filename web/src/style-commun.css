@@ -16,6 +16,9 @@
 .ui-carte { border-left-width: 4px; border-radius: 1.1rem; box-shadow: 0 2px 10px -6px rgb(0 0 0 / .5); transition: transform .18s ease, box-shadow .18s ease; }
 .ui-carte:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -12px rgb(0 0 0 / .55); }
 .ui-carte.ui-statique:hover { transform: none; box-shadow: 0 2px 10px -6px rgb(0 0 0 / .5); }
+/* Carte sélectionnée (ex. ouverte dans un panneau latéral) : bande renforcée et contour ; le focus clavier utilise le même contour. */
+.ui-carte.ui-selectionnee { border-left-width: 8px; outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.ui-carte[role="button"]:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .ui-ok { border-left-color: var(--color-success); }
 .ui-examiner { border-left-color: color-mix(in oklab, var(--color-warning) 85%, var(--color-base-content)); }
 .ui-info { border-left-color: var(--color-info); }
