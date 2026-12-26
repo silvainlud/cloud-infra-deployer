@@ -18,7 +18,7 @@ pub mod traefik;
 pub use consistency::{check_consistency, ConsistencyInput};
 pub use diagram::{Flow, NetworkDiagram, Port, Storage, Via};
 pub use finding::{Finding, Severity};
-pub use identity::{Action, Identity, Policy, Role};
+pub use identity::{sanitize_picture, Action, Identity, Policy, Role};
 pub use run::{
     InputSpec, Level, PipelineSpec, Report, Run, RunStatus, StepElement, StepReport, StepStatus,
     TraceEvent, Trigger,

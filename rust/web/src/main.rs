@@ -451,6 +451,7 @@ async fn serve() {
                 subject: "dev".into(),
                 name: "Développeur local".into(),
                 email: None,
+                picture: None,
                 groups: cfg.operator_groups.clone(),
             })
         }

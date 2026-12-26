@@ -54,7 +54,12 @@ class H(http.server.SimpleHTTPRequestHandler):
     def j(s,o,code=200):
         b=json.dumps(o).encode(); s.send_response(code); s.send_header('Content-Type','application/json'); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
     def do_GET(s):
-        if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':os.environ.get('ROLE','operator')})
+        if s.path=='/avatar.svg':
+            b=b'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#e11d48"/></svg>'
+            s.send_response(200); s.send_header('Content-Type','image/svg+xml'); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b); return
+        if s.path=='/api/me':
+            pic={'ok':'/avatar.svg','casse':'/absent.png'}.get(os.environ.get('PICTURE',''))
+            return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'picture':pic,'groups':[]},'role':os.environ.get('ROLE','operator')})
         if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
         if s.path.startswith('/api/tasks?') and 'pipeline=sauvegardes-sync' in s.path: return s.j(bmock.syncs())

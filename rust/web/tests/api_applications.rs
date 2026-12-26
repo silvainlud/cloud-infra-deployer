@@ -85,6 +85,7 @@ fn env_with(active: bool) -> Env {
         subject: n.into(),
         name: n.into(),
         email: None,
+        picture: None,
         groups: vec![],
     };
     let operator = sessions.create(Session {

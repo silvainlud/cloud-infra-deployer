@@ -55,6 +55,7 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         subject: "v".into(),
         name: "v".into(),
         email: None,
+        picture: None,
         groups: vec![],
     };
     let cookie = sessions.create(Session {

@@ -1,5 +1,9 @@
 # Deployer en Rust : conception
 
+## Avatar OIDC
+
+`identity.picture` vient de la revendication `picture` du jeton d'identité, sinon de l'endpoint `userinfo` (meilleur effort, sujet vérifié). Seules les URL `https://` sont conservées. Keycloak n'émet pas cette revendication par défaut : ajouter au client un mapper « User Attribute » (attribut `picture`, claim `picture`, ID token et userinfo activés). L'interface affiche l'image dans le rond de couleur du rôle et retombe sur les initiales si elle ne charge pas. Aucune CSP n'est posée par le déployeur ; si Caddy en ajoute une, `img-src` doit autoriser l'hôte de l'avatar.
+
 ## Architecture hexagonale
 
 ```
@@ -58,7 +62,7 @@ appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-mê
 |---|---|---|
 | `GET /healthz` | aucun | version |
 | `GET /auth/login`, `/auth/callback`, `POST /auth/logout` | aucun | OIDC code + PKCE S256 |
-| `GET /api/me` | session | identité et rôle |
+| `GET /api/me` | session | identité (dont `picture`, URL https de l'avatar, nullable) et rôle |
 | `GET /api/pipelines` | viewer | pipelines lançables, avec leurs entrées |
 | `POST /api/tasks` | operator (viewer pour `applications-lecture` et `sauvegardes-lecture`) | soumission (202 + id), en-tête `X-Requested-With: deployer` |
 | `GET /api/tasks` | viewer | **recherche** : filtres `pipeline` (type de tâche, liste), `exclure`, `statut`, `ressource`, `origine`, `acteur`, `depuis`/`avant`, tri (`tri`, `ordre`), pagination (`limit`, `offset`), `avec=resultat` ; réponse `{total, limit, offset, taches}`, sans les traces. Source de tout historique de l'interface |

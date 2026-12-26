@@ -48,6 +48,7 @@ fn app_with_webhook(
         subject: g.into(),
         name: g.into(),
         email: None,
+        picture: None,
         groups: vec![g.into()],
     };
     let op = sessions.create(Session {

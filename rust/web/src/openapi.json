@@ -1745,7 +1745,7 @@
         "summary": "Identité et rôle courants",
         "responses": {
           "200": {
-            "description": "Identité",
+            "description": "Identité. `identity.picture` : URL https de l'avatar (revendication OIDC `picture`), null si absente ou non https.",
             "content": {
               "application/json": {
                 "schema": {

@@ -2,7 +2,7 @@
 //! Le jeton d'identité est vérifié (signature RS256 sur le JWKS, émetteur, audience, expiration, nonce).
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use deployer_domain::Identity;
+use deployer_domain::{sanitize_picture, Identity};
 use jsonwebtoken::{jwk::JwkSet, Algorithm, DecodingKey, Validation};
 use rand::RngCore;
 use serde::Deserialize;
@@ -44,6 +44,8 @@ struct Discovery {
     authorization_endpoint: String,
     token_endpoint: String,
     jwks_uri: String,
+    #[serde(default)]
+    userinfo_endpoint: Option<String>,
 }
 
 pub struct OidcClient {
@@ -135,6 +137,8 @@ impl OidcClient {
         #[derive(Deserialize)]
         struct Tok {
             id_token: String,
+            #[serde(default)]
+            access_token: Option<String>,
         }
         let resp = self
             .http
@@ -163,14 +167,41 @@ impl OidcClient {
             .json()
             .await
             .map_err(|_| OidcError::Token("JWKS illisible".into()))?;
-        verify_id_token(
+        let mut who = verify_id_token(
             &tok.id_token,
             &jwks,
             &d.issuer,
             &self.cfg.client_id,
             &pending.nonce,
             &self.cfg.groups_claim,
-        )
+        )?;
+        // Repli : l'avatar peut n'être exposé que par l'endpoint userinfo.
+        if who.picture.is_none() {
+            if let (Some(url), Some(at)) = (&d.userinfo_endpoint, &tok.access_token) {
+                who.picture = self.userinfo_picture(url, at, &who.subject).await;
+            }
+        }
+        Ok(who)
+    }
+
+    /// Meilleur effort : une erreur réseau ou une réponse d'un autre sujet donne simplement « pas d'avatar ».
+    async fn userinfo_picture(&self, url: &str, token: &str, subject: &str) -> Option<String> {
+        let v: serde_json::Value = self
+            .http
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        if v.get("sub").and_then(|x| x.as_str()) != Some(subject) {
+            return None;
+        }
+        sanitize_picture(v.get("picture").and_then(|x| x.as_str()))
     }
 }
 
@@ -197,7 +228,16 @@ pub fn verify_id_token(
     v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     let data = jsonwebtoken::decode::<serde_json::Value>(token, &key, &v)
         .map_err(|e| OidcError::Token(e.to_string()))?;
-    let c = data.claims;
+    identity_from_claims(&data.claims, nonce, groups_claim)
+}
+
+/// Revendications vérifiées → identité (pure, testable).
+pub fn identity_from_claims(
+    c: &serde_json::Value,
+    nonce: &str,
+    groups_claim: &str,
+) -> Result<Identity, OidcError> {
+    let bad = |m: &str| OidcError::Token(m.to_string());
     if c.get("nonce").and_then(|n| n.as_str()) != Some(nonce) {
         return Err(bad("nonce différent"));
     }
@@ -208,6 +248,7 @@ pub fn verify_id_token(
             .or_else(|| s("preferred_username"))
             .unwrap_or_default(),
         email: s("email"),
+        picture: sanitize_picture(c.get("picture").and_then(|x| x.as_str())),
         groups: c
             .get(groups_claim)
             .and_then(|g| g.as_array())
@@ -246,6 +287,31 @@ mod tests {
         assert_eq!(
             URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes())),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn the_picture_claim_is_kept_only_when_https() {
+        let claims = |pic: serde_json::Value| {
+            identity_from_claims(
+                &serde_json::json!({"sub":"s","nonce":"n","name":"Ada","picture":pic}),
+                "n",
+                "groups",
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            claims("https://kc.eu/a.png".into()).picture.as_deref(),
+            Some("https://kc.eu/a.png")
+        );
+        assert_eq!(claims("javascript:alert(1)".into()).picture, None);
+        assert_eq!(claims(serde_json::Value::Null).picture, None);
+        let sans = identity_from_claims(&serde_json::json!({"sub":"s","nonce":"n"}), "n", "groups")
+            .unwrap();
+        assert_eq!(sans.picture, None);
+        assert!(
+            identity_from_claims(&serde_json::json!({"sub":"s","nonce":"x"}), "n", "groups")
+                .is_err()
         );
     }
 }

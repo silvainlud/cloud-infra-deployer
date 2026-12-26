@@ -5,6 +5,9 @@ pub struct Identity {
     pub subject: String,
     pub name: String,
     pub email: Option<String>,
+    /// URL https de l'avatar (revendication OIDC `picture`), absente si non fournie.
+    #[serde(default)]
+    pub picture: Option<String>,
     pub groups: Vec<String>,
 }
 
@@ -68,6 +71,7 @@ mod tests {
             subject: "s".into(),
             name: "n".into(),
             email: None,
+            picture: None,
             groups: groups.iter().map(|g| g.to_string()).collect(),
         }
     }
@@ -86,5 +90,37 @@ mod tests {
         assert_eq!(p.role_for(&who(&["autre"])), None);
         assert!(!Role::Viewer.allows(Action::LaunchPipeline));
         assert!(Role::Operator.allows(Action::LaunchPipeline));
+    }
+}
+
+/// Ne garde que les URL https plausibles pour un avatar (pas de `javascript:`, `data:`, http clair).
+pub fn sanitize_picture(raw: Option<&str>) -> Option<String> {
+    let u = raw?.trim();
+    (u.len() <= 2048
+        && u.starts_with("https://")
+        && !u.chars().any(|c| c.is_whitespace() || c.is_control()))
+    .then(|| u.to_string())
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::sanitize_picture;
+
+    #[test]
+    fn keeps_only_https_urls() {
+        assert_eq!(
+            sanitize_picture(Some("https://a.eu/x.png")).as_deref(),
+            Some("https://a.eu/x.png")
+        );
+        for bad in [
+            "http://a.eu/x",
+            "javascript:alert(1)",
+            "data:image/png;base64,AA",
+            "",
+            "https://a b",
+        ] {
+            assert_eq!(sanitize_picture(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(sanitize_picture(None), None);
     }
 }

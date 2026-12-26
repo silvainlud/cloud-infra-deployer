@@ -115,6 +115,7 @@ fn env(rate_repo: usize) -> Env {
         subject: "op".into(),
         name: "op".into(),
         email: None,
+        picture: None,
         groups: vec![],
     };
     let op_cookie = sessions.create(Session {
