@@ -11,6 +11,14 @@ Rien ne touche un vrai Coolify, GitHub ou cloud-infra.
   `npx playwright-core install chromium`. `node tests/lib/navigateur.cjs` affiche celui qui sera utilisé.
 - `npm run build` dans `web/` (le mock sert `dist/`, à refaire après chaque changement du front ; `make test-e2e` le fait).
 
+### Devcontainer / Docker / root
+`tests/lib/navigateur.cjs` lance Chrome **en headless** avec `--disable-gpu`, et, si le processus est root ou dans un conteneur (`/.dockerenv`, `REMOTE_CONTAINERS`, `CODESPACES`, cgroup docker…),
+`--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage` (le `/dev/shm` des conteneurs est petit). `E2E_CHROME_ARGS="--foo --bar"` ajoute des arguments ; `E2E_CHROME_ARGS="!--no-sandbox"` en retire un.
+Avant les 7 scénarios, `run-e2e.sh` lance une fois le navigateur sur `about:blank` (`node tests/lib/navigateur.cjs --verifier`, à relancer à la main pour diagnostiquer). S'il ne démarre pas, rien d'autre ne
+tourne et le rapport (page « interrompu ») donne la vraie raison : binaire, arguments, sortie de Chrome, pistes. Causes fréquentes : bibliothèques manquantes
+(`sudo apt-get install -y libnss3 libgbm1 libatk-bridge2.0-0 libxkbcommon0 libasound2 libcups2 libxdamage1 libxrandr2 libxcomposite1`, ou `npx playwright-core install-deps chromium`),
+Chrome/Chromium installé par **snap** (inutilisable en conteneur : prenez le `.deb` de google-chrome, ou `CHROME_PATH`), `/dev/shm` minuscule.
+
 ## Lancer
 Depuis la racine du dépôt, **tout en une commande** (Node 22 détecté, build web, 7 scénarios, rapport ouvert à la fin) :
 ```bash

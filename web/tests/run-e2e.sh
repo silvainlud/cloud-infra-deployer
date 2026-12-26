@@ -21,6 +21,12 @@ if ! node tests/lib/navigateur.cjs >/dev/null 2>&1; then
   npx playwright-core install chromium || abandon "Aucun Chrome/Chromium et l'installation de Chromium a échoué : installez google-chrome/chromium ou définissez CHROME_PATH"
 fi
 echo "Navigateur : $(node tests/lib/navigateur.cjs)"
+# Vérification préalable : un lancement unique sur about:blank, avec les mêmes arguments que les scénarios.
+if ! verif="$(timeout 60 node tests/lib/navigateur.cjs --verifier 2>&1)"; then
+  abandon "Le navigateur ne démarre pas, aucun scénario lancé :
+$verif"
+fi
+echo "$verif"
 : > "$REPORT/resultats.tsv"
 fail=0
 lancer() { # nom  scénario-mock  script  scénario-test  [VAR=valeur…]
