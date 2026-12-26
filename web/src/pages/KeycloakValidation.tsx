@@ -4,6 +4,7 @@
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, CircleCheck, CircleX, ExternalLink, FileCode, GitPullRequest, ListChecks, Loader2, ShieldCheck, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api";
+import { FilArianeHero } from "../components/FilAriane";
 import FicheEntree, { type EntreeFiche } from "./KeycloakFiche";
 import KeycloakEtapes from "./KeycloakEtapes";
 import DiffView from "../components/DiffView";
@@ -23,7 +24,7 @@ function lignes(diff: string) { const l = diff.split("\n"); return { plus: l.fil
 
 type EntreeYaml = EntreeFiche;
 /** Entrées ajoutées par un diff (lignes « + »), découpées en sections (clé de premier niveau) : lecture sans diff brut. */
-function entreesAjoutees(diff: string): EntreeYaml[] {
+export function entreesAjoutees(diff: string): EntreeYaml[] {
   const ajoutees = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1));
   const entrees: string[][] = [];
   for (const l of ajoutees) { if (/^  - id:/.test(l)) entrees.push([l.replace(/^  - /, "    ")]); else if (entrees.length) entrees[entrees.length - 1].push(l); }
@@ -80,6 +81,7 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
     <section className="max-w-3xl mx-auto space-y-5 keycloak-page" aria-label="Validation du brouillon Keycloak" data-testid="validation-keycloak">
       <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={onFermer} data-testid="wizard-fermer"><ArrowLeft size={14} />Retour à Keycloak</button>
       <header className="keycloak-hero space-y-1">
+        <FilArianeHero />
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><span className="grid place-items-center size-10 rounded-xl bg-primary/15 text-primary"><GitPullRequest size={20} /></span>Valider les liens Keycloak</h1>
         <p className="text-sm text-base-content/70">Les liens du brouillon deviennent une pull request sur cloud-infra. Rien n'est écrit dans Keycloak.</p>
       </header>

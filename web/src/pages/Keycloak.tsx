@@ -10,6 +10,7 @@ import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
+import { FilArianeHero } from "../components/FilAriane";
 import DrawerClient from "./KeycloakDrawer";
 import { CarteClient, CarteRessource, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import { BarreBrouillon } from "../components/ValidationBrouillon";
@@ -248,6 +249,7 @@ export default function Keycloak() {
       <header className="keycloak-hero flex flex-wrap items-center gap-4">
         <div className="grid place-items-center size-16 rounded-2xl bg-base-100 ring-1 ring-base-300 shadow-md relative z-10" aria-hidden><NodeIcon name="keycloak" kind="stack" size={40} /></div>
         <div className="min-w-0">
+          <FilArianeHero />
           <h1 className="text-3xl font-bold tracking-tight leading-tight">{realm || "Realms"}</h1>
           <p className="text-base-content/70 text-sm">{realm ? "Les clients de ce realm, reliés à vos ressources. Lecture seule : rien n'est écrit dans Keycloak depuis cette page." : "Bienvenue : choisissez un realm pour voir ses clients et leur lien avec vos ressources. Lecture seule."}</p>
         </div>
