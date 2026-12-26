@@ -26,6 +26,11 @@ pub enum KeycloakError {
 pub trait KeycloakReader: Send + Sync {
     /// Tous les clients du realm (jamais leur secret).
     async fn clients(&self, realm: &str) -> Result<Vec<ClientObserve>, KeycloakError>;
+    /// `clientId` du client d'accès réellement utilisé pour ce realm (variable d'environnement) : il est protégé (système) même si le
+    /// fichier central en nomme un autre.
+    fn acces_client_id(&self, _realm: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Fichiers de configuration lus dans le clone du dépôt.

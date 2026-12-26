@@ -1,0 +1,442 @@
+//! Clients Keycloak (étapes 1 et 2) côté web : droits dédiés, lecture et lien par tâches, routes en lecture seule, et **preuve que
+//! l'écoute exposée à GitHub (8081) ne connaît ni ne lance aucune pipeline Keycloak**.
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use chrono::Utc;
+use deployer_adapters::oidc::{OidcClient, OidcConfig};
+use deployer_adapters::MemRunStore;
+use deployer_application::deploy::fakes::*;
+use deployer_application::deploy::*;
+use deployer_application::keycloak::*;
+use deployer_application::{InfraRepo, PipelineRegistry, QueryService, RunService, SystemClock};
+use deployer_domain::deploy::{Claims, ResourcesConfig};
+use deployer_domain::keycloak::{
+    CentralConfig, ClientObserve, KeycloakPolicy, Mode, StackFile, ATTR_GERE, ATTR_ID,
+};
+use deployer_domain::{Identity, Policy, Role};
+use deployer_web::auth::Session;
+use deployer_web::keycloak_api::KeycloakWeb;
+use deployer_web::{gateway_router, router, AppState, AuthMode, GatewayState, Sessions};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tower::ServiceExt;
+
+const YAML: &str = "version: 1\nserveurs: { project: { coolify: PROJECT } }\nressources:\n  api-prod:\n    serveur: project\n    uuid: \"aaaaaaaaaaaaaaaaaaaaaaaa\"\n    depots: [silvainlud/api]\n    environnements: [production]\n    variable: { nom: IMAGE_TAG, valeur: '^[0-9.]+$' }\n";
+const TOKEN: &str = "jeton-github-de-test";
+const CENTRAL: &str =
+    "version: 1\nbase_url: https://auth.silvain.eu\nrealms:\n  - nom: Silvain.Eu\n";
+const STACK: &str = "version: 1\nclients:\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, ressource: data2/dozzle}\n";
+
+struct Repo;
+#[async_trait::async_trait]
+impl InfraRepo for Repo {
+    async fn catalog(&self) -> Result<deployer_domain::Catalog, deployer_application::AppError> {
+        let node = |p: &str| deployer_domain::Node {
+            path: p.into(),
+            server: "project".into(),
+            has_compose: true,
+            own_services: Default::default(),
+            all_services: Default::default(),
+            link: None,
+        };
+        Ok(deployer_domain::Catalog {
+            nodes: [("project/bield", node("project/bield"))]
+                .map(|(k, v)| (k.to_string(), v))
+                .into(),
+            revision: None,
+        })
+    }
+    async fn diagram(
+        &self,
+    ) -> Result<deployer_domain::NetworkDiagram, deployer_application::AppError> {
+        unreachable!()
+    }
+}
+
+fn client(id: &str) -> ClientObserve {
+    ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: format!("u-{id}"),
+        client_id: id.into(),
+        actif: true,
+        protocole: "openid-connect".into(),
+        ..Default::default()
+    }
+}
+
+struct Env {
+    gw: axum::Router,
+    ui: axum::Router,
+    kc: Arc<FakeKeycloak>,
+    liens: Arc<MemLinkStore>,
+    lecteur: String,
+    op_deployer: String,
+    op_keycloak: String,
+}
+
+fn qui(n: &str, groups: &[&str]) -> Identity {
+    Identity {
+        subject: n.into(),
+        name: n.into(),
+        email: None,
+        picture: None,
+        groups: groups.iter().map(|g| g.to_string()).collect(),
+    }
+}
+
+fn env(mode: Mode) -> Env {
+    let mut dozzle = client("dozzle");
+    dozzle.attributs.insert(ATTR_GERE.into(), "true".into());
+    dozzle.attributs.insert(ATTR_ID.into(), "dozzle".into());
+    let kc = Arc::new(FakeKeycloak::avec(
+        "Silvain.Eu",
+        vec![client("account"), client("bield"), dozzle],
+    ));
+    let liens = Arc::new(MemLinkStore::default());
+    let service = Arc::new(KeycloakService::new(
+        mode,
+        kc.clone(),
+        Arc::new(FakeConfigSource::new(KeycloakConfig {
+            central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
+            stacks: vec![StackDeclaration {
+                fichier: "src/data2/dozzle/keycloak.yaml".into(),
+                contenu: StackFile::from_yaml(STACK).unwrap(),
+            }],
+            problemes: vec![],
+        })),
+        liens.clone(),
+        Arc::new(Repo),
+        Arc::new(SystemClock),
+        vec![],
+    ));
+    let kcweb = Arc::new(KeycloakWeb {
+        service,
+        policy: KeycloakPolicy {
+            operator_groups: vec!["deployer-keycloak".into()],
+            admin_groups: vec!["deployer-keycloak-admin".into()],
+        },
+    });
+
+    let deploy = Arc::new(
+        DeploymentService::new(ServiceParts {
+            config: Arc::new(ResourcesConfig::parse(YAML).unwrap()),
+            verifier: Arc::new(StaticVerifier::default().with(
+                TOKEN,
+                Claims {
+                    repository: "silvainlud/api".into(),
+                    git_ref: "refs/heads/main".into(),
+                    environment: "production".into(),
+                    repository_owner_id: "1".into(),
+                    job_workflow_ref:
+                        "silvainlud/api/.github/workflows/d.yml@refs/heads/main".into(),
+                    actor: "ludwig".into(),
+                    ..Default::default()
+                },
+            )),
+            coolify: HashMap::from([(
+                "project".to_string(),
+                Arc::new(FakeCoolify::new()) as Arc<dyn CoolifyDeployer>,
+            )]),
+            clock: Arc::new(ManualClock::new(Utc::now())),
+            state_store: Arc::new(MemStateStore::default()),
+            journal: Arc::new(MemJournal::default()),
+            options: ServiceOptions::default(),
+        })
+        .unwrap(),
+    );
+    // Un seul répartiteur partagé par les deux écoutes (comme en production) : les pipelines Keycloak y sont enregistrées.
+    let registry = deployer_web::keycloak_api::register(
+        PipelineRegistry::default().with(Arc::new(github_pipelines::DeployPipeline::new(
+            deploy.clone(),
+        ))),
+        &kcweb,
+    );
+    let runs = RunService::new(
+        registry,
+        Arc::new(MemRunStore::default()),
+        Arc::new(SystemClock),
+    );
+    let gw = gateway_router(GatewayState {
+        service: deploy,
+        runs: runs.clone(),
+        version: "t".into(),
+    });
+
+    let sessions = Sessions::default();
+    let mk =
+        |s: &Sessions, id: Identity, role: Option<Role>| s.create(Session { identity: id, role });
+    let lecteur = mk(&sessions, qui("lecteur", &[]), Some(Role::Viewer));
+    let op_deployer = mk(
+        &sessions,
+        qui("op", &["deployer-admins"]),
+        Some(Role::Operator),
+    );
+    let op_keycloak = mk(
+        &sessions,
+        qui("kc", &["deployer-keycloak"]),
+        Some(Role::Viewer),
+    );
+    let repo = Arc::new(Repo);
+    let mut state = AppState {
+        diagram_status: Arc::new(deployer_web::status::StatusService::new(
+            repo.clone(),
+            Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
+        )),
+        queries: QueryService::new(repo, runs.clone()),
+        runs,
+        // Authentification réelle (pas le mode développement, qui donnerait tous les droits Keycloak).
+        auth: AuthMode::Oidc(Arc::new(OidcClient::new(OidcConfig {
+            issuer: "https://auth.example.test/realms/x".into(),
+            client_id: "deployer".into(),
+            client_secret: None,
+            redirect_url: "https://d.example.test/auth/callback".into(),
+            groups_claim: "groups".into(),
+        }))),
+        policy: Policy::default(),
+        sessions,
+        secure_cookies: false,
+        version: "test".into(),
+        web_dist: "/nonexistent".into(),
+        operations: Default::default(),
+    };
+    state.operations.keycloak = Some(kcweb);
+    Env {
+        gw,
+        ui: router(state),
+        kc,
+        liens,
+        lecteur,
+        op_deployer,
+        op_keycloak,
+    }
+}
+
+async fn envoyer(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    auth: (Option<&str>, Option<&str>),
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(t) = auth.0 {
+        b = b.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    if let Some(c) = auth.1 {
+        b = b
+            .header(header::COOKIE, format!("deployer_session={c}"))
+            .header("x-requested-with", "deployer");
+    }
+    if body.is_some() {
+        b = b.header(header::CONTENT_TYPE, "application/json");
+    }
+    let r = app
+        .clone()
+        .oneshot(
+            b.body(Body::from(body.map(|v| v.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let s = r.status();
+    let bytes = r.into_body().collect().await.unwrap().to_bytes();
+    (s, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn tache(p: &str, params: Value) -> Option<Value> {
+    Some(json!({"pipeline": p, "params": params}))
+}
+
+/// Soumet depuis l'interface ; renvoie (statut de la soumission, résultat une fois fini).
+async fn lancer(e: &Env, cookie: &str, p: &str, params: Value) -> (StatusCode, Value) {
+    let (s, v) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(cookie)),
+        tache(p, params),
+    )
+    .await;
+    if s != StatusCode::ACCEPTED {
+        return (s, v);
+    }
+    let url = v["resultat"].as_str().unwrap().to_string();
+    for _ in 0..300 {
+        let (s, r) = envoyer(&e.ui, "GET", &url, (None, Some(cookie)), None).await;
+        if s == StatusCode::OK
+            || s == StatusCode::CONFLICT
+            || s == StatusCode::INTERNAL_SERVER_ERROR
+        {
+            return (s, r["resultat"].clone());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("résultat indisponible");
+}
+
+#[tokio::test]
+async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
+    let e = env(Mode::Ecriture);
+    for p in [
+        "keycloak-lecture",
+        "keycloak-lien",
+        "keycloak-plan",
+        "keycloak-application",
+        "keycloak-suppression",
+    ] {
+        let (s, v) = envoyer(
+            &e.gw,
+            "POST",
+            "/api/tasks",
+            (Some(TOKEN), None),
+            tache(p, json!({})),
+        )
+        .await;
+        assert!(
+            s == StatusCode::FORBIDDEN || s == StatusCode::NOT_FOUND,
+            "{p} lancée depuis GitHub : {s} {v}"
+        );
+    }
+    // et jamais sans jeton
+    let (s, _) = envoyer(
+        &e.gw,
+        "POST",
+        "/api/tasks",
+        (None, None),
+        tache("keycloak-lecture", json!({})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // le catalogue des pipelines servi à GitHub n'en liste aucune
+    let (s, v) = envoyer(&e.gw, "GET", "/api/pipelines", (Some(TOKEN), None), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(!v.to_string().contains("keycloak"), "{v}");
+    // le routeur de l'écoute GitHub n'expose aucune route /api/keycloak
+    for uri in [
+        "/api/keycloak",
+        "/api/keycloak/inventaire",
+        "/api/keycloak/liens",
+    ] {
+        let (s, _) = envoyer(&e.gw, "GET", uri, (Some(TOKEN), None), None).await;
+        assert!(s != StatusCode::OK, "{uri}");
+    }
+    // aucune lecture ni écriture n'a eu lieu
+    assert!(e.kc.appels().is_empty());
+    assert!(e.liens.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn la_lecture_est_ouverte_au_lecteur_et_classe_les_clients() {
+    let e = env(Mode::Lecture);
+    let (s, r) = lancer(&e, &e.lecteur, "keycloak-lecture", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let clients = &r["inventaire"]["realms"][0]["clients"];
+    let classe = |id: &str| {
+        clients
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["client"]["client_id"] == id)
+            .unwrap()["classe"]["classe"]
+            .clone()
+    };
+    assert_eq!(classe("account"), "systeme");
+    assert_eq!(classe("bield"), "non_lie");
+    assert_eq!(classe("dozzle"), "gere");
+    assert_eq!(r["mode"], "lecture");
+    // les routes GET relisent le dernier inventaire sans rappeler Keycloak
+    let n = e.kc.appels().len();
+    let (s, v) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/inventaire",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["inventaire"]["realms"][0]["realm"], "Silvain.Eu");
+    assert_eq!(e.kc.appels().len(), n);
+    let (_, st) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (st["mode"].as_str(), st["role_keycloak"].as_str()),
+        (Some("lecture"), Some("aucun"))
+    );
+}
+
+#[tokio::test]
+async fn le_lien_exige_le_droit_keycloak_pas_le_role_operateur() {
+    let e = env(Mode::Lecture);
+    let params = json!({"realm": "Silvain.Eu", "client_id": "bield", "ressource": "project/bield"});
+    for cookie in [&e.lecteur, &e.op_deployer] {
+        let (s, v) = lancer(&e, cookie, "keycloak-lien", params.clone()).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        assert_eq!(v["code"], "role_keycloak_insuffisant");
+    }
+    assert!(e.liens.list().unwrap().is_empty());
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-lien", params).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["lien"]["ressource"], "project/bield");
+    let (_, l) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/keycloak/liens",
+        (None, Some(&e.lecteur)),
+        None,
+    )
+    .await;
+    assert_eq!(l["liens"][0]["client_id"], "bield");
+    assert_eq!(l["liens"][0]["cree_par"], "kc");
+}
+
+#[tokio::test]
+async fn un_client_systeme_ne_se_lie_pas_meme_a_la_main() {
+    let e = env(Mode::Ecriture);
+    let (s, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-lien",
+        json!({"realm": "Silvain.Eu", "client_id": "account", "ressource": "project/bield"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(r["erreur"]["code"], "systeme_protege");
+    assert_eq!(r["erreur"]["statut"], 403);
+    assert!(e.liens.list().unwrap().is_empty());
+    // entrées invalides : refusées avant toute exécution
+    let (s, _) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-lien",
+        json!({"realm": "../x", "client_id": "a", "ressource": "r"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn mode_off_refuse_et_les_routes_exigent_une_session() {
+    let e = env(Mode::Off);
+    let (_, r) = lancer(&e, &e.lecteur, "keycloak-lecture", json!({})).await;
+    assert_eq!(r["erreur"]["code"], "keycloak_desactive");
+    assert!(e.kc.appels().is_empty());
+    for uri in [
+        "/api/keycloak",
+        "/api/keycloak/inventaire",
+        "/api/keycloak/liens",
+    ] {
+        let (s, _) = envoyer(&e.ui, "GET", uri, (None, None), None).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{uri}");
+    }
+}

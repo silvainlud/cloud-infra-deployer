@@ -1412,6 +1412,90 @@
         ]
       }
     },
+    "/api/keycloak": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireKeycloak",
+        "summary": "État de la fonctionnalité Keycloak",
+        "description": "Mode (off, lecture, ecriture), droit Keycloak du compte (aucun, operateur, admin) et date du dernier inventaire. Lecture seule, rôle lecteur. Aucun secret.",
+        "responses": {
+          "200": {
+            "description": "État",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
+    "/api/keycloak/inventaire": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireInventaireKeycloak",
+        "summary": "Dernier inventaire des clients Keycloak",
+        "description": "Clients de chaque realm couvert avec leur classe (systeme, gere, non_lie, a_examiner), lus par la tâche `keycloak-lecture` (cet appel ne lit pas Keycloak). `inventaire` vaut null tant qu'aucune lecture n'a eu lieu depuis le démarrage. Jamais de secret.",
+        "responses": {
+          "200": {
+            "description": "Inventaire",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
+    "/api/keycloak/liens": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireLiensKeycloak",
+        "summary": "Liens client Keycloak → ressource",
+        "description": "Liens manuels créés par la tâche `keycloak-lien` (lecture seule, rôle lecteur).",
+        "responses": {
+          "200": {
+            "description": "Liens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
     "/api/depot": {
       "get": {
         "tags": [
@@ -2041,6 +2125,10 @@
     {
       "name": "Session et compte",
       "description": "Connexion à l'interface (cookie `deployer_session`) et identité courante."
+    },
+    {
+      "name": "Keycloak",
+      "description": "Clients Keycloak : inventaire classé et liens, en lecture seule. Les lectures et les liens passent par les tâches `keycloak-lecture` et `keycloak-lien`, lancées depuis l'interface uniquement (jamais par un workflow GitHub)."
     },
     {
       "name": "Santé",

@@ -218,6 +218,16 @@ fn erreur_reseau(e: &reqwest::Error) -> String {
 
 #[async_trait]
 impl KeycloakReader for HttpKeycloak {
+    fn acces_client_id(&self, realm: &str) -> Option<String> {
+        self.identifiants(realm).ok().map(|(id, _)| id).or_else(|| {
+            (self.env)(&format!(
+                "KEYCLOAK_ACCES_{}_CLIENT_ID",
+                realm_env_key(realm)
+            ))
+            .filter(|s| !s.is_empty())
+        })
+    }
+
     async fn clients(&self, realm: &str) -> Result<Vec<ClientObserve>, KeycloakError> {
         if !realm_valide(realm) {
             return Err(KeycloakError::Autre(format!(

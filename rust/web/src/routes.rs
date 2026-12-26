@@ -38,6 +38,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/conformite/coolify/ressources"),
     ("GET", "/api/conformite/coolify/apercu"),
     ("PUT", "/api/conformite/coolify/brouillon"),
+    ("GET", "/api/keycloak"),
+    ("GET", "/api/keycloak/inventaire"),
+    ("GET", "/api/keycloak/liens"),
     ("GET", "/api/depot"),
     ("POST", "/api/depot/webhook"),
 ];
@@ -63,6 +66,8 @@ pub struct OperationViews {
     pub compliance: Option<Arc<crate::compliance_api::Compliance>>,
     /// Service de déploiement (`ressources.yaml` du dépôt lu) : page Applications ; absent si le fichier manque ou est invalide.
     pub deployments: Option<Arc<deployer_application::deploy::DeploymentService>>,
+    /// Clients Keycloak (inventaire, liens) : lecture seule ; absent si la fonctionnalité n'est pas montée. Jamais sur l'écoute GitHub.
+    pub keycloak: Option<Arc<crate::keycloak_api::KeycloakWeb>>,
 }
 
 pub struct AppState {
@@ -219,6 +224,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::tasks_api::routes())
         .merge(crate::confirmations_api::routes())
         .merge(crate::depot_api::routes())
+        .merge(crate::keycloak_api::routes())
         .merge(crate::compliance_api::routes());
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {

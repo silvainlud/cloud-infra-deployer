@@ -132,7 +132,11 @@ async fn submit(
         )
     })?;
     // Une pipeline de lecture de l'état courant est ouverte au rôle lecteur ; toute autre demande le rôle opérateur.
-    let actor = if st.runs.open_to_viewers(&req.pipeline)
+    let actor = if let Some(need) = deployer_domain::keycloak::requirement(&req.pipeline) {
+        // Pipelines Keycloak : droits propres (groupes dédiés), distincts du rôle opérateur historique.
+        crate::keycloak_api::authorize(&st, &s, need)?;
+        actor_of(&s)
+    } else if st.runs.open_to_viewers(&req.pipeline)
         && s.role.is_some_and(|r| r.allows(Action::View))
     {
         actor_of(&s)

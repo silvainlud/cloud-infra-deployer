@@ -214,6 +214,7 @@ async fn start_gateway(
         depot: None,
         compliance: None,
         deployments: None,
+        keycloak: None,
     };
     Ok(GatewayParts {
         listener,
@@ -371,6 +372,16 @@ async fn serve() {
     ));
     let depot = deployer_web::depot_api::build_service_with(repo.clone(), repo_sync, &process_env)
         .unwrap_or_else(|e| fail(&e));
+    // Clients Keycloak (étapes 1 et 2 : lecture et liaison). Montés ici seulement : les pipelines sont enregistrées sur le répartiteur
+    // de l'interface, d'audience « interface » ; l'écoute GitHub (8081) ne les lance jamais (voir tests/keycloak.rs).
+    let keycloak = deployer_web::keycloak_api::build(
+        &cfg.infra_dir,
+        db.clone(),
+        repo.clone(),
+        deployer_web::backups_ui::process_env_arc(),
+    )
+    .unwrap_or_else(|e| fail(&e));
+    tracing::info!(mode = ?keycloak.service.mode, "gestion des clients Keycloak montée");
     // Répartiteur de tâches : toute action d'exécution est une pipeline enregistrée ici (voir `POST /api/tasks`).
     let mut pipelines = PipelineRegistry::default()
         .with(Arc::new(ConsistencyPipeline {
@@ -386,6 +397,7 @@ async fn serve() {
         .with(Arc::new(task_pipelines::CompliancePrPipeline {
             service: compliance.tracking.clone(),
         }));
+    pipelines = deployer_web::keycloak_api::register(pipelines, &keycloak);
     if let Some(ui) = &backups_ui {
         pipelines = pipelines
             .with(Arc::new(
@@ -544,6 +556,7 @@ async fn serve() {
             }
         });
     }
+    state.operations.keycloak = Some(keycloak);
     state.operations.confirmations = Some(confirmations);
     state.operations.compliance = Some(compliance);
     state.operations.depot = Some(depot);

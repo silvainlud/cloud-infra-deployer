@@ -14,6 +14,7 @@ pub mod dotenv_local;
 pub mod endpoints;
 pub mod gateway;
 pub mod gateway_config;
+pub mod keycloak_api;
 pub mod routes;
 pub mod run_links;
 pub mod self_probe;

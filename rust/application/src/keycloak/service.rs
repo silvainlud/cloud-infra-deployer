@@ -141,8 +141,19 @@ impl KeycloakService {
                 });
             }
         }
+        let acces_env = || {
+            let realms = cfg.central.iter().flat_map(|c| c.realms.iter());
+            let lus: Vec<String> = realms
+                .filter_map(|r| self.reader.acces_client_id(&r.nom))
+                .collect();
+            self.acces_supplementaires
+                .iter()
+                .cloned()
+                .chain(lus)
+                .collect::<Vec<_>>()
+        };
         let protections = match &cfg.central {
-            Some(c) => Protections::from_central(c, self.acces_supplementaires.iter().cloned()),
+            Some(c) => Protections::from_central(c, acces_env()),
             None => Protections {
                 acces: self
                     .acces_supplementaires
