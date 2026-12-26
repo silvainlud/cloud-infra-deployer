@@ -1,0 +1,400 @@
+# Étude : gestion des clients Keycloak par le deployer
+
+Statut : **étude (conception), rien n'est implémenté.** Date : 26/12/2026. Source de la demande : message de Ludwig du 26/12.
+Les points marqués **(à vérifier)** sont des comportements de Keycloak 26.8 que je n'ai pas pu tester ici : ils sont à valider sur un realm de test
+avant l'étape correspondante (voir « Découpage »).
+
+## 1. Besoin et contraintes (reprises telles que données)
+
+1. Gérer les clients OIDC (client id, secret, URL, rôles, mappers) de **plusieurs realms**.
+2. **Séparer** ce que le deployer gère de ce qui existe déjà, et **exclure/protéger** les clients nécessaires au fonctionnement de Keycloak.
+3. **Aucune synchronisation déclenchée depuis le dépôt** (trop sensible) : la pipeline ne se lance que **depuis le réseau privé (tailnet) et par l'interface**.
+   Jamais par GitHub Actions, jamais par webhook.
+4. Interface : clients **rangés par realm** et **liés aux ressources** ; vue des clients **non liés** (lier / supprimer) ; vue des clients **système en lecture seule absolue**.
+5. Fichier de configuration **simple, normé, générique** : on peut ne déclarer qu'un mapper de rôles sans écrire le mapper entier, mais on peut aussi tout écrire.
+6. Fonctionnalité **très protégée** : rôles, confirmation, audit, secrets jamais affichés ni journalisés, stockage des secrets, Coolify.
+7. Documenter les **clients d'accès** du deployer à Keycloak, avec **le moins de privilèges possible** (rôles `realm-management` précis, par realm).
+
+## 2. État des lieux (lu dans les deux dépôts)
+
+- Aujourd'hui, chaque stack documente son client à la main dans `src/<serveur>/<stack>/KEYCLOAK-CLIENT.md` (`dozzle`, `deployer`, `bield`, plus hub, riftbound…) : « rien de ceci n'est dans le dépôt, ni le secret ».
+  Les secrets vivent dans des variables Coolify (`OIDC_CLIENT_SECRET`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, `BIELD_OIDC_CLIENT_SECRET`…).
+- Realms rencontrés : `Silvain.Eu` (principal) et `headScale.silvain.eu` (Bield, valeur « à confirmer » dans la note) ; `master` existe forcément. Keycloak : `quay.io/keycloak/keycloak:26.8.2`, deux nœuds (data2, project), `auth.silvain.eu`.
+- Trois formes de configuration à couvrir, vues dans ces fichiers : client confidentiel standard flow + PKCE, **mapper Group Membership** (`groups`, deployer),
+  **mapper User Realm Role** (`roles`, Bield), **mapper Client Roles + User Attribute agrégé** (Dozzle), plus des **rôles de client** (Dozzle : `viewer`, `download`, `actions`, `shell`, `notifications`, `all`).
+- `commun/keycloak/provider/` contient `keycloak-restrict-client-auth.jar` : un provider qui restreint l'authentification des clients. Je ne l'ai pas lu : **à vérifier** s'il permet de limiter les clients d'accès du deployer à l'IP tailnet de `project` (voir §9).
+- Le deployer sait déjà : tâches (`POST /api/tasks`, une pipeline par action, audience interface / GitHub), rôles viewer/operator par groupes Keycloak, SQLite avec audit des runs (rétention 90 j), lecture de variables Coolify (`read:sensitive`) et écriture de variables Coolify (`TAG_VERSION_*`), pull requests (Confirmations/Conformité), deux écoutes séparées (8080 interface derrière le VPN, 8081 exposée à GitHub).
+- Conséquence importante : **le plus sûr pour la contrainte 3 est architectural** — la pipeline Keycloak n'est enregistrée que sur le routeur de l'interface (8080) et n'existe pas du tout dans celui de l'écoute GitHub (8081).
+
+## 3. Options étudiées
+
+### 3.1 Moteur d'application
+
+| Option | Principe | Pour | Contre |
+|---|---|---|---|
+| **A. Admin REST API directe, réconciliation dans le deployer** (recommandée) | le deployer lit l'état, calcule un plan, l'applique champ par champ | cohérent avec l'architecture (ports/adapters, tâches, audit) ; droits minimaux (`manage-clients` seul) ; on contrôle précisément ce qui est touché | un adaptateur Keycloak à écrire et à tester |
+| B. Realm import / `partialImport` | pousser un JSON de realm | simple | écrase des objets entiers, exige `manage-realm`, aucune notion de « possédé » : rejeté |
+| C. keycloak-config-cli / Terraform | outil externe, état externe | éprouvé | droits larges, état à part, pensé pour être lancé depuis CI/dépôt (contraire à la contrainte 3) : rejeté |
+
+### 3.2 Comment reconnaître un client « géré »
+
+| Option | Principe | Verdict |
+|---|---|---|
+| Préfixe de nom (`dp-…`) | convention sur le client id | rejeté : `dozzle`, `bield`, `deployer` existent déjà sans préfixe |
+| Registre SQLite seul | le deployer se souvient | fragile : perdu avec la base, invisible dans Keycloak |
+| Attribut Keycloak seul | `deployer.managed=true` sur le client | visible, mais n'importe qui avec `manage-clients` peut le poser |
+| **Attribut + registre, les deux d'accord** (recommandée) | un client n'est modifiable que si l'attribut **et** la ligne du registre existent et concordent (identifiant logique, realm, uuid Keycloak) | double clé ; un désaccord classe le client « à examiner » et bloque l'écriture |
+| Realm dédié aux clients gérés | tout ce qui est géré dans un realm | rejeté : les clients doivent vivre dans les realms des utilisateurs |
+
+### 3.3 Où vit la configuration
+
+| Option | Pour | Contre |
+|---|---|---|
+| **Un fichier `keycloak.yaml` par stack** (`src/<serveur>/<stack>/keycloak.yaml`) + un fichier central de garde-fous (recommandée) | le client est à côté de la stack qui le consomme, lié par le `.coolify.yaml` ; remplace progressivement `KEYCLOAK-CLIENT.md` (qui reste la doc humaine) | plusieurs fichiers à valider (un schéma JSON et une commande `valider-keycloak` suffisent) |
+| Un fichier unique | tout au même endroit | gros fichier, conflits, éloigné de la stack |
+
+Le **fichier central** `src/project/deployer/config/keycloak.yaml` ne déclare pas de clients : il liste les realms couverts, l'URL de Keycloak, les clients d'accès (noms, jamais de secret), des protections **supplémentaires** et les plafonds (§5.3).
+Les protections intégrées au code ne peuvent pas être retirées par un fichier.
+
+### 3.4 Où est le secret d'un client
+
+| Option | Verdict |
+|---|---|
+| **Keycloak génère le secret ; le deployer le recopie dans la variable Coolify de la stack, sans jamais le conserver** (recommandée) | une seule source de vérité (Keycloak), le secret n'existe qu'en transit en mémoire, la base SQLite sauvegardée (Databasus/Zerobyte) n'en contient aucun |
+| Secret choisi dans le dépôt ou l'interface | rejeté : secret en clair dans un fichier ou saisi par un humain |
+| Secret chiffré dans SQLite | rejeté : on ajoute une clé de chiffrement à protéger et une copie à sauvegarder |
+| Coffre externe (Vault…) | hors périmètre ; réexaminable plus tard |
+
+## 4. Recommandation (résumé)
+
+1. **Moteur A** : le deployer pilote l'Admin REST API de chaque realm avec **un client d'accès par realm**, dans ce realm (jamais de compte `master`), limité à `view-clients` en lecture et `manage-clients` en écriture (§9).
+2. **Trois classes de clients** : *système* (protégés, lecture seule absolue), *gérés* (attribut + registre, déclarés dans un `keycloak.yaml`), *non liés* (existent dans Keycloak, hors des deux autres) ; les non liés peuvent être **liés** (observation seule), **adoptés** (devenir gérés) ou **supprimés**.
+3. **Aucun déclenchement par le dépôt** : pipelines enregistrées uniquement côté interface, mode d'écriture désactivé par défaut (variable d'environnement), plan relu et confirmé dans l'interface, empreinte du plan vérifiée.
+4. **Config déclarative minimale** avec profils (préréglages) et mappers abrégés, plus une échappatoire « représentation complète » filtrée.
+5. **Secrets** : Keycloak → mémoire → variable Coolify, jamais affichés, jamais journalisés, jamais persistés ; état « synchronisé / divergent / absent » calculé par comparaison en mémoire.
+6. **Trois niveaux de rôle** dans le deployer (lecteur, opérateur Keycloak, administrateur Keycloak), confirmation par saisie, ré-authentification récente pour les actions destructrices, audit append-only distinct des runs.
+
+## 5. Modèle de classification (cœur de la protection)
+
+### 5.1 Classes
+
+| Classe | Définition | Écriture ? |
+|---|---|---|
+| `systeme` | voir §5.2 | **jamais** : aucune route, aucun bouton, aucune méthode du port ne l'accepte |
+| `gere` | attribut `deployer.managed=true` + `deployer.id=<id logique>` **et** ligne du registre concordante | oui, uniquement les champs déclarés |
+| `non_lie` | ni système ni géré | pas de modification ; actions : lier, adopter, supprimer |
+| `a_examiner` | attribut sans registre, registre sans client, ou désaccord (uuid différent, realm différent) | **aucune** écriture jusqu'à résolution manuelle (relier ou purger la ligne) |
+
+La classification est une **fonction pure du domaine** (`classify(client, registre, protections) -> Classe`) évaluée à chaque lecture **et de nouveau juste avant chaque écriture** (relecture du client vivant : parade au TOCTOU).
+Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, créé uniquement par `classify`) : on ne peut pas écrire sur autre chose, le compilateur l'interdit.
+
+### 5.2 Ce qui est « système » (liste d'ensemble, non retirable)
+
+1. **Clients intégrés de chaque realm** : `account`, `account-console`, `admin-cli`, `broker`, `realm-management`, `security-admin-console`, ainsi que tout client dont l'identifiant finit par `-realm` (clients de realm du `master`) et tout client `bearerOnly` natif.
+2. **Clients d'accès du deployer** (ceux de §9) et **le client OIDC de l'interface** (`deployer`) : le deployer ne doit jamais pouvoir se couper l'accès ni élargir ses droits.
+3. **Tout client du realm `master`** (le deployer ne couvre pas `master`, il le liste au mieux en lecture, ou pas du tout).
+4. **Protections ajoutées par le fichier central** (liste de `client_id` ou motifs, ex. `systeme: [authentik-*, …]`), qui ne font que **s'ajouter** à 1 à 3.
+5. **Ceux qui portent un attribut `deployer.systeme=true`** (marquage manuel dans Keycloak, optionnel).
+6. Les clients dont un **service account** porte un rôle `realm-management` (ils peuvent administrer Keycloak : calculés à la lecture, **(à vérifier)** qu'une lecture avec `view-clients` seul suffit à le voir ; sinon, s'en tenir aux listes 1 à 5).
+
+Les listes 1 et 2 sont **dans le code** (constantes + tests) ; le fichier de configuration n'en retire rien. Une raison est affichée pour chaque client système (« intégré », « accès du deployer », « fichier central »).
+
+### 5.3 Plafonds et garde-fous globaux
+
+- Plafond de modifications par exécution (défaut : 10 clients, 1 suppression) ; au-delà, l'exécution est refusée avec explication.
+- Un client « critique » (`confirmation_forte: true` dans le fichier central, ou tout client dont l'adoption touche `redirectUris`) exige la double confirmation (§8.2).
+- Interdits par politique, refusés au **plan** (pas seulement à l'application) : redirect URI avec `*` hors dernier segment de chemin, `webOrigins: ["*"]`, `implicitFlowEnabled`, `directAccessGrantsEnabled` (sauf `autorise: [direct_access]` explicite dans le fichier central), client public sans PKCE S256, `serviceAccountsEnabled` avec rôles `realm-management`, `fullScopeAllowed: true` sur un client confidentiel qui expose des rôles (décision à confirmer), redirections `http://` hors localhost.
+
+## 6. Fichier de configuration
+
+### 6.1 Principes
+
+- **Déclaratif, additif, normé** : un `keycloak.yaml` (schéma JSON, `version: 1`, champs inconnus **refusés**, comme `ressources.yaml`).
+- **Le deployer ne gère que ce qui est déclaré** : à l'application, il fusionne les champs déclarés dans la représentation vivante ; les champs non déclarés ne sont jamais écrasés (pas de « tout remplacer »).
+- **Trois niveaux de précision**, du plus court au plus complet :
+  1. **profil** (préréglage qui se déplie en réglages sûrs) ;
+  2. **blocs abrégés** (`roles`, `mappers` en forme courte) ;
+  3. **`representation`** : fragment brut de `ClientRepresentation` / `ProtocolMapperRepresentation`, fusionné après les deux niveaux précédents, filtré par une liste de champs autorisés (§6.4).
+- **Aucun secret** dans ce fichier. Un identifiant logique stable (`id`) relie client, registre et ressource.
+
+### 6.2 Schéma
+
+```yaml
+version: 1
+# src/project/deployer/keycloak.yaml, src/data2/dozzle/keycloak.yaml, etc. (un fichier par stack ; plusieurs clients possibles)
+clients:
+  - id: dozzle                    # identifiant logique, stable, unique dans tout le dépôt (clé du registre)
+    realm: Silvain.Eu             # doit figurer dans le fichier central (realms couverts)
+    client_id: dozzle             # clientId Keycloak
+    nom: Dozzle                   # name affiché (optionnel)
+    ressource: data2/dozzle       # stack du dépôt ; sinon clé de ressources.yaml (liaison affichée dans l'interface)
+    profil: web-confidentiel      # web-confidentiel | spa-public-pkce | service | bearer
+    urls:
+      racine: https://dozzle.silvain.eu
+      redirections: [https://dozzle.silvain.eu/api/auth/callback]
+      deconnexion:  [https://dozzle.silvain.eu/login]
+      origines:     [https://dozzle.silvain.eu]    # défaut : [racine]
+    secret:                       # absent pour un client public
+      destination:
+        coolify: INFRA            # équipe (paire COOLIFY_<NOM>_URL / _TOKEN)
+        ressource: sauzxqgxemwyjdd0blovklpe   # ou référence au .coolify.yaml de la stack
+        variable: DOZZLE_AUTH_OIDC_CLIENT_SECRET
+      rotation: manuelle          # manuelle (défaut) ; pas de rotation automatique
+    roles:                        # rôles de CLIENT
+      client: [viewer, download, actions, shell, notifications, all]
+      supprimer_orphelins: false  # défaut : ne supprime jamais un rôle non déclaré
+    mappers:                      # forme abrégée
+      - roles-client: { claim: "resource_access.${client_id}.roles", id_token: true }
+      - attribut: { nom: dozzle_filters, claim: dozzle_filters, multivalue: true, agreger: true, id_token: true }
+  - id: bield
+    realm: headScale.silvain.eu
+    client_id: bield
+    ressource: project/bield
+    profil: web-confidentiel
+    urls: { racine: https://bield.silvain.eu, redirections: [https://bield.silvain.eu/auth/oidc/callback] }
+    secret: { destination: { coolify: PROJECT, ressource: <uuid>, variable: BIELD_OIDC_CLIENT_SECRET } }
+    mappers:
+      - roles-realm: { claim: roles, multivalue: true, id_token: true }   # « juste un mapper de rôles », rien d'autre
+    prerequis:                    # vérifié en lecture seule, jamais créé par le deployer
+      roles_realm: [bield-admin, bield-viewers]
+  - id: deployer-ui
+    realm: Silvain.Eu
+    client_id: deployer
+    ressource: project/deployer
+    profil: web-confidentiel
+    urls: { racine: https://deploy.project.silvain.eu, redirections: [https://deploy.project.silvain.eu/auth/callback] }
+    mappers:
+      - groupes: { claim: groups, chemin_complet: false, id_token: true }
+    protection: critique          # confirmation forte ; le client est de toute façon système (§5.2) : exemple, ne serait pas géré
+```
+
+(`deployer` est un client **système** : l'exemple ci-dessus ne sera donc pas appliqué ; le deployer le signale. L'interface se documente toujours dans `KEYCLOAK-CLIENT.md`.)
+
+Mapper complet, quand l'abrégé ne suffit pas :
+
+```yaml
+    mappers:
+      - complet:
+          name: ma-claim-speciale
+          protocolMapper: oidc-usermodel-attribute-mapper
+          config: { user.attribute: foo, claim.name: foo, jsonType.label: String, id.token.claim: "true" }
+```
+
+### 6.3 Profils et mappers abrégés (liste fermée, extensible par le code)
+
+| Profil | Se déplie en |
+|---|---|
+| `web-confidentiel` | `publicClient=false`, standard flow, PKCE `S256`, implicit/direct grants/device **désactivés**, service account désactivé |
+| `spa-public-pkce` | client public, standard flow, PKCE `S256` obligatoire |
+| `service` | client confidentiel, **seulement** service account (client credentials) ; pas de redirections ; rôles de service account **interdits** s'ils appartiennent à `realm-management` |
+| `bearer` | `bearerOnly` (ressource protégée) |
+
+| Mapper abrégé | Mapper Keycloak |
+|---|---|
+| `groupes` | Group Membership |
+| `roles-realm` | User Realm Role |
+| `roles-client` | Client Roles |
+| `attribut` | User Attribute |
+| `audience` | Audience |
+| `complet` | n'importe quel `ProtocolMapperRepresentation` (liste des types autorisés dans le fichier central) |
+
+### 6.4 `representation` (échappatoire) et champs interdits
+
+Fusion profonde sur `ClientRepresentation`, avec une **liste blanche de champs** (urls, attributs OIDC, durées de jeton, `consentRequired`, `frontchannelLogout`, `attributes.*` de la liste blanche) et une **liste noire non contournable** : `secret`, `registrationAccessToken`, `serviceAccountsEnabled=true` sur un profil non `service`, `authorizationServicesEnabled`, `defaultClientScopes` qui ajoute un scope donnant des rôles d'administration, tout champ touchant `realm-management`.
+Un champ hors liste = erreur de validation avec le chemin fautif (jamais ignoré en silence).
+
+### 6.5 Validation
+
+- Commande locale `valider-keycloak <fichiers…> [--central f]` (comme `valider-crons`) : schéma, unicité des `id` et `client_id` par realm, realms connus, interdits du §5.3, destinations de secret connues du catalogue, aucun client système visé.
+- La **même validation** s'exécute à la planification, sur ce que le deployer lit **dans son clone** : une validation côté dépôt ne dispense jamais d'une validation côté deployer.
+
+## 7. Modèle de données (SQLite, migrations suivantes de la base partagée)
+
+Aucun secret, aucune valeur de secret, aucune empreinte de secret.
+
+| Table | Colonnes principales | Rôle |
+|---|---|---|
+| `kc_realms` | `realm` (PK), `base_url`, `acces_client_id`, `couvert`, `lu_a` | realms connus (venus du fichier central), dernier inventaire |
+| `kc_clients` | `realm`, `uuid_kc` (PK composite), `client_id`, `classe`, `raison_classe`, `id_logique` (nullable), `ressource` (nullable), `mode_lien` (`aucun`/`observe`/`gere`), `hash_declare` (hash des champs déclarés appliqués), `vu_a`, `absent_depuis` | état connu de chaque client (cache d'inventaire + registre de propriété) |
+| `kc_liens` | `realm`, `client_id`, `ressource`, `cree_par`, `cree_a` | liens manuels (client non lié → ressource) sans effet sur Keycloak |
+| `kc_roles` | `realm`, `client_id`, `role`, `gere_par_deployer` | rôles de client créés par le deployer (seuls ceux-là sont supprimables avec `supprimer_orphelins`) |
+| `kc_secrets_etat` | `realm`, `client_id`, `etat` (`ok`/`divergent`/`absent`/`inconnu`), `verifie_a`, `ecrit_a`, `cible` (équipe, ressource, variable) | **état seulement** du secret, jamais la valeur |
+| `kc_plans` | `id`, `empreinte` (sha-256 du plan canonique), `commit`, `cree_par`, `cree_a`, `expire_a`, `statut` | plans proposés ; un plan expire (15 min) et ne s'applique qu'une fois |
+| `kc_audit` | `id`, `at`, `acteur`, `role`, `ip`, `action`, `realm`, `client_id`, `diff_redige`, `resultat`, `run_id`, `plan_id`, `hash_prec`, `hash` | journal **append-only** : triggers SQL qui refusent `UPDATE`/`DELETE`, chaînage de hachages (détection d'altération) ; **rétention séparée des runs** (2 ans, à confirmer) |
+
+Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'audit Keycloak est une table à part pour survivre à la purge de 90 jours. `params` des tâches Keycloak ne contiennent que identifiants logiques et empreinte de plan.
+Étant dans la base sauvegardée par Databasus/Zerobyte, ces tables ne contiennent par conception rien de sensible (le diff est **rédigé** : valeurs de secret et jetons remplacés par `«masqué»`).
+
+## 8. Flux et interface
+
+### 8.1 Pipelines (toutes de l'interface uniquement)
+
+| Pipeline | Rôle requis | Effet sur Keycloak |
+|---|---|---|
+| `keycloak-lecture` | lecteur | lecture seule : inventaire, classification, état des secrets (comparaison en mémoire) |
+| `keycloak-plan` | opérateur Keycloak | lecture seule : lit les `keycloak.yaml` **du clone actuel**, valide, calcule le diff rédigé, enregistre un plan (empreinte, commit lu) |
+| `keycloak-application` | opérateur Keycloak | applique **un plan** précis : création/mise à jour de clients, rôles de client, mappers ; pose l'attribut de propriété ; écrit les secrets dans Coolify |
+| `keycloak-lien` | opérateur Keycloak | écriture SQLite seulement (lier un non lié à une ressource, mode `observe`) |
+| `keycloak-adoption` | administrateur Keycloak | pose l'attribut de propriété et passe le client en `gere` après plan sans écart bloquant |
+| `keycloak-secret` | administrateur Keycloak | (re)génère le secret d'un client géré et l'écrit dans Coolify (rotation explicite) |
+| `keycloak-suppression` | administrateur Keycloak | supprime un client **non lié ou géré** (jamais système) |
+
+**Contrainte 3, comment elle est tenue** :
+1. Ces pipelines sont enregistrées **seulement** dans le registre de l'écoute 8080 ; l'écoute GitHub 8081 ne les connaît pas (`403 non_autorise` si on les demande : audience `interface`, comme `applications-lecture`) ; **test** : le routeur 8081 ne contient aucune de ces pipelines.
+2. `depot-synchronisation` (webhook, minuteur, bouton) ne met à jour que le clone ; elle **ne soumet aucune** tâche Keycloak. Un commit sur `main` ne produit donc jamais d'écriture dans Keycloak.
+3. Écriture désactivée par défaut : `DEPLOYER_KEYCLOAK_MODE=off|lecture|ecriture` (défaut `lecture`), réglé **dans Coolify**, jamais dans le dépôt. `lecture` : plan et inventaire seulement.
+4. Aucune action planifiée (`schedule`) : le minuteur n'a pas le droit d'invoquer ces pipelines (liste blanche des origines : `manual` uniquement).
+5. Le client d'accès n'est joignable que depuis le tailnet (§9.4) : même un deployer détourné vers GitHub ne pourrait pas appeler Keycloak depuis ailleurs.
+
+### 8.2 Confirmation et protection des actions
+
+- **Application d'un plan** : l'interface affiche le diff rédigé, le commit du clone lu, l'empreinte ; l'utilisateur confirme ; le serveur recalcule le plan sur l'état vivant et **refuse si l'empreinte a changé** (`409 plan_perime`).
+- **Actions destructrices** (suppression, rotation de secret, adoption d'un client critique) : saisir le `client_id` pour confirmer + **ré-authentification récente** (`prompt=login`/`max_age` ≤ 5 min, vérifié dans le jeton d'identité) ; en-tête `X-Requested-With: deployer` comme les autres actions.
+- **Pas de suppression** d'un client qui porte des rôles encore affectés à des utilisateurs sans alerte rouge ; après suppression, la variable Coolify liée n'est **pas** effacée (affichée comme « secret orphelin »).
+- **Verrou** : une seule tâche Keycloak à la fois (verrou à bail comme les sauvegardes), plafonds du §5.3.
+- Option à décider (§13) : **deux personnes** pour les actions critiques (inutile tant que l'utilisateur est seul).
+
+### 8.3 Écrans (menu « Keycloak », navigation par realm)
+
+1. **Vue par realm** : un bandeau par realm (couvert / non couvert, version, âge de l'inventaire, mode lecture/écriture), puis trois onglets.
+2. **Onglet « Gérés »** : cartes par **ressource** (stack du catalogue, avec lien vers sa page) puis par client ; état : conforme / écart (nombre de champs) / absent / à examiner ; état du secret (ok / divergent / absent) **sans valeur** ; boutons *Planifier*, *Appliquer le plan*, *Rotation* (administrateur).
+3. **Onglet « Non liés »** : clients existants hors système et hors gérés ; pour chacun : *Lier à une ressource* (liste du catalogue, mode observe), *Adopter* (aperçu de l'écart avec ce qui serait déclaré), *Supprimer* (confirmation forte). Rien n'est modifié par la simple présence ici.
+4. **Onglet « Système »** : **lecture seule absolue** : aucun bouton rendu, aucune route d'écriture ne les accepte (le serveur refuse même un appel manuel : `403 systeme_protege`) ; chaque ligne montre la raison de protection.
+5. **Écran d'un plan** : diff champ par champ (valeurs de secret masquées), alertes de politique (§5.3), bouton « Appliquer » désactivé en mode `lecture` avec l'explication.
+6. **Écran d'audit** : journal filtrable (acteur, realm, client, action), lecture réservée à l'administrateur Keycloak.
+7. Lien depuis la page d'une **ressource** vers ses clients (et inversement), via `ressource:` du fichier ou le lien manuel.
+
+### 8.4 Rôles dans le deployer
+
+| Rôle | Groupe Keycloak (variable) | Droits |
+|---|---|---|
+| lecteur | `deployer-viewers` (existant) | voir inventaire, classes, états, plans ; **pas** l'audit détaillé |
+| opérateur Keycloak | `deployer-keycloak` (`DEPLOYER_KEYCLOAK_OPERATOR_GROUPS`) | planifier, appliquer un plan, lier |
+| administrateur Keycloak | `deployer-keycloak-admin` (`DEPLOYER_KEYCLOAK_ADMIN_GROUPS`) | adoption, suppression, rotation, audit |
+
+L'opérateur actuel (`deployer-admins`) **n'a pas** ces droits : la fonctionnalité exige un groupe dédié (séparation des tâches).
+
+## 9. Clients d'accès du deployer à Keycloak (privilèges minimaux)
+
+### 9.1 Principe
+
+- **Un client d'accès par realm couvert**, créé **dans ce realm** (pas dans `master`) : `deployer-acces` (nom proposé), confidentiel, **service account uniquement**.
+- Réglages : `serviceAccountsEnabled=true`, **standard flow, implicit, direct access grants, device : tous désactivés**, pas de redirect URI, client authentication activée, durée du jeton d'accès courte (60 s), pas de refresh.
+- Ce client est **distinct** du client `deployer` (connexion des utilisateurs à l'interface) : on ne les fusionne jamais.
+- Le service account ne porte **aucun autre rôle** que ceux ci-dessous. Surtout pas `realm-admin`.
+
+### 9.2 Rôles `realm-management` par palier (à attribuer au service account du client d'accès, dans chaque realm)
+
+| Palier | Rôles `realm-management` | Permet |
+|---|---|---|
+| **P0 : inventaire** (étapes 1 et 2) | `view-clients` | lister et lire les clients, leurs rôles, mappers ; état des secrets **(à vérifier : lecture du secret requiert `manage-clients`)** |
+| **P1 : écriture clients** (étapes 4 et suivantes) | `view-clients`, `manage-clients` | créer/modifier/supprimer des clients, leurs rôles de client, mappers, régénérer le secret, lire le secret |
+| **P1 + realm en lecture** (seulement si un client déclare `prerequis.roles_realm` ou le mapper `roles-realm`) | + `view-realm` | vérifier l'existence de rôles de realm et résoudre leurs noms ; **jamais** en créer |
+
+À vérifier (realm de test) : `create-client` seul ne suffit pas pour modifier ensuite ; `manage-clients` couvre la création, les rôles de client, les mappers et `client-secret` ; `view-clients` inclut la requête de liste (`query-clients`).
+Explicitement **non accordés** : `realm-admin`, `manage-realm`, `manage-users`, `view-users`, `query-users`, `query-groups`, `impersonation`, `manage-authorization`, `manage-identity-providers`, `manage-events`.
+Conséquence assumée : le deployer **ne crée ni groupe ni rôle de realm ni utilisateur** ; les groupes (`dozzle-*`, `deployer-*`) et les rôles de realm (`bield-admin`) restent créés à la main (ou par un autre outil), et sont seulement **vérifiés** (rôles de realm) ou **documentés** (groupes).
+
+### 9.3 Limite à connaître : `manage-clients` est valable pour **tous** les clients du realm
+
+Keycloak ne sait pas, avec les rôles `realm-management`, limiter `manage-clients` à « seulement les clients marqués ». Un deployer détourné pourrait donc modifier **n'importe quel** client du realm (par exemple ajouter une redirect URI à `account-console`).
+Défenses, par ordre :
+1. **Contrôles du deployer** : classification système, double clé, politique §5.3 (c'est la première ligne, mais elle est dans le même processus que l'attaquant éventuel).
+2. **Fine-Grained Admin Permissions v2** de Keycloak 26 **(à vérifier sur 26.8)** : permission « manage » restreinte à une liste de clients, via des politiques ; la liste doit être mise à jour quand un client géré est ajouté (étape manuelle, donc un second verrou : le deployer ne peut gérer que ce qu'un humain a autorisé côté Keycloak). Solution recommandée pour l'étape de durcissement (étape 7), au prix d'un geste de plus lors de l'ajout d'un client.
+3. **Détection** : inventaire périodique en lecture (tâche `keycloak-lecture`) qui alerte si un client système a changé (hash des champs sensibles) entre deux lectures ; événements d'administration activés dans Keycloak (Admin Events) et conservés.
+
+### 9.4 Authentification du client d'accès
+
+| Option | Verdict |
+|---|---|
+| Secret client simple, variable Coolify du deployer (`KEYCLOAK_ACCES_<REALM>_SECRET`) | démarrage possible (étapes 1 à 4) |
+| **Signed JWT** (`private_key_jwt`) : clé privée dans Coolify, clé publique (JWKS) dans le client | **recommandé** pour la suite : une fuite de la base Keycloak ne livre plus d'identifiant utilisable |
+| Restriction réseau avec le provider `keycloak-restrict-client-auth` | **(à vérifier)** s'il limite par IP/réseau : n'accepter ces clients que depuis l'IP tailnet de `project` (`100.64.0.13`) |
+
+Dans tous les cas : le jeton d'accès n'est demandé qu'au début d'une tâche, gardé en mémoire, jamais écrit sur disque ni journalisé ; URL de Keycloak lue de l'environnement (jamais dérivée d'une entrée utilisateur : pas de SSRF).
+
+### 9.5 Procédure de création (à documenter, pour chaque realm couvert)
+
+1. Realm → Clients → *Create client* : `deployer-acces`, OpenID Connect, **Client authentication : On**, **Service accounts roles : On**, tous les flows « Standard / Implicit / Direct access / Device » à **Off**.
+2. Credentials : authentification par secret (puis, au durcissement, *Signed JWT*) ; copier le secret **directement** dans Coolify (variable du deployer), ne pas le conserver ailleurs.
+3. Onglet *Service accounts roles* → *Assign role* → filtre « Filter by clients » → `realm-management` → le palier du §9.2, rien d'autre.
+4. Onglet *Advanced* : durée de vie du jeton d'accès 60 s (ou `Access Token Lifespan` du client), désactiver le refresh.
+5. Contrôle : *Client scopes → Evaluate* sur le service account, ne montrer que les rôles du palier ; essayer `GET /admin/realms/<realm>/users` avec ce jeton : **doit renvoyer 403**.
+6. Ajouter le realm dans le fichier central `keycloak.yaml` (`acces_client_id`, aucun secret) et la paire de variables dans Coolify.
+
+Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captures de contrôle.
+
+## 10. Secrets : stockage, affichage, circulation
+
+| Règle | Mise en œuvre |
+|---|---|
+| Jamais affiché | l'API ne renvoie jamais de secret ; l'interface montre seulement l'état (`ok` / `divergent` / `absent`) et l'horodatage |
+| Jamais journalisé | type `Secret` (Rust) : `Debug`/`Display` rédigés, `zeroize` à la libération ; couche de rédaction pour `tracing` ; les corps des endpoints `client-secret` et des jetons ne sont **jamais** journalisés ; messages d'erreur nettoyés |
+| Jamais persisté | pas de colonne, pas de fichier, pas de brouillon ; les rapports de tâche ne contiennent que des états |
+| Source unique | Keycloak génère ; le deployer lit **au moment de l'écriture dans Coolify** et oublie |
+| Destination | variable Coolify de la ressource (équipe `INFRA` ou `PROJECT`, comme `HC_API_KEY_*` et `ressources.yaml`) ; la variable doit **déjà exister** dans le compose de la stack (le deployer l'écrit, ne crée pas de nom nouveau sans déclaration) |
+| Comparaison | état « ok » = valeur Keycloak identique à la valeur Coolify, comparées **en mémoire** (jeton Coolify `read:sensitive`, déjà utilisé pour les sauvegardes) ; temps constant ; rien n'est conservé |
+| Rotation | jamais automatique ; `keycloak-secret` (administrateur) : régénère, écrit dans Coolify, **puis** propose le redéploiement de la ressource (le secret change immédiatement côté Keycloak : l'application est en échec jusqu'au redéploiement ; l'écran l'avertit). Piste : politique de rotation Keycloak (client policy `secret-rotation`, ancien secret valable un délai) **(à vérifier)** pour supprimer la coupure |
+| Jeton Coolify | l'écriture de variables exige un jeton `write` (donc large : l'API Coolify n'a pas de droit « variables seulement ») ; jeton réservé à la paire INFRA/PROJECT déjà utilisée par le deployer, rotation planifiée, **non** exposé à la tâche GitHub (les tâches 8081 n'y ont pas accès) |
+| Sauvegardes | la base SQLite sauvegardée ne contient aucun secret (§7) ; les secrets d'accès aux realms sont dans les variables Coolify du deployer (déjà sauvegardées/protégées côté Coolify, pas dans le dépôt) |
+
+## 11. Modèle de menaces
+
+| # | Menace | Impact | Parades |
+|---|---|---|---|
+| T1 | Quelqu'un avec accès en écriture au dépôt modifie un `keycloak.yaml` (ex. redirect URI vers un domaine à lui) | prise de contrôle d'un client, vol de comptes | rien ne s'applique sans clic ; plan relu (diff rédigé) ; politique §5.3 au plan ; alerte pour tout changement de `redirections`/`origines` ; commit épinglé dans le plan ; branche `main` protégée (à documenter) |
+| T2 | Compromission de GitHub Actions / d'un jeton OIDC GitHub | tentative de déclencher des tâches | pipelines absentes de l'écoute 8081 ; test d'absence ; aucune origine `github` admise |
+| T3 | Compromission d'une session utilisateur de l'interface | actions Keycloak sensibles | groupe dédié, ré-authentification récente pour les actions destructrices, saisie de confirmation, CSRF (`X-Requested-With`), cookie `HttpOnly`/`SameSite`, mode `lecture` par défaut, plafonds |
+| T4 | Compromission du deployer (processus ou conteneur) | accès à tous les clients d'accès, à Coolify | paliers minimaux (§9), `manage-clients` limité par FGAP v2 (étape 7), client d'accès limité par IP/JWT, jeton d'accès de 60 s, alerte sur changement de client système, Admin Events Keycloak |
+| T5 | Fuite de secret (logs, UI, base, sauvegardes, traces de tâche) | usurpation d'un client | §10 : type `Secret`, rédaction, aucune persistance, tests de non-fuite (voir §14) |
+| T6 | Modification d'un client système (ex. `security-admin-console`, `broker`, `realm-management`) | perte ou prise de contrôle de Keycloak | liste intégrée dans le code, type `ClientGere`, double vérification avant écriture (TOCTOU), 403 serveur même en appel manuel, test qui parcourt tous les clients intégrés |
+| T7 | Auto-verrouillage (suppression/modif du client d'accès ou de `deployer`) | deployer coupé de Keycloak, connexion impossible | ces clients sont système (§5.2) ; procédure de secours : création manuelle dans la console Keycloak |
+| T8 | Rejeu d'un plan ou plan obsolète appliqué | écrasement d'un changement manuel récent | empreinte de plan, expiration 15 min, usage unique, recalcul sur l'état vivant |
+| T9 | Suppression de masse / erreur d'opérateur | perte de clients | plafonds par exécution, confirmation par saisie, rien n'est supprimé automatiquement (pas de « supprimer les orphelins » pour les clients), suppression de rôles désactivée par défaut |
+| T10 | Rotation de secret qui coupe un service | indisponibilité | avertissement explicite, redéploiement proposé, piste de rotation avec délai de grâce |
+| T11 | Altération de l'audit | perte de traçabilité | table append-only (triggers), chaînage de hachages, rétention séparée, copie via les sauvegardes existantes |
+| T12 | SSRF / injection par le realm ou l'URL | appels vers une cible arbitraire | realms et `base_url` viennent uniquement du fichier central + environnement ; noms de realm validés (liste blanche) ; échappement des segments d'URL |
+| T13 | Dérive du schéma Keycloak (mise à jour 26.x) | écritures incorrectes | adaptateur testé contre un Keycloak réel (conteneur) en CI ; version vérifiée à la lecture (refus d'écrire si version majeure inconnue) |
+| T14 | Écriture involontaire en mode lecture | modification imprévue | `MODE=lecture` : le port d'écriture est une implémentation « refus » injectée à la composition (pas un simple `if`) |
+
+## 12. Découpage en étapes (chacune livrable seule)
+
+0. **Documents et realm de test** : cette étude relue, `KEYCLOAK-ACCES.md`, un Keycloak jetable (conteneur) pour vérifier les points « à vérifier » (§9.2, FGAP v2, `restrict-client-auth`, secret-rotation). Aucune écriture en production.
+1. **Lecture seule + classification** : client d'accès palier P0 dans chaque realm ; fichier central ; domaine `classify` + tests ; tâche `keycloak-lecture` ; page « Keycloak » avec les onglets Gérés (vide), Non liés, Système (tout en lecture). Rôles dédiés dans le deployer.
+2. **Liaison** : table `kc_liens`, action *Lier* (observe), liens depuis/vers les ressources ; migration SQLite.
+3. **Configuration et plan** : schéma JSON, `valider-keycloak`, expansion des profils/mappers, `keycloak-plan` (diff rédigé, sans écriture), écran de plan. Toujours `MODE=lecture`.
+4. **Écriture clients** (palier P1) : création/mise à jour de clients, rôles de client, mappers pour les clients **créés par le deployer** (nouveaux, pas existants) ; audit append-only ; `MODE=ecriture` activé réalm par realm.
+5. **Secrets → Coolify** : écriture, état ok/divergent/absent, rotation explicite.
+6. **Adoption des existants, suppression** : adoption (`dozzle`, `bield`, hub…) en deux temps (liaison → plan sans effet → adoption), suppression des non liés, ré-authentification récente.
+7. **Durcissement** : `private_key_jwt`, restriction réseau, FGAP v2, alerte de dérive des clients système, tests de mutation et de non-fuite, revue de menaces.
+
+Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont aucun effet d'écriture sur Keycloak.
+
+## 13. Questions ouvertes
+
+1. **Realms à couvrir** : `Silvain.Eu` et `headScale.silvain.eu` ? Y en a-t-il d'autres ? Le realm de Bield est-il bien `headScale.silvain.eu` ou `Silvain.Eu` (note « à confirmer ») ?
+2. **Rôles et groupes** : acceptes-tu que le deployer ne crée jamais groupes ni rôles de realm (création manuelle, vérification seule) ? Sinon il faudrait `manage-realm`/`manage-users`, ce qui élargit beaucoup les droits.
+3. **Clients des autres stacks** (hub, riftbound, losc, warpgate, healthchecks, paperless…) : à lister pour préparer les `keycloak.yaml` et l'inventaire des non liés au premier passage.
+4. **Mode d'authentification du client d'accès** : démarrer par un secret puis passer à `private_key_jwt`, ou directement `private_key_jwt` ?
+5. **`keycloak-restrict-client-auth`** : que restreint exactement ce provider (IP ? type de client ?) ; peut-il limiter les clients d'accès au tailnet ?
+6. **FGAP v2** : accepter le geste manuel supplémentaire à chaque nouveau client géré en échange de la limite de portée de `manage-clients` ?
+7. **Deux personnes** pour les actions critiques : utile ou superflu (utilisateur unique) ?
+8. **Rétention de l'audit Keycloak** (2 ans proposés) et accès en lecture à l'audit (administrateur seul ?).
+9. **Coolify** : un jeton `write` dédié (nouvelle équipe ou jeton séparé) pour l'écriture des secrets, plutôt que de réutiliser celui du déploiement ?
+10. **Suppression d'un client lié à une stack déployée** : exiger que la ressource Coolify liée soit arrêtée ou que la variable de secret soit vidée au préalable ?
+11. **Rotation** : acceptable avec coupure courte (redéploiement), ou veux-tu la politique `secret-rotation` de Keycloak (à tester) ?
+12. **Confirmation par PR** : certains changements (redirections) doivent-ils passer par une pull request revue avant d'être **plan-ables**, comme Confirmations, ou la relecture du diff dans l'interface suffit-elle ?
+13. **Client `deployer`** : le client de connexion à l'interface est système donc non géré par le deployer : accepté (création manuelle, documentée) ?
+14. **Mention dans la doc** : `KEYCLOAK-CLIENT.md` par stack reste la documentation humaine ; faut-il la générer depuis `keycloak.yaml` plus tard ?
+
+## 14. Tests prévus (à écrire avec les étapes)
+
+- **Domaine** : `classify` (propriété : tout client intégré est `systeme` ; un client `systeme` n'est jamais accepté par le port d'écriture) ; validation du schéma (interdits §5.3, champs inconnus) ; expansion des profils ; diff stable et rédigé.
+- **Application** : faux Keycloak enregistrant tous les appels — jamais d'appel d'écriture sur un client système, jamais plus d'écritures que le plafond, plan périmé refusé, mode `lecture` = zéro écriture.
+- **Sécurité** : routeur 8081 sans pipelines Keycloak ; origine `github`/`schedule` refusée ; la sortie de l'API, les traces, le rapport, la base et les messages d'erreur ne contiennent aucune valeur de secret (jeu de secrets sentinelles recherché partout) ; audit append-only.
+- **Contrat** : Keycloak 26.8.2 en conteneur (CI) : paliers de rôles du §9.2, FGAP v2, 403 sur `/users`, comportement de `manage-clients`.
+- **Interface** (Playwright, mocks comme les pages existantes) : onglet Système sans bouton ; non liés : lier/supprimer ; secret jamais dans le DOM ; confirmation par saisie.
+
+## 15. Ce qui n'est pas dans cette étude
+
+Groupes, rôles de realm, utilisateurs, fournisseurs d'identité, thèmes, flux d'authentification, événements : hors périmètre. Le realm `master` n'est ni lu ni écrit.
