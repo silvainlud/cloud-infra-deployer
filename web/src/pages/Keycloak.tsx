@@ -11,6 +11,7 @@ import { useAsync } from "../hooks";
 import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type StatutKeycloak } from "../keycloakApi";
 import { CarteClient, EtatVide, SqueletteCartes, type Famille } from "./KeycloakCartes";
+import ValidationBrouillon from "../components/ValidationBrouillon";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 
 type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
@@ -159,6 +160,7 @@ export default function Keycloak() {
   // Le catalogue sert à choisir la ressource d'un lien ; sans lui, la saisie reste libre (le serveur valide).
   const diagram = useAsync(() => api.diagram().catch(() => null), []);
   const ressources = useMemo(() => Object.keys(diagram.data?.catalog.nodes ?? {}).sort(), [diagram.data]);
+  const brouillon = useAsync(() => keycloakApi.brouillon().catch(() => null), []);
   const [lecture, setLecture] = useState(false);
   const [erreur, setErreur] = useState<string>();
   const [filtre, setFiltre] = useState<Filtre>("tout");
@@ -184,7 +186,10 @@ export default function Keycloak() {
     ["tout", "Tous", Boxes, null], ["a_examiner", "À examiner", ShieldAlert, compte("a_examiner")], ["non_lies", "Non liés", Unlink, compte("non_lie")],
     ["geres", "Liés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
   ];
-  if (lier && inventaire) return <KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} />;
+  const barre = brouillon.data && <ValidationBrouillon titre="Liens Keycloak" suivi={brouillon.data.suivi} canEdit={peutLier}
+    elements={brouillon.data.fichiers.map((f) => ({ id: f.fichier, titre: f.fichier, detail: f.liens.join(", ") }))}
+    retirer={async (id) => { await keycloakApi.retirerBrouillon(id); await brouillon.reload(); }} creer={keycloakApi.proposerPr} apresCreation={() => brouillon.reload()} />;
+  if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
   const precedent = memo.lire();
   return (
     <div className="space-y-5">
@@ -252,6 +257,7 @@ export default function Keycloak() {
           <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} />
         </>
       )}
+      {barre}
     </div>
   );
 }

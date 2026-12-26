@@ -1,5 +1,6 @@
 // Clients Keycloak : types et appels. Fichier à part pour ne pas toucher api.ts / types.ts ; aucun secret ne transite par ces types
 // (le serveur n'en lit ni n'en renvoie jamais).
+import type { ConformiteTracking, ProposedPr } from "./types";
 import { ApiError } from "./api";
 
 export type ModeKeycloak = "off" | "lecture" | "ecriture";
@@ -67,6 +68,11 @@ export const keycloakApi = {
   lire: async () => (await runTask<{ mode: ModeKeycloak; inventaire: InventaireKeycloak }>("keycloak-lecture")).inventaire,
   /** Liens et déclarations lus dans les keycloak.yaml du dépôt (aucun appel à Keycloak). */
   liens: () => request<{ liens: LienKeycloak[]; declarations: DeclarationKeycloak[]; problemes: string[] }>("/api/keycloak/liens"),
-  /** Tâche `keycloak-lien-brouillon` : prépare l'ajout du client au keycloak.yaml de la stack ; n'écrit ni Keycloak, ni la base, ni le dépôt. */
-  preparerLien: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
+  /** Tâche `keycloak-lien-brouillon` : ajoute au brouillon l'entrée `mode: observe` du client dans le keycloak.yaml de la stack ; n'écrit ni Keycloak ni le dépôt. */
+  ajouterAuBrouillon: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
+  /** Suivi du brouillon : aperçu du diff, publication possible, dernière pull request ; `fichiers` = brouillons en attente. */
+  brouillon: () => request<{ suivi: ConformiteTracking; fichiers: { fichier: string; liens: string[]; par: string; le: string }[] }>("/api/keycloak/brouillon"),
+  retirerBrouillon: (fichier: string) => runTask<{ fichier: string }>("keycloak-lien-retrait", { fichier }),
+  /** Pull request de TOUS les liens du brouillon (branche liens-keycloak/…). */
+  proposerPr: () => runTask<ProposedPr>("keycloak-lien-pull-request"),
 };
