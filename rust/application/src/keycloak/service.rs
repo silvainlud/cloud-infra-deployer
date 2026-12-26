@@ -619,6 +619,7 @@ impl KeycloakService {
                 diff_redige: diff,
                 resultat,
                 plan: empreinte.into(),
+                ..Default::default()
             }
         };
         audit
@@ -1218,6 +1219,7 @@ impl KeycloakService {
             diff_redige: diff.into(),
             resultat: res.into(),
             plan: String::new(),
+            ..Default::default()
         }
     }
 
@@ -1580,6 +1582,7 @@ impl KeycloakService {
                         ),
                         resultat: res.into(),
                         plan: String::new(),
+                        ..Default::default()
                     };
                     let a = audit.as_ref().ok_or(LienError::ModeNonEcriture)?;
                     let interne = |e: crate::AppError| LienError::Interne(e.to_string());

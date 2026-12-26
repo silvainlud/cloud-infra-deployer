@@ -120,13 +120,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 13);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 13);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 14);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 14);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 13);
+    assert_eq!(n, 14);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -154,7 +154,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 13);
+    assert_eq!(db.schema_version().unwrap(), 14);
     let store = SqliteRunStore::new(db);
     // Fusion des pipelines de déploiement : l'historique de la page Applications passe sous `deploiement`.
     let fusionne = store.get("ancien-deploiement").await.unwrap().unwrap();
@@ -329,7 +329,7 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 13);
+    assert_eq!(db.schema_version().unwrap(), 14);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }
@@ -457,12 +457,28 @@ fn kc_audit_est_append_only_chaine_et_detecte_l_alteration() {
         diff_redige: "publicClient: false → true".into(),
         resultat: "ok".into(),
         plan: "abc".into(),
+        ..Default::default()
     };
     for n in ["a", "b", "c"] {
         audit.ajouter(&e(n)).unwrap();
     }
     assert_eq!(audit.verifier().unwrap(), Ok(()));
     assert_eq!(audit.dernieres(2).unwrap()[0].entree.client_id, "c");
+    // Entrée d'un autre domaine : champs ajoutés relus à l'identique, chaîne toujours intacte.
+    let mut c = e("m");
+    c.domaine = "cluster".into();
+    c.ip = Some("100.64.0.9".into());
+    c.run_id = Some("run-1".into());
+    audit.ajouter(&c).unwrap();
+    let relue = &audit.dernieres(1).unwrap()[0].entree;
+    assert_eq!(relue.domaine, "cluster");
+    assert_eq!(relue.ip.as_deref(), Some("100.64.0.9"));
+    assert_eq!(relue.run_id.as_deref(), Some("run-1"));
+    assert_eq!(audit.verifier().unwrap(), Ok(()));
+    assert_eq!(
+        audit.dernieres(5).unwrap()[3].entree.domaine,
+        "keycloak-client"
+    );
     // les triggers refusent toute modification et toute suppression
     let conn = rusqlite::Connection::open(&chemin).unwrap();
     assert!(conn

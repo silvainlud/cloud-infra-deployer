@@ -1,6 +1,7 @@
 //! Couche application : ports (traits) et cas d'usage. Dépend du domaine, jamais des adaptateurs.
 
 pub mod backups;
+pub mod cluster;
 pub mod compliance;
 pub mod confirmations;
 pub mod crons;

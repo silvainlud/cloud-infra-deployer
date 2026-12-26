@@ -18,6 +18,8 @@ pub enum TaskError {
     Invalid(Vec<String>),
     /// Une tâche de même clé est déjà en cours (409) ; le message nomme la tâche détentrice.
     Busy(String),
+    /// Une tâche en conflit déclaré est en cours (409 `en_conflit`) ; le message nomme la tâche en cause.
+    Conflict(String),
     /// Impossible d'enregistrer la ligne d'exécution (500).
     Store(String),
     /// Le demandeur n'a pas le droit de lancer cette tâche (403) ; le message ne dit rien de la liste blanche.
@@ -34,7 +36,7 @@ impl std::fmt::Display for TaskError {
                 write!(f, "la pipeline {p} n'est pas lançable depuis l'interface")
             }
             Self::Invalid(m) => write!(f, "entrées invalides : {}", m.join(" ; ")),
-            Self::Busy(m) => write!(f, "{m}"),
+            Self::Busy(m) | Self::Conflict(m) => write!(f, "{m}"),
             Self::Store(m) => write!(f, "enregistrement impossible : {m}"),
             Self::Forbidden(m) => write!(f, "{m}"),
             Self::RateLimited(_) => write!(f, "limite de débit atteinte"),
@@ -46,7 +48,9 @@ impl From<TaskError> for AppError {
     fn from(e: TaskError) -> Self {
         match e {
             TaskError::Unknown(_) => AppError::NotFound(e.to_string()),
-            TaskError::NotLaunchable(_) | TaskError::Busy(_) => AppError::Conflict(e.to_string()),
+            TaskError::NotLaunchable(_) | TaskError::Busy(_) | TaskError::Conflict(_) => {
+                AppError::Conflict(e.to_string())
+            }
             TaskError::Invalid(_) => AppError::Other(e.to_string()),
             TaskError::Store(m) => AppError::Store(m),
             TaskError::Forbidden(_) | TaskError::RateLimited(_) => AppError::Other(e.to_string()),
@@ -135,6 +139,10 @@ impl RunQuery {
 struct LiveRun {
     run: Arc<Mutex<Run>>,
     key: String,
+    /// Pipeline, familles et conflits déclarés (voir `Pipeline::conflicts_with`) : lus dans les deux sens à chaque soumission.
+    pipeline: String,
+    families: Vec<String>,
+    conflicts: Vec<String>,
     steps: Arc<Mutex<Vec<StepReport>>>,
     /// Arrête l'exécution en cours (débloquer une ressource interrompt la tâche qui la détient).
     abort: Option<tokio::task::AbortHandle>,
@@ -242,6 +250,8 @@ impl RunService {
         // 2. admission : droits, limite de débit, validation des entrées
         let params = pipeline.admit(claims.as_ref(), &params)?;
         let key = pipeline.concurrency_key(&params);
+        let families = pipeline.families();
+        let conflicts = pipeline.conflicts_with(&params);
         // 3. ligne d'exécution
         let now = self.clock.now();
         let id = format!(
@@ -266,11 +276,29 @@ impl RunService {
                     r.id
                 )));
             }
+            if let Some(h) = live.values().find(|l| {
+                deployer_domain::cluster::en_conflit(&conflicts, &l.pipeline, &l.families)
+                    || deployer_domain::cluster::en_conflit(&l.conflicts, pipeline_id, &families)
+            }) {
+                let r = h.run.lock().unwrap();
+                return Err(TaskError::Conflict(format!(
+                    "la tâche {} est en conflit avec la tâche en cours {} ({}), lancée par {} à {}. Voir /runs/{}",
+                    pipeline_id,
+                    r.id,
+                    r.pipeline,
+                    r.trigger.actor,
+                    r.started_at.format("%H:%M:%S UTC"),
+                    r.id
+                )));
+            }
             live.insert(
                 id.clone(),
                 LiveRun {
                     run: run.clone(),
                     key,
+                    pipeline: pipeline_id.to_string(),
+                    families,
+                    conflicts,
                     steps: Arc::new(Mutex::new(vec![])),
                     abort: None,
                 },
@@ -412,6 +440,9 @@ impl RunService {
                 LiveRun {
                     run: run.clone(),
                     key,
+                    pipeline: pipeline.spec().id,
+                    families: pipeline.families(),
+                    conflicts: pipeline.conflicts_with(&params),
                     steps: steps.clone(),
                     abort: None,
                 },

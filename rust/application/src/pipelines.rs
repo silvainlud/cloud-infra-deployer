@@ -315,6 +315,15 @@ pub trait Pipeline: Send + Sync {
     fn concurrency_key(&self, _params: &serde_json::Value) -> String {
         self.spec().id
     }
+    /// Tâches avec lesquelles celle-ci ne tourne jamais en même temps : identifiants de pipelines, `prefixe-*` ou `famille:<nom>`.
+    /// Lu **dans les deux sens** par le répartiteur (une tâche en cours qui déclare la nouvelle compte aussi). Par défaut : aucun.
+    fn conflicts_with(&self, _params: &serde_json::Value) -> Vec<String> {
+        vec![]
+    }
+    /// Familles d'exclusion de la pipeline (les écritures de clients Keycloak : `keycloak`). Par défaut, déduites de son identifiant.
+    fn families(&self) -> Vec<String> {
+        deployer_domain::cluster::familles_de(&self.spec().id)
+    }
     /// Entrées telles qu'elles sont enregistrées avec l'exécution (résumé des gros lots, jamais de secret).
     fn stored_params(&self, params: &serde_json::Value) -> serde_json::Value {
         params.clone()

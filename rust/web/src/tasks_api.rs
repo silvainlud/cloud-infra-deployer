@@ -62,6 +62,9 @@ pub(crate) fn task_error(e: TaskError) -> Response {
         TaskError::Busy(_) => {
             ApiError(StatusCode::CONFLICT, "deja_en_cours", e.to_string()).into_response()
         }
+        TaskError::Conflict(_) => {
+            ApiError(StatusCode::CONFLICT, "en_conflit", e.to_string()).into_response()
+        }
         TaskError::Invalid(problems) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(json!({

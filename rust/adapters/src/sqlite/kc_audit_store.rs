@@ -21,15 +21,17 @@ impl SqliteKcAudit {
             .query_map([param], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
-                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
                         .map(|i| r.get::<_, String>(i).unwrap_or_default()),
+                    r.get::<_, Option<String>>(13)?,
+                    r.get::<_, Option<String>>(14)?,
                 ))
             })
             .map_err(se)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(se)?;
         rows.into_iter()
-            .map(|(id, c)| {
+            .map(|(id, c, ip, run_id)| {
                 Ok(EntreeAudit {
                     id,
                     entree: NouvelleEntree {
@@ -42,6 +44,9 @@ impl SqliteKcAudit {
                         diff_redige: c[6].clone(),
                         resultat: c[7].clone(),
                         plan: c[8].clone(),
+                        domaine: c[11].clone(),
+                        ip,
+                        run_id,
                     },
                     hash_prec: c[9].clone(),
                     hash: c[10].clone(),
@@ -52,7 +57,7 @@ impl SqliteKcAudit {
 }
 
 const COLONNES: &str =
-    "id, at, acteur, role, action, realm, client_id, diff_redige, resultat, plan, hash_prec, hash";
+    "id, at, acteur, role, action, realm, client_id, diff_redige, resultat, plan, hash_prec, hash, domaine, ip, run_id";
 
 impl AuditStore for SqliteKcAudit {
     fn ajouter(&self, e: &NouvelleEntree) -> Result<EntreeAudit, AppError> {
@@ -69,8 +74,8 @@ impl AuditStore for SqliteKcAudit {
             .unwrap_or_default();
         let hash = hacher(&prec, e);
         tx.execute(
-            "INSERT INTO kc_audit (at, acteur, role, action, realm, client_id, diff_redige, resultat, plan, hash_prec, hash) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-            rusqlite::params![ts(e.at), e.acteur, e.role, e.action, e.realm, e.client_id, e.diff_redige, e.resultat, e.plan, prec, hash],
+            "INSERT INTO kc_audit (at, acteur, role, action, realm, client_id, diff_redige, resultat, plan, hash_prec, hash, domaine, ip, run_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            rusqlite::params![ts(e.at), e.acteur, e.role, e.action, e.realm, e.client_id, e.diff_redige, e.resultat, e.plan, prec, hash, e.domaine_effectif(), e.ip, e.run_id],
         )
         .map_err(se)?;
         let id = tx.last_insert_rowid();

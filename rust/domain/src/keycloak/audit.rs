@@ -6,7 +6,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 /// Entrée à ajouter (le chaînage est calculé à l'ajout).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub struct NouvelleEntree {
     pub at: DateTime<Utc>,
     pub acteur: String,
@@ -19,6 +19,32 @@ pub struct NouvelleEntree {
     /// `tentative`, `ok`, `echec : …`.
     pub resultat: String,
     pub plan: String,
+    /// Domaine de l'entrée : `keycloak-client` (vide = ce domaine, pour les entrées d'origine) ou `cluster` (redémarrage de clusters :
+    /// `realm` = cluster, `client_id` = membre ou ressource, `plan` = identifiant de la tâche).
+    pub domaine: String,
+    /// Adresse de l'appelant (en-tête de proxy de confiance) et tâche concernée ; absentes des anciennes lignes.
+    pub ip: Option<String>,
+    pub run_id: Option<String>,
+}
+
+/// Domaine des entrées d'origine.
+pub const DOMAINE_CLIENT: &str = "keycloak-client";
+/// Domaine du redémarrage de clusters.
+pub const DOMAINE_CLUSTER: &str = "cluster";
+
+impl NouvelleEntree {
+    /// Domaine effectif (une entrée sans domaine appartient aux clients Keycloak).
+    pub fn domaine_effectif(&self) -> &str {
+        if self.domaine.is_empty() {
+            DOMAINE_CLIENT
+        } else {
+            &self.domaine
+        }
+    }
+    /// Les champs ajoutés par la migration 14 sont utilisés : ils entrent alors dans le hachage (les anciennes lignes gardent le leur).
+    fn etendue(&self) -> bool {
+        self.domaine_effectif() != DOMAINE_CLIENT || self.ip.is_some() || self.run_id.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -48,6 +74,16 @@ pub fn hacher(hash_prec: &str, e: &NouvelleEntree) -> String {
     for m in morceaux {
         h.update(m.as_bytes());
         h.update([0u8]);
+    }
+    if e.etendue() {
+        for m in [
+            e.domaine_effectif(),
+            e.ip.as_deref().unwrap_or(""),
+            e.run_id.as_deref().unwrap_or(""),
+        ] {
+            h.update(m.as_bytes());
+            h.update([0u8]);
+        }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -79,7 +115,27 @@ mod tests {
             diff_redige: "publicClient: false → true".into(),
             resultat: "ok".into(),
             plan: "abc".into(),
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn les_champs_ajoutes_entrent_dans_le_hachage_sans_changer_les_anciennes_lignes() {
+        let ancienne = e("a");
+        let h0 = hacher("", &ancienne);
+        let mut explicite = ancienne.clone();
+        explicite.domaine = DOMAINE_CLIENT.into();
+        assert_eq!(
+            hacher("", &explicite),
+            h0,
+            "domaine par défaut = ligne d'origine"
+        );
+        let mut cluster = ancienne.clone();
+        cluster.domaine = DOMAINE_CLUSTER.into();
+        assert_ne!(hacher("", &cluster), h0);
+        let mut avec_ip = ancienne.clone();
+        avec_ip.ip = Some("100.64.0.9".into());
+        assert_ne!(hacher("", &avec_ip), h0);
     }
 
     #[test]

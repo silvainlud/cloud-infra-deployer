@@ -1,0 +1,43 @@
+# Définition du cluster Keycloak, à placer dans cloud-infra : src/project/deployer/config/clusters/keycloak.yaml
+# (spec docs/rust/CLUSTERS-REDEMARRAGE.md, annexe A). Valider avec : deployer-web valider-clusters <dossier-ou-fichier>
+version: 1
+cluster: keycloak
+titre: Keycloak (auth.silvain.eu)
+modes: [redemarrer, redeployer]
+strategie: glissante
+max_indisponibles: 1
+droits:
+  lancer: [deployer-keycloak-admin]
+  lire: [deployer-viewers]
+dependance_du_deployer: true
+exclusions: [keycloak]
+membres:
+  data2:
+    titre: data2
+    hote: 100.64.0.14
+    ressources:
+      - { stack: data2/keycloak/keycloak, role: service }
+      # Bases : hors première version (question 3). Plus tard :
+      # - { stack: data2/keycloak/database, role: donnees, optionnelle: true, impact: ecriture }
+    controles:
+      - { type: coolify_sante }
+      - { type: http, url: "http://100.64.0.14:9000/health/ready", statut: 200 }
+      - { type: http, url: "http://100.64.0.14:8080/realms/master/.well-known/openid-configuration", statut: 200 }
+  project:
+    titre: project
+    hote: 100.64.0.12
+    ressources:
+      - { stack: project/keycloak/keycloak, role: service }
+    controles:
+      - { type: coolify_sante }
+      - { type: http, url: "http://100.64.0.12:9000/health/ready", statut: 200 }
+      - { type: http, url: "http://100.64.0.12:8080/realms/master/.well-known/openid-configuration", statut: 200 }
+ordre:
+  redemarrer: [project, data2] # secondaire d'abord : le principal reste intact si le premier échoue
+  redeployer: [data2, project] # ordre historique du workflow
+groupe:
+  # Nom de la métrique à relever sur Keycloak 26.8 (KC_METRICS_ENABLED=true) ; taille du groupe Infinispan.
+  controle: { type: metrique, url: "http://{hote}:9000/metrics", nom: vendor_cluster_size, valeur: taille_groupe }
+delais: { coolify: 600, sante: 600, convergence: 300, stabilisation: 30, total: 3600 }
+seuils: { operations_par_jour: 3 }
+compatibilite: { type: version, source: /admin/serverinfo, regle: meme_mineure }

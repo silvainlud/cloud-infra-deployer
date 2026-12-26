@@ -4,6 +4,7 @@ pub mod auth;
 pub mod backups_ui;
 pub mod cli;
 pub mod cli_backups;
+pub mod cli_clusters;
 pub mod cli_crons;
 pub mod cli_keycloak;
 pub mod compliance_api;

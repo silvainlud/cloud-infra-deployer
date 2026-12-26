@@ -1,6 +1,7 @@
 //! Adaptateurs : implémentations concrètes des ports de la couche application.
 
 pub mod backup_http;
+pub mod clusters_fs;
 pub mod confirm_fs;
 pub mod coolify_deployer;
 pub mod coolify_envs;

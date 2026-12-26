@@ -16,7 +16,9 @@ mod secret;
 mod stack_file;
 mod validation;
 
-pub use audit::{hacher, verifier_chaine, EntreeAudit, NouvelleEntree};
+pub use audit::{
+    hacher, verifier_chaine, EntreeAudit, NouvelleEntree, DOMAINE_CLIENT, DOMAINE_CLUSTER,
+};
 pub use central::{CentralConfig, RealmCouvert, Seuils, ACCES_CLIENT_ID_PAR_DEFAUT};
 pub use classify::{
     classify, Classe, ClientGere, Declarations, Declare, Protections, RaisonSysteme,

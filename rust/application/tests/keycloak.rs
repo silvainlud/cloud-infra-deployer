@@ -913,6 +913,7 @@ async fn le_plafond_journalier_demande_une_confirmation_forte_sans_bloquer() {
                 diff_redige: String::new(),
                 resultat: "ok".into(),
                 plan: String::new(),
+                ..Default::default()
             })
             .unwrap();
     }
