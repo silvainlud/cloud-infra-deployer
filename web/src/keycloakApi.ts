@@ -82,11 +82,11 @@ export const keycloakApi = {
   /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */
   planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
   /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */
-  appliquer: (empreinte: string, confirmation_forte: boolean) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte }),
+  appliquer: (empreinte: string, confirmation_forte: boolean, lignes?: string[]) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte, ...(lignes ? { lignes } : {}) }),
   /** État ok/divergent/absent des variables injectées (noms et états, jamais de valeur). */
   variables: () => request<{ variables: LigneVariable[] }>("/api/keycloak/variables").then((r) => r.variables),
   /** Tâche `keycloak-injection` : écrit les variables absentes ou divergentes (mode écriture) ; relancée = « Reprendre ». */
-  injecter: () => runTask<{ ecrites: string[] }>("keycloak-injection"),
+  injecter: (lignes?: string[]) => runTask<{ ecrites: string[] }>("keycloak-injection", lignes ? { lignes } : {}),
   /** Tâches `keycloak-adoption` / `keycloak-suppression` (administrateur, mode écriture, connexion récente). */
   adopter: (realm: string, client_id: string) => runTask<{ realm: string; client_id: string }>("keycloak-adoption", { realm, client_id }),
   supprimer: (realm: string, client_id: string, confirmation: string) => runTask<{ realm: string; client_id: string }>("keycloak-suppression", { realm, client_id, confirmation }),

@@ -13,6 +13,7 @@ import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable
 import { CarteClient, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import ValidationBrouillon from "../components/ValidationBrouillon";
 import KeycloakPlan from "./KeycloakPlan";
+import KeycloakPlanWizard from "./KeycloakPlanWizard";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 import KeycloakAdmin, { type CibleAdmin } from "./KeycloakAdmin";
 
@@ -214,6 +215,7 @@ export default function Keycloak() {
   const [requete, setRequete] = useState("");
   const [lier, setLier] = useState<CibleLien | "choix" | null>(null);
   const [admin, setAdmin] = useState<CibleAdmin | null>(null);
+  const [planOuvert, setPlanOuvert] = useState(false);
   const declarations = useAsync(() => keycloakApi.liens().then((x) => x.declarations).catch(() => []), []);
   const geree = (re: string, id: string) => (declarations.data ?? []).some((d) => d.realm === re && d.client_id === id && d.mode === "gere");
   const ouvrir = (n: string) => { setRequete(""); setFiltre("tout"); if (n) memo.ecrire(n); nav(n ? `/keycloak/${encodeURIComponent(n)}` : "/keycloak"); };
@@ -239,6 +241,7 @@ export default function Keycloak() {
   const barre = brouillon.data && <ValidationBrouillon titre="Liens Keycloak" suivi={brouillon.data.suivi} canEdit={peutLier}
     elements={brouillon.data.fichiers.map((f) => ({ id: f.fichier, titre: f.fichier, detail: f.liens.join(", ") }))}
     retirer={async (id) => { await keycloakApi.retirerBrouillon(id); await brouillon.reload(); }} creer={keycloakApi.proposerPr} apresCreation={() => brouillon.reload()} />;
+  if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;
   if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
   const precedent = memo.lire();
@@ -280,7 +283,7 @@ export default function Keycloak() {
           )}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{realms.map((r) => <CarteRealm key={r.realm} r={r} onOuvrir={() => ouvrir(r.realm)} />)}</div>
           <Derive />
-          <KeycloakPlan peut={peutLier && s.mode !== "off"} mode={s.mode} admin={s.role_keycloak === "admin"} />
+          <KeycloakPlan peut={peutLier && s.mode !== "off"} admin={s.role_keycloak === "admin"} onOuvrir={() => setPlanOuvert(true)} />
         </div>
       ) : !courant ? (
         <EtatVide icone={Search} titre="Realm inconnu" texte={<>Le realm <code>{realm}</code> n'est pas couvert. <Link className="link link-primary" to="/keycloak">Retour aux realms</Link></>} />
