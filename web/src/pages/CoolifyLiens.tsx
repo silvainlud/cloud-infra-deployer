@@ -1,7 +1,6 @@
-// Liaisons stack ↔ Coolify : état de chaque .coolify.yaml contre ce que Coolify déclare (lecture seule), correction proposée, brouillon.
-import { CircleCheck, CloudOff, ExternalLink, Link2, FileQuestion, FileX, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
+// Page « Liens Coolify » : son brouillon et sa pull request lui sont propres. Liaisons stack ↔ Coolify : état de chaque .coolify.yaml contre ce que Coolify déclare (lecture seule), correction proposée, brouillon.
+import { CircleCheck, CloudOff, Link2, FileQuestion, FileX, ExternalLink, GitPullRequest, ListChecks, Search, TriangleAlert, Undo2, Wrench } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import DiffView, { lineDiff } from "../components/DiffView";
 import IconeTooltip from "../components/IconeTooltip";
@@ -10,6 +9,7 @@ import { equipeLabel } from "../format";
 import AssistantLiaison from "../components/AssistantLiaison";
 import type { LienEtat, LienStack, Me } from "../types";
 import EnTete, { type Pastille } from "../components/EnTete";
+import ValidationBrouillon from "../components/ValidationBrouillon";
 import { useAsync } from "../hooks";
 
 const ETAT: Record<LienEtat, { label: string; detail: string; icon: typeof CircleCheck; tone: "ok" | "warn" | "bad" | "muted"; border: string }> = {
@@ -66,7 +66,7 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
           <span className="text-xs">
             {s.brouillon === "en_attente" && <span className="badge badge-primary badge-soft badge-sm" data-testid="dans-brouillon">Dans le brouillon</span>}
             {s.brouillon === "obsolete" && <span className="badge badge-warning badge-sm" data-testid="brouillon-obsolete">Brouillon obsolète</span>}
-            {s.brouillon === "propose" && s.pr && <a className="link inline-flex items-center gap-1" href={s.pr} target="_blank" rel="noreferrer" data-testid="pr-lien">Pull request proposée <ExternalLink size={11} /></a>}
+            {s.brouillon === "propose" && (s.pr ? <a className="link inline-flex items-center gap-1" href={s.pr} target="_blank" rel="noreferrer" data-testid="pr-lien">Pull request proposée <ExternalLink size={11} /></a> : <span className="badge badge-ghost badge-sm" data-testid="deja-propose">Déjà proposée</span>)}
           </span>
           {s.brouillon === "en_attente" || s.brouillon === "obsolete" ? (
             <button className="btn btn-ghost btn-xs" disabled={!canEdit || busy} onClick={() => onDraft("retirer")} data-testid="retirer"><Undo2 size={13} /> Retirer du brouillon</button>
@@ -93,9 +93,8 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
 type EtatEquipe = "en_cours" | "ok" | "erreur";
 
 export default function CoolifyLiens({ me }: { me: Me }) {
-  const suivi = useAsync(api.conformite, [], () => 30000);
-  const refresh = suivi.reload;
-  const version = 0;
+  const [info, setInfo] = useState<string>();
+  const suivi = useAsync(api.liensSuivi, [], () => 20000);
   const [toutes, setToutes] = useState<string[]>([]);
   const [file, setFile] = useState<LienStack[]>();
   const [stacks, setStacks] = useState<LienStack[]>();
@@ -150,7 +149,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
   }, [steps]);
 
   // Premier affichage et changement de version : stacks locales tout de suite, Coolify ensuite.
-  useEffect(() => { load(true); return () => { token.current++; }; }, [load, version]);
+  useEffect(() => { load(true); return () => { token.current++; }; }, [load]);
 
   if (!stacks) return fatal
     ? <div role="alert" className="alert alert-error">{fatal}</div>
@@ -161,14 +160,14 @@ export default function CoolifyLiens({ me }: { me: Me }) {
       await api.conformiteBrouillon(stack, a, r);
       // Tout de suite sur la carte ; les étapes Coolify (mises en cache côté serveur) confirment ensuite.
       setStacks((cur) => cur?.map((c) => (c.stack === stack ? { ...c, brouillon: a === "ajouter" ? "en_attente" : null } : c)));
-      refresh(); load(false);
+      setInfo(`« ${stack} » ajoutée au brouillon.`); suivi.reload(); load(false);
     } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
   };
   // Ajout depuis l'assistant : l'erreur remonte à l'assistant, la carte passe tout de suite « dans le brouillon ».
   const ajouterAssistant = async (stack: string, r: { equipe: string; uuid: string }) => {
     await api.conformiteBrouillon(stack, "ajouter", r);
     setStacks((cur) => cur?.map((c) => (c.stack === stack ? { ...c, brouillon: "en_attente" } : c)));
-    refresh(); load(false);
+    setInfo(`« ${stack} » ajoutée au brouillon.`); suivi.reload(); load(false);
   };
   const aLier = stacks.filter((s) => !s.attente && s.brouillon !== "en_attente" && s.brouillon !== "propose" && (s.etat === "manquant" || s.etat === "incoherent"));
   const needle = text.trim().toLowerCase();
@@ -181,7 +180,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
   const n = (e: LienEtat) => done.filter((s) => s.etat === e).length;
   const enCours = stacks.length - done.length;
   const count = (f: Filter) => stacks.filter((s) => f === "tous" || (f === "lies" ? !pending(s) && s.etat === "lie" : isFix(s))).length;
-  const brouillon = suivi.data?.sources.find((x) => x.id === "coolify")?.nombre ?? 0;
+  const brouillon = suivi.data?.total ?? stacks.filter((x) => x.brouillon === "en_attente").length;
   const pastilles: Pastille[] = [
     { id: "liees", label: "liées", valeur: n("lie"), ton: "ok", testId: "resume-liens" },
     ...(n("manquant") > 0 ? [{ id: "manquantes", label: "manquantes", valeur: n("manquant"), ton: "warn" as const }] : []),
@@ -189,13 +188,13 @@ export default function CoolifyLiens({ me }: { me: Me }) {
     ...(n("illisible") > 0 ? [{ id: "illisibles", label: "illisibles", valeur: n("illisible"), ton: "bad" as const }] : []),
     ...(n("non_verifiable") > 0 ? [{ id: "non-verifiables", label: "non vérifiables", valeur: n("non_verifiable") }] : []),
     ...(enCours > 0 ? [{ id: "en-cours", label: "en lecture", valeur: enCours, ton: "info" as const, chargement: true, testId: "resume-en-cours" }] : []),
-    { id: "coolify", label: "au brouillon", valeur: brouillon, ton: brouillon > 0 ? "info" as const : "muted" as const, testId: "pastille-brouillon", data: { source: "coolify", nombre: brouillon } },
+    { id: "coolify", label: "au brouillon", valeur: brouillon, ton: brouillon > 0 ? "info" as const : "muted" as const, testId: "pastille-brouillon", data: { nombre: brouillon } },
   ];
   return (
     <div className="space-y-3">
       <EnTete icon={Link2} titre="Liens Coolify" pastilles={pastilles} testId="entete-liens"
-        actions={<Link to="/confirmations" className="btn btn-ghost btn-xs gap-1" data-testid="vers-confirmations"><GitPullRequest size={13} /> Brouillon{brouillon > 0 ? ` (${brouillon})` : ""} et pull request</Link>}>
-        <p className="text-base-content/70">Chaque stack déployable doit avoir une entrée <code>.coolify.yaml</code> qui la relie à sa ressource Coolify. L'état est comparé à Coolify en <strong>lecture seule</strong> ; la correction n'est écrite dans cloud-infra que par la pull request (page Confirmations).</p>
+        actions={suivi.data?.derniere_pr ? <a className="btn btn-primary btn-xs gap-1" href={suivi.data.derniere_pr} target="_blank" rel="noreferrer" data-testid="ouvrir-pr"><ExternalLink size={13} /> Ouvrir la PR</a> : undefined}>
+        <p className="text-base-content/70">Chaque stack déployable doit avoir une entrée <code>.coolify.yaml</code> qui la relie à sa ressource Coolify. L'état est comparé à Coolify en <strong>lecture seule</strong> ; vos corrections sont ajoutées à un brouillon, jamais écrites directement dans cloud-infra.</p>
         {Object.keys(equipes).length > 0 && (
           <div className="flex flex-wrap items-center gap-2 text-xs" data-testid="equipes-chargement" aria-live="polite">
             <span className="text-base-content/60">Équipes Coolify :</span>
@@ -206,7 +205,6 @@ export default function CoolifyLiens({ me }: { me: Me }) {
             ))}
           </div>
         )}
-        <div className="text-xs text-base-content/60">{suivi.data ? `Dépôt ${suivi.data.publication.depot}, base ${suivi.data.publication.base}` : ""}{suivi.data?.derniere_pr && <> · <a className="link" href={suivi.data.derniere_pr} target="_blank" rel="noreferrer">dernière pull request <ExternalLink size={11} className="inline" /></a></>}</div>
       </EnTete>
       {Object.entries(illisibles).map(([t, m]) => (
         <div key={t} role="note" className="alert alert-soft text-sm" data-testid="equipe-illisible"><CloudOff size={16} /> Équipe Coolify « {equipeLabel(t)} » illisible : {m}. Seuls les contrôles locaux ont été faits pour ses stacks.</div>
@@ -214,6 +212,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
       {Object.entries(erreurs).map(([t, m]) => (
         <div key={t} role="alert" className="alert alert-error alert-soft text-sm" data-testid="equipe-erreur"><TriangleAlert size={16} /> Lecture de l'équipe « {equipeLabel(t)} » impossible : {m}</div>
       ))}
+      {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
       <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
         {([["tous", "Toutes"], ["a_corriger", "À corriger"], ["lies", "Liées"]] as [Filter, string][]).map(([id, l]) => (
           <button key={id} className={`btn btn-sm ${filter === id ? "btn-active btn-primary" : ""}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{l} <span className="opacity-60">{count(id)}</span></button>
@@ -227,7 +226,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
         </div>
       )}
       {file && <AssistantLiaison file={file} equipes={toutes} onAdd={ajouterAssistant} onClose={() => setFile(undefined)} />}
-      {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
+      {info && <div role="status" className="alert alert-success alert-soft text-sm flex justify-between" data-testid="ajoute">{info}<button className="btn btn-ghost btn-xs" onClick={() => setInfo(undefined)} aria-label="Fermer">Fermer</button></div>}
       {shown.length === 0 && <div className="alert">Aucune stack ne correspond.</div>}
       {servers.map((srv) => (
         <section key={srv} className="space-y-2" data-testid={`liens-${srv}`}>
@@ -237,6 +236,9 @@ export default function CoolifyLiens({ me }: { me: Me }) {
           </div>
         </section>
       ))}
+      {suivi.data && <ValidationBrouillon titre="Liens Coolify" suivi={suivi.data} canEdit={me.role === "operator"}
+        elements={stacks.filter((x) => x.brouillon === "en_attente").map((x) => ({ id: x.stack, titre: x.stack, detail: x.proposition?.fichier }))}
+        retirer={(id) => draft(id, "retirer")} creer={api.liensPr} apresCreation={() => Promise.all([suivi.reload(), load(false)])} />}
     </div>
   );
 }

@@ -193,7 +193,8 @@ const ICONE: Record<Gravite, ReactNode> = { error: <XCircle size={16} className=
 function AlertesCarte({ depot, recentes, now }: { depot: ReturnType<typeof useDepot>; recentes: RunSummary[] | undefined; now: number }) {
   const conf = useAsync(api.confirmations, [], () => 60000);
   const liens = useAsync(api.conformiteCoolify, [], () => 60000);
-  const suivi = useAsync(api.conformite, [], () => 60000);
+  const suiviLiens = useAsync(api.liensSuivi, [], () => 60000);
+  const suiviConf = useAsync(api.confirmationsSuivi, [], () => 60000);
   const alertes: Alerte[] = [];
   const sources: string[] = [];
   const f24 = within(recentes ?? [], now, DAY);
@@ -202,11 +203,12 @@ function AlertesCarte({ depot, recentes, now }: { depot: ReturnType<typeof useDe
   if (inter.length) alertes.push({ id: "interrompues", gravite: "warning", titre: `${inter.length} tâche${inter.length > 1 ? "s" : ""} interrompue${inter.length > 1 ? "s" : ""} en 24 h`, detail: "arrêtée(s) par un redémarrage ou un déblocage manuel", to: execLink({ statut: "interrupted", periode: "24h" }), action: "Voir" });
   if (depot.data?.perime) alertes.push({ id: "clone", gravite: "warning", titre: "Clone cloud-infra périmé", detail: `dernière révision lue ${ageText(depot.data.age_secondes)} ; bouton de synchronisation dans la barre du haut`, to: "", action: "" });
   const attente = conf.data?.elements.filter((e) => e.etat === "en_attente").length ?? 0;
-  if (attente) alertes.push({ id: "confirmations", gravite: "info", titre: `${attente} élément${attente > 1 ? "s" : ""} à confirmer`, detail: "flux réseau « à confirmer » de cloud-infra", to: "/conformite/confirmations", action: "Confirmer" });
+  if (attente) alertes.push({ id: "confirmations", gravite: "info", titre: `${attente} élément${attente > 1 ? "s" : ""} à confirmer`, detail: "flux réseau « à confirmer » de cloud-infra", to: "/confirmations", action: "Confirmer" });
   const s = liens.data?.resume, ecarts = s ? s.manquants + s.incoherents + s.illisibles : 0;
-  if (ecarts) alertes.push({ id: "liens", gravite: "warning", titre: `${ecarts} stack${ecarts > 1 ? "s" : ""} sans lien Coolify valide`, detail: `${s!.manquants} manquant(s), ${s!.incoherents} incohérent(s), ${s!.illisibles} illisible(s)`, to: "/conformite/coolify", action: "Corriger" });
-  if (suivi.data && suivi.data.total > 0) alertes.push({ id: "brouillon", gravite: "info", titre: `${suivi.data.total} correction${suivi.data.total > 1 ? "s" : ""} en brouillon`, detail: "à proposer dans une pull request", to: "/conformite", action: "Ouvrir" });
-  for (const [nom, e] of [["confirmations", conf.error], ["liens Coolify", liens.error], ["suivi de conformité", suivi.error]] as const) if (e) sources.push(`${nom} (${e.message})`);
+  if (ecarts) alertes.push({ id: "liens", gravite: "warning", titre: `${ecarts} stack${ecarts > 1 ? "s" : ""} sans lien Coolify valide`, detail: `${s!.manquants} manquant(s), ${s!.incoherents} incohérent(s), ${s!.illisibles} illisible(s)`, to: "/liens-coolify", action: "Corriger" });
+  if (suiviConf.data && suiviConf.data.total > 0) alertes.push({ id: "brouillon-confirmations", gravite: "info", titre: `${suiviConf.data.total} décision${suiviConf.data.total > 1 ? "s" : ""} au brouillon des confirmations`, detail: "à valider puis proposer dans une pull request", to: "/confirmations", action: "Ouvrir" });
+  if (suiviLiens.data && suiviLiens.data.total > 0) alertes.push({ id: "brouillon-liens", gravite: "info", titre: `${suiviLiens.data.total} liaison${suiviLiens.data.total > 1 ? "s" : ""} au brouillon des liens Coolify`, detail: "à valider puis proposer dans une pull request", to: "/liens-coolify", action: "Ouvrir" });
+  for (const [nom, e] of [["confirmations", conf.error], ["liens Coolify", liens.error], ["brouillon des liens Coolify", suiviLiens.error], ["brouillon des confirmations", suiviConf.error]] as const) if (e) sources.push(`${nom} (${e.message})`);
   const attend = (conf.loading && !conf.data && !conf.error) || (liens.loading && !liens.data && !liens.error);
   return (
     <Carte id="alertes" titre="À traiter" icone={<AlertTriangle size={16} />}
@@ -312,7 +314,8 @@ const ACCES: { to: string; label: string; detail: string; icon: typeof Rocket }[
   { to: "/traefik", label: "Traefik", detail: "routes et domaines", icon: Waypoints },
   { to: "/crons", label: "Crons", detail: "dernières synchros", icon: Timer },
   { to: "/diagramme", label: "Diagramme", detail: "réseau et état Coolify", icon: Network },
-  { to: "/conformite", label: "Conformité", detail: "liens et confirmations", icon: FileCheck2 },
+  { to: "/liens-coolify", label: "Liens Coolify", detail: "stacks et ressources Coolify", icon: FileCheck2 },
+  { to: "/confirmations", label: "Confirmations", detail: "brouillon et pull request", icon: FileCheck2 },
 ];
 
 function AccesCarte() {

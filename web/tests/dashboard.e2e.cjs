@@ -15,7 +15,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('aucune exception JavaScript', errs.length === 0);
   chk('la page ne plante pas (pas de filet d\'erreur)', (await p.getByTestId('erreur-affichage').count()) === 0 && (await p.getByTestId('erreur-carte').count()) === 0);
   chk('titre « Tableau de bord »', /Tableau de bord/.test(await p.locator('h1').first().innerText()));
-  chk('barre de navigation : Tableau de bord, Pipelines, Exécutions', (await p.locator('nav[aria-label=Principal] a').evaluateAll((a) => a.slice(0, 3).map((x) => x.getAttribute('aria-label')))).join() === 'Tableau de bord,Pipelines,Exécutions');
+  chk('barre de navigation : Tableau de bord puis trois sections repliées', (await p.locator('nav[aria-label=Principal] a').evaluateAll((a) => a.map((x) => x.getAttribute('aria-label')))).join() === 'Tableau de bord' && (await p.locator('nav[aria-label=Principal] button[data-nav=groupe]').evaluateAll((a) => a.map((x) => x.getAttribute('aria-label')))).join() === 'Déploiement,Infrastructure,Conformité');
   chk('plus de cartes de pipelines sur le tableau de bord', (await p.locator('.card-title').count()) === 0);
 
   if (MODE) {
@@ -54,11 +54,11 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('alerte : échecs récents', /échec/.test(await p.getByTestId('alerte-echecs').innerText()));
   chk('alerte : éléments à confirmer', await p.getByTestId('alerte-confirmations').isVisible());
   chk('alerte : liens Coolify à corriger', /2 stacks/.test(await p.getByTestId('alerte-liens').innerText()));
-  chk('alerte : brouillon de conformité', await p.getByTestId('alerte-brouillon').isVisible());
+  chk('alertes : deux brouillons distincts, chacun vers sa page', (await p.getByTestId('alerte-brouillon-liens').locator('a').getAttribute('href')) === '/liens-coolify' && (await p.getByTestId('alerte-brouillon-confirmations').locator('a').getAttribute('href')) === '/confirmations');
   if (process.env.DEPOT_AGE) chk('alerte : clone périmé', await p.getByTestId('alerte-clone').isVisible());
   chk('tâche en cours listée en direct', (await p.getByTestId('tache-en-cours').count()) >= 1);
   chk('activité par pipeline : plusieurs pipelines', (await p.getByTestId('ligne-activite').count()) >= 3);
-  chk('accès rapides : 7 liens', (await p.locator('[data-testid^=acces-]').count()) === 7);
+  chk('accès rapides : 8 liens', (await p.locator('[data-testid^=acces-]').count()) === 8);
   chk('dernières exécutions : 8 lignes', (await p.getByTestId('ligne-recente').count()) === 8);
   await p.screenshot({ path: C + 'tableau-de-bord.png', fullPage: true });
   await p.getByTestId('toutes-les-executions').click(); await p.waitForTimeout(600);

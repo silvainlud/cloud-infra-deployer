@@ -7,26 +7,27 @@ import { type ThemeChoice, useTheme } from "../theme";
 import type { Me } from "../types";
 import { DepotChip, useDepot } from "./DepotFraicheur";
 
-/** Entrées de navigation. */
-const NAV: { to: string; label: string; icon: typeof Rocket; end?: boolean }[] = [
-  { to: "/", label: "Tableau de bord", icon: LayoutDashboard, end: true },
-  { to: "/pipelines", label: "Pipelines", icon: Rocket },
-  { to: "/executions", label: "Exécutions", icon: History },
-  { to: "/applications", label: "Applications", icon: Package },
-  { to: "/sauvegardes", label: "Sauvegardes", icon: DatabaseBackup },
-  { to: "/traefik", label: "Traefik", icon: Waypoints },
-  { to: "/crons", label: "Crons", icon: Timer },
-  { to: "/diagramme", label: "Diagramme", icon: Network },
+type Entree = { to: string; label: string; icon: typeof Rocket };
+/** Entrée isolée en tête de barre. */
+const ACCUEIL: Entree & { end: true } = { to: "/", label: "Tableau de bord", icon: LayoutDashboard, end: true };
+/** Regroupement d'après les pages qui existent : sections repliables, la section de la page active s'ouvre toute seule. */
+const GROUPES: { id: string; label: string; icon: typeof Rocket; children: Entree[] }[] = [
+  { id: "deploiement", label: "Déploiement", icon: Rocket, children: [
+    { to: "/applications", label: "Applications", icon: Package },
+    { to: "/pipelines", label: "Pipelines", icon: Rocket },
+    { to: "/executions", label: "Exécutions", icon: History },
+  ] },
+  { id: "infrastructure", label: "Infrastructure", icon: Network, children: [
+    { to: "/sauvegardes", label: "Sauvegardes", icon: DatabaseBackup },
+    { to: "/traefik", label: "Traefik", icon: Waypoints },
+    { to: "/crons", label: "Crons", icon: Timer },
+    { to: "/diagramme", label: "Diagramme", icon: Network },
+  ] },
+  { id: "conformite", label: "Conformité", icon: FileCheck2, children: [
+    { to: "/liens-coolify", label: "Liens Coolify", icon: Link2 },
+    { to: "/confirmations", label: "Confirmations", icon: ListChecks },
+  ] },
 ];
-
-/** Menu « Conformité » et ses sous-pages (la route /conformite redirige vers « coolify »). */
-const CONFORMITE = {
-  to: "/conformite", label: "Conformité", icon: FileCheck2,
-  children: [
-    { to: "/conformite/coolify", label: "Liaisons Coolify", icon: Link2 },
-    { to: "/conformite/confirmations", label: "Confirmations", icon: ListChecks },
-  ],
-};
 
 const THEMES: { id: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { id: "light", label: "Clair", icon: Sun },
@@ -145,43 +146,63 @@ function NavItem({ to, label, icon: Icon, end, collapsed, onNavigate }: { to: st
   );
 }
 
-/** Menu Conformité : entrée parente (active sur toutes ses sous-pages) et sous-pages dépliées sous elle. */
-function ConformiteMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }): ReactNode {
+const GROUPES_KEY = "deployer-nav-groupes";
+function groupesOuverts(): Record<string, boolean> {
+  try { return JSON.parse(localStorage.getItem(GROUPES_KEY) ?? "{}") as Record<string, boolean>; } catch { return {}; }
+}
+
+/** Section repliable : en-tête (bouton) et pages dessous ; état mémorisé, ouverte d'office quand la page active en fait partie.
+ *  Barre repliée en icônes : les pages de la section s'affichent à plat, sous un filet. */
+function GroupeMenu({ groupe, collapsed, onNavigate }: { groupe: (typeof GROUPES)[number]; collapsed: boolean; onNavigate: () => void }): ReactNode {
   const { pathname } = useLocation();
-  const inside = pathname.startsWith(CONFORMITE.to);
-  const [open, setOpen] = useState(inside);
+  const inside = groupe.children.some((c) => pathname === c.to || pathname.startsWith(`${c.to}/`));
+  const [open, setOpen] = useState(() => groupesOuverts()[groupe.id] ?? inside);
   useEffect(() => { if (inside) setOpen(true); }, [inside]);
-  const { icon: Icon, label } = CONFORMITE;
-  const expanded = collapsed ? inside : open;
-  return (
-    <div>
-      <div className="flex items-center">
-        <div className="flex-1 min-w-0">
-          <Tip label={label} on={collapsed}>
-            <NavLink to={CONFORMITE.to} className={itemClass(collapsed)} aria-label={label} onClick={onNavigate}>
-              <Icon size={17} className="shrink-0" />{!collapsed && <span className="truncate">{label}</span>}
-            </NavLink>
-          </Tip>
-        </div>
-        {!collapsed && (
-          <button className="btn btn-ghost btn-xs btn-square ml-1" aria-label={open ? "Replier Conformité" : "Déplier Conformité"} aria-expanded={open} onClick={() => setOpen(!open)}>
-            <ChevronDown size={14} className={`transition-transform ${open ? "" : "-rotate-90"}`} />
-          </button>
-        )}
+  const bascule = (v: boolean) => { setOpen(v); try { localStorage.setItem(GROUPES_KEY, JSON.stringify({ ...groupesOuverts(), [groupe.id]: v })); } catch { /* stockage indisponible */ } };
+  const { icon: Icon, label } = groupe;
+  if (collapsed) {
+    return (
+      <div className="mt-1 pt-1 border-t border-base-300 space-y-1" role="group" aria-label={label} data-groupe={groupe.id}>
+        {groupe.children.map((c) => <NavItem key={c.to} {...c} collapsed onNavigate={onNavigate} />)}
       </div>
-      {expanded && (
-        <div className={collapsed ? "mt-1 space-y-1" : "mt-0.5 ml-5 pl-2 border-l border-base-300 space-y-0.5"} role="group" aria-label="Sous-pages de Conformité">
-          {CONFORMITE.children.map(({ to, label: l, icon: I }) => (
-            <Tip key={to} label={l} on={collapsed}>
-              <NavLink to={to} className={itemClass(collapsed)} aria-label={l} onClick={onNavigate}>
-                <I size={collapsed ? 15 : 15} className="shrink-0" />{!collapsed && <span className="truncate">{l}</span>}
-              </NavLink>
-            </Tip>
-          ))}
+    );
+  }
+  return (
+    <div data-groupe={groupe.id} data-ouvert={open ? "oui" : "non"}>
+      <button className={`flex w-full items-center gap-3 rounded-lg px-3 h-9 text-xs uppercase tracking-wide transition-colors hover:bg-base-200/60 ${inside ? "text-base-content font-semibold" : "text-base-content/55"}`}
+        aria-expanded={open} aria-controls={`groupe-${groupe.id}`} aria-label={label} data-nav="groupe" onClick={() => bascule(!open)}>
+        <Icon size={15} className="shrink-0" /><span className="truncate flex-1 text-left">{label}</span>
+        {inside && !open && <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />}
+        <ChevronDown size={13} className={`shrink-0 transition-transform ${open ? "" : "-rotate-90"}`} />
+      </button>
+      {open && (
+        <div id={`groupe-${groupe.id}`} className="mt-0.5 ml-4 pl-2 border-l border-base-300 space-y-0.5" role="group" aria-label={`Pages de ${label}`}>
+          {groupe.children.map((c) => <NavItem key={c.to} {...c} collapsed={false} onNavigate={onNavigate} />)}
         </div>
       )}
     </div>
   );
+}
+
+/** Clavier dans la navigation : ↑/↓ entre en-têtes et pages visibles, Début/Fin, → ouvre une section, ← la ferme (retour sur son en-tête). */
+function clavierNav(e: React.KeyboardEvent<HTMLElement>): void {
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>("a, button[data-nav=groupe]")];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  const focus = (i: number) => { e.preventDefault(); items[(i + items.length) % items.length]?.focus(); };
+  const cur = items[at];
+  if (e.key === "ArrowDown") focus(at + 1);
+  else if (e.key === "ArrowUp") focus(at - 1);
+  else if (e.key === "Home") focus(0);
+  else if (e.key === "End") focus(items.length - 1);
+  else if (e.key === "ArrowRight" && cur.dataset.nav === "groupe" && cur.getAttribute("aria-expanded") === "false") { e.preventDefault(); cur.click(); }
+  else if (e.key === "ArrowLeft" || e.key === "Escape") {
+    const head = cur.dataset.nav === "groupe" ? cur : cur.closest<HTMLElement>("[data-groupe]")?.querySelector<HTMLElement>("button[data-nav=groupe]");
+    if (!head) return;
+    e.preventDefault();
+    if (head.getAttribute("aria-expanded") === "true") head.click();
+    head.focus();
+  }
 }
 
 /** Barre latérale : marque, navigation, puis en pied révision du clone, bouton Synchroniser et menu du compte. Repliable (état mémorisé), tiroir sur mobile. */
@@ -209,9 +230,9 @@ export function Sidebar({ me, depot, drawer, onClose }: { me: Me; depot: ReturnT
         </NavLink>
         {!desktop && <button className="btn btn-ghost btn-square btn-sm" aria-label="Fermer le menu" onClick={onClose}><X size={18} /></button>}
       </div>
-      <nav className={`flex-1 py-3 space-y-1 ${collapsed ? "px-2 overflow-visible" : "px-3 overflow-y-auto"}`} aria-label="Principal">
-        {NAV.map((n) => <NavItem key={n.to} {...n} collapsed={collapsed} onNavigate={nav} />)}
-        <ConformiteMenu collapsed={collapsed} onNavigate={nav} />
+      <nav className={`flex-1 py-3 space-y-1 ${collapsed ? "px-2 overflow-visible" : "px-3 overflow-y-auto"}`} aria-label="Principal" onKeyDown={clavierNav}>
+        <NavItem {...ACCUEIL} collapsed={collapsed} onNavigate={nav} />
+        {GROUPES.map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
       </nav>
       <div className={`shrink-0 border-t border-base-300 py-2 space-y-1 ${collapsed ? "px-2" : "px-3"}`}>
         <DepotChip me={me} depot={depot} collapsed={collapsed} />

@@ -64,7 +64,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/api/depot': return s.j({'revision':{'sha':'abc1234567','court':'abc1234','sujet':'feat','date':None,'date_source':'commit','cible':None},'age_secondes':os.environ.get('DEPOT_AGE') and int(os.environ['DEPOT_AGE']) or 600,'age_source':'synchronisation','derniere_synchro':None,'seuil_secondes':3600,'perime':bool(os.environ.get('DEPOT_AGE')),'synchro':{'disponible':True,'raison':None,'cible':None}})
         if s.path=='/api/conformite/coolify': return s.j({'stacks':[],'equipes_illisibles':{},'resume':{'total':5,'lies':3,'manquants':1,'incoherents':1,'illisibles':0,'non_verifiables':0,'brouillons':0}})
-        if s.path=='/api/conformite': return s.j({'sources':[],'total':2,'apercu':[],'publication':{'disponible':False,'raison':'x','depot':'','base':''},'derniere_pr':None,'blocage':None})
+        if s.path=='/api/conformite/coolify/suivi': return s.j({'sources':[],'total':2,'apercu':[],'publication':{'disponible':False,'raison':'x','depot':'','base':''},'derniere_pr':None,'blocage':None})
+        if s.path=='/api/confirmations/suivi': return s.j({'sources':[],'total':1,'apercu':[],'publication':{'disponible':False,'raison':'x','depot':'','base':''},'derniere_pr':None,'blocage':None})
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
         if s.path.startswith('/api/tasks?') and 'pipeline=sauvegardes-sync' in s.path: return s.j(bmock.syncs())
         if s.path.startswith('/api/tasks?'):

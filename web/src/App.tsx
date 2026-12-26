@@ -1,7 +1,7 @@
 import { LogIn } from "lucide-react";
 import Logo from "./components/Logo";
 import { useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes, useLocation, useOutletContext } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
 import Applications from "./pages/Applications";
@@ -9,7 +9,6 @@ import Backups from "./pages/Backups";
 import DiagramPage from "./pages/DiagramPage";
 import { CronsPage, TraefikPage } from "./pages/Operations";
 import Confirmations from "./pages/Confirmations";
-import Conformite, { type ConformiteCtx } from "./pages/Conformite";
 import CoolifyLiens from "./pages/CoolifyLiens";
 import Dashboard from "./pages/Dashboard";
 import Executions from "./pages/Executions";
@@ -19,11 +18,6 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { BarreMobile, Sidebar } from "./components/Sidebar";
 import { DepotBandeau, useDepot } from "./components/DepotFraicheur";
 import type { Me } from "./types";
-
-function ConfirmationsEmbedded() {
-  const { me, refresh } = useOutletContext<ConformiteCtx>();
-  return <Confirmations me={me} embedded onChange={refresh} />;
-}
 
 function Shell({ me }: { me: Me }) {
   const path = useLocation().pathname;
@@ -49,12 +43,11 @@ function Shell({ me }: { me: Me }) {
           <Route path="/traefik" element={<TraefikPage />} />
           <Route path="/crons" element={<CronsPage />} />
           <Route path="/diagramme" element={<DiagramPage />} />
+          <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
-          <Route path="/conformite" element={<Conformite me={me} />}>
-            <Route index element={<Navigate to="coolify" replace />} />
-            <Route path="coolify" element={<CoolifyLiens />} />
-            <Route path="confirmations" element={<ConfirmationsEmbedded />} />
-          </Route>
+          <Route path="/conformite" element={<Navigate to="/liens-coolify" replace />} />
+          <Route path="/conformite/coolify" element={<Navigate to="/liens-coolify" replace />} />
+          <Route path="/conformite/confirmations" element={<Navigate to="/confirmations" replace />} />
         </Routes>
         </ErrorBoundary>
       </main>

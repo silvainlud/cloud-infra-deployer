@@ -1,10 +1,12 @@
-// Onglet « Confirmations » : confirmer ou infirmer les éléments « à confirmer » de cloud-infra, brouillon partagé, puis pull request.
-import { CheckCircle2, CircleHelp, ExternalLink, GitPullRequest, Loader2, Network, RotateCcw, Search, XCircle } from "lucide-react";
+// Page « Confirmations » : confirmer ou infirmer les éléments « à confirmer » de cloud-infra. Son brouillon et sa pull request lui sont propres.
+import { CheckCircle2, CircleHelp, ExternalLink, GitPullRequest, ListChecks, Network, RotateCcw, Search, XCircle } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
-import type { ConfirmationElement, ConfirmationState, ConfirmationsView, Me, ProposedPr } from "../types";
+import ValidationBrouillon from "../components/ValidationBrouillon";
+import EnTete, { type Pastille } from "../components/EnTete";
+import type { ConfirmationElement, ConfirmationState, Me } from "../types";
 
 type Filter = "tous" | ConfirmationState | "flux";
 const FILTERS: { id: Filter; label: string }[] = [
@@ -50,82 +52,28 @@ function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDec
   );
 }
 
-function DiffView({ diff }: { diff: string }) {
-  return (
-    <pre className="text-xs bg-base-200 rounded-box p-2 overflow-x-auto" data-testid="diff">
-      {diff.split("\n").map((l, i) => {
-        const cls = l.startsWith("+++") || l.startsWith("---") ? "text-base-content/60" : l.startsWith("+") ? "text-success" : l.startsWith("-") ? "text-error" : l.startsWith("@@") ? "text-info" : "";
-        return <div key={i} className={cls}>{l || " "}</div>;
-      })}
-    </pre>
-  );
-}
-
-function DraftPanel({ v, isAdmin, onProposed }: { v: ConfirmationsView; isAdmin: boolean; onProposed: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [pr, setPr] = useState<ProposedPr>();
-  const [err, setErr] = useState<string>();
-  const { brouillon: b, publication: p } = v;
-  const why = !isAdmin ? "Réservé au rôle opérateur (admin)." : !p.disponible ? (p.raison ?? "Publication indisponible.") : b.a_proposer === 0 ? "Aucune décision à proposer : confirmez ou infirmez au moins un élément." : v.apercu_erreur ? v.apercu_erreur : null;
-  const propose = async () => {
-    setBusy(true); setErr(undefined);
-    try { setPr(await api.proposePr()); onProposed(); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(false); }
-  };
-  return (
-    <section aria-label="Brouillon" className="card bg-base-100 border border-base-300">
-      <div className="card-body gap-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="card-title text-base">Brouillon</h2>
-            <p className="text-sm text-base-content/70" data-testid="brouillon-resume">
-              {b.a_proposer} décision{b.a_proposer > 1 ? "s" : ""} à proposer · {b.confirmes} confirmé{b.confirmes > 1 ? "s" : ""} · {b.infirmes} infirmé{b.infirmes > 1 ? "s" : ""} · {b.en_attente} en attente
-              {b.obsoletes > 0 && ` · ${b.obsoletes} obsolète${b.obsoletes > 1 ? "s" : ""} (élément disparu du dépôt)`}
-            </p>
-            <p className="text-xs text-base-content/50">Dépôt {p.depot}, branche de base {p.base}. Rien n'est écrit dans cloud-infra hors de la pull request.</p>
-          </div>
-          <button className="btn btn-primary" disabled={busy || !!why} onClick={propose} data-testid="proposer">
-            {busy ? <Loader2 size={16} className="animate-spin" /> : <GitPullRequest size={16} />} Proposer une pull request
-          </button>
-        </div>
-        {why && <div role="note" className="alert alert-soft text-sm" data-testid="pourquoi">{why}</div>}
-        {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
-        {pr && (
-          <div role="status" className="alert alert-success text-sm" data-testid="pr-creee">
-            Pull request créée.&nbsp;<a className="link font-semibold" href={pr.url} target="_blank" rel="noreferrer">#{pr.numero} <ExternalLink size={12} className="inline" /></a>&nbsp;(branche {pr.branche})
-          </div>
-        )}
-        {v.apercu.length > 0 && (
-          <details open className="space-y-2" data-testid="apercu">
-            <summary className="cursor-pointer text-sm font-medium">Aperçu des changements ({v.apercu.length} fichier{v.apercu.length > 1 ? "s" : ""})</summary>
-            {v.apercu.map((f) => (
-              <div key={f.fichier} className="space-y-1">
-                <div className="text-xs text-base-content/70"><code>{f.fichier}</code> · {f.decisions} décision{f.decisions > 1 ? "s" : ""}</div>
-                <DiffView diff={f.diff} />
-              </div>
-            ))}
-          </details>
-        )}
-      </div>
-    </section>
-  );
-}
-
-/** `embedded` : affiché dans le menu Conformité, dont l'en-tête commun porte le brouillon et le bouton de pull request. */
-export default function Confirmations({ me, embedded = false, onChange }: { me: Me; embedded?: boolean; onChange?: () => void }) {
+export default function Confirmations({ me }: { me: Me }) {
   const q = useAsync(api.confirmations, []);
+  const t = useAsync(api.confirmationsSuivi, [], () => 20000);
   const [filter, setFilter] = useState<Filter>("tous");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string>();
   const [err, setErr] = useState<string>();
   const isAdmin = me.role === "operator";
 
-  if (q.loading && !q.data) return <div className="grid place-items-center p-10"><span className="loading loading-spinner loading-lg" /></div>;
-  if (!q.data) return <div role="alert" className="alert alert-error">{q.error?.message ?? "Chargement impossible"}</div>;
-  const v = q.data;
-  const decide = async (id: string, d: "confirme" | "infirme" | "attente") => {
+  if ((q.loading && !q.data) || (t.loading && !t.data)) return <div className="space-y-3" aria-busy="true"><div className="skeleton h-10 w-full" /><div className="skeleton h-8 w-2/3" /></div>;
+  if (!q.data || !t.data) return <div role="alert" className="alert alert-error">{(q.error ?? t.error)?.message ?? "Chargement impossible"}</div>;
+  const v = q.data, d = t.data;
+  const urlPr = d.derniere_pr;
+  const erreurs = d.sources.filter((s) => s.erreur);
+  const decide = async (id: string, dec: "confirme" | "infirme" | "attente") => {
     setBusy(id); setErr(undefined);
-    try { await api.decide(id, d); await q.reload(); onChange?.(); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
+    try { await api.decide(id, dec); await Promise.all([q.reload(), t.reload()]); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
   };
+  const pastilles: Pastille[] = [
+    { id: "brouillon", label: "au brouillon", valeur: d.total, ton: (erreurs.length ? "warn" : d.total > 0 ? "info" : "muted") as Pastille["ton"], testId: "pastille-brouillon", data: { nombre: d.total } },
+    { id: "attente", label: "à décider", valeur: v.brouillon.en_attente, ton: v.brouillon.en_attente > 0 ? "warn" : "muted", testId: "pastille-attente" },
+  ];
   const needle = text.trim().toLowerCase();
   const shown = v.elements.filter((e) =>
     (filter === "tous" || e.etat === filter || e.kind === filter) &&
@@ -133,33 +81,40 @@ export default function Confirmations({ me, embedded = false, onChange }: { me: 
   const count = (f: Filter) => v.elements.filter((e) => f === "tous" || e.etat === f || e.kind === f).length;
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-semibold">Confirmations</h1>
-        <p className="text-sm text-base-content/70">Éléments « à confirmer » de cloud-infra : flux en pointillés du diagramme. Vos décisions forment un brouillon partagé, proposé ensuite dans une pull request.</p>
-      </div>
-      {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent le rôle opérateur.</div>}
-      {!embedded && <DraftPanel v={v} isAdmin={isAdmin} onProposed={q.reload} />}
-      <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
-        <div className="flex flex-wrap gap-1">
-          {FILTERS.map((f) => (
-            <button key={f.id} className={`btn btn-sm ${filter === f.id ? "btn-active btn-primary" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} <span className="opacity-60">{count(f.id)}</span></button>
-          ))}
-        </div>
-        <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:w-64">
-          <Search size={14} /><input type="search" aria-label="Rechercher" placeholder="Rechercher" value={text} onChange={(e) => setText(e.target.value)} />
-        </label>
-      </div>
+    <div className="space-y-3">
+      <EnTete icon={ListChecks} titre="Confirmations" pastilles={pastilles} testId="entete-confirmations"
+        actions={urlPr ? <a className="btn btn-primary btn-xs gap-1" href={urlPr} target="_blank" rel="noreferrer" data-testid="ouvrir-pr"><ExternalLink size={13} /> Ouvrir la PR</a> : undefined}>
+        <p className="text-base-content/70" data-testid="brouillon-resume">
+          {v.brouillon.a_proposer} décision{v.brouillon.a_proposer > 1 ? "s" : ""} à proposer · {v.brouillon.confirmes} confirmé{v.brouillon.confirmes > 1 ? "s" : ""} · {v.brouillon.infirmes} infirmé{v.brouillon.infirmes > 1 ? "s" : ""} · {v.brouillon.en_attente} en attente
+          {v.brouillon.obsoletes > 0 && ` · ${v.brouillon.obsoletes} obsolète${v.brouillon.obsoletes > 1 ? "s" : ""} (élément disparu du dépôt)`}
+        </p>
+        <p className="text-xs text-base-content/60">Vos décisions forment un brouillon, proposé dans <strong>une pull request</strong> (branche <code>confirmations/…</code>) sur {d.publication.depot}, base {d.publication.base}, qui ne contient que ces décisions. Rien n'est écrit dans cloud-infra autrement.</p>
+        {erreurs.map((s) => <div key={s.id} role="note" className="text-xs text-warning">{s.erreur}</div>)}
+      </EnTete>
       {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
-      {v.elements.length === 0 ? (
-        <div className="alert" data-testid="vide"><CheckCircle2 size={16} /> Plus rien à confirmer dans le dépôt.</div>
-      ) : shown.length === 0 ? (
-        <div className="alert">Aucun élément ne correspond au filtre.</div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {shown.map((e) => <Card key={e.id} e={e} canDecide={isAdmin} busy={busy === e.id} onDecide={(d) => decide(e.id, d)} />)}
+        {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent le rôle opérateur.</div>}
+        <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
+          <div className="flex flex-wrap gap-1">
+            {FILTERS.map((f) => (
+              <button key={f.id} className={`btn btn-sm ${filter === f.id ? "btn-active btn-primary" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} <span className="opacity-60">{count(f.id)}</span></button>
+            ))}
+          </div>
+          <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:w-64">
+            <Search size={14} /><input type="search" aria-label="Rechercher" placeholder="Rechercher" value={text} onChange={(e) => setText(e.target.value)} />
+          </label>
         </div>
-      )}
+        {v.elements.length === 0 ? (
+          <div className="alert" data-testid="vide"><CheckCircle2 size={16} /> Plus rien à confirmer dans le dépôt.</div>
+        ) : shown.length === 0 ? (
+          <div className="alert">Aucun élément ne correspond au filtre.</div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {shown.map((e) => <Card key={e.id} e={e} canDecide={isAdmin} busy={busy === e.id} onDecide={(dec) => decide(e.id, dec)} />)}
+          </div>
+        )}
+      <ValidationBrouillon titre="Confirmations" suivi={d} canEdit={isAdmin}
+        elements={v.elements.filter((e) => e.etat !== "en_attente" && !e.proposee).map((e) => ({ id: e.id, titre: e.title, detail: `${e.etat === "confirme" ? "Confirmé" : "Infirmé"} · ${e.file}:${e.line}` }))}
+        retirer={(id) => decide(id, "attente")} creer={api.proposePr} apresCreation={() => Promise.all([q.reload(), t.reload()])} />
     </div>
   );
 }

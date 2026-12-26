@@ -1,5 +1,7 @@
 # API simulée du menu Conformité : sert web/dist. Usage : python3 web/tests/mock/fmock.py 8765 [operator|viewer|sans-jeton]
 import http.server, json, os, sys, time, copy
+sys.path.insert(0,os.path.dirname(__file__))
+import cmock
 DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
 SC=sys.argv[2] if len(sys.argv)>2 else 'operator'
 HUB='version: 1\nserveur: project\ncoolify: projet\nprojet: { nom: Hub, uuid: proj-hub-0001 }\nenvironnement: { nom: production, uuid: env-hub-00001 }\nressources:\n  .: { uuid: uuid-hub-0001, type: application, nom: hub }\n'
@@ -28,15 +30,21 @@ def view():
         if s['stack'] in DRAFT: s['brouillon']='en_attente'
     r=lambda e:sum(1 for s in st if s['etat']==e)
     return {'stacks':st,'equipes_illisibles':{'projet':'équipe non configurée (variables COOLIFY_<NOM>_URL / _TOKEN)'},'resume':{'total':len(st),'lies':r('lie'),'manquants':r('manquant'),'incoherents':r('incoherent'),'illisibles':r('illisible'),'non_verifiables':r('non_verifiable'),'brouillons':len(DRAFT)}}
-def tracking():
+def _pub(): return {'disponible':SC!='sans-jeton','raison':None,'depot':'silvainlud/cloud-infra','base':'main'}
+def _bloc(total,vide):
+    if SC=='sans-jeton': return "DEPLOY_GITHUB_TOKEN n'est pas défini : la proposition de pull request est désactivée"
+    return None if total else vide
+def suivi_liens():
     ap=[]
     for k in DRAFT:
         p=S[k]['proposition']; ap.append({'fichier':p['fichier'],'source':'coolify','diff':'--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-ancien\n+%s'%(p['fichier'],p['fichier'],p['apres'].splitlines()[0])})
-    blocage=None
-    if SC=='sans-jeton': blocage="DEPLOY_GITHUB_TOKEN n'est pas défini : la proposition de pull request est désactivée"
-    elif not DRAFT: blocage='aucun changement en attente : décidez des confirmations ou ajoutez des corrections .coolify.yaml au brouillon'
-    return {'sources':[{'id':'confirmations','libelle':'Confirmations','nombre':0,'erreur':None},{'id':'coolify','libelle':'Liaisons .coolify.yaml','nombre':len(DRAFT),'erreur':None}],'total':len(DRAFT),'apercu':ap,'publication':{'disponible':SC!='sans-jeton','raison':None,'depot':'silvainlud/cloud-infra','base':'main'},'derniere_pr':PR[0],'blocage':blocage}
-CONF={'elements':[],'brouillon':{'total':0,'confirmes':0,'infirmes':0,'en_attente':0,'a_proposer':0,'obsoletes':0},'apercu':[],'apercu_erreur':None,'publication':{'disponible':True,'raison':None,'depot':'silvainlud/cloud-infra','base':'main'}}
+    n=len(DRAFT)
+    return {'sources':[{'id':'coolify','libelle':'Liaisons .coolify.yaml','nombre':n,'erreur':None}],'total':n,'apercu':ap,'publication':_pub(),'derniere_pr':PR[0],'blocage':_bloc(n,'aucune liaison au brouillon : ajoutez au moins une stack')}
+def suivi_conf():
+    cv=cmock.view(); n=cv['brouillon']['a_proposer']
+    ap=[{'fichier':f['fichier'],'source':'confirmations','diff':f['diff']} for f in cv['apercu']]
+    last=[s['pr'] for s in cmock.STATE.values() if s['pr']]
+    return {'sources':[{'id':'confirmations','libelle':'Confirmations','nombre':n,'erreur':None}],'total':n,'apercu':ap,'publication':_pub(),'derniere_pr':last[-1] if last else None,'blocage':_bloc(n,'aucune décision au brouillon : confirmez ou infirmez au moins un élément')}
 CALLS=[]
 RES={}
 class H(http.server.SimpleHTTPRequestHandler):
@@ -50,6 +58,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.headers.get('X-Requested-With')!='deployer': s.j({'code':'en_tete_manquant','message':'en-tête requis'},400); return False
         return True
     def do_PUT(s):
+        if s.path=='/api/confirmations/decision' and s.csrf():
+            if SC=='viewer': return s.j({'message':'rôle opérateur requis'},403)
+            c,o=cmock.decide(s.body()); return s.j(o,c)
         if s.path=='/api/conformite/coolify/brouillon' and s.csrf():
             b=s.body(); k=b['stack']
             if SC=='viewer': return s.j({'message':'rôle opérateur requis'},403)
@@ -64,18 +75,25 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_POST(s):
         if s.path=='/api/tasks' and s.csrf():
             if SC=='viewer': return s.j({'code':'role_insuffisant','message':'rôle opérateur requis'},403)
-            if s.body().get('pipeline')!='conformite-pull-request': return s.j({'code':'pipeline_inconnue','message':'pipeline inconnue'},404)
-            if not DRAFT: RES['t']={'erreur':{'code':'proposition_impossible','statut':409,'message':'aucun changement en attente'}}; return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'running'},202)
+            pipe=s.body().get('pipeline')
+            if pipe=='confirmations-pull-request':
+                c,o=cmock.propose(); RES['conf']=(c,o); return s.j({'id':'task-pr-conf','pipeline':pipe,'statut':'running'},202)
+            if pipe!='liens-coolify-pull-request': return s.j({'code':'pipeline_inconnue','message':'pipeline inconnue'},404)
+            if not DRAFT: RES['liens']={'erreur':{'code':'proposition_impossible','statut':409,'message':'aucune liaison au brouillon'}}; return s.j({'id':'task-pr-liens','pipeline':pipe,'statut':'running'},202)
             PR[0]='https://github.com/silvainlud/cloud-infra/pull/42'
             for k in list(DRAFT): S[k]['brouillon']='propose'; S[k]['pr']=PR[0]
-            DRAFT.clear(); CALLS.append(('pr',)); RES['t']={'url':PR[0],'numero':42,'branche':'conformite/20261225-210000'}
-            return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'running'},202)
+            DRAFT.clear(); CALLS.append(('pr',)); RES['liens']={'url':PR[0],'numero':42,'branche':'liens-coolify/20261225-210000'}
+            return s.j({'id':'task-pr-liens','pipeline':pipe,'statut':'running'},202)
         s.j({'message':'x'},404)
     def do_GET(s):
-        if s.path=='/api/tasks/task-pr/result':
-            r=RES['t']; return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'failed' if 'erreur' in r else 'succeeded','termine':True,'resultat':r})
+        if s.path=='/api/tasks/task-pr-conf/result':
+            c,o=RES['conf']; r={'erreur':{'code':o.get('code'),'statut':c,'message':o.get('message')}} if c>=400 else o
+            return s.j({'id':'task-pr-conf','pipeline':'confirmations-pull-request','statut':'failed' if c>=400 else 'succeeded','termine':True,'resultat':r})
+        if s.path=='/api/tasks/task-pr-liens/result':
+            r=RES['liens']; return s.j({'id':'task-pr-liens','pipeline':'liens-coolify-pull-request','statut':'failed' if 'erreur' in r else 'succeeded','termine':True,'resultat':r})
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='viewer' else 'operator'})
-        if s.path=='/api/conformite': return s.j(tracking())
+        if s.path=='/api/conformite/coolify/suivi': return s.j(suivi_liens())
+        if s.path=='/api/confirmations/suivi': return s.j(suivi_conf())
         if s.path=='/api/conformite/coolify/local':
             v=view(); st=[]
             for x in copy.deepcopy(v['stacks']):
@@ -105,7 +123,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if s.path.startswith('/api/conformite/coolify/apercu?'):
             return s.j({'fichier':'src/data2/immich/.coolify.yaml','avant':HUB,'apres':HUB.replace('uuid-hub-0001','uuid-libre-001'),'explication':'aligner l\'entrée « . » sur la ressource Coolify « libre »'})
         if s.path=='/api/conformite/coolify': return s.j(view())
-        if s.path=='/api/confirmations': return s.j(CONF)
+        if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/_calls': return s.j({'calls':CALLS})
         if s.path=='/api/depot': return s.j({'message':'non configuré'},404)
         if s.path.startswith('/api/'): return s.j([])
