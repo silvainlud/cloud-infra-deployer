@@ -3,7 +3,7 @@
 // /api/diagram/status, /api/confirmations, /api/conformite/coolify, tâche applications-lecture) : aucun agrégat côté serveur.
 // Chaque carte charge ses données seule et affiche sa propre erreur : une source en panne ou une réponse de forme inattendue
 // n'emporte pas le reste de la page.
-import {
+import { LayoutDashboard,
   AlertTriangle, ArrowRight, CheckCircle2, Clock, DatabaseBackup, FileCheck2, GitCommitHorizontal, History, Lock, Network, Package, RefreshCw, Rocket,
   ServerCog, Timer, Waypoints, XCircle,
 } from "lucide-react";
@@ -14,6 +14,7 @@ import { StatusBadge } from "../components/Badges";
 import { ageText, type useDepot } from "../components/DepotFraicheur";
 import { Debloquer } from "../components/Debloquer";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { PageHero } from "../components/PageHero";
 import { fmtDate, fmtTime } from "../format";
 import { useAsync } from "../hooks";
 import { bilan, DAY, execLink, fmtMs, hourly, parPipeline, within, type Bilan } from "../stats";
@@ -36,7 +37,7 @@ function useNow(active: boolean): number {
 
 function Carte({ titre, icone, actions, erreur, id, children, className = "" }: { titre: string; icone: ReactNode; actions?: ReactNode; erreur?: Error; id: string; children: ReactNode; className?: string }) {
   return (
-    <section className={`card bg-base-100 border border-base-300 min-w-0 ${className}`} data-testid={`carte-${id}`}>
+    <section className={`card bg-base-100 border border-base-300 min-w-0 ui-carte ui-neutre ${className}`} data-testid={`carte-${id}`}>
       <div className="card-body p-4 gap-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold flex items-center gap-2 text-base"><span className="text-base-content/60">{icone}</span>{titre}</h2>
@@ -345,13 +346,8 @@ export default function Dashboard({ me, depot }: { me: Me; depot: ReturnType<typ
   const tasks = semaineTasks.data?.taches;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold">Tableau de bord</h1>
-          <p className="text-sm text-base-content/60">Ce qui s'est passé, ce qui tourne et ce qui demande une action.</p>
-        </div>
-        <Link to="/executions?statut=failed" className="btn btn-sm btn-outline" data-testid="voir-echecs"><XCircle size={16} /> Échecs récents</Link>
-      </div>
+      <PageHero icon={LayoutDashboard} titre="Tableau de bord" sousTitre="Ce qui s'est passé, ce qui tourne et ce qui demande une action."
+        actions={<Link to="/executions?statut=failed" className="btn btn-sm btn-outline" data-testid="voir-echecs"><XCircle size={16} /> Échecs récents</Link>} />
       <ErrorBoundary inline="Tableau de bord"><div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2"><BilanCarte r={semaineTasks} semaine={semaine} now={Date.now()} onFenetre={(s) => setSp(s ? { fenetre: "7j" } : {}, { replace: true })} /></div>
         <SanteCarte depot={depot} service={semaineTasks.error} />

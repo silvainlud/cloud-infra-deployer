@@ -288,8 +288,9 @@ export default function TraefikPage() {
   const tabs: [Tab, string, number | null][] = [["routes", "Routes", nRoutes], ["dynamique", "Fichiers dynamiques", nFiles], ["synchro", "Synchronisation", d.operations.length]];
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">Traefik</h1>
+      <div className="ui-hero flex flex-wrap items-center gap-3">
+        <span className="ui-hero-icone" aria-hidden><Route size={28} strokeWidth={1.75} /></span>
+        <h1 className="text-2xl font-bold tracking-tight">Traefik</h1>
         {d.actif && d.configuration?.complete
           ? <IconeTooltip icon={CircleCheck} tone="ok" size={20} label="Synchronisation configurée" detail="les variables DEPLOY_TRAEFIK_* sont réglées" testId="synchro-ok" />
           : <IconeTooltip icon={TriangleAlert} tone="warn" size={20} label="Synchronisation non configurée" detail="voir l'onglet Synchronisation pour les variables manquantes" testId="synchro-ko" />}

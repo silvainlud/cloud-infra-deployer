@@ -2,12 +2,13 @@
 // Chaque carte est reliée au diagramme (même ressource Coolify : état, domaines, lien vers la stack). Le changement est une tâche
 // (`deploiement`, POST /api/tasks) : elle se retrouve avec ses traces dans l'historique. L'état courant vient de la tâche
 // `applications-lecture`, le dernier changement de la recherche de tâches (GET /api/tasks) : plus de route /api/applications.
-import { ExternalLink, GitBranch, Globe, Lock, Network, Rocket, Search, TriangleAlert } from "lucide-react";
+import { AppWindow, ExternalLink, GitBranch, Globe, Lock, Network, PackageOpen, Rocket, Search, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { StatusBadge } from "../components/Badges";
 import { Debloquer } from "../components/Debloquer";
+import { EtatVide, PageHero } from "../components/PageHero";
 import StackIcon from "../components/StackIcon";
 import { StateDot } from "../diagram/nodes";
 import { STATE_STYLE, stackOf } from "../diagram/status";
@@ -84,7 +85,7 @@ function Card({ app, canDeploy, linked }: { app: Application; canDeploy: boolean
   const state = r?.state;
   const domains = (r?.exposures ?? []).slice(0, 3);
   return (
-    <article className="card bg-base-100 border border-base-300" data-testid={`app-${app.alias}`}>
+    <article className={`card bg-base-100 border border-base-300 ui-carte ui-entree ${lock ? "ui-examiner" : state === "running" ? "ui-ok" : state === "degraded" ? "ui-examiner" : state === "stopped" ? "ui-erreur" : "ui-neutre"}`} data-testid={`app-${app.alias}`}>
       <div className="card-body gap-3 p-5">
         <header className="flex items-start gap-3">
           <span className="grid place-items-center size-10 rounded-xl bg-base-200 shrink-0"><StackIcon stack={linked.stack ?? app.alias} server={app.serveur} size={22} /></span>
@@ -194,23 +195,18 @@ export default function Applications({ me }: { me: Me }) {
   const canDeploy = v.data.peut_deployer && me.role === "operator";
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">Applications</h1>
-          <p className="text-base-content/70 text-sm">Déployables par changement de version. Chaque déploiement est une tâche, avec ses traces et son rapport.</p>
-        </div>
-        {v.data.actif && (
+      <PageHero icon={AppWindow} titre="Applications" sousTitre="Déployables par changement de version. Chaque déploiement est une tâche, avec ses traces et son rapport."
+        actions={v.data.actif ? (
           <label className="input input-sm input-bordered flex items-center gap-2 w-64">
             <Search size={14} className="opacity-60" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filtrer (nom, version, dépôt)" aria-label="Filtrer les applications" />
           </label>
-        )}
-      </div>
+        ) : undefined} />
       {!v.data.actif ? (
-        <div className="alert" data-testid="applications-inactives">Aucune application : {v.data.raison ?? <><code>ressources.yaml</code> est absent du dépôt cloud-infra lu par ce service.</>}</div>
+        <EtatVide icon={PackageOpen} titre="Aucune application" testId="applications-inactives">{v.data.raison ?? <><code>ressources.yaml</code> est absent du dépôt cloud-infra lu par ce service.</>}</EtatVide>
       ) : v.data.applications.length === 0 ? (
-        <div className="alert">Aucune application enregistrée.</div>
+        <EtatVide icon={PackageOpen} titre="Aucune application enregistrée" />
       ) : groups.length === 0 ? (
-        <div className="alert">Aucune application ne correspond au filtre.</div>
+        <EtatVide icon={Search} titre="Aucune application ne correspond au filtre" />
       ) : groups.map(([server, apps]) => (
         <section key={server} className="space-y-3">
           <h2 className="text-sm font-medium uppercase tracking-wide text-base-content/60">{server} <span className="text-base-content/40">· {apps.length}</span></h2>

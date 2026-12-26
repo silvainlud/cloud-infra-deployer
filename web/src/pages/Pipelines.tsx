@@ -1,9 +1,10 @@
 // Page « Pipelines » : les pipelines existantes (GET /api/pipelines), leur fiche d'entrées et le lancement (opérateur).
-import { History, Play } from "lucide-react";
+import { History, Play, Workflow } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { FicheEntrees } from "../components/Entrees";
+import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
 import { execLink } from "../stats";
 import type { Me } from "../types";
@@ -24,14 +25,14 @@ export default function Pipelines({ me }: { me: Me }) {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Pipelines</h1>
+      <PageHero icon={Workflow} titre="Pipelines" sousTitre="Les pipelines disponibles, leurs entrées et leur lancement." />
       {/* Les pipelines à entrées obligatoires (ex. déploiement d'une application) se lancent depuis leur page dédiée. */}
       {error && <div role="alert" className="alert alert-error">{error}</div>}
       {pipelines.error && <div role="alert" data-testid="erreur-pipelines" className="alert alert-error">Pipelines indisponibles : {pipelines.error.message}</div>}
       {pipelines.loading && <span className="loading loading-spinner" />}
       <div className="grid gap-4 md:grid-cols-2">
         {pipelines.data?.filter((p) => !p.inputs?.some((i) => i.required)).map((p) => (
-          <div key={p.id} className="card bg-base-100 border border-base-300">
+          <div key={p.id} className={`card bg-base-100 border border-base-300 ui-carte ui-entree ${p.read_only ? "ui-info" : "ui-ok"}`}>
             <div className="card-body">
               <h2 className="card-title">{p.title}{p.read_only && <span className="badge badge-outline badge-sm">lecture seule</span>}</h2>
               <p className="text-base-content/70">{p.description}</p>
@@ -52,7 +53,7 @@ export default function Pipelines({ me }: { me: Me }) {
           <h2 className="text-lg font-semibold">Pipelines à entrées obligatoires</h2>
           <div className="grid gap-4 md:grid-cols-2">
             {pipelines.data.filter((p) => p.inputs?.some((i) => i.required)).map((p) => (
-              <div key={p.id} className="card bg-base-100 border border-base-300"><div className="card-body">
+              <div key={p.id} className="card bg-base-100 border border-base-300 ui-carte ui-entree ui-examiner"><div className="card-body">
                 <h3 className="card-title text-base">{p.title}<span className="badge badge-ghost badge-sm font-mono">{p.id}</span></h3>
                 <p className="text-base-content/70">{p.description}</p>
                 <FicheEntrees p={p} />

@@ -154,8 +154,8 @@ export default function RunDetail({ me }: { me: Me }) {
   return (
     <div className="space-y-6">
       <Link to="/executions" className="btn btn-ghost btn-sm"><ArrowLeft size={16} /> Exécutions</Link>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold font-mono">{r.id}</h1>
+      <div className="ui-hero flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-bold tracking-tight font-mono">{r.id}</h1>
         <StatusBadge status={r.status} reprise={!!r.resume} />
       </div>
       <Notices r={r} me={me} />

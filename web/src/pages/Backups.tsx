@@ -583,8 +583,8 @@ export default function Backups({ me }: { me: Me }) {
   const orphans = view.orphelins ?? [];
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <h1 className="text-2xl font-semibold">Sauvegardes</h1>
+      <div className="ui-hero flex flex-wrap items-center gap-x-5 gap-y-2">
+        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-3"><span className="ui-hero-icone" aria-hidden><FolderArchive size={28} strokeWidth={1.75} /></span>Sauvegardes</h1>
         <div className="flex flex-wrap gap-1.5"><ToolChip name="Databasus" reach={view.tools.databasus} why={why.databasus} /><ToolChip name="Zerobyte" reach={view.tools.zerobyte} why={why.zerobyte} /><ToolChip name="Healthchecks" reach={view.tools.healthchecks} why={why.healthchecks} /></div>
         <div className="ml-auto flex items-center gap-3">
           <span className="text-xs text-base-content/50">Mis à jour {ago(view.generated_at)}</span>

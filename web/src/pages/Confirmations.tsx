@@ -14,9 +14,9 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "infirme", label: "Infirmés" }, { id: "flux", label: "Flux" }
 ];
 const STATE: Record<ConfirmationState, { label: string; badge: string; border: string; icon: typeof CheckCircle2 }> = {
-  en_attente: { label: "En attente", badge: "badge-warning", border: "border-base-300", icon: CircleHelp },
-  confirme: { label: "Confirmé", badge: "badge-success", border: "border-success/60", icon: CheckCircle2 },
-  infirme: { label: "Infirmé", badge: "badge-error", border: "border-error/60", icon: XCircle },
+  en_attente: { label: "En attente", badge: "badge-warning", border: "border-base-300 ui-examiner", icon: CircleHelp },
+  confirme: { label: "Confirmé", badge: "badge-success", border: "border-base-300 ui-ok", icon: CheckCircle2 },
+  infirme: { label: "Infirmé", badge: "badge-error", border: "border-base-300 ui-erreur", icon: XCircle },
 };
 
 function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDecide: boolean; busy: boolean; onDecide: (d: "confirme" | "infirme" | "attente") => void }) {
@@ -24,7 +24,7 @@ function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDec
   const KindIcon = Network;
   const verbs = { ok: "Confirmer : retire a_confirmer", ko: "Infirmer : supprime le flux" };
   return (
-    <article data-item={e.id} data-state={e.etat} aria-label={e.title} className={`card bg-base-100 border min-w-0 ${st.border}`}>
+    <article data-item={e.id} data-state={e.etat} aria-label={e.title} className={`card bg-base-100 border min-w-0 ui-carte ui-entree ${st.border}`}>
       <div className="card-body gap-3 p-4">
         <div className="flex items-start justify-between gap-2">
           <h3 className="font-semibold flex items-center gap-2 min-w-0"><KindIcon size={16} className="shrink-0 text-base-content/60" /><span className="truncate" title={e.title}>{e.title}</span></h3>
