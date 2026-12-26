@@ -26,10 +26,10 @@ setup() { . "$RACINE/scripts/lib.sh"; }
 }
 
 @test "url proxy: https seulement, http toléré pour localhost" {
-  url_https_ou_local https://deploy.project.silvain.eu
+  url_https_ou_local https://api.deploy.silvain.eu
   url_https_ou_local http://localhost:8080
   url_https_ou_local http://127.0.0.1:9
-  ! url_https_ou_local http://deploy.project.silvain.eu
+  ! url_https_ou_local http://api.deploy.silvain.eu
   ! url_https_ou_local http://localhost.evil.com
   ! url_https_ou_local ftp://x
 }

@@ -303,11 +303,11 @@ jobs:
           ressource: deploy-gateway
           valeur: ${{ needs.preparer.outputs.version }}
           environnement: production
-          url_environnement: https://deploy.project.silvain.eu
+          url_environnement: https://api.deploy.silvain.eu
           rollback: 'false'
           tolerer_coupure: 'true'
           healthcheck: 'true'
-          healthcheck_url: https://deploy.project.silvain.eu/healthz
+          healthcheck_url: https://api.deploy.silvain.eu/healthz
           healthcheck_jsonpath: $.version
           healthcheck_attendu: ${{ needs.preparer.outputs.version }}
           healthcheck_delai: '300'

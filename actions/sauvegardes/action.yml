@@ -17,7 +17,7 @@ inputs:
     default: 'false'
   url_proxy:
     description: URL de la gateway
-    default: https://deploy.project.silvain.eu
+    default: https://api.deploy.silvain.eu
   audience:
     description: Audience du jeton OIDC
     default: deploy-gateway

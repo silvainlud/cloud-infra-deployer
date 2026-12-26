@@ -8,7 +8,7 @@ inputs:
     required: true
   url_proxy:
     description: URL de la gateway
-    default: https://deploy.project.silvain.eu
+    default: https://api.deploy.silvain.eu
   cibles:
     description: Cibles séparées par des virgules (vide = toutes)
     default: ''

@@ -33,7 +33,7 @@ jobs:
 
 Entrées, sorties et défauts : voir [`actions/deployer/action.yml`](actions/deployer/action.yml). Points à connaître :
 
-- `url_proxy` vaut `https://deploy.project.silvain.eu` par défaut (HTTPS obligatoire, sauf `localhost` en test).
+- `url_proxy` vaut `https://api.deploy.silvain.eu` par défaut (HTTPS obligatoire, sauf `localhost` en test).
 - le **nom de la variable n'est jamais fourni par l'appelant** : il est déclaré dans `ressources.yaml`.
 - `rollback: true` restaure l'ancienne valeur en cas d'échec (déploiement ou healthcheck) ; les migrations de données ne sont pas annulées.
 - `commenter: true` publie un commentaire de PR unique et mis à jour (permission `pull-requests: write`).
@@ -68,7 +68,7 @@ Chaque phase est un **groupe repliable** du journal GitHub, avec émojis, annota
 ▸ 🚀 Création du Deployment GitHub
      ✅ Deployment #8708581376 créé (environnement production, ref abc1234, production=true)
 ▸ 🔎 Préparation et validation des entrées
-     📦 Ressource : riftbound-api · 🌍 production · 🏷️ 1.4.2 · 📡 https://deploy.project.silvain.eu
+     📦 Ressource : riftbound-api · 🌍 production · 🏷️ 1.4.2 · 📡 https://api.deploy.silvain.eu
 ▸ 🔐 Jeton OIDC et 📡 demande au proxy
      ✅ accepté (HTTP 202) : déploiement dep_…, ancienne valeur 1.0.0
 ▸ ⏳ Déploiement Coolify en cours
