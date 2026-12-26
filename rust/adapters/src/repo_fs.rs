@@ -331,7 +331,7 @@ mod tests {
         );
     }
 
-    /// Les `.coolify.yaml` réels du dépôt voisin (lecture seule, sans objet s'il est absent) se relisent et se réécrivent à l'identique.
+    /// Les `.coolify.yaml` réels du dépôt voisin (lecture seule, sans objet s'il est absent) se relisent et se réécrivent à l'identique (commentaires conservés).
     #[tokio::test]
     async fn real_link_files_parse_and_render_byte_for_byte_when_available() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra");
@@ -343,12 +343,21 @@ mod tests {
         for f in files {
             let doc = deployer_domain::coolify_link::LinkDoc::parse(&f.text)
                 .unwrap_or_else(|e| panic!("{} : {e}", f.dir));
+            // Commentaires inclus : une relecture sans modification ne change pas un octet.
             assert_eq!(
-                deployer_domain::coolify_link::render(&doc),
+                deployer_domain::coolify_link::render_preserving(&f.text, &doc),
                 f.text,
                 "{}",
                 f.dir
             );
+            if !f.text.contains('#') {
+                assert_eq!(
+                    deployer_domain::coolify_link::render(&doc),
+                    f.text,
+                    "{}",
+                    f.dir
+                );
+            }
         }
     }
 }

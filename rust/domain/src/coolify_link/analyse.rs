@@ -1,4 +1,4 @@
-use super::doc::{render, LinkDoc, Named, Res};
+use super::doc::{render, render_preserving, LinkDoc, Named, Res};
 use super::{Observed, ObservedInventory};
 use crate::CoolifyKind;
 use serde::Serialize;
@@ -568,7 +568,11 @@ fn build(
             )
         }
     };
-    let apres = render(&new_doc);
+    // Fichier existant : ses commentaires et lignes inchangées sont conservés ; nouveau fichier : format habituel.
+    let apres = match file {
+        Some(f) => render_preserving(&f.text, &new_doc),
+        None => render(&new_doc),
+    };
     let avant = file.map(|f| f.text.clone());
     if avant.as_deref() == Some(apres.as_str()) {
         return None;

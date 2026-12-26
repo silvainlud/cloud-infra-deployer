@@ -47,6 +47,10 @@ l'équipe, le projet et l'environnement de la ressource choisie.
 le retrait retire tout le fichier. Un brouillon est **obsolète** si le fichier a changé dans le dépôt depuis la décision, et disparaît une fois la pull request fusionnée
 (le clone contient alors le texte proposé). Jamais d'écriture sur le disque de cloud-infra.
 
+**Commentaires conservés.** Quand le deployer met à jour un `.coolify.yaml` existant (`render_preserving`), les commentaires d'en-tête, les lignes commentées et les commentaires de fin de
+ligne sont gardés à l'identique : seules les lignes dont la valeur change sont réécrites (avec leur commentaire de fin) et les nouvelles ressources s'insèrent à leur place triée. Un
+fichier à la mise en page inhabituelle, ou dont le résultat ne se relirait pas comme voulu, retombe sur le rendu standard. Un nouveau fichier garde le format habituel.
+
 ## Chargement progressif
 
 La page n'attend pas Coolify : `GET /api/conformite/coolify/local` rend tout de suite les stacks et les contrôles locaux (cartes avec squelette, `attente` = équipe

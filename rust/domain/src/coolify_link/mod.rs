@@ -8,7 +8,7 @@ pub use analyse::{
     analyse, choices, propose_choice, team_label, Anomaly, Candidate, Choice, LinkFile, LinkState,
     Proposition, StackInput, StackReport,
 };
-pub use doc::{render, LinkDoc, Named, Res};
+pub use doc::{render, render_preserving, LinkDoc, Named, Res};
 
 use crate::CoolifyKind;
 use serde::Serialize;
