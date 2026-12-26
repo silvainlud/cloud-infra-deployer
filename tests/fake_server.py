@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Faux proxy + faux API GitHub + faux application, pour les tests bats.
 Usage: fake_server.py PORT SCENARIO_DIR
+PORT = 0 : le système choisit un port libre ; le port réel est écrit dans SCENARIO_DIR/port (après le bind, avant serve_forever).
 Tout est une tâche : POST /api/tasks {pipeline, params} répond 202 {id} (tk-dep1, tk-dep2, tk-sv1, tk-cr1, tk-tr1, tk-tp1), puis
 GET /api/tasks/<id>/result répond 202 tant que la tâche tourne et 200 {statut, termine, resultat} une fois finie.
 Volet sauvegardes : pipeline sauvegardes-synchronisation (sauv_post_code, défaut 202 ; sauv_busy = nombre de 409 avant d'accepter),
@@ -155,4 +156,9 @@ class H(BaseHTTPRequestHandler):
         self.rep(200, {})
 
 
-HTTPServer(("127.0.0.1", port), H).serve_forever()
+HTTPServer.allow_reuse_address = True
+serveur = HTTPServer(("127.0.0.1", port), H)
+with open(os.path.join(d, "port.tmp"), "w") as f:
+    f.write(str(serveur.server_address[1]))
+os.replace(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
+serveur.serve_forever()
