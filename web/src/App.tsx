@@ -63,10 +63,33 @@ function Shell({ me }: { me: Me }) {
   );
 }
 
+const ERREURS_CONNEXION: Record<string, string> = {
+  oidc_indisponible: "Le fournisseur d'identité est injoignable. Réessayez dans un instant.",
+  connexion_refusee: "La connexion a été refusée par le fournisseur d'identité.",
+  jeton_invalide: "La connexion a échoué : la réponse du fournisseur d'identité n'a pas été acceptée.",
+  etat_inconnu: "La tentative de connexion a expiré ou a déjà été utilisée : recommencez.",
+  requete_invalide: "Le retour de connexion était incomplet : recommencez.",
+};
+
+/** Adresse courante sans le paramètre `auth_error` : la page à rouvrir après la connexion. */
+function pageDemandee(): string {
+  const p = new URLSearchParams(window.location.search);
+  p.delete("auth_error");
+  const q = p.toString();
+  return window.location.pathname + (q ? `?${q}` : "") + window.location.hash;
+}
+
 export default function App() {
   const me = useAsync(api.me, []);
-  if (me.loading) return <div className="min-h-screen grid place-items-center"><span className="loading loading-spinner loading-lg" /></div>;
-  if (me.error instanceof ApiError && me.error.status === 401)
+  const erreurConnexion = new URLSearchParams(window.location.search).get("auth_error");
+  const aConnecter = me.error instanceof ApiError && me.error.status === 401;
+  const lien = "/auth/login?next=" + encodeURIComponent(pageDemandee());
+  // Connexion automatique, une seule fois : après un échec (`auth_error`), la carte reste affichée pour ne pas boucler.
+  useEffect(() => {
+    if (aConnecter && erreurConnexion === null) window.location.replace(lien);
+  }, [aConnecter, erreurConnexion, lien]);
+  if (me.loading || (aConnecter && erreurConnexion === null)) return <div className="min-h-screen grid place-items-center"><span className="loading loading-spinner loading-lg" /></div>;
+  if (aConnecter)
     return (
       <div className="min-h-screen grid place-items-center bg-base-200">
         <div className="card bg-base-100 border border-base-300 w-96">
@@ -74,7 +97,10 @@ export default function App() {
             <Logo size={48} />
             <h1 className="card-title">Deployer</h1>
             <p className="text-base-content/70">Accès réservé, via le VPN, avec votre compte Keycloak.</p>
-            <a className="btn btn-primary" href="/auth/login"><LogIn size={16} /> Se connecter</a>
+            <div role="alert" className="alert alert-error text-left text-sm">
+              {ERREURS_CONNEXION[erreurConnexion ?? ""] ?? "La connexion a échoué."}
+            </div>
+            <a className="btn btn-primary" href={lien}><LogIn size={16} /> Se connecter</a>
           </div>
         </div>
       </div>

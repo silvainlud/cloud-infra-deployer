@@ -141,6 +141,62 @@ fn session_cookie(value: &str, max_age: u32, secure: bool) -> HeaderValue {
     .unwrap()
 }
 
+/// Cookie court qui garde la page demandée pendant l'aller-retour chez le fournisseur d'identité.
+const NEXT_COOKIE: &str = "deployer_next";
+const NEXT_MAX_LEN: usize = 512;
+
+/// Chemin de retour accepté : relatif au site, jamais une page `/auth/*` (pas de boucle), jamais vers un autre site.
+pub fn safe_next(raw: &str) -> Option<String> {
+    let ok = raw.starts_with('/')
+        && !raw.starts_with("//")
+        && raw.len() <= NEXT_MAX_LEN
+        && !raw.contains('\\')
+        && !raw.contains("://")
+        && !raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        && raw != "/auth"
+        && !raw.starts_with("/auth/")
+        && !raw.starts_with("/auth?");
+    ok.then(|| raw.to_string())
+}
+
+/// Le chemin est stocké en hexadécimal : le cookie ne contient alors que `[0-9a-f]`.
+fn next_cookie(next: Option<&str>, secure: bool) -> HeaderValue {
+    let (value, max_age) = match next {
+        Some(n) => (
+            n.bytes().map(|b| format!("{b:02x}")).collect::<String>(),
+            600,
+        ),
+        None => (String::new(), 0),
+    };
+    let secure = if secure { "; Secure" } else { "" };
+    HeaderValue::from_str(&format!(
+        "{NEXT_COOKIE}={value}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+    ))
+    .unwrap()
+}
+
+fn read_next(headers: &HeaderMap) -> Option<String> {
+    let hex = cookie_value(
+        headers.get(header::COOKIE).and_then(|v| v.to_str().ok()),
+        NEXT_COOKIE,
+    )?;
+    if hex.len() % 2 != 0 || hex.len() > NEXT_MAX_LEN * 2 {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
+        .collect();
+    safe_next(&String::from_utf8(bytes?).ok()?)
+}
+
+/// Échec de connexion : retour à l'interface avec un code lisible (jamais de JSON dans la barre d'adresse).
+fn auth_failure(code: &str, secure: bool) -> Response {
+    let mut h = HeaderMap::new();
+    h.insert(header::SET_COOKIE, next_cookie(None, secure));
+    (h, Redirect::to(&format!("/?auth_error={code}"))).into_response()
+}
+
 pub fn router(state: AppState) -> Router {
     let index = state.web_dist.join("index.html");
     let statics = ServeDir::new(&state.web_dist).fallback(ServeFile::new(index));
@@ -170,7 +226,13 @@ async fn healthz(State(st): State<Shared>) -> Json<serde_json::Value> {
     Json(json!({"statut": "ok", "version": st.version}))
 }
 
-async fn login(State(st): State<Shared>) -> Response {
+#[derive(Deserialize)]
+struct LoginQuery {
+    next: Option<String>,
+}
+
+async fn login(State(st): State<Shared>, Query(q): Query<LoginQuery>) -> Response {
+    let next = q.next.as_deref().and_then(safe_next);
     match &st.auth {
         AuthMode::Dev(identity) => {
             let role = st
@@ -183,21 +245,21 @@ async fn login(State(st): State<Shared>) -> Response {
             });
             let mut h = HeaderMap::new();
             h.insert(header::SET_COOKIE, session_cookie(&id, 8 * 3600, false));
-            (h, Redirect::to("/")).into_response()
+            (h, Redirect::to(next.as_deref().unwrap_or("/"))).into_response()
         }
         AuthMode::Oidc(c) => match c.begin().await {
             Ok((url, pending)) => {
                 st.sessions.remember_login(pending);
-                Redirect::to(&url).into_response()
+                let mut h = HeaderMap::new();
+                h.insert(
+                    header::SET_COOKIE,
+                    next_cookie(next.as_deref(), st.secure_cookies),
+                );
+                (h, Redirect::to(&url)).into_response()
             }
             Err(e) => {
                 tracing::error!(error = %e, "début de connexion OIDC impossible");
-                ApiError(
-                    StatusCode::BAD_GATEWAY,
-                    "oidc_indisponible",
-                    "fournisseur d'identité injoignable".into(),
-                )
-                .into_response()
+                auth_failure("oidc_indisponible", st.secure_cookies)
             }
         },
     }
@@ -210,34 +272,23 @@ struct CallbackQuery {
     error: Option<String>,
 }
 
-async fn callback(State(st): State<Shared>, Query(q): Query<CallbackQuery>) -> Response {
+async fn callback(
+    State(st): State<Shared>,
+    headers: HeaderMap,
+    Query(q): Query<CallbackQuery>,
+) -> Response {
     let AuthMode::Oidc(client) = &st.auth else {
         return Redirect::to("/").into_response();
     };
     if let Some(e) = q.error {
         tracing::warn!(error = %e, "connexion refusée par le fournisseur");
-        return ApiError(
-            StatusCode::FORBIDDEN,
-            "connexion_refusee",
-            "connexion refusée".into(),
-        )
-        .into_response();
+        return auth_failure("connexion_refusee", st.secure_cookies);
     }
     let (Some(code), Some(state)) = (q.code, q.state) else {
-        return ApiError(
-            StatusCode::BAD_REQUEST,
-            "requete_invalide",
-            "code ou état manquant".into(),
-        )
-        .into_response();
+        return auth_failure("requete_invalide", st.secure_cookies);
     };
     let Some(pending) = st.sessions.take_login(&state) else {
-        return ApiError(
-            StatusCode::BAD_REQUEST,
-            "etat_inconnu",
-            "connexion expirée ou déjà utilisée : recommencez".into(),
-        )
-        .into_response();
+        return auth_failure("etat_inconnu", st.secure_cookies);
     };
     match client.complete(&code, &pending).await {
         Ok(identity) => {
@@ -249,16 +300,13 @@ async fn callback(State(st): State<Shared>, Query(q): Query<CallbackQuery>) -> R
                 header::SET_COOKIE,
                 session_cookie(&id, 8 * 3600, st.secure_cookies),
             );
-            (h, Redirect::to("/")).into_response()
+            h.append(header::SET_COOKIE, next_cookie(None, st.secure_cookies));
+            let to = read_next(&headers).unwrap_or_else(|| "/".into());
+            (h, Redirect::to(&to)).into_response()
         }
         Err(e) => {
             tracing::warn!(error = %e, "connexion OIDC refusée");
-            ApiError(
-                StatusCode::UNAUTHORIZED,
-                "jeton_invalide",
-                "connexion refusée".into(),
-            )
-            .into_response()
+            auth_failure("jeton_invalide", st.secure_cookies)
         }
     }
 }
@@ -393,4 +441,48 @@ fn shared_traefik_view(
         "verrou": lock,
         "operations": ops,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_next_accepte_les_chemins_du_site() {
+        for ok in ["/", "/applications", "/runs/12?a=1#x", "/authentification"] {
+            assert_eq!(safe_next(ok).as_deref(), Some(ok), "{ok}");
+        }
+    }
+
+    #[test]
+    fn safe_next_refuse_le_reste() {
+        let long = format!("/{}", "a".repeat(NEXT_MAX_LEN));
+        for ko in [
+            "",
+            "applications",
+            "//evil.example",
+            "/\\evil",
+            "https://evil.example",
+            "/x?u=http://evil",
+            "/auth/login",
+            "/auth/callback?x",
+            "/auth",
+            "/a b",
+            "/a\nb",
+            &long,
+        ] {
+            assert_eq!(safe_next(ko), None, "{ko:?}");
+        }
+    }
+
+    #[test]
+    fn le_cookie_next_fait_l_aller_retour() {
+        let c = next_cookie(Some("/runs/1?x=é#y"), true);
+        let valeur = c.to_str().unwrap().split(';').next().unwrap().to_string();
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_str(&valeur).unwrap());
+        // `é` est refusé par safe_next ? non : seul le contrôle/espace l'est ; le chemin revient identique.
+        assert_eq!(read_next(&h).as_deref(), Some("/runs/1?x=é#y"));
+        assert!(c.to_str().unwrap().contains("Secure"));
+    }
 }

@@ -511,3 +511,36 @@ async fn compliance_reports_missing_links_and_guards_the_draft_and_the_pull_requ
     let v = finished(&app, &op, v["id"].as_str().unwrap()).await;
     assert_eq!(v["resultat"]["erreur"]["statut"], 409);
 }
+
+async fn location(app: &axum::Router, uri: &str) -> (StatusCode, String) {
+    let r = app
+        .clone()
+        .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let loc = r
+        .headers()
+        .get(header::LOCATION)
+        .map(|v| v.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    (r.status(), loc)
+}
+
+#[tokio::test]
+async fn login_returns_to_a_safe_next_page_and_ignores_the_rest() {
+    let d = repo_fixture();
+    let (app, _op, _viewer) = app(d.path());
+    let ok = location(&app, "/auth/login?next=%2Fapplications%3Fx%3D1").await;
+    assert_eq!(ok.1, "/applications?x=1");
+    for bad in [
+        "//evil.example",
+        "https%3A%2F%2Fevil.example",
+        "%2Fauth%2Flogin",
+        "%5Cevil",
+    ] {
+        let (s, loc) = location(&app, &format!("/auth/login?next={bad}")).await;
+        assert!(s.is_redirection(), "{bad}");
+        assert_eq!(loc, "/", "{bad}");
+    }
+    assert_eq!(location(&app, "/auth/login").await.1, "/");
+}

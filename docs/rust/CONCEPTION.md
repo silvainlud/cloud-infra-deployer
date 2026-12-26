@@ -57,7 +57,7 @@ appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-mê
 | Route | Rôle requis | Usage |
 |---|---|---|
 | `GET /healthz` | aucun | version |
-| `GET /auth/login`, `/auth/callback`, `POST /auth/logout` | aucun | OIDC code + PKCE S256 |
+| `GET /auth/login`, `/auth/callback`, `POST /auth/logout` | aucun | OIDC code + PKCE S256 ; connexion automatique : l'interface redirige elle-même vers `/auth/login?next=<page>` sur 401 (`next` : chemin relatif sûr, gardé dans le cookie `deployer_next` 10 min) ; échec → `/?auth_error=<code>` et carte « Se connecter » (pas de boucle) |
 | `GET /api/me` | session | identité (dont `picture`, URL https de l'avatar, nullable) et rôle |
 | `GET /api/pipelines` | viewer | pipelines lançables, avec leurs entrées (`name`, `kind`, `required`, `description`) : l'interface en fait une fiche par pipeline, avec un corps d'exemple de `POST /api/tasks` |
 | `POST /api/tasks` | operator (viewer pour `applications-lecture` et `sauvegardes-lecture`) | soumission (202 + id), en-tête `X-Requested-With: deployer` |

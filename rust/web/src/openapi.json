@@ -1720,11 +1720,22 @@
         ],
         "operationId": "connexion",
         "summary": "Ouvrir une session",
-        "description": "Ouvre une session (identité fixe en mode dev)",
+        "description": "Ouvre une session (identité fixe en mode dev) ou redirige vers le fournisseur d'identité. L'interface l'appelle d'elle-même quand la session manque. En cas d'échec de la connexion, retour sur `/?auth_error=<code>` (`oidc_indisponible`, `connexion_refusee`, `jeton_invalide`, `etat_inconnu`, `requete_invalide`).",
         "security": [],
+        "parameters": [
+          {
+            "name": "next",
+            "in": "query",
+            "required": false,
+            "description": "Page à rouvrir après la connexion : chemin relatif au site (commence par `/`, jamais `//`, `\\` ni `://`, 512 caractères au plus, jamais `/auth/*`) ; sinon `/`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "303": {
-            "description": "Redirection vers /"
+            "description": "Redirection vers le fournisseur d'identité, ou vers `next` (ou `/`) en mode dev"
           }
         }
       }
