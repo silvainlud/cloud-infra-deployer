@@ -483,3 +483,42 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 ## 15. Ce qui n'est pas dans cette étude
 
 Groupes, rôles de realm, utilisateurs, fournisseurs d'identité, thèmes, flux d'authentification, événements : hors périmètre. Le realm `master` n'est ni lu ni écrit.
+
+## Annexe A : inventaire des clients trouvés dans cloud-infra (déduit du dépôt, à corriger)
+
+Lecture seule de `cloud-infra` (`src/**`, `KEYCLOAK-CLIENT.md`, `endpoint.md`, `README.md`, `stack.env`, `.env.example`, `compose.yaml`), le 26/12. Aucune valeur de secret relevée, seulement des noms de variables. Ce que le dépôt ne dit pas est marqué « non précisé ».
+
+| # | client_id | Realm | Stack (serveur) | Type | Variables (id / secret / issuer) | Rôles, groupes, mappers requis |
+|---|---|---|---|---|---|---|
+| 1 | `dozzle-data2-silvain-eu` (`stack.env`) ; `dozzle` (`KEYCLOAK-CLIENT.md`, `endpoint.md`) | `Silvain.Eu` | dozzle (data2) | confidentiel, Standard flow | `DOZZLE_AUTH_OIDC_CLIENT_ID`, `DOZZLE_AUTH_OIDC_CLIENT_SECRET`, `DOZZLE_AUTH_OIDC_ISSUER` | rôles de client `viewer`, `download`, `actions`, `shell`, `notifications`, `all` ; attribut `dozzle_filters` via groupes ; mappers Client Roles + User Attribute (ID token) |
+| 2 | `garage-ui-data2-silvain-eu` | `Silvain.Eu` | garage (data2) | confidentiel, derrière `traefik-forward-auth` | `PROVIDERS_OIDC_CLIENT_ID` (en dur), `OIDC_CLIENT_SECRET`, `PROVIDERS_OIDC_ISSUER_URL` | scopes `email, profile, openid` |
+| 3 | `healthchecks-data2-silvain-eu` | `Silvain.Eu` | healthcheck-io (data2) | confidentiel, `traefik-forward-auth` | `PROVIDERS_OIDC_CLIENT_ID` (en dur), `OIDC_CLIENT_SECRET`, `PROVIDERS_OIDC_ISSUER_URL` | scopes `email, profile, openid` |
+| 4 | `paperless-ngx-data-silvain-eu` | `Silvain.Eu` | paperless (data2) | confidentiel, PKCE activé | `client_id` en dur dans `PAPERLESS_SOCIALACCOUNT_PROVIDERS`, `OIDC_CLIENT_SECRET` | aucun rôle précisé |
+| 5 | `wallos` (`stack.env`) ; `wallos-git-silvain-eu` (`README.md`) | `Silvain.Eu` | wallos (data2) | confidentiel | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER_URL`, `OIDC_*_URL` | redirect `https://wallos.data2.silvain.eu/*` à ajouter (format exact attendu par Wallos) |
+| 6 | `ragnamod-Infomaniak-public-cloud` | non précisé | informaniak-discord-bot (data2) | non précisé (secret présent : confidentiel) | `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET` | non précisés |
+| 7 | `deployer` | `Silvain.Eu` | deployer (project) | confidentiel, PKCE S256 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ISSUER` | groupes `deployer-viewers`, `deployer-admins` ; mapper Group Membership `groups` (ID token) |
+| 8 | `hub-git-silvain-eu` | `Silvain.Eu` | hub (project) | public + PKCE (d'après le README du hub : pas de `AUTH_OIDC_SECRET`) | `AUTH_OIDC_ID`, `AUTH_OIDC_ISSUER` | callback `https://hub.silvain.eu/api/auth/callback/oidc` |
+| 9 | `bield` | `headScale.silvain.eu` | bield (project) | confidentiel | `BIELD_OIDC_CLIENT_ID`, `BIELD_OIDC_CLIENT_SECRET`, `BIELD_OIDC_ISSUER` | rôles de realm `bield-admin`, `bield-viewers` ; mapper User Realm Role `roles` (ID token) |
+| 10 | `heascale-git-silvain-eu` (sic) | `headScale.silvain.eu` | headscale + headplane (project) | non précisé ; **un seul client partagé** par les deux services | `oidc.client_id` dans `headscale.yaml` et `headplane.yaml` (secret non relevé) | redirect headplane `https://headscale.silvain.eu/admin/oidc/callback` ; redirect headscale non précisé |
+| 11 | `riftbound-mcp` | `riftbound` | riftbound/mcp (project) | confidentiel | `MCP_CLIENT_ID`, `KEYCLOAK_ISSUER_URI` | audience des mappers = `MCP_RESOURCE_URL` |
+| 12 | `riftbound-mcp-assistant` | `riftbound` | riftbound/mcp (project) | public | `MCP_PUBLIC_CLIENT_ID` | audience des mappers = `MCP_RESOURCE_URL` |
+| 13 | client du front (valeur non dans le dépôt) | `VITE_KEYCLOAK_REALM` (valeur non dans le dépôt) | riftbound/front (project) | public (valeurs intégrées au front) | `VITE_KEYCLOAK_URL`, `VITE_KEYCLOAK_REALM`, `VITE_KEYCLOAK_CLIENT_ID` | non précisés |
+| 14 | client « admin » de l'API (id non précisé) | `riftbound` (d'après le README) | riftbound/api (project) | confidentiel, probablement service account d'administration | `KEYCLOAK_ADMIN_CLIENT_SECRET` | rôles `realm-management` probables |
+| 15 | client « batch » (valeur de `BATCH_CLIENT_ID` non dans le dépôt) | non précisé | riftbound/api (project), utilisé par le batch | confidentiel, service account probable | `BATCH_CLIENT_ID`, `BATCH_CLIENT_SECRET` | non précisés |
+
+Hors compose, configurés dans l'application (rien à relever dans le dépôt) : **Immich** (OAuth activé dans l'interface) et **Warpgate** (`warpgate.yaml`, « si utilisé »).
+
+**Total : 15 entrées**, dont 12 avec un `client_id` écrit dans le dépôt (1 à 12) et 3 dont l'identifiant n'y est pas (13, 14, 15).
+
+### Points à confirmer
+
+1. **Un troisième realm : `riftbound`** (clients 11, 12, 14 ; peut-être 13 et 15). Il ne figurait pas dans la décision de la Q1 (deux realms). À couvrir ou non ? Il faudrait alors un troisième client d'accès.
+2. **Dozzle** : `dozzle-data2-silvain-eu` (`stack.env`) contre `dozzle` (`KEYCLOAK-CLIENT.md`, `endpoint.md`, et `resource_access.dozzle.roles` attendu par Dozzle). Quel est l'identifiant réel ? Les rôles sont lus sur le client nommé `dozzle`.
+3. **Wallos** : `wallos` (`stack.env`) contre `wallos-git-silvain-eu` (`README.md`).
+4. **Headscale/Headplane** : un seul client `heascale-git-silvain-eu` (faute de frappe probable, mais à vérifier tel quel) pour deux services, donc deux redirect URI ; redirect de headscale non précisé.
+5. **`ragnamod-Infomaniak-public-cloud`** : realm et type non précisés (le nom suggère « public » mais un secret est utilisé).
+6. **Client du front, client admin et client batch Riftbound** : identifiants hors dépôt. Le client admin (`KEYCLOAK_ADMIN_CLIENT_SECRET`) administre sans doute Keycloak : s'il porte des rôles `realm-management`, il est **système** (§5.2, point 6) et en lecture seule pour le deployer.
+7. **Realm de `deployer`, `hub`, `dozzle`, `paperless`** : `Silvain.Eu` déduit des URL d'issuer ; les `KEYCLOAK-CLIENT.md` de dozzle et deployer disent encore « à confirmer ».
+8. **Types** (public ou confidentiel, PKCE) et mappers : seuls dozzle, deployer et bield les documentent ; les autres sont déduits des variables.
+9. **Noms de ressource** : les clients `*-git-silvain-eu` (hub, wallos, headscale) portent l'ancien nom de domaine `git.silvain.eu`, qui doit disparaître : renommer ou conserver ?
+10. **Redirect URI** de garage, healthchecks, paperless, hub (au-delà du callback), wallos et headscale : non documentées dans des `KEYCLOAK-CLIENT.md` ; à relever dans Keycloak lors de la liaison (étape 1).
