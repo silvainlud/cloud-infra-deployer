@@ -77,9 +77,12 @@ export default function Executions() {
   const pipelines = useAsync(api.pipelines, []);
   const [copied, setCopied] = useState(false);
 
+  /** Dernière valeur des paramètres, tenue à jour de façon synchrone : deux changements rapprochés (avant le rendu suivant) se cumulent au lieu de s'écraser. */
+  const courant = useRef(sp);
+  courant.current = sp;
   /** Modifie des paramètres d'URL ; tout changement de filtre revient à la première page. */
-  const set = (patch: Record<string, string | null>, keepPage = false) => setSp((cur) => {
-    const n = new URLSearchParams(cur);
+  const set = (patch: Record<string, string | null>, keepPage = false) => {
+    const n = new URLSearchParams(courant.current);
     for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k); }
     if (!keepPage || n.get("page") === "1") n.delete("page");
     if (n.get("tri") === "debut") n.delete("tri");
@@ -87,8 +90,10 @@ export default function Executions() {
     if (n.get("taille") === "25") n.delete("taille");
     if (n.get("periode") === "tout") n.delete("periode");
     if (n.get("lectures") !== "1") n.delete("lectures");
-    return n;
-  }, { replace: true });
+    courant.current = n;
+    setSp(n, { replace: true });
+  };
+  const reinit = () => { courant.current = new URLSearchParams(); setSp(courant.current, { replace: true }); };
   const toggleStatut = (s: RunStatus) => set({ statut: (f.statuts.includes(s) ? f.statuts.filter((x) => x !== s) : [...f.statuts, s]).join(",") || null });
 
   const qs = useMemo(() => JSON.stringify(requete(f)), [f]);
@@ -169,7 +174,7 @@ export default function Executions() {
               <select className="select select-xs" value={f.tri} onChange={(e) => set({ tri: e.target.value })} data-testid="filtre-tri">{TRIS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
               <select className="select select-xs" value={f.ordre} onChange={(e) => set({ ordre: e.target.value })} aria-label="Ordre" data-testid="filtre-ordre"><option value="desc">décroissant</option><option value="asc">croissant</option></select>
             </label>
-            {actifs > 0 && <button className="btn btn-ghost btn-xs" onClick={() => setSp({}, { replace: true })} data-testid="reinitialiser"><X size={14} /> Réinitialiser ({actifs})</button>}
+            {actifs > 0 && <button className="btn btn-ghost btn-xs" onClick={reinit} data-testid="reinitialiser"><X size={14} /> Réinitialiser ({actifs})</button>}
           </div>
         </div>
       </section>
@@ -194,7 +199,7 @@ export default function Executions() {
             {res.data?.taches.length === 0 && (
               <tr><td colSpan={7} className="text-center text-base-content/60 py-8" data-testid="aucune-execution">
                 {actifs ? "Aucune exécution ne correspond à ces filtres." : "Aucune exécution pour l'instant."}
-                {actifs > 0 && <> <button className="link" onClick={() => setSp({}, { replace: true })}>Réinitialiser les filtres</button></>}
+                {actifs > 0 && <> <button className="link" onClick={reinit}>Réinitialiser les filtres</button></>}
               </td></tr>
             )}
           </tbody>
