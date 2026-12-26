@@ -571,3 +571,15 @@ Décisions et limites :
 3. Le contrôle « nom de variable présent dans le compose / `stack.env` de la ressource » (§6.5) n'est pas encore fait.
 4. Le plan est gardé en mémoire (dernier seulement) ; il n'est pas encore persisté (`kc_plans`, étape 4).
 
+## État d'avancement (étape 4, 26/12/2026)
+
+Fait, **testé contre des doublures seulement** (aucun vrai Keycloak n'a été écrit) : application d'un plan (`KeycloakService::appliquer`, tâche `keycloak-application`, opérateur Keycloak) ; port d'écriture `KeycloakWriter` qui n'accepte que `ClientGere` (par `classify`) et `ClientACreer` (par `a_creer` : client absent et non protégé) ; écrivain HTTP (`POST` création sans secret avec `deployer.managed`, `deployer.id`, PKCE S256 pour les profils web ; `PUT` qui relit la représentation complète, ne change que les champs voulus et ne renvoie jamais le `secret` lu), vérifié sur un faux serveur ; audit `kc_audit` (migration 12) : triggers qui refusent `UPDATE`/`DELETE`, chaînage sha-256, vérification de la chaîne ; `GET /api/keycloak/audit` réservé à l'administrateur Keycloak ; panneau Plan : bouton « Appliquer » (mode écriture seulement, saisie des 8 premiers caractères de l'empreinte, case « confirmation forte » au-delà de 10 changements).
+
+Garde-fous de `appliquer`, dans l'ordre : mode `ecriture` (défaut `lecture` : refus) → plan connu par son empreinte → non expiré (15 min) → jamais appliqué → **recalcul à l'instant, empreinte identique** (sinon `plan_perime`, le nouveau plan est gardé pour relecture) → seuil (`validation_supplementaire.clients_modifies_plus_de`, défaut 10) sans confirmation forte = refus → audit « tentative » → **relecture et reclassement du client avant chaque écriture** → écriture → audit « ok » ou « echec » ; le premier échec arrête tout, le plan n'est pas consommé (le recalcul suivant dit ce qui reste).
+
+Décisions et limites :
+1. Rôle inscrit à l'audit : « operateur-keycloak » (la pipeline ne connaît pas le rôle exact, contrôlé à l'admission) ; l'adresse IP et `run_id` ne sont pas encore journalisés.
+2. `kc_plans` (persistance des plans) n'est pas créée : le dernier plan vit en mémoire ; un redémarrage l'invalide (il faut recalculer, ce qui est le comportement sûr).
+3. Pas de suppression, pas de rôles de client ni de mappers (le plan ne les compare pas encore) : étapes suivantes.
+4. **Non vérifié** : comportement de Keycloak 26.8 sur `POST`/`PUT` (champs refusés, `attributes` fusionnés ou remplacés, PKCE) — à vérifier dans un Keycloak jetable (étape 0 de l'étude) avant tout `DEPLOYER_KEYCLOAK_MODE=ecriture` ; et le palier d'écriture (`manage-clients`) n'est pas accordé au client d'accès actuel de façon voulue (voir §9).
+

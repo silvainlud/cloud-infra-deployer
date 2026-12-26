@@ -27,6 +27,7 @@ export interface DeclarationKeycloak { fichier: string; id: string; realm: strin
 export type ActionPlan = "creer" | "mettre_a_jour" | "conforme" | "adoption_requise" | "refuse";
 export interface LignePlan { realm: string; client_id: string; id: string; fichier: string; action: ActionPlan; raison: string | null; ecarts: { champ: string; actuel: string; voulu: string }[] }
 export interface PlanKeycloak { lignes: LignePlan[]; empreinte: string; cree_a: string; expire_a: string }
+export interface EntreeAuditKeycloak { id: number; at: string; acteur: string; role: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; hash: string }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string }
 
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
@@ -75,6 +76,10 @@ export const keycloakApi = {
   ajouterAuBrouillon: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
   /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */
   planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
+  /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */
+  appliquer: (empreinte: string, confirmation_forte: boolean) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte }),
+  /** Journal d'audit (administrateur Keycloak) et état de la chaîne de hachage. */
+  audit: () => request<{ entrees: EntreeAuditKeycloak[]; chaine: { intacte: boolean; premiere_alteree?: number } }>("/api/keycloak/audit"),
   /** Suivi du brouillon : aperçu du diff, publication possible, dernière pull request ; `fichiers` = brouillons en attente. */
   brouillon: () => request<{ suivi: ConformiteTracking; fichiers: { fichier: string; liens: string[]; par: string; le: string }[] }>("/api/keycloak/brouillon"),
   retirerBrouillon: (fichier: string) => runTask<{ fichier: string }>("keycloak-lien-retrait", { fichier }),
