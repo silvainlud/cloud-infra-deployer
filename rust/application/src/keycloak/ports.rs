@@ -157,3 +157,12 @@ pub trait CoolifyVariables: Send + Sync {
         secret: bool,
     ) -> Result<(), KeycloakError>;
 }
+
+/// Persistance du dernier plan (un seul) et de l'empreinte du dernier plan appliqué : survit à un redémarrage.
+pub trait PlanStore: Send + Sync {
+    fn charger(
+        &self,
+    ) -> Result<Option<(deployer_domain::keycloak::Plan, Option<String>)>, AppError>;
+    fn enregistrer(&self, plan: &deployer_domain::keycloak::Plan) -> Result<(), AppError>;
+    fn marquer_applique(&self, empreinte: &str) -> Result<(), AppError>;
+}

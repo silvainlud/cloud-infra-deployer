@@ -10,6 +10,7 @@ mod service;
 pub use drafts::KeycloakLinkDrafts;
 pub use fake::{
     FakeConfigSource, FakeCoolifyVariables, FakeKeycloak, FakeSecrets, FakeWriter, MemAudit,
+    MemPlanStore,
 };
 pub use pipelines::{
     KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
@@ -18,7 +19,7 @@ pub use pipelines::{
 };
 pub use ports::{
     AuditStore, ConfigSource, Constat, CoolifyVariables, EtatVariable, KeycloakConfig,
-    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, RessourceCoolify,
-    StackDeclaration,
+    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, PlanStore,
+    RessourceCoolify, StackDeclaration,
 };
 pub use service::{KeycloakService, LienError, LienPrepare, LigneVariable};

@@ -224,3 +224,31 @@ impl CoolifyVariables for FakeCoolifyVariables {
         Ok(())
     }
 }
+
+/// Persistance de plan en mémoire (partageable entre deux services pour simuler un redémarrage).
+#[derive(Default)]
+pub struct MemPlanStore(pub Mutex<Option<(deployer_domain::keycloak::Plan, Option<String>)>>);
+
+impl PlanStore for MemPlanStore {
+    fn charger(
+        &self,
+    ) -> Result<Option<(deployer_domain::keycloak::Plan, Option<String>)>, AppError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn enregistrer(&self, plan: &deployer_domain::keycloak::Plan) -> Result<(), AppError> {
+        let mut g = self.0.lock().unwrap();
+        let applique = g
+            .as_ref()
+            .and_then(|(p, a)| (p.empreinte == plan.empreinte).then(|| a.clone()).flatten());
+        *g = Some((plan.clone(), applique));
+        Ok(())
+    }
+    fn marquer_applique(&self, empreinte: &str) -> Result<(), AppError> {
+        if let Some((p, a)) = self.0.lock().unwrap().as_mut() {
+            if p.empreinte == empreinte {
+                *a = Some(empreinte.into());
+            }
+        }
+        Ok(())
+    }
+}

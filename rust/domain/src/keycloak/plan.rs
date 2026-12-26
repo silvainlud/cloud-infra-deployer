@@ -6,7 +6,7 @@ use super::classify::{classify, Classe, Declarations, Declare, Protections};
 use super::observed::ClientObserve;
 use super::{ClientDecl, Profil};
 use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -54,7 +54,7 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     /// Le client n'existe pas dans Keycloak.
@@ -67,14 +67,14 @@ pub enum Action {
     Refuse,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ecart {
     pub champ: String,
     pub actuel: String,
     pub voulu: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LignePlan {
     pub realm: String,
     pub client_id: String,
@@ -85,7 +85,7 @@ pub struct LignePlan {
     pub ecarts: Vec<Ecart>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     pub lignes: Vec<LignePlan>,
     /// sha-256 (hex) des lignes canoniques.

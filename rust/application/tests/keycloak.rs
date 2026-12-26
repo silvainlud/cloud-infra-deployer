@@ -714,3 +714,29 @@ async fn un_secret_illisible_ne_fait_jamais_dire_que_la_variable_est_absente() {
     assert_eq!(a.etat, EtatVariable::Absent);
     assert!(!format!("{v:?}").contains(SECRET_TEST));
 }
+
+#[tokio::test]
+async fn le_plan_et_son_etat_applique_survivent_a_un_redemarrage() {
+    let store = Arc::new(MemPlanStore::default());
+    let e = prepare(Mode::Ecriture);
+    let service = e.service.avec_persistance(store.clone());
+    let p = service.planifier().await.unwrap();
+    assert_eq!(store.charger().unwrap().unwrap().0.empreinte, p.empreinte);
+    // « redémarrage » : un nouveau service relit le plan ; il peut l'appliquer, une seule fois
+    let e2 = prepare(Mode::Ecriture);
+    let redemarre = e2.service.avec_persistance(store.clone());
+    assert_eq!(redemarre.dernier_plan().unwrap().empreinte, p.empreinte);
+    assert!(redemarre
+        .appliquer(&p.empreinte, false, "x", "op")
+        .await
+        .is_ok());
+    let e3 = prepare(Mode::Ecriture);
+    let encore = e3.service.avec_persistance(store);
+    assert_eq!(
+        encore
+            .appliquer(&p.empreinte, false, "x", "op")
+            .await
+            .unwrap_err(),
+        LienError::PlanDejaApplique
+    );
+}

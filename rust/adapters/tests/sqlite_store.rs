@@ -120,13 +120,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 12);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 12);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 13);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 13);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 12);
+    assert_eq!(n, 13);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -154,7 +154,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 12);
+    assert_eq!(db.schema_version().unwrap(), 13);
     let store = SqliteRunStore::new(db);
     // Fusion des pipelines de déploiement : l'historique de la page Applications passe sous `deploiement`.
     let fusionne = store.get("ancien-deploiement").await.unwrap().unwrap();
@@ -329,7 +329,7 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 12);
+    assert_eq!(db.schema_version().unwrap(), 13);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }
@@ -478,4 +478,30 @@ fn kc_audit_est_append_only_chaine_et_detecte_l_alteration() {
         .unwrap();
     drop(conn);
     assert_eq!(audit.verifier().unwrap(), Err(2));
+}
+
+#[test]
+fn kc_plans_garde_le_dernier_plan_et_l_etat_applique_pour_la_meme_empreinte() {
+    use deployer_adapters::SqliteKcPlans;
+    use deployer_application::keycloak::PlanStore;
+    use deployer_domain::keycloak::{planifier, Declarations, Protections};
+    let dir = tempfile::tempdir().unwrap();
+    let db = SqliteDb::open(dir.path().join("d.db")).unwrap();
+    let s = SqliteKcPlans::new(db);
+    assert!(s.charger().unwrap().is_none());
+    let plan = planifier(
+        &[],
+        &Default::default(),
+        &Protections::default(),
+        chrono::Utc::now(),
+    );
+    let _ = Declarations::default();
+    s.enregistrer(&plan).unwrap();
+    s.marquer_applique(&plan.empreinte).unwrap();
+    let (p, a) = s.charger().unwrap().unwrap();
+    assert_eq!(p.empreinte, plan.empreinte);
+    assert_eq!(a.as_deref(), Some(plan.empreinte.as_str()));
+    // le même plan réenregistré garde l'état ; un autre plan l'efface
+    s.enregistrer(&plan).unwrap();
+    assert!(s.charger().unwrap().unwrap().1.is_some());
 }

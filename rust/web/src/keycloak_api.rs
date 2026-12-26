@@ -12,7 +12,8 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use deployer_adapters::{
-    CoolifyEnvs, FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteKcAudit, SqliteLinkDraftStore,
+    CoolifyEnvs, FsKeycloakConfig, HttpKeycloak, SqliteDb, SqliteKcAudit, SqliteKcPlans,
+    SqliteLinkDraftStore,
 };
 use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
@@ -74,6 +75,7 @@ pub fn build(
             Arc::new(SystemClock),
             vec![],
         )
+        .avec_persistance(Arc::new(SqliteKcPlans::new(db.clone())))
         .avec_ecriture(http.clone(), audit.clone())
         .avec_injection(
             http,

@@ -115,6 +115,7 @@ pub struct KeycloakService {
     applique: Mutex<Option<String>>,
     ecriture: Option<(Arc<dyn KeycloakWriter>, Arc<dyn AuditStore>)>,
     injection: Option<(Arc<dyn KeycloakSecrets>, Arc<dyn CoolifyVariables>)>,
+    plans: Option<Arc<dyn PlanStore>>,
     /// Délai de base entre deux essais d'écriture d'une variable (croissant) ; nul dans les tests.
     pub delai_reprise: std::time::Duration,
 }
@@ -140,6 +141,7 @@ impl KeycloakService {
             applique: Mutex::new(None),
             ecriture: None,
             injection: None,
+            plans: None,
             delai_reprise: std::time::Duration::from_secs(2),
         }
     }
@@ -152,6 +154,27 @@ impl KeycloakService {
     ) -> Self {
         self.ecriture = Some((writer, audit));
         self
+    }
+
+    /// Persiste le dernier plan : relu au démarrage (un plan expiré reste expiré), l'état « déjà appliqué » est conservé.
+    pub fn avec_persistance(self, store: Arc<dyn PlanStore>) -> Self {
+        if let Ok(Some((plan, applique))) = store.charger() {
+            *self.plan.lock().unwrap() = Some(plan);
+            *self.applique.lock().unwrap() = applique;
+        }
+        Self {
+            plans: Some(store),
+            ..self
+        }
+    }
+
+    fn garder_plan(&self, plan: &Plan) {
+        *self.plan.lock().unwrap() = Some(plan.clone());
+        if let Some(s) = &self.plans {
+            if let Err(e) = s.enregistrer(plan) {
+                tracing::warn!(error = %e, "plan Keycloak non persisté");
+            }
+        }
     }
 
     /// Monte l'injection des variables (étape 5) : lecture du secret d'un client géré et écriture dans les ressources Coolify.
@@ -329,7 +352,7 @@ impl KeycloakService {
     /// illisible n'est jamais contourné : erreur (validation) ou ligne refusée (realm).
     pub async fn planifier(&self) -> Result<Plan, LienError> {
         let c = self.calculer().await?;
-        *self.plan.lock().unwrap() = Some(c.plan.clone());
+        self.garder_plan(&c.plan);
         Ok(c.plan)
     }
 
@@ -424,7 +447,7 @@ impl KeycloakService {
         }
         let frais = self.calculer().await?;
         if frais.plan.empreinte != empreinte {
-            *self.plan.lock().unwrap() = Some(frais.plan);
+            self.garder_plan(&frais.plan);
             return Err(LienError::PlanPerime);
         }
         let n = frais.plan.changements();
@@ -560,6 +583,11 @@ impl KeycloakService {
             ))
             .map_err(interne)?;
         *self.applique.lock().unwrap() = Some(empreinte.into());
+        if let Some(s) = &self.plans {
+            if let Err(e) = s.marquer_applique(empreinte) {
+                tracing::warn!(error = %e, "état « appliqué » non persisté");
+            }
+        }
         Ok(faits)
     }
 
