@@ -35,14 +35,8 @@
 .ui-vide { border: 1px dashed color-mix(in oklab, var(--color-primary) 35%, var(--color-base-300)); border-radius: 1.25rem; background: radial-gradient(circle at 50% 0%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 65%); }
 .ui-vide-icone { background: color-mix(in oklab, var(--color-primary) 14%, var(--color-base-200)); color: color-mix(in oklab, var(--color-primary) 80%, var(--color-base-content)); box-shadow: 0 0 0 8px color-mix(in oklab, var(--color-primary) 7%, transparent); }
 
-/* Fil d'Ariane : liens et séparateurs assez contrastés dans les deux thèmes, page courante pleine. */
-.ui-ariane { color: color-mix(in oklab, var(--color-base-content) 78%, transparent); }
-.ui-ariane a { color: color-mix(in oklab, var(--color-primary) 60%, var(--color-base-content)); text-decoration: underline; text-underline-offset: 2px; }
-.ui-ariane a:hover { color: var(--color-base-content); }
+/* Fil d'Ariane : même rendu que le hero Keycloak (daisyUI breadcrumbs, lien puis page courante en gras) ; pas de teinte propre, donc le contraste suit le thème. */
 .ui-ariane [aria-current="page"] { color: var(--color-base-content); }
-
-/* Respiration entre sections : grands écarts entre blocs, écarts serrés (gap/space-y courts) à l'intérieur d'un bloc. */
-.ui-sections { display: flex; flex-direction: column; gap: 3rem; }
-.ui-grille-sections { display: grid; gap: 2.5rem 1.25rem; }
+.ui-ariane a { color: var(--color-base-content); }
 
 @media (prefers-reduced-motion: reduce) { .ui-entree { animation: none; } .ui-carte { transition: none; } .ui-carte:hover { transform: none; } }

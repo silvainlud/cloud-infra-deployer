@@ -1,5 +1,6 @@
 // Page « Exécutions » : la liste des tâches (GET /api/tasks) avec ses filtres. Tout l'état (filtres, tri, page) vit dans l'URL :
 // copier l'adresse suffit à partager la vue. Les lectures périodiques de l'état courant sont écartées sauf demande.
+import { PageHero } from "../components/PageHero";
 import { Check, History, Link2, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -113,13 +114,10 @@ export default function Executions() {
 
   return (
     <div className="space-y-4">
-      <div className="ui-hero flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3"><span className="ui-hero-icone" aria-hidden><History size={28} strokeWidth={1.75} /></span><h1 className="text-2xl font-bold tracking-tight">Exécutions</h1></div>
-        <div className="flex items-center gap-1">
+      <PageHero icon={History} titre="Exécutions" actions={<div className="flex items-center gap-1">
           <button className="btn btn-ghost btn-sm" onClick={copy} data-testid="copier-lien">{copied ? <Check size={16} /> : <Link2 size={16} />} {copied ? "Lien copié" : "Copier le lien"}</button>
           <button className="btn btn-ghost btn-sm" onClick={res.reload}><RefreshCw size={16} /> Actualiser</button>
-        </div>
-      </div>
+        </div>} />
 
       <section aria-label="Filtres" className="card bg-base-100 border border-base-300 ui-carte ui-neutre" data-testid="filtres">
         <div className="card-body p-4 gap-3">

@@ -1,6 +1,7 @@
 // Pages « Traefik » et « Crons » : dernières synchronisations reçues par le proxy de déploiement (lecture seule). Les crons n'ont plus
 // de route d'état : l'historique est la recherche de tâches `crons-synchronisation` (GET /api/tasks, résultat joint).
 import { Clock } from "lucide-react";
+import { PageHero } from "../components/PageHero";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { fmtDate } from "../format";
@@ -29,7 +30,7 @@ export function CronsPage() {
   if (!v.data) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-4">
-      <header className="ui-hero flex items-center gap-4"><div className="ui-hero-icone" aria-hidden><Clock size={28} strokeWidth={1.75} /></div><h1 className="text-2xl font-bold tracking-tight">Crons</h1></header>
+      <PageHero icon={Clock} titre="Crons" />
       {(
         <div className="overflow-x-auto bg-base-100 border border-base-300 rounded-box">
           <table className="table">

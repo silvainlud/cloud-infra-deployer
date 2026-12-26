@@ -1,5 +1,6 @@
 import { CheckCircle2, CircleHelp, Clock, Database, ExternalLink, FolderArchive, History, Info, Loader2, Network, PauseCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, X, XCircle } from "lucide-react";
 import { useFilAriane } from "../components/FilAriane";
+import { PageHero } from "../components/PageHero";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -584,14 +585,12 @@ export default function Backups({ me }: { me: Me }) {
   const orphans = view.orphelins ?? [];
   return (
     <div className="space-y-4">
-      <div className="ui-hero flex flex-wrap items-center gap-x-5 gap-y-2">
-        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-3"><span className="ui-hero-icone" aria-hidden><FolderArchive size={28} strokeWidth={1.75} /></span>Sauvegardes</h1>
-        <div className="flex flex-wrap gap-1.5"><ToolChip name="Databasus" reach={view.tools.databasus} why={why.databasus} /><ToolChip name="Zerobyte" reach={view.tools.zerobyte} why={why.zerobyte} /><ToolChip name="Healthchecks" reach={view.tools.healthchecks} why={why.healthchecks} /></div>
-        <div className="ml-auto flex items-center gap-3">
-          <span className="text-xs text-base-content/50">Mis à jour {ago(view.generated_at)}</span>
+      <PageHero icon={FolderArchive} titre="Sauvegardes" actions={<>
+          <span className="text-xs text-base-content/70">Mis à jour {ago(view.generated_at)}</span>
           <button className="btn btn-ghost btn-sm btn-square" onClick={() => data.reload()} aria-label="Actualiser"><RefreshCw size={15} /></button>
-        </div>
-      </div>
+        </>}>
+        <div className="flex flex-wrap gap-1.5"><ToolChip name="Databasus" reach={view.tools.databasus} why={why.databasus} /><ToolChip name="Zerobyte" reach={view.tools.zerobyte} why={why.zerobyte} /><ToolChip name="Healthchecks" reach={view.tools.healthchecks} why={why.healthchecks} /></div>
+      </PageHero>
 
       {view.jobs_error && <div role="alert" className="alert alert-soft alert-error py-2 text-sm"><XCircle size={16} />jobs.yaml inutilisable : {view.jobs_error}</div>}
       {down.length > 0 && (

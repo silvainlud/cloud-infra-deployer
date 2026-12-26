@@ -1,4 +1,5 @@
 import { ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
+import { PageHero } from "../components/PageHero";
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
@@ -153,10 +154,7 @@ export default function RunDetail({ me }: { me: Me }) {
   if (!r) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-6">
-      <div className="ui-hero flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold tracking-tight font-mono">{r.id}</h1>
-        <StatusBadge status={r.status} reprise={!!r.resume} />
-      </div>
+      <PageHero icon={Workflow} titre={<span className="font-mono">{r.id}</span>}><StatusBadge status={r.status} reprise={!!r.resume} /></PageHero>
       <Notices r={r} me={me} />
       <div className="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300 w-full">
         <div className="stat"><div className="stat-title">Pipeline</div><div className="stat-value text-lg">{r.pipeline}</div></div>
