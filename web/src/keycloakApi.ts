@@ -34,6 +34,8 @@ export interface LigneVariable { realm: string; client_id: string; ressource: st
 export interface EntreeAuditKeycloak { id: number; at: string; acteur: string; role: string; action: string; realm: string; client_id: string; diff_redige: string; resultat: string; plan: string; hash: string }
 export interface LigneRapport { section: string; origine: "repris" | "deduit" | "non_repris"; detail: string }
 export interface FicheClient { realm: string; client_id: string; lue: boolean; entree: string; rapport: LigneRapport[] }
+export interface ImpactSuppression { realm: string; client_id: string; nom: string | null; actif: boolean; redirections: string[]; fiche: FicheClient; variables: string[]; delai_minimal_s: number; valide_minutes: number }
+export interface ConfirmationSuppression { client_id: string; realm: string; comprend: boolean }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string; rapport: LigneRapport[] }
 
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
@@ -94,7 +96,9 @@ export const keycloakApi = {
   injecter: (lignes?: string[]) => runTask<{ ecrites: string[] }>("keycloak-injection", lignes ? { lignes } : {}),
   /** Tâches `keycloak-adoption` / `keycloak-suppression` (administrateur, mode écriture, connexion récente). */
   adopter: (realm: string, client_id: string) => runTask<{ realm: string; client_id: string }>("keycloak-adoption", { realm, client_id }),
-  supprimer: (realm: string, client_id: string, confirmation: string) => runTask<{ realm: string; client_id: string }>("keycloak-suppression", { realm, client_id, confirmation }),
+  /** Suppression en deux temps, tout revérifié par le serveur : préparation (impact, démarre le délai minimal) puis suppression (client_id et realm retapés, case cochée). */
+  preparerSuppression: (realm: string, client_id: string) => runTask<{ impact: ImpactSuppression }>("keycloak-suppression-preparation", { realm, client_id }).then((r) => r.impact),
+  supprimer: (realm: string, client_id: string, c: ConfirmationSuppression) => runTask<{ realm: string; client_id: string }>("keycloak-suppression", { realm, client_id, confirmation: c.client_id, confirmation_realm: c.realm, comprend: c.comprend }),
   /** Journal d'audit (administrateur Keycloak) et état de la chaîne de hachage. */
   audit: () => request<{ entrees: EntreeAuditKeycloak[]; chaine: { intacte: boolean; premiere_alteree?: number } }>("/api/keycloak/audit"),
   /** Suivi du brouillon : aperçu du diff, publication possible, dernière pull request ; `fichiers` = brouillons en attente. */
