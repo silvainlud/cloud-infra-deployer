@@ -120,7 +120,7 @@ Les listes 1 et 2 sont **dans le code** (constantes + tests) ; le fichier de con
 
 ### 5.3 Seuils de validation supplémentaire et garde-fous globaux
 
-- **Pas de plafond bloquant** (décision du 26/12) : un seuil dépassé ne refuse pas l'exécution, il exige une **validation supplémentaire de l'utilisateur** (saisie du nombre exact d'opérations annoncé dans le plan + ré-authentification récente, comme pour une action destructrice). Seuils par défaut : plus de 10 clients touchés, ou au moins 1 suppression. Le seuil se règle dans le fichier central ; il ne peut qu'ajouter des validations, jamais en retirer ; le plan affiche explicitement quel seuil est dépassé et pourquoi.
+- **Pas de plafond bloquant** (décision du 26/12) : un seuil dépassé ne refuse pas l'exécution, il exige une **validation supplémentaire explicite de l'utilisateur** : second écran de confirmation avec la liste récapitulative des changements, saisie d'un mot de confirmation et ré-authentification récente (§8.2). Seuils par défaut : plus de 10 clients modifiés, ou plus d'1 suppression, dans une exécution. Le seuil se règle dans le fichier central ; il ne peut qu'ajouter des validations, jamais en retirer ; le plan affiche explicitement quel seuil est dépassé et pourquoi.
 - Un client « critique » (`confirmation_forte: true` dans le fichier central, ou tout client dont l'adoption touche `redirectUris`) exige la double confirmation (§8.2).
 - Interdits par politique, refusés au **plan** (pas seulement à l'application) : redirect URI avec `*` hors dernier segment de chemin, `webOrigins: ["*"]`, `implicitFlowEnabled`, `directAccessGrantsEnabled` (sauf `autorise: [direct_access]` explicite dans le fichier central), client public sans PKCE S256, `serviceAccountsEnabled` avec rôles `realm-management`, `fullScopeAllowed: true` sur un client confidentiel qui expose des rôles (décision à confirmer), redirections `http://` hors localhost.
 
@@ -305,6 +305,7 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 
 - **Application d'un plan** : l'interface affiche le diff rédigé, le commit du clone lu, l'empreinte ; l'utilisateur confirme ; le serveur recalcule le plan sur l'état vivant et **refuse si l'empreinte a changé** (`409 plan_perime`).
 - **Actions destructrices** (suppression, rotation de secret, adoption d'un client critique) : saisir le `client_id` pour confirmer + **ré-authentification récente** (`prompt=login`/`max_age` ≤ 5 min, vérifié dans le jeton d'identité) ; en-tête `X-Requested-With: deployer` comme les autres actions.
+- **Au-delà des seuils (§5.3)** : plus de 10 clients modifiés ou plus d'1 suppression dans une exécution ne sont pas refusés mais exigent une **validation supplémentaire** : second écran avec la liste récapitulative des changements, saisie d'un mot de confirmation, ré-authentification récente. Le serveur exige la preuve de cette validation (jeton lié à l'empreinte du plan) et **refuse l'application sans elle** (`403 validation_supplementaire_requise`).
 - **Pas de suppression** d'un client qui porte des rôles encore affectés à des utilisateurs sans alerte rouge ; après suppression, la variable Coolify liée n'est **pas** effacée (affichée comme « secret orphelin »).
 - **Verrou** : une seule tâche Keycloak à la fois (verrou à bail comme les sauvegardes), seuils de validation supplémentaire du §5.3.
 - Option à décider (§13) : **deux personnes** pour les actions critiques (inutile tant que l'utilisateur est seul).
@@ -421,7 +422,7 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 3. **Configuration et plan** : schéma JSON, `valider-keycloak`, expansion des profils/mappers, `keycloak-plan` (diff rédigé, sans écriture), écran de plan. Toujours `MODE=lecture`.
 4. **Écriture clients** (palier P1) : création/mise à jour de clients, rôles de client, mappers pour les clients **créés par le deployer** (nouveaux, pas existants) ; audit append-only ; `MODE=ecriture` activé réalm par realm.
 5. **Secrets → Coolify** : écriture, état ok/divergent/absent, rotation explicite.
-6. **Adoption des existants, suppression** : adoption (`dozzle`, `bield`, hub…) en deux temps (liaison → plan sans effet → adoption), suppression des non liés, ré-authentification récente.
+6. **Adoption des existants, suppression** : adoption (`dozzle`, `bield`, hub…) en deux temps (liaison → plan sans effet → adoption), suppression des non liés, ré-authentification récente, validation supplémentaire au-delà des seuils (§5.3, §8.2).
 7. **Durcissement** : `private_key_jwt`, restriction réseau, FGAP v2, alerte de dérive des clients système, tests de mutation et de non-fuite, revue de menaces.
 
 Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont aucun effet d'écriture sur Keycloak.
@@ -448,10 +449,10 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 ## 14. Tests prévus (à écrire avec les étapes)
 
 - **Domaine** : `classify` (propriété : tout client intégré est `systeme` ; un client `systeme` n'est jamais accepté par le port d'écriture) ; validation du schéma (interdits §5.3, champs inconnus) ; expansion des profils ; diff stable et rédigé.
-- **Application** : faux Keycloak enregistrant tous les appels — jamais d'appel d'écriture sur un client système, jamais plus d'écritures que le plan annoncé, aucun dépassement de seuil sans validation supplémentaire, plan périmé refusé, mode `lecture` = zéro écriture.
+- **Application** : faux Keycloak enregistrant tous les appels — jamais d'appel d'écriture sur un client système, jamais plus d'écritures que le plan annoncé, au-delà du seuil, l'application exige la validation supplémentaire et **refuse sans elle** (et la refuse si l'empreinte du plan a changé), plan périmé refusé, mode `lecture` = zéro écriture.
 - **Sécurité** : routeur 8081 sans pipelines Keycloak ; origine `github`/`schedule` refusée ; la sortie de l'API, les traces, le rapport, la base et les messages d'erreur ne contiennent aucune valeur de secret (jeu de secrets sentinelles recherché partout) ; audit append-only.
 - **Contrat** : Keycloak 26.8.2 en conteneur (CI) : paliers de rôles du §9.2, FGAP v2, 403 sur `/users`, comportement de `manage-clients`.
-- **Interface** (Playwright, mocks comme les pages existantes) : onglet Système sans bouton ; non liés : lier/supprimer ; secret jamais dans le DOM ; confirmation par saisie.
+- **Interface** (Playwright, mocks comme les pages existantes) : onglet Système sans bouton ; non liés : lier/supprimer ; secret jamais dans le DOM ; confirmation par saisie ; au-delà du seuil, second écran récapitulatif + mot de confirmation, sans lesquels le bouton d'application reste inactif.
 
 ## 15. Ce qui n'est pas dans cette étude
 
