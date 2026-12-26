@@ -368,6 +368,115 @@ fn one(
     rep
 }
 
+/// Ressource Coolify proposée dans la liste de choix de l'interface (jamais de jeton ni de valeur secrète).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub equipe: String,
+    pub uuid: String,
+    pub nom: String,
+    #[serde(rename = "type")]
+    pub type_: &'static str,
+    pub serveur: Option<String>,
+    pub projet: Option<String>,
+    pub environnement: Option<String>,
+    /// Stack qui pointe déjà vers cette ressource dans un `.coolify.yaml`.
+    pub liee_a: Option<String>,
+}
+
+/// Toutes les ressources Coolify lisibles, avec la stack qui les utilise déjà.
+pub fn choices(files: &[LinkFile], inv: &ObservedInventory) -> Vec<Choice> {
+    let mut used: Vec<(String, String)> = vec![];
+    for f in files {
+        if let Ok(d) = LinkDoc::parse(&f.text) {
+            for (k, r) in &d.ressources {
+                let stack = if k == "." {
+                    f.dir.clone()
+                } else {
+                    format!("{}/{k}", f.dir)
+                };
+                used.push((r.uuid.clone(), stack));
+            }
+        }
+    }
+    let mut out: Vec<Choice> = inv
+        .resources
+        .iter()
+        .map(|o| Choice {
+            equipe: o.team.clone(),
+            uuid: o.uuid.clone(),
+            nom: o.name.clone(),
+            type_: kind_str(o.kind),
+            serveur: o.server.clone(),
+            projet: o.project.as_ref().map(|p| p.nom.clone()),
+            environnement: o.environment.as_ref().map(|e| e.nom.clone()),
+            liee_a: used
+                .iter()
+                .find(|(u, _)| u == &o.uuid)
+                .map(|(_, s)| s.clone()),
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.equipe, &a.nom, &a.uuid).cmp(&(&b.equipe, &b.nom, &b.uuid)));
+    out
+}
+
+/// Correction pour une ressource choisie à la main (équipe + uuid), comme la sélection de l'outil local `coolify-lien.py lier`.
+/// `Ok(None)` : le fichier est déjà tel que le choix l'écrirait.
+pub fn propose_choice(
+    stack: &StackInput,
+    files: &[LinkFile],
+    inv: &ObservedInventory,
+    team: &str,
+    uuid: &str,
+) -> Result<Option<Proposition>, String> {
+    let o = inv
+        .resources
+        .iter()
+        .find(|o| o.team == team && o.uuid == uuid)
+        .ok_or_else(|| format!("ressource {uuid} introuvable dans l'équipe Coolify « {team} »"))?;
+    let parent = stack.path.rsplit_once('/').map(|(p, _)| p);
+    let (file, key) = match files.iter().find(|f| f.dir == stack.path) {
+        Some(f) => (Some(f), ".".to_string()),
+        None => (
+            parent.and_then(|p| files.iter().find(|f| f.dir == p)),
+            stack
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        ),
+    };
+    let doc = match file.map(|f| LinkDoc::parse(&f.text)) {
+        Some(Err(e)) => return Err(e),
+        Some(Ok(d)) => Some(d),
+        None => None,
+    };
+    if let Some(d) = &doc {
+        if d.coolify != team {
+            return Err(format!(
+                "le fichier concerne l'équipe « {} » : une ressource de l'équipe « {team} » ne peut pas y figurer",
+                d.coolify
+            ));
+        }
+    } else if o.project.is_none() || o.environment.is_none() {
+        return Err("Coolify ne donne pas le projet ou l'environnement de cette ressource : impossible de créer le fichier".into());
+    }
+    if let Some(other) = files.iter().find_map(|f| {
+        let d = LinkDoc::parse(&f.text).ok()?;
+        d.ressources.iter().find_map(|(k, r)| {
+            let s = if k == "." {
+                f.dir.clone()
+            } else {
+                format!("{}/{k}", f.dir)
+            };
+            (r.uuid == uuid && s != stack.path).then_some(s)
+        })
+    }) {
+        return Err(format!("cette ressource est déjà liée à la stack {other}"));
+    }
+    Ok(build(stack, file, doc.as_ref(), &key, o, &[]))
+}
+
 fn best(c: &[(u32, Candidate)]) -> Option<&Candidate> {
     let first = c.first()?;
     let second_score = c.get(1).map(|x| x.0).unwrap_or(0);
@@ -716,5 +825,59 @@ mod tests {
             .anomalies
             .iter()
             .any(|a| a.code == "serveur-different-du-dossier"));
+    }
+
+    #[test]
+    fn a_hand_picked_resource_writes_the_same_file_as_an_automatic_match() {
+        let i = inv(vec![
+            obs("projet", "uuid-a-00001", "x", None, None),
+            obs("projet", "uuid-b-00001", "y", None, None),
+        ]);
+        let st = stack("project/s");
+        let p = propose_choice(&st, &[], &i, "projet", "uuid-b-00001")
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.fichier, "src/project/s/.coolify.yaml");
+        assert!(
+            p.avant.is_none()
+                && p.apres
+                    .contains("{ uuid: uuid-b-00001, type: application, nom: y }")
+        );
+        assert_eq!(LinkDoc::parse(&p.apres).unwrap().coolify, "projet");
+        assert!(propose_choice(&st, &[], &i, "projet", "inconnu").is_err());
+    }
+
+    #[test]
+    fn a_hand_picked_resource_must_be_in_the_team_of_the_file_and_free() {
+        let i = inv(vec![
+            obs("projet", "uuid-a-00001", "x", None, None),
+            obs("infra", "uuid-b-00001", "y", None, None),
+        ]);
+        let f = file(
+            "project",
+            "projet",
+            "  hub: { uuid: uuid-a-00001, type: application, nom: x }\n",
+        );
+        let st = stack("project/s");
+        let e = propose_choice(&st, &[f.clone()], &i, "infra", "uuid-b-00001").unwrap_err();
+        assert!(e.contains("équipe"));
+        let e = propose_choice(&st, &[f], &i, "projet", "uuid-a-00001").unwrap_err();
+        assert!(e.contains("project/hub"));
+    }
+
+    #[test]
+    fn the_choice_list_names_the_stack_that_already_uses_each_resource() {
+        let i = inv(vec![
+            obs("projet", "uuid-a-00001", "x", None, None),
+            obs("projet", "uuid-b-00001", "y", None, None),
+        ]);
+        let f = file(
+            "project",
+            "projet",
+            "  hub: { uuid: uuid-a-00001, type: application, nom: x }\n",
+        );
+        let c = choices(&[f], &i);
+        assert_eq!(c[0].liee_a.as_deref(), Some("project/hub"));
+        assert!(c[1].liee_a.is_none());
     }
 }

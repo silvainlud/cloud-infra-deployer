@@ -76,6 +76,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             r=RES['t']; return s.j({'id':'task-pr','pipeline':'conformite-pull-request','statut':'failed' if 'erreur' in r else 'succeeded','termine':True,'resultat':r})
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='viewer' else 'operator'})
         if s.path=='/api/conformite': return s.j(tracking())
+        if s.path=='/api/conformite/coolify/ressources': return s.j({'ressources':[
+            {'equipe':'infra','uuid':'nbwg3pgawe6jivmv6zgwuftw','nom':'immich','type':'application','serveur':'data2','projet':'Immich','environnement':'production','liee_a':'data2/immich'},
+            {'equipe':'infra','uuid':'uuid-libre-001','nom':'libre','type':'service','serveur':'data2','projet':'Divers','environnement':'production','liee_a':None}],'equipes_illisibles':{}})
+        if s.path.startswith('/api/conformite/coolify/apercu?'):
+            return s.j({'fichier':'src/data2/immich/.coolify.yaml','avant':HUB,'apres':HUB.replace('uuid-hub-0001','uuid-libre-001'),'explication':'aligner l\'entrée « . » sur la ressource Coolify « libre »'})
         if s.path=='/api/conformite/coolify': return s.j(view())
         if s.path=='/api/confirmations': return s.j(CONF)
         if s.path=='/_calls': return s.j({'calls':CALLS})

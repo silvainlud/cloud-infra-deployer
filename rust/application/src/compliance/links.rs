@@ -4,7 +4,8 @@ use crate::{AppError, Clock, CoolifyReader, InfraRepo};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use deployer_domain::coolify_link::{
-    analyse, LinkDoc, LinkFile, LinkState, StackInput, StackReport,
+    analyse, choices, propose_choice, Choice, LinkDoc, LinkFile, LinkState, Proposition,
+    StackInput, StackReport,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,6 +126,7 @@ impl LinksService {
                 .filter_map(|f| LinkDoc::parse(&f.text).ok())
                 .map(|d| d.coolify),
         );
+        teams.extend(self.coolify.teams());
         let teams: Vec<String> = teams.into_iter().collect();
         let observed = self.coolify.observed(&teams).await;
         Ok(Snapshot {
@@ -198,19 +200,23 @@ impl LinksService {
         })
     }
 
-    /// Ajoute au brouillon la correction proposée pour une stack (les corrections déjà au brouillon sur le même fichier se cumulent).
-    pub async fn draft_add(&self, stack: &str, by: &str) -> Result<(), AppError> {
-        let snap = self.snapshot().await?;
+    /// Correction pour une stack : celle que l'analyse propose, ou celle de la ressource choisie à la main (`choix` = équipe, uuid).
+    /// Les corrections déjà au brouillon sur le même fichier sont prises en compte (une seconde stack s'y ajoute à la première).
+    async fn proposal(
+        &self,
+        snap: &Snapshot,
+        live: &[(LinkDraft, DraftState)],
+        stack: &str,
+        choix: Option<(&str, &str)>,
+    ) -> Result<Proposition, AppError> {
         let input = snap
             .stacks
             .iter()
             .find(|s| s.path == stack)
             .ok_or_else(|| AppError::NotFound(format!("stack {stack}")))?
             .clone();
-        let live = self.drafts(&snap.files)?;
-        // Le fichier tel qu'il serait avec le brouillon : une seconde stack de la famille s'ajoute à la première.
         let mut files = snap.files.clone();
-        for (d, s) in &live {
+        for (d, s) in live {
             if *s != DraftState::EnAttente {
                 continue;
             }
@@ -227,10 +233,50 @@ impl LinksService {
                 });
             }
         }
-        let report = analyse(&[input], &files, &snap.observed).remove(0);
-        let p = report
-            .proposition
-            .ok_or_else(|| AppError::Other(format!("aucune correction à proposer pour {stack} (ambiguïté, ressource introuvable ou déjà au brouillon)")))?;
+        match choix {
+            Some((team, uuid)) => propose_choice(&input, &files, &snap.observed, team, uuid)
+                .map_err(AppError::Other)?
+                .ok_or_else(|| {
+                    AppError::Other(format!("{stack} est déjà liée à cette ressource"))
+                }),
+            None => analyse(&[input], &files, &snap.observed)
+                .remove(0)
+                .proposition
+                .ok_or_else(|| AppError::Other(format!("aucune correction à proposer pour {stack} (ambiguïté, ressource introuvable ou déjà au brouillon)"))),
+        }
+    }
+
+    /// Ressources Coolify proposées dans la liste de choix (aucun jeton, aucune valeur secrète).
+    pub async fn resources(&self) -> Result<(Vec<Choice>, BTreeMap<String, String>), AppError> {
+        let snap = self.snapshot().await?;
+        Ok((
+            choices(&snap.files, &snap.observed),
+            snap.observed.unreachable,
+        ))
+    }
+
+    /// Aperçu de la correction qu'écrirait le choix d'une ressource (rien n'est enregistré).
+    pub async fn preview(
+        &self,
+        stack: &str,
+        team: &str,
+        uuid: &str,
+    ) -> Result<Proposition, AppError> {
+        let snap = self.snapshot().await?;
+        let live = self.drafts(&snap.files)?;
+        self.proposal(&snap, &live, stack, Some((team, uuid))).await
+    }
+
+    /// Ajoute au brouillon la correction proposée pour une stack, ou celle de la ressource choisie (équipe, uuid).
+    pub async fn draft_add(
+        &self,
+        stack: &str,
+        by: &str,
+        choix: Option<(&str, &str)>,
+    ) -> Result<(), AppError> {
+        let snap = self.snapshot().await?;
+        let live = self.drafts(&snap.files)?;
+        let p = self.proposal(&snap, &live, stack, choix).await?;
         LinkDoc::parse(&p.apres)
             .map_err(|e| AppError::Other(format!("correction invalide : {e}")))?;
         let existing = live
@@ -241,7 +287,9 @@ impl LinksService {
             .as_ref()
             .map(|d| d.stacks.clone())
             .unwrap_or_default();
-        stacks.push(stack.to_string());
+        if !stacks.iter().any(|s| s == stack) {
+            stacks.push(stack.to_string());
+        }
         let mut explications = existing
             .as_ref()
             .map(|d| d.explications.clone())

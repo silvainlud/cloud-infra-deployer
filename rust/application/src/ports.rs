@@ -38,6 +38,10 @@ pub trait RepoSync: Send + Sync {
 /// Ne renvoie jamais d'erreur globale : une équipe illisible est consignée dans `unreachable`.
 #[async_trait]
 pub trait CoolifyReader: Send + Sync {
+    /// Équipes dont l'accès est configuré (jetons côté serveur uniquement) : sert à lister les ressources à lier.
+    fn teams(&self) -> Vec<String> {
+        vec![]
+    }
     async fn inventory(&self, teams: &[String]) -> CoolifyInventory;
     /// Ressources avec Base Directory, serveur, projet et environnement (contrôle des `.coolify.yaml`). Lecture seule.
     async fn observed(&self, teams: &[String]) -> deployer_domain::coolify_link::ObservedInventory {

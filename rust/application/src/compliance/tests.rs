@@ -172,7 +172,7 @@ async fn the_overview_marks_the_missing_link_and_proposes_nothing_until_asked() 
 async fn one_pull_request_carries_every_source_and_marks_them_proposed() {
     let w = world(FakePullRequests::default());
     w.links
-        .draft_add("project/deployer/ui", "alice")
+        .draft_add("project/deployer/ui", "alice", None)
         .await
         .unwrap();
     let item = w.conf.overview().await.unwrap().elements[0].item.id.clone();
@@ -222,7 +222,7 @@ async fn one_pull_request_carries_every_source_and_marks_them_proposed() {
 async fn a_merged_draft_disappears_and_a_changed_file_makes_it_obsolete() {
     let w = world(FakePullRequests::default());
     w.links
-        .draft_add("project/deployer/ui", "alice")
+        .draft_add("project/deployer/ui", "alice", None)
         .await
         .unwrap();
     // le fichier change dans le dépôt avant la proposition : brouillon obsolète, source bloquante
@@ -249,7 +249,7 @@ async fn a_merged_draft_disappears_and_a_changed_file_makes_it_obsolete() {
         .unwrap()
         .retain(|f| f.dir != "project/deployer/ui");
     w.links
-        .draft_add("project/deployer/ui", "alice")
+        .draft_add("project/deployer/ui", "alice", None)
         .await
         .unwrap();
     w.compliance.propose("alice").await.unwrap();
@@ -270,7 +270,10 @@ async fn nothing_pending_or_no_token_blocks_the_proposal_with_a_reason() {
         matches!(w.compliance.propose("a").await, Err(ProposeError::Refused(m)) if m.contains("aucun changement"))
     );
     let w = world(FakePullRequests::unavailable());
-    w.links.draft_add("project/deployer/ui", "a").await.unwrap();
+    w.links
+        .draft_add("project/deployer/ui", "a", None)
+        .await
+        .unwrap();
     let t = w.compliance.tracking().await.unwrap();
     assert!(t
         .blocage
@@ -278,4 +281,51 @@ async fn nothing_pending_or_no_token_blocks_the_proposal_with_a_reason() {
         .unwrap()
         .contains("DEPLOY_GITHUB_TOKEN"));
     assert!(w.prs.proposals.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_hand_picked_resource_is_previewed_then_drafted_without_duplicating_the_stack() {
+    let w = world(FakePullRequests::default());
+    let (liste, _) = w.links.resources().await.unwrap();
+    assert_eq!(liste.len(), 2);
+    assert_eq!(
+        liste
+            .iter()
+            .find(|c| c.uuid == "uuid-hub-0001")
+            .unwrap()
+            .liee_a
+            .as_deref(),
+        Some("project/hub")
+    );
+    // Une ressource déjà liée à une autre stack est refusée ; une libre est prévisualisée sans rien enregistrer.
+    assert!(w
+        .links
+        .draft_add(
+            "project/deployer/ui",
+            "a",
+            Some(("projet", "uuid-hub-0001"))
+        )
+        .await
+        .is_err());
+    let p = w
+        .links
+        .preview("project/deployer/ui", "projet", "uuid-ui-00001")
+        .await
+        .unwrap();
+    assert!(p.apres.contains("uuid-ui-00001"));
+    assert!(w.links.drafts.list().unwrap().is_empty());
+    let choix = Some(("projet", "uuid-ui-00001"));
+    w.links
+        .draft_add("project/deployer/ui", "a", choix)
+        .await
+        .unwrap();
+    // Le même choix une seconde fois n'ajoute rien : le brouillon le contient déjà.
+    assert!(w
+        .links
+        .draft_add("project/deployer/ui", "a", choix)
+        .await
+        .is_err());
+    let d = w.links.drafts.list().unwrap();
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].stacks, vec!["project/deployer/ui".to_string()]);
 }

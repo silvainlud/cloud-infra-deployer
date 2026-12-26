@@ -334,6 +334,10 @@ impl HttpCoolify {
 
 #[async_trait]
 impl CoolifyReader for HttpCoolify {
+    fn teams(&self) -> Vec<String> {
+        self.teams.keys().cloned().collect()
+    }
+
     async fn observed(&self, teams: &[String]) -> ObservedInventory {
         let mut inv = ObservedInventory::default();
         for t in teams {

@@ -21,6 +21,17 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('équipe Coolify illisible signalée', (await p.getByTestId('equipe-illisible').count()) === 1);
   chk('aucun <table>', (await p.locator('main table').count()) === 0);
   chk('diff de la correction proposée (nouveau fichier)', /\+version: 1/.test(await p.locator('[data-stack="project/deployer/ui"] [data-testid=diff-lien]').textContent()));
+  const choisir = p.locator('[data-stack="data2/immich"]').getByTestId('choisir');
+  chk('choix manuel : pas proposé pour un fichier illisible', (await p.locator('[data-stack="data2/warpgate"]').getByTestId('choisir').count()) === 0);
+  if (SC === 'viewer') chk('lecteur : choix manuel désactivé', await choisir.isDisabled());
+  else {
+    await choisir.click(); await p.waitForTimeout(200);
+    const lst = p.locator('[data-stack="data2/immich"]').getByTestId('liste-ressources');
+    chk('liste : une ressource déjà liée ailleurs ou ici, une libre', (await lst.locator('option').count()) === 3);
+    await lst.selectOption('infra/uuid-libre-001'); await p.waitForTimeout(400);
+    chk('aperçu du fichier avant ajout, rien au brouillon', (await p.getByTestId('diff-choix').count()) === 1 && (await p.locator('[data-source=coolify]').getAttribute('data-nombre')) === '0');
+    await p.locator('[data-stack="data2/immich"]').getByRole('button', { name: 'Fermer le choix' }).click();
+  }
   const add = p.locator('[data-stack="project/deployer/ui"]').getByTestId('ajouter');
   if (SC === 'viewer') {
     chk('lecteur : ajout au brouillon désactivé avec explication', (await add.isDisabled()) && /opérateur/.test(await add.locator('xpath=..').getAttribute('data-tip')));

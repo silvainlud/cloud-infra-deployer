@@ -32,6 +32,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PUT", "/api/confirmations/decision"),
     ("GET", "/api/conformite"),
     ("GET", "/api/conformite/coolify"),
+    ("GET", "/api/conformite/coolify/ressources"),
+    ("GET", "/api/conformite/coolify/apercu"),
     ("PUT", "/api/conformite/coolify/brouillon"),
     ("GET", "/api/depot"),
     ("POST", "/api/depot/webhook"),

@@ -5,7 +5,7 @@
 //! cloud-infra n'est jamais écrit sur disque : seule la pull request (branche `conformite/…`) le modifie. Coolify n'est lu qu'en lecture.
 
 use crate::routes::{require_header, ApiError, Authed, Shared};
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
@@ -20,6 +20,8 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/conformite", get(tracking))
         .route("/api/conformite/coolify", get(coolify_overview))
+        .route("/api/conformite/coolify/ressources", get(coolify_resources))
+        .route("/api/conformite/coolify/apercu", get(coolify_preview))
         .route("/api/conformite/coolify/brouillon", put(coolify_draft))
 }
 
@@ -112,9 +114,51 @@ async fn coolify_overview(
     Ok(Json(json!(c.links.overview().await.map_err(app_err)?)))
 }
 
+/// Ressources Coolify de toutes les équipes configurées, pour la liste de choix (jetons jamais exposés).
+async fn coolify_resources(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    let (ressources, equipes_illisibles) = c.links.resources().await.map_err(app_err)?;
+    Ok(Json(
+        json!({"ressources": ressources, "equipes_illisibles": equipes_illisibles}),
+    ))
+}
+
+#[derive(Deserialize)]
+struct PreviewQuery {
+    stack: String,
+    equipe: String,
+    uuid: String,
+}
+
+/// Fichier que produirait le choix d'une ressource (lecture seule : rien n'est enregistré).
+async fn coolify_preview(
+    State(st): State<Shared>,
+    _a: Authed,
+    Query(q): Query<PreviewQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
+    Ok(Json(json!(c
+        .links
+        .preview(&q.stack, &q.equipe, &q.uuid)
+        .await
+        .map_err(app_err)?)))
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    equipe: String,
+    uuid: String,
+}
+
 #[derive(Deserialize)]
 struct DraftBody {
     stack: String,
+    /// Ressource choisie à la main dans la liste ; absente : la correction que l'analyse propose.
+    #[serde(default)]
+    ressource: Option<Choice>,
     /// `ajouter` (la correction proposée) ou `retirer`.
     action: String,
 }
@@ -129,7 +173,13 @@ async fn coolify_draft(
     let who = operator(&s)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     match body.action.as_str() {
-        "ajouter" => c.links.draft_add(&body.stack, &who).await,
+        "ajouter" => {
+            let choix = body
+                .ressource
+                .as_ref()
+                .map(|r| (r.equipe.as_str(), r.uuid.as_str()));
+            c.links.draft_add(&body.stack, &who, choix).await
+        }
         "retirer" => c.links.draft_remove(&body.stack).await,
         _ => {
             return Err(ApiError(

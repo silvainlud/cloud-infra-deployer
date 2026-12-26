@@ -1593,6 +1593,88 @@
         }
       }
     },
+    "/api/conformite/coolify/ressources": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "listerRessourcesCoolify",
+        "summary": "Ressources Coolify à lier",
+        "description": "Ressources de toutes les équipes Coolify configurées (équipe, uuid, nom, type, serveur, projet, environnement, stack qui les utilise déjà) pour la liste de choix de la liaison. Lecture seule, tout compte autorisé ; les jetons ne quittent jamais le serveur. `equipes_illisibles` : équipe → raison.",
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "$ref": "#/components/responses/MenuNonConfigure"
+          }
+        }
+      }
+    },
+    "/api/conformite/coolify/apercu": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "apercuLiaisonCoolify",
+        "summary": "Aperçu du .coolify.yaml pour une ressource choisie",
+        "description": "Fichier que produirait le choix d'une ressource pour une stack (avant, après, explication). Lecture seule : rien n'est enregistré ; 409 si le choix est impossible (autre équipe, ressource déjà liée, déjà au brouillon).",
+        "parameters": [
+          {
+            "name": "stack",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "equipe",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uuid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "$ref": "#/components/responses/MenuNonConfigure"
+          }
+        }
+      }
+    },
     "/api/conformite/coolify/brouillon": {
       "put": {
         "tags": [
@@ -1600,7 +1682,7 @@
         ],
         "operationId": "modifierBrouillonCoolify",
         "summary": "Ajouter ou retirer une correction du brouillon",
-        "description": "Ajoute au brouillon la correction proposée pour une stack, ou la retire (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite.",
+        "description": "Ajoute au brouillon la correction proposée pour une stack, ou celle de la ressource choisie à la main (`ressource`: équipe et uuid), ou la retire (rôle opérateur ; en-tête X-Requested-With: deployer). N'écrit que dans le brouillon SQLite.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1620,6 +1702,21 @@
                       "ajouter",
                       "retirer"
                     ]
+                  },
+                  "ressource": {
+                    "type": "object",
+                    "required": [
+                      "equipe",
+                      "uuid"
+                    ],
+                    "properties": {
+                      "equipe": {
+                        "type": "string"
+                      },
+                      "uuid": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               }
@@ -1643,7 +1740,7 @@
             "description": "Stack ou brouillon introuvable"
           },
           "409": {
-            "description": "Aucune correction à proposer pour cette stack"
+            "description": "Aucune correction à proposer, ou choix impossible (autre équipe, ressource déjà liée)"
           }
         }
       }

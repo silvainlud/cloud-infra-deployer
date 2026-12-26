@@ -21,12 +21,19 @@ du fichier ≠ serveur du dossier. La correction proposée est un texte complet 
 - ressource candidate = celle dont Base Directory/Docker Compose Location pointent la stack (100) ou dont le nom est celui de la stack (60) ; proposée seulement si elle est sans ambiguïté et n'est pas déjà liée ailleurs ;
 - stack d'une famille (`src/project/keycloak/{database,keycloak}`) : la clé est ajoutée au fichier du dossier parent, sans toucher aux autres.
 
+**Choisir à la main** (équivalent de `scripts/coolify-lien.py lier` de cloud-infra, intégré à l'interface) : le bouton « Choisir… » d'une carte (opérateur) ouvre la liste
+des ressources de **toutes** les équipes Coolify configurées côté serveur (`COOLIFY_<ÉQUIPE>_URL` / `_TOKEN`, jamais envoyés au navigateur : la liste ne porte que équipe,
+uuid, nom, type, serveur, projet, environnement). Une ressource déjà liée à une autre stack est grisée. Le choix affiche d'abord le fichier qui serait écrit (aperçu,
+rien d'enregistré), puis « Ajouter au brouillon » l'y inscrit. Même moteur et même format que la correction automatique (`render`, schéma `coolify-lien.schema.json`,
+aucune clé ajoutée) ; refusé (409) si la ressource est d'une autre équipe que le fichier existant, déjà liée ailleurs, ou déjà au brouillon. Un nouveau fichier prend
+l'équipe, le projet et l'environnement de la ressource choisie.
+
 « Ajouter au brouillon » (opérateur, CSRF) enregistre la correction (table `coolify_link_drafts`, migration 0006) ; plusieurs stacks d'un même fichier s'y cumulent,
 le retrait retire tout le fichier. Un brouillon est **obsolète** si le fichier a changé dans le dépôt depuis la décision, et disparaît une fois la pull request fusionnée
 (le clone contient alors le texte proposé). Jamais d'écriture sur le disque de cloud-infra.
 
 ## API
 
-`GET /api/conformite` (suivi), la tâche `conformite-pull-request` (`POST /api/tasks`, opérateur), `GET /api/conformite/coolify`, `PUT /api/conformite/coolify/brouillon` (opérateur).
+`GET /api/conformite` (suivi), la tâche `conformite-pull-request` (`POST /api/tasks`, opérateur), `GET /api/conformite/coolify`, `GET /api/conformite/coolify/ressources` (liste de choix), `GET /api/conformite/coolify/apercu?stack&equipe&uuid`, `PUT /api/conformite/coolify/brouillon` (opérateur ; `ressource: {equipe, uuid}` optionnel pour un choix manuel).
 Tests : `cargo test -p deployer-domain coolify_link`, `-p deployer-application compliance`, `-p deployer-web --test api` ; Playwright
 `web/tests/conformite.e2e.cjs` avec `web/tests/mock/fmock.py` (scénarios `operator`, `viewer`, `sans-jeton`).
