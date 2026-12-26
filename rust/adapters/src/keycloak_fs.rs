@@ -40,6 +40,33 @@ fn lire(chemin: &Path) -> Result<Option<String>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Profondeur maximale (sous `src/`) d'un dossier de stack : `src/<serveur>/<a>/<b>/<c>/`.
+const PROFONDEUR_MAX: usize = 4;
+
+fn parcourir(
+    dir: &Path,
+    rel: &str,
+    profondeur: usize,
+    sortie: &mut Vec<(String, std::path::PathBuf)>,
+) {
+    let Ok(entrees) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entrees.flatten() {
+        let nom = e.file_name().to_string_lossy().to_string();
+        let Ok(md) = std::fs::symlink_metadata(e.path()) else {
+            continue;
+        };
+        if md.is_dir() {
+            if profondeur < PROFONDEUR_MAX && !nom.starts_with('.') && nom != "node_modules" {
+                parcourir(&e.path(), &format!("{rel}/{nom}"), profondeur + 1, sortie);
+            }
+        } else if nom == "keycloak.yaml" && profondeur >= 2 {
+            sortie.push((format!("{rel}/{nom}"), e.path()));
+        }
+    }
+}
+
 fn charger(root: &Path) -> KeycloakConfig {
     let mut cfg = KeycloakConfig::default();
     match lire(&root.join(CENTRAL)) {
@@ -51,31 +78,10 @@ fn charger(root: &Path) -> KeycloakConfig {
         Err(e) => cfg.problemes.push(format!("{CENTRAL} : {e}")),
     }
     let mut fichiers = vec![];
-    let src = root.join("src");
-    if let Ok(serveurs) = std::fs::read_dir(&src) {
-        for serveur in serveurs.flatten() {
-            let Ok(md) = std::fs::symlink_metadata(serveur.path()) else {
-                continue;
-            };
-            if !md.is_dir() {
-                continue;
-            }
-            let Ok(stacks) = std::fs::read_dir(serveur.path()) else {
-                continue;
-            };
-            for stack in stacks.flatten() {
-                let f = stack.path().join("keycloak.yaml");
-                if std::fs::symlink_metadata(&f).is_ok() {
-                    let rel = format!(
-                        "src/{}/{}/keycloak.yaml",
-                        serveur.file_name().to_string_lossy(),
-                        stack.file_name().to_string_lossy()
-                    );
-                    fichiers.push((rel, f));
-                }
-            }
-        }
-    }
+    // Un keycloak.yaml par dossier de stack, à n'importe quelle profondeur utile (src/<serveur>/<stack>/ ou plus bas, ex.
+    // src/data2/backups/zerobyte/). Le fichier central et les dossiers cachés sont ignorés ; les liens symboliques ne sont pas suivis.
+    parcourir(&root.join("src"), "src", 0, &mut fichiers);
+    fichiers.retain(|(rel, _)| rel != CENTRAL);
     fichiers.sort();
     for (rel, chemin) in fichiers {
         match lire(&chemin) {
@@ -152,14 +158,38 @@ mod tests {
             "src/data2/casse/keycloak.yaml",
             "version: 1\nclients: [truc]\n",
         );
-        // plus profond : ignoré (ce n'est pas le fichier d'une stack)
+        // plus profond (stack dans un sous-dossier, ex. src/data2/backups/zerobyte) : lu aussi ; fichier illisible rapporté
+        ecrire(
+            d.path(),
+            "src/data2/backups/zerobyte/keycloak.yaml",
+            "version: 1\nclients:\n  - {id: z, realm: Silvain.Eu, client_id: z, mode: observe}\n",
+        );
         ecrire(d.path(), "src/data2/a/b/keycloak.yaml", "n'importe quoi");
+        // dossier caché et fichier central : jamais pris pour une stack
+        ecrire(
+            d.path(),
+            "src/data2/.cache/x/keycloak.yaml",
+            "n'importe quoi",
+        );
         let cfg = FsKeycloakConfig::new(d.path()).load().await;
         assert!(cfg.central.is_some());
-        assert_eq!(cfg.stacks.len(), 1);
-        assert_eq!(cfg.stacks[0].fichier, "src/data2/dozzle/keycloak.yaml");
-        assert_eq!(cfg.problemes.len(), 1);
-        assert!(cfg.problemes[0].contains("src/data2/casse/keycloak.yaml"));
+        let fichiers: Vec<&str> = cfg.stacks.iter().map(|s| s.fichier.as_str()).collect();
+        assert_eq!(
+            fichiers,
+            [
+                "src/data2/backups/zerobyte/keycloak.yaml",
+                "src/data2/dozzle/keycloak.yaml"
+            ]
+        );
+        assert_eq!(cfg.problemes.len(), 2, "{:?}", cfg.problemes);
+        assert!(cfg
+            .problemes
+            .iter()
+            .any(|p| p.contains("src/data2/casse/keycloak.yaml")));
+        assert!(cfg
+            .problemes
+            .iter()
+            .any(|p| p.contains("src/data2/a/b/keycloak.yaml")));
     }
 
     #[tokio::test]
@@ -187,5 +217,50 @@ mod tests {
         );
         assert!(fs.lire_fichier("../x").await.is_err());
         assert!(fs.lire_fichier("/etc/passwd").await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod depot_reel {
+    use super::*;
+
+    /// Rapport par fichier sur une copie locale du vrai dépôt cloud-infra (ignoré s'il est absent) : tout fichier doit être chargé.
+    #[tokio::test]
+    async fn tous_les_keycloak_yaml_du_depot_reel_sont_charges() {
+        let racine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra");
+        if !racine.join("src").is_dir() {
+            return;
+        }
+        let cfg = FsKeycloakConfig::new(&racine).load().await;
+        assert!(cfg.problemes.is_empty(), "{:?}", cfg.problemes);
+        for s in &cfg.stacks {
+            let dossier = s
+                .fichier
+                .strip_prefix("src/")
+                .unwrap()
+                .strip_suffix("/keycloak.yaml")
+                .unwrap();
+            let mut d = Path::new(dossier);
+            let mut lien = None;
+            while let Some(p) = d.parent() {
+                if racine.join("src").join(p).join(".coolify.yaml").is_file() {
+                    lien = Some(p.to_path_buf());
+                    break;
+                }
+                d = p;
+            }
+            println!(
+                "RAPPORT {} -> ressource {} (.coolify.yaml : {:?}) clients {}",
+                s.fichier,
+                dossier,
+                lien,
+                s.contenu.clients.len()
+            );
+        }
+        assert_eq!(
+            cfg.stacks.len(),
+            12,
+            "12 keycloak.yaml de stack attendus dans le dépôt"
+        );
     }
 }

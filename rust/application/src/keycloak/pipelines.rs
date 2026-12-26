@@ -209,10 +209,10 @@ impl Pipeline for KeycloakLinkRemovePipeline {
         let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
         let f = v.get("fichier").and_then(Value::as_str).unwrap_or("");
         let p: Vec<&str> = f.split('/').collect();
-        let ok = p.len() == 4
+        let ok = (4..=7).contains(&p.len())
             && p[0] == "src"
-            && p[3] == "keycloak.yaml"
-            && p[1..3].iter().all(|c| {
+            && p[p.len() - 1] == "keycloak.yaml"
+            && p[1..p.len() - 1].iter().all(|c| {
                 !c.is_empty()
                     && !c.starts_with('.')
                     && c.chars()

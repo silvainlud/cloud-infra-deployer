@@ -1039,9 +1039,11 @@ fn ressource_de(fichier: &str, c: &ClientDecl) -> Option<String> {
             })
         })
         .or_else(|| {
-            let mut p = fichier.strip_prefix("src/")?.split('/');
-            let (a, b) = (p.next()?, p.next()?);
-            (p.next() == Some("keycloak.yaml")).then(|| format!("{a}/{b}"))
+            // `src/<serveur>/<stack…>/keycloak.yaml` → `<serveur>/<stack…>` (ex. `data2/backups/zerobyte`).
+            let dossier = fichier
+                .strip_prefix("src/")?
+                .strip_suffix("/keycloak.yaml")?;
+            (dossier.split('/').count() >= 2).then(|| dossier.to_string())
         })
 }
 
@@ -1709,6 +1711,39 @@ mod tests {
         assert!(chemin_ressource_valide("data2/dozzle"));
         for ko in ["a", "a/b/c/d", "../x", "a/..", "a/b c", "/a"] {
             assert!(!chemin_ressource_valide(ko), "{ko}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_ressource {
+    use super::*;
+
+    fn decl() -> ClientDecl {
+        StackFile::from_yaml(
+            "version: 1\nclients:\n  - {id: z, realm: Silvain.Eu, client_id: z, mode: observe}\n",
+        )
+        .unwrap()
+        .clients
+        .remove(0)
+    }
+
+    #[test]
+    fn la_ressource_vient_du_dossier_a_toute_profondeur_de_stack() {
+        for (fichier, attendu) in [
+            ("src/data2/dozzle/keycloak.yaml", Some("data2/dozzle")),
+            (
+                "src/data2/backups/zerobyte/keycloak.yaml",
+                Some("data2/backups/zerobyte"),
+            ),
+            ("src/data2/keycloak.yaml", None),
+            ("data2/dozzle/keycloak.yaml", None),
+        ] {
+            assert_eq!(
+                ressource_de(fichier, &decl()).as_deref(),
+                attendu,
+                "{fichier}"
+            );
         }
     }
 }
