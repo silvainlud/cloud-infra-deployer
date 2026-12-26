@@ -31,8 +31,9 @@ fn list(name: &str, default: &str) -> Vec<String> {
         .collect()
 }
 
-/// Aide affichée quand le dépôt cloud-infra (dossier `src/`) est introuvable ; `None` si tout va bien.
-pub fn infra_dir_problem(dir: &Path) -> Option<String> {
+/// Aide affichée quand le dépôt cloud-infra (dossier `src/`) est introuvable ; `None` si tout va bien. `synchro` : `DEPLOYER_REPO_GIT_URL`
+/// est défini, donc `dir` est le lien `current` que la synchronisation intégrée doit créer (sinon c'est `CLOUD_INFRA_DIR` lui-même).
+pub fn infra_dir_problem(dir: &Path, synchro: bool) -> Option<String> {
     if dir.join("src").is_dir() {
         return None;
     }
@@ -41,10 +42,18 @@ pub fn infra_dir_problem(dir: &Path) -> Option<String> {
     } else {
         "n'existe pas"
     };
+    let conseil = if synchro {
+        "La synchronisation intégrée (DEPLOYER_REPO_GIT_URL) n'a pas produit de clone : lire l'erreur de la première synchronisation \
+         juste avant, puis vérifier DEPLOYER_REPO_GIT_TOKEN (lecture de cloud-infra), l'adresse et que CLOUD_INFRA_DIR (dossier de \
+         travail du clone, lien `current` créé dedans) est inscriptible par l'utilisateur du conteneur. « Synchroniser maintenant » réessaie."
+    } else {
+        "Aucune synchronisation n'est configurée (DEPLOYER_REPO_GIT_URL absent) : pour que le service clone cloud-infra lui-même, définir \
+         DEPLOYER_REPO_GIT_URL (https://github.com/<propriétaire>/cloud-infra.git), DEPLOYER_REPO_GIT_TOKEN et CLOUD_INFRA_DIR (dossier de \
+         travail inscriptible, ex. /data/repo) ; sinon, CLOUD_INFRA_DIR doit désigner un clone existant (chemin absolu, ex. \
+         CLOUD_INFRA_DIR=$HOME/cloud-infra ; `make rust-run` le déduit de ../cloud-infra)."
+    };
     Some(format!(
-        "dépôt cloud-infra introuvable : {} {raison}. Définir CLOUD_INFRA_DIR vers le clone de cloud-infra \
-         (chemin absolu, ex. CLOUD_INFRA_DIR=$HOME/cloud-infra) ; `make rust-run` le déduit de ../cloud-infra. \
-         Dans le conteneur, monter le dépôt sur /cloud-infra.",
+        "dépôt cloud-infra introuvable : {} {raison}. {conseil}",
         dir.display()
     ))
 }
@@ -145,14 +154,23 @@ mod tests {
     #[test]
     fn depot_absent_donne_une_aide() {
         let d = dossier_temp("absent").join("inexistant");
-        let msg = infra_dir_problem(&d).expect("problème attendu");
+        let msg = infra_dir_problem(&d, false).expect("problème attendu");
         assert!(msg.contains("n'existe pas") && msg.contains("CLOUD_INFRA_DIR"));
+        assert!(msg.contains("DEPLOYER_REPO_GIT_URL") && !msg.contains("monter"));
+    }
+
+    #[test]
+    fn depot_absent_avec_synchro_parle_du_clone() {
+        let d = dossier_temp("synchro").join("current");
+        let msg = infra_dir_problem(&d, true).expect("problème attendu");
+        assert!(msg.contains("DEPLOYER_REPO_GIT_TOKEN") && msg.contains("première synchronisation"));
+        assert!(!msg.contains("absent"));
     }
 
     #[test]
     fn depot_sans_src_donne_une_aide() {
         let d = dossier_temp("sans-src");
-        let msg = infra_dir_problem(&d).expect("problème attendu");
+        let msg = infra_dir_problem(&d, false).expect("problème attendu");
         assert!(msg.contains("src/"));
         let _ = std::fs::remove_dir_all(d);
     }
@@ -161,7 +179,7 @@ mod tests {
     fn depot_valide_ne_signale_rien() {
         let d = dossier_temp("ok");
         std::fs::create_dir_all(d.join("src")).unwrap();
-        assert!(infra_dir_problem(&d).is_none());
+        assert!(infra_dir_problem(&d, true).is_none());
         let _ = std::fs::remove_dir_all(d);
     }
 }

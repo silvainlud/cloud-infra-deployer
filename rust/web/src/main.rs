@@ -234,6 +234,7 @@ async fn serve() {
     // Synchronisation intégrée du clone (DEPLOYER_REPO_GIT_URL) : première lecture avant tout, un échec n'empêche pas de démarrer.
     let (repo_sync, synced_dir) =
         deployer_web::depot_api::build_sync(&process_env).unwrap_or_else(|e| fail(&e));
+    let synchro = synced_dir.is_some();
     if let Some(dir) = synced_dir {
         // CLOUD_INFRA_DIR est le dossier de travail ; le dépôt lu est le lien `current` qu'on y tient à jour.
         cfg.infra_dir = dir;
@@ -245,7 +246,7 @@ async fn serve() {
             }
         }
     }
-    if let Some(aide) = infra_dir_problem(&cfg.infra_dir) {
+    if let Some(aide) = infra_dir_problem(&cfg.infra_dir, synchro) {
         tracing::warn!("{aide}");
         eprintln!("AVERTISSEMENT : {aide}");
     }
