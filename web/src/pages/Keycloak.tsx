@@ -10,7 +10,7 @@ import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import { NodeIcon } from "../diagram/icons";
 import { keycloakApi, type InventaireRealm, type LigneClient, type LigneVariable, type StatutKeycloak } from "../keycloakApi";
-import { CarteClient, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
+import { CarteClient, CarteRessource, EtatVide, type ActionAdminCarte, SqueletteCartes, type Famille } from "./KeycloakCartes";
 import ValidationBrouillon from "../components/ValidationBrouillon";
 import KeycloakPlan from "./KeycloakPlan";
 import KeycloakPlanWizard from "./KeycloakPlanWizard";
@@ -21,7 +21,7 @@ type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
 
 /** Un client non lié mais déclaré `mode: observe` dans le dépôt est « lié » (carte et filtre « Liés »). */
 const famille = (l: LigneClient): Famille => (l.classe.classe === "non_lie" && l.ressource ? "gere" : l.classe.classe);
-const GRILLE = "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
+const GRILLE_DENSE = "grid gap-3 md:grid-cols-2 2xl:grid-cols-3 items-start";
 
 function Section({ id, icone: Icone, titre, n, ton = "", children, repliable = false, ouvert = true }: {
   id: string; icone: typeof Boxes; titre: string; n: number; ton?: string; children: ReactNode; repliable?: boolean; ouvert?: boolean;
@@ -103,12 +103,19 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
   };
   const q = requete.trim().toLowerCase();
   const visibles = r.clients.filter((l) => !q || [l.client.client_id, l.client.nom ?? "", l.ressource ?? "", l.classe.classe === "gere" ? (l.classe.ressource ?? "") : ""].some((s) => s.toLowerCase().includes(q)));
-  const de = (f: Famille) => visibles.filter((l) => famille(l) === f);
   const tous = (f: Famille) => r.clients.filter((l) => famille(l) === f).length;
-  const geres = de("gere"), nonLies = de("non_lie"), examiner = de("a_examiner"), systeme = de("systeme");
-  const montre = (f: Filtre) => filtre === "tout" || filtre === f;
+  const filtreDe: Record<Famille, Filtre> = { gere: "geres", non_lie: "non_lies", a_examiner: "a_examiner", systeme: "systeme" };
+  // Le filtre et la recherche s'appliquent aux CLIENTS ; une ressource sans client visible disparaît.
+  const affiches = visibles.filter((l) => filtre === "tout" || filtreDe[famille(l)] === filtre);
+  const systeme = affiches.filter((l) => famille(l) === "systeme");
+  const ressourceDe = (l: LigneClient) => l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
   const parRessource = new Map<string, LigneClient[]>();
-  for (const l of geres) { const k = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null) ?? "sans ressource"; parRessource.set(k, [...(parRessource.get(k) ?? []), l]); }
+  const sansRessource: LigneClient[] = [];
+  for (const l of affiches.filter((x) => famille(x) !== "systeme")) {
+    const k = ressourceDe(l);
+    if (k) parRessource.set(k, [...(parRessource.get(k) ?? []), l]); else sansRessource.push(l);
+  }
+  const ressourcesTriees = [...parRessource.entries()].sort(([x], [y]) => x.localeCompare(y));
   // Adopter : client non lié ayant une déclaration gérée. Supprimer : client marqué par le deployer et absent de tout keycloak.yaml.
   const actionAdmin = (l: LigneClient): ActionAdminCarte | undefined => {
     const adoptable = l.classe.classe === "non_lie" && geree(r.realm, l.client.client_id);
@@ -119,7 +126,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
     return { action, actif: estAdmin && mode === "ecriture", explication, onClick: () => onAdmin({ action, realm: r.realm, ligne: l }) };
   };
   const carte = (l: LigneClient) => <CarteClient key={l.client.uuid} l={l} famille={famille(l)} peutLier={peutLier} variables={duRealm.filter((v) => v.client_id === l.client.client_id)} onLier={() => onLier({ realm: r.realm, client_id: l.client.client_id })} admin={actionAdmin(l)} />;
-  const rien = !r.erreur && [montre("a_examiner") && examiner.length, montre("non_lies") && nonLies.length, montre("geres") && geres.length, montre("systeme") && systeme.length].every((n) => !n);
+  const rien = !r.erreur && affiches.length === 0;
   const aide = r.erreur ? indice(r.erreur) : null;
   return (
     <section className="space-y-4" data-testid={`realm-${r.realm}`}>
@@ -160,33 +167,23 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, on
             : <EtatVide icone={Boxes} titre="Aucun client dans ce realm" texte="Aucun client n'a été lu : lance « Lire Keycloak » pour actualiser l'inventaire." />)
         : (
           <div className="space-y-5">
-            {montre("a_examiner") && examiner.length > 0 && (
-              <Section id="a-examiner" icone={ShieldAlert} titre="À examiner" n={examiner.length} ton="text-ambre">
-                <p className="text-xs text-base-content/60">Aucune écriture tant que l'ambiguïté n'est pas résolue (déclarer le client, ou corriger l'attribut dans Keycloak).</p>
-                <div className={GRILLE}>{examiner.map(carte)}</div>
+            {ressourcesTriees.length > 0 && (
+              <Section id="onglet-ressources" icone={Boxes} titre="Ressources" n={ressourcesTriees.length} ton="text-success">
+                <div className={GRILLE_DENSE} data-testid="grille-ressources">
+                  {ressourcesTriees.map(([res, ls]) => <CarteRessource key={res} ressource={res} clients={ls.map((l) => ({ l, famille: famille(l), variables: duRealm.filter((v) => v.client_id === l.client.client_id), admin: actionAdmin(l) }))} />)}
+                </div>
               </Section>
             )}
-            {montre("non_lies") && (nonLies.length > 0 || filtre === "non_lies") && (
-              <Section id="onglet-non-lies" icone={Unlink} titre="Non liés" n={nonLies.length} ton="text-info">
-                {nonLies.length ? <div className={GRILLE}>{nonLies.map(carte)}</div> : <EtatVide icone={Link2} titre="Tout est lié" texte="Aucun client non lié dans ce realm." />}
+            {sansRessource.length > 0 && (
+              <Section id="onglet-sans-ressource" icone={Unlink} titre="Sans ressource" n={sansRessource.length} ton="text-info">
+                <p className="text-xs text-base-content/60">Clients non liés ou à examiner : lie-les à une ressource, ou résous l'ambiguïté (aucune écriture tant qu'elle persiste).</p>
+                <div className={GRILLE_DENSE}>{sansRessource.map(carte)}</div>
               </Section>
             )}
-            {montre("geres") && (geres.length > 0 || filtre === "geres") && (
-              <Section id="onglet-geres" icone={ShieldCheck} titre="Liés à une ressource" n={geres.length} ton="text-success">
-                {geres.length === 0
-                  ? <EtatVide icone={ShieldCheck} titre="Aucun client géré" texte={<>Le deployer n'en gère aucun à ce stade : les clients se déclarent dans un <code>keycloak.yaml</code> de stack.</>} />
-                  : [...parRessource.entries()].map(([res, ls]) => (
-                      <div key={res} className="space-y-2">
-                        <h3 className="text-xs font-mono text-base-content/70 flex items-center gap-1.5">{res !== "sans ressource" ? <NodeIcon name={res.split("/").pop() ?? res} kind="stack" size={14} /> : <Boxes size={14} />}{res}</h3>
-                        <div className={GRILLE}>{ls.map(carte)}</div>
-                      </div>
-                    ))}
-              </Section>
-            )}
-            {montre("systeme") && systeme.length > 0 && (
+            {systeme.length > 0 && (
               <Section id="onglet-systeme" icone={Lock} titre="Système (lecture seule)" n={systeme.length} repliable ouvert={filtre === "systeme" || !!q}>
                 <p className="text-xs text-base-content/60 flex items-center gap-1"><Lock size={12} />Ces clients ne sont jamais modifiés par le deployer : aucune action n'est proposée.</p>
-                <div className={GRILLE}>{systeme.map(carte)}</div>
+                <div className={GRILLE_DENSE}>{systeme.map(carte)}</div>
               </Section>
             )}
           </div>

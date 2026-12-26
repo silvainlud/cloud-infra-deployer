@@ -54,6 +54,51 @@ const LIBELLES_VARIABLE: Record<LigneVariable["etat"], string> = { ok: "identiqu
 
 export interface ActionAdminCarte { action: "adopter" | "supprimer"; actif: boolean; explication: string; onClick: () => void }
 
+/** Pastilles, redirections, variables injectées, raison et action d'administration d'un client (partagé par la carte client et la carte ressource). */
+export function DetailsClient({ l, famille, variables, admin, raison }: { l: LigneClient; famille: Famille; variables: LigneVariable[]; admin?: ActionAdminCarte; raison: string | null }) {
+  return (
+    <>
+      <div className="flex flex-wrap gap-1.5">
+        <Pastille>{l.client.bearer_only ? <ServerCog size={11} /> : l.client.public ? <Globe size={11} /> : <KeyRound size={11} />}{typeClient(l)}</Pastille>
+        <Pastille>{l.client.protocole}</Pastille>
+        <Pastille ton={l.client.actif ? "ok" : "ghost"}><span className={`size-1.5 rounded-full ${l.client.actif ? "bg-success" : "bg-base-content/40"}`} />{l.client.actif ? "actif" : "désactivé"}</Pastille>
+        {l.classe.classe === "non_lie" && l.ressource && <Pastille ton="ok" titre="Déclaré mode: observe dans un keycloak.yaml du dépôt : lié, jamais modifié par le deployer"><Link2 size={11} />lié · observé</Pastille>}
+        {l.client.compte_de_service && <Pastille titre="Compte de service activé"><Bot size={11} />service</Pastille>}
+      </div>
+      <Redirections urls={l.client.redirections} />
+      {variables.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label="Variables injectées" data-testid={`variables-${l.client.client_id}`}>
+          {variables.map((v) => (
+            <li key={`${v.ressource}:${v.variable}`}>
+              <Pastille ton={v.etat === "ok" ? "ok" : v.etat === "absent" || v.etat === "divergent" ? "warn" : "info"}
+                titre={`${v.motif}. Interrogé : ${v.coolify ? `${v.coolify.nom} (${v.coolify.type}, équipe ${v.coolify.equipe}, uuid ${v.coolify.uuid})` : v.ressource}`}>
+                {v.confidentielle ? <KeyRound size={11} /> : <Link2 size={11} />}<span className="font-mono">{v.variable}</span> · {LIBELLES_VARIABLE[v.etat]}
+              </Pastille>
+            </li>
+          ))}
+        </ul>
+      )}
+      {variables.some((v) => v.etat !== "ok") && (
+        <ul className="text-xs text-base-content/60 space-y-0.5" data-testid={`variables-motifs-${l.client.client_id}`}>
+          {variables.filter((v) => v.etat !== "ok").map((v) => (
+            <li key={`${v.ressource}:${v.variable}`}><span className="font-mono">{v.variable}</span> : {v.motif}{v.coolify ? <> — Coolify « {v.coolify.nom} » ({v.coolify.type}, équipe {v.coolify.equipe}, <span className="font-mono">{v.coolify.uuid}</span>)</> : <> — ressource {v.ressource}</>}</li>
+          ))}
+        </ul>
+      )}
+      {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-ambre" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
+      {admin && (
+        <div className="flex justify-end pt-2 border-t border-base-300/70">
+          <span className={admin.actif ? "" : "tooltip tooltip-left"} data-tip={admin.actif ? undefined : admin.explication}>
+            <button className={`btn btn-sm ${admin.action === "supprimer" ? "btn-error btn-soft" : "btn-primary btn-soft"}`} disabled={!admin.actif} onClick={admin.onClick} data-testid={`${admin.action}-${l.client.client_id}`}>
+              {admin.action === "supprimer" ? <Trash2 size={14} /> : <UserCheck size={14} />}{admin.action === "supprimer" ? "Supprimer" : "Adopter"}
+            </button>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function CarteClient({ l, famille, peutLier, onLier, variables = [], admin }: {
   l: LigneClient; famille: Famille; peutLier: boolean; onLier: () => void; variables?: LigneVariable[]; admin?: ActionAdminCarte;
 }) {
@@ -72,43 +117,7 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [], admi
           </div>
           {sys && <Lock size={15} className="text-base-content/50 mt-1 shrink-0" aria-label="Protégé : lecture seule" />}
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          <Pastille>{l.client.bearer_only ? <ServerCog size={11} /> : l.client.public ? <Globe size={11} /> : <KeyRound size={11} />}{typeClient(l)}</Pastille>
-          <Pastille>{l.client.protocole}</Pastille>
-          <Pastille ton={l.client.actif ? "ok" : "ghost"}><span className={`size-1.5 rounded-full ${l.client.actif ? "bg-success" : "bg-base-content/40"}`} />{l.client.actif ? "actif" : "désactivé"}</Pastille>
-          {l.classe.classe === "non_lie" && l.ressource && <Pastille ton="ok" titre="Déclaré mode: observe dans un keycloak.yaml du dépôt : lié, jamais modifié par le deployer"><Link2 size={11} />lié · observé</Pastille>}
-          {l.client.compte_de_service && <Pastille titre="Compte de service activé"><Bot size={11} />service</Pastille>}
-        </div>
-        <Redirections urls={l.client.redirections} />
-        {variables.length > 0 && (
-          <ul className="flex flex-wrap gap-1.5" aria-label="Variables injectées" data-testid={`variables-${l.client.client_id}`}>
-            {variables.map((v) => (
-              <li key={`${v.ressource}:${v.variable}`}>
-                <Pastille ton={v.etat === "ok" ? "ok" : v.etat === "absent" || v.etat === "divergent" ? "warn" : "info"}
-                  titre={`${v.motif}. Interrogé : ${v.coolify ? `${v.coolify.nom} (${v.coolify.type}, équipe ${v.coolify.equipe}, uuid ${v.coolify.uuid})` : v.ressource}`}>
-                  {v.confidentielle ? <KeyRound size={11} /> : <Link2 size={11} />}<span className="font-mono">{v.variable}</span> · {LIBELLES_VARIABLE[v.etat]}
-                </Pastille>
-              </li>
-            ))}
-          </ul>
-        )}
-        {variables.some((v) => v.etat !== "ok") && (
-          <ul className="text-xs text-base-content/60 space-y-0.5" data-testid={`variables-motifs-${l.client.client_id}`}>
-            {variables.filter((v) => v.etat !== "ok").map((v) => (
-              <li key={`${v.ressource}:${v.variable}`}><span className="font-mono">{v.variable}</span> : {v.motif}{v.coolify ? <> — Coolify « {v.coolify.nom} » ({v.coolify.type}, équipe {v.coolify.equipe}, <span className="font-mono">{v.coolify.uuid}</span>)</> : <> — ressource {v.ressource}</>}</li>
-            ))}
-          </ul>
-        )}
-        {raison && <p className={`text-xs flex items-start gap-1.5 ${famille === "a_examiner" ? "text-ambre" : "text-base-content/60"}`}>{famille === "a_examiner" ? <ShieldAlert size={13} className="mt-0.5 shrink-0" /> : <Lock size={12} className="mt-0.5 shrink-0" />}<span data-testid="raison">{raison}</span></p>}
-        {admin && (
-          <div className="flex justify-end pt-2 border-t border-base-300/70">
-            <span className={admin.actif ? "" : "tooltip tooltip-left"} data-tip={admin.actif ? undefined : admin.explication}>
-              <button className={`btn btn-sm ${admin.action === "supprimer" ? "btn-error btn-soft" : "btn-primary btn-soft"}`} disabled={!admin.actif} onClick={admin.onClick} data-testid={`${admin.action}-${l.client.client_id}`}>
-                {admin.action === "supprimer" ? <Trash2 size={14} /> : <UserCheck size={14} />}{admin.action === "supprimer" ? "Supprimer" : "Adopter"}
-              </button>
-            </span>
-          </div>
-        )}
+        <DetailsClient l={l} famille={famille} variables={variables} admin={admin} raison={raison} />
         {(ressource || famille === "non_lie") && (
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-base-300/70 min-h-9">
             {ressource
@@ -126,6 +135,45 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [], admi
             )}
           </div>
         )}
+      </div>
+    </article>
+  );
+}
+
+const raisonDe = (l: LigneClient) => (l.classe.classe === "systeme" ? (RAISONS_SYSTEME[l.classe.raison] ?? l.classe.raison) : l.classe.classe === "a_examiner" ? l.classe.raison : null);
+
+export interface ClientDeRessource { l: LigneClient; famille: Famille; variables: LigneVariable[]; admin?: ActionAdminCarte }
+
+/** Une carte par ressource : son (ses) client(s) directement dedans. Un seul client : carte compacte sans bloc imbriqué ; plusieurs : sous-blocs légers. */
+export function CarteRessource({ ressource, clients }: { ressource: string; clients: ClientDeRessource[] }) {
+  const [serveur, ...reste] = ressource.split("/");
+  const multiple = clients.length > 1;
+  const alerte = clients.some((c) => c.famille === "a_examiner" || c.variables.some((v) => v.etat === "absent" || v.etat === "divergent"));
+  const accent = clients.some((c) => c.famille === "a_examiner") ? "border-l-warning" : "border-l-success";
+  const titre = `res-${ressource.replace(/\W/g, "-")}`;
+  return (
+    <article className={`card bg-base-100 border border-base-300 border-l-4 ${accent} transition-shadow hover:shadow-md`} aria-labelledby={titre} data-testid={`ressource-${ressource}`}>
+      <div className="card-body p-4 gap-2.5">
+        <div className="flex items-center gap-3">
+          <div className="grid place-items-center size-11 shrink-0 rounded-xl bg-base-200 ring-1 ring-base-300" aria-hidden><StackIcon stack={ressource} server={serveur} size={24} /></div>
+          <div className="min-w-0 flex-1">
+            <h4 id={titre} className="font-semibold leading-tight truncate">{reste.join("/") || ressource}</h4>
+            <div className="text-xs text-base-content/60 truncate"><span className="font-mono">{serveur}</span>{multiple && <> · {clients.length} clients</>}</div>
+          </div>
+          {alerte && <ShieldAlert size={15} className="text-ambre shrink-0" aria-label="Demande attention" />}
+          <Link className="btn btn-ghost btn-xs btn-square" to={`/diagramme?focus=${encodeURIComponent(ressource)}`} aria-label={`Voir ${ressource} dans le diagramme`} data-testid="ressource-liee"><Network size={14} /></Link>
+        </div>
+        <div className={multiple ? "space-y-2" : "space-y-2.5"}>
+          {clients.map(({ l, famille, variables, admin }) => (
+            <div key={l.client.uuid} className={multiple ? "rounded-box bg-base-200/40 ring-1 ring-base-300/60 p-2.5 space-y-2.5" : "space-y-2.5"} data-testid={`ligne-${l.client.client_id}`} data-famille={famille}>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5"><KeyRound size={13} className="text-base-content/50 shrink-0" aria-hidden /><span className="font-medium text-sm truncate" title={l.client.nom ?? l.client.client_id}>{l.client.nom || l.client.client_id}</span></div>
+                <div className="font-mono text-xs text-base-content/60 truncate pl-5" title={l.client.client_id}>{l.client.client_id}</div>
+              </div>
+              <DetailsClient l={l} famille={famille} variables={variables} admin={admin} raison={raisonDe(l)} />
+            </div>
+          ))}
+        </div>
       </div>
     </article>
   );
