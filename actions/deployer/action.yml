@@ -65,13 +65,22 @@ inputs:
       Considérer une réponse 404 pendant l'attente comme une coupure transitoire (en plus des 502-504 et des erreurs réseau).
       À activer quand la ressource déployée est le proxy lui-même (Traefik répond 404 pendant le remplacement du conteneur)
     default: 'false'
+  url_ui:
+    description: URL publique de l'interface du deployer (lien vers la page du run)
+    default: https://deploy.project.silvain.eu
   github_token:
     description: Jeton pour les Deployments et le commentaire
     default: ${{ github.token }}
 
 outputs:
+  run_id:
+    description: Identifiant du run du deployer (celui de la page Exécutions de l'interface) ; à privilégier pour retrouver le déploiement
+    value: ${{ steps.deployer.outputs.run_id }}
+  run_url:
+    description: Lien vers la page du run dans l'interface du deployer
+    value: ${{ steps.deployer.outputs.run_url }}
   deploiement_id:
-    description: Identifiant du déploiement côté proxy
+    description: Identifiant interne du déploiement côté proxy (secondaire, préférer run_id)
     value: ${{ steps.deployer.outputs.deploiement_id }}
   deployment_github_id:
     description: Identifiant du Deployment GitHub
@@ -116,6 +125,7 @@ runs:
         DEP_ENVIRONNEMENT: ${{ inputs.environnement }}
         DEP_URL_PROXY: ${{ inputs.url_proxy }}
         DEP_AUDIENCE: ${{ inputs.audience }}
+        DEP_URL_UI: ${{ inputs.url_ui }}
         DEP_ROLLBACK: ${{ inputs.rollback }}
         DEP_DELAI: ${{ inputs.delai }}
         DEP_TOLERER_COUPURE: ${{ inputs.tolerer_coupure }}

@@ -133,11 +133,11 @@ while :; do
   esac
 done
 echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
-echo "🆔 opération $id lancée"
+echo "🆔 run deployer $id lancé"
 echo "::endgroup::"
 
 etape="attente du résultat"
-echo "::group::⏳ Attente du résultat (opération $id)"
+echo "::group::⏳ Attente du résultat (run deployer $id)"
 dernier=""
 while :; do
   tmp="$(mktemp)"
@@ -159,6 +159,6 @@ while :; do
     fi
   fi
   rm -f "$tmp"
-  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (l'opération $id peut encore être en cours)"; }
+  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (le run deployer $id peut encore être en cours)"; }
   sleep "${ATTENTE_SONDAGE:-5}"
 done

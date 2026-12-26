@@ -104,11 +104,11 @@ while :; do
   esac
 done
 echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
-echo "🆔 opération $id lancée"
+echo "🆔 run deployer $id lancé"
 echo "::endgroup::"
 
 etape="attente du résultat"
-echo "::group::⏳ Attente du résultat (opération $id)"
+echo "::group::⏳ Attente du résultat (run deployer $id)"
 while :; do
   tmp="$(mktemp)"
   code="$(curl -sS -o "$tmp" -w '%{http_code}' "$URL_PROXY/api/tasks/$id/result" -H "Authorization: Bearer $(jeton)" || echo 000)"
@@ -129,10 +129,10 @@ while :; do
       echo "📎 résumé complet : artefact « ${NOM_ARTEFACT:-sauvegardes-sync-resume} » et résumé du job"
       if [ "$etat" = reussi ]; then echo "✅ synchronisation des sauvegardes réussie"; exit 0; fi
       # Les causes techniques (délai, réseau, réponse des API) ne sont que dans les journaux de la gateway : on ne reçoit ici qu'un code et l'opération.
-      echec "synchronisation des sauvegardes en échec : $(jq -r '.erreur // ""' "$reponse") — détail dans les logs de la gateway (opération $id)"
+      echec "synchronisation des sauvegardes en échec : $(jq -r '.erreur // ""' "$reponse") — détail dans les logs de la gateway (run deployer $id)"
     fi
   fi
   rm -f "$tmp"
-  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (l'opération $id peut encore être en cours) — voir les logs de la gateway (opération $id)"; }
+  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (le run deployer $id peut encore être en cours) — voir les logs de la gateway (run deployer $id)"; }
   sleep "${ATTENTE_SONDAGE:-5}"
 done

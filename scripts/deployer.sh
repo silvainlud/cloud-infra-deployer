@@ -4,6 +4,7 @@
 #   DEP_RESSOURCE DEP_VALEUR DEP_ENVIRONNEMENT DEP_URL_PROXY DEP_AUDIENCE DEP_ROLLBACK DEP_DELAI
 #   HC_ACTIF HC_URL HC_JSONPATH HC_CODE HC_ATTENDU HC_OPERATEUR HC_DELAI HC_ESSAIS HC_INTERVALLE
 #   DEP_GH_ID DEP_POLL (secondes entre deux interrogations, défaut 10)
+#   DEP_URL_UI (URL publique de l'interface du deployer, pour le lien vers la page du run)
 #   DEP_TOLERER_COUPURE (true : une réponse 404 pendant l'attente est une coupure transitoire, pour la gateway qui se redéploie elle-même)
 # shellcheck disable=SC2034
 set -uo pipefail
@@ -15,6 +16,7 @@ DEP_URL_PROXY="${DEP_URL_PROXY%/}"
 DEP_AUDIENCE="${DEP_AUDIENCE:-deploy-gateway}"
 DEP_DELAI="${DEP_DELAI:-1800}"
 DEP_POLL="${DEP_POLL:-10}"
+DEP_URL_UI="${DEP_URL_UI:-https://deploy.project.silvain.eu}"; DEP_URL_UI="${DEP_URL_UI%/}"
 DEP_TOLERER_COUPURE="${DEP_TOLERER_COUPURE:-false}"
 HC_ACTIF="${HC_ACTIF:-false}"
 OUT="${GITHUB_OUTPUT:-/dev/null}"
@@ -22,7 +24,7 @@ SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 TMP="$(mktemp -d)"
 RAPPORT="${RUNNER_TEMP:-$TMP}/rapport-deploiement.md"
 
-STATUT=echec; MESSAGE=""; DEP_ID=""; ANCIENNE=""; URL_COOLIFY=""; SANTE=""; ETAT_COOLIFY=""; ERREUR_PROXY=""; COMMIT=""; HC_RES="non demandé"; HC_VAL=""
+STATUT=echec; MESSAGE=""; DEP_ID=""; RUN_ID=""; RUN_URL=""; ANCIENNE=""; URL_COOLIFY=""; SANTE=""; ETAT_COOLIFY=""; ERREUR_PROXY=""; COMMIT=""; HC_RES="non demandé"; HC_VAL=""
 ROLLBACK_RES=""; T_DEPLOIEMENT=0; T_HC=0; T_ROLLBACK=0; DEBUT=$SECONDS
 ETAPES=()   # « emoji|libellé|résultat|durée en s » pour le récapitulatif et le rapport
 etape() { ETAPES+=("$1|$2|$3|$4"); }
@@ -31,6 +33,7 @@ recap_console() {
   local e ico lib res d
   echo
   echo "━━━━━━━━━━━━━━━━ 📝 Récapitulatif ━━━━━━━━━━━━━━━━"
+  [[ -n "$RUN_ID" ]] && echo "  🆔 Run deployer : $RUN_ID${RUN_URL:+ · $RUN_URL}"
   for e in "${ETAPES[@]:-}"; do
     [[ -z "$e" ]] && continue
     IFS='|' read -r ico lib res d <<<"$e"
@@ -55,6 +58,8 @@ trap fin EXIT
 
 ecrire_sorties() {
   {
+    printf 'run_id=%s\n' "$RUN_ID"
+    printf 'run_url=%s\n' "$RUN_URL"
     printf 'deploiement_id=%s\n' "$DEP_ID"
     printf 'statut=%s\n' "$STATUT"
     printf 'ancienne_valeur=%s\n' "$ANCIENNE"
@@ -74,12 +79,13 @@ ecrire_rapport() {
     echo
     echo "| Élément | Valeur |"
     echo "|---|---|"
+    if [[ -n "$RUN_ID" ]]; then echo "| Run deployer | [\`$RUN_ID\`]($RUN_URL) |"; else echo "| Run deployer | aucun |"; fi
     echo "| Ressource | \`$(md "$DEP_RESSOURCE")\` |"
     echo "| Environnement | $(md "$DEP_ENVIRONNEMENT") |"
     echo "| Nouvelle valeur | \`$(md "$DEP_VALEUR")\` |"
     echo "| Ancienne valeur | $([[ -n "$ANCIENNE" ]] && echo "\`$(md "$ANCIENNE")\`" || echo "inconnue") |"
     echo "| Commit | \`${GITHUB_SHA:-?}\` |"
-    echo "| Déploiement (gateway) | \`${DEP_ID:-aucun}\` |"
+    echo "| Déploiement (id interne) | \`${DEP_ID:-aucun}\` |"
     echo "| Déploiement Coolify | ${ETAT_COOLIFY:-n/a} |"
     echo "| Santé Coolify | ${SANTE:-n/a} |"
     echo "| Durée du déploiement | $(duree_txt "$T_DEPLOIEMENT") |"
@@ -87,7 +93,7 @@ ecrire_rapport() {
     [[ "$HC_ACTIF" == true ]] && echo "| Durée du healthcheck | $(duree_txt "$T_HC") |"
     [[ -n "$ROLLBACK_RES" ]] && echo "| Rollback | $(md "$ROLLBACK_RES") ($(duree_txt "$T_ROLLBACK")) |"
     echo "| Durée totale | $(duree_txt "$((SECONDS - DEBUT))") |"
-    echo "| Run | ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-?}/actions/runs/${GITHUB_RUN_ID:-0} |"
+    echo "| Run GitHub Actions | ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-?}/actions/runs/${GITHUB_RUN_ID:-0} |"
     [[ -n "$URL_COOLIFY" ]] && echo "| Coolify | $URL_COOLIFY |"
     [[ -n "$DEP_GH_ID" ]] && echo "| Deployment GitHub | ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-?}/deployments |"
     if [[ ${#ETAPES[@]} -gt 0 ]]; then
@@ -159,7 +165,7 @@ attendre() {
   while :; do
     if proxy GET "/api/tasks/$id/result"; then
       if [[ -n "$coupure_debut" ]]; then
-        info "✅ la gateway répond de nouveau après $(chrono $((SECONDS - coupure_debut))) de coupure ($coupures tentative(s)) : lecture du résultat de la tâche $id"
+        info "✅ la gateway répond de nouveau après $(chrono $((SECONDS - coupure_debut))) de coupure ($coupures tentative(s)) : lecture du résultat du run $id"
         coupure_debut=""; coupures=0
       fi
       if [[ "$HTTP_CODE" == 200 ]]; then
@@ -167,7 +173,7 @@ attendre() {
         if [[ -z "$FIN_STATUT" ]]; then
           # Refus constaté à l'exécution (résultat.erreur) ou tâche interrompue : pas de vue de déploiement.
           local etat; etat="$(jq -r '.statut // ""' <<<"$HTTP_BODY")"
-          MESSAGE="Tâche $id $([[ "$etat" == interrupted ]] && echo interrompue || echo "en échec") : $(jq -r '.resultat.erreur.message // .resume // "sans résultat"' <<<"$HTTP_BODY")"
+          MESSAGE="Run $id $([[ "$etat" == interrupted ]] && echo interrompue || echo "en échec") : $(jq -r '.resultat.erreur.message // .resume // "sans résultat"' <<<"$HTTP_BODY")"
           FIN_STATUT=erreur; return 1
         fi
         SANTE="$(jq -r '.resultat.sante // ""' <<<"$HTTP_BODY")"
@@ -180,12 +186,12 @@ attendre() {
         return 0
       fi
       if [[ "$DERNIER_STATUT" != en_cours || $((SECONDS - DERNIER_LOG)) -ge 60 ]]; then
-        info "⏳ [$(chrono $((SECONDS - debut)))] tâche $id en cours (déploiement Coolify et santé suivis par la gateway)"
+        info "⏳ [$(chrono $((SECONDS - debut)))] run $id en cours (déploiement Coolify et santé suivis par la gateway)"
         DERNIER_STATUT=en_cours; DERNIER_LOG=$SECONDS
       fi
     elif [[ "$HTTP_CODE" != 000 && "$HTTP_CODE" != 502 && "$HTTP_CODE" != 503 && "$HTTP_CODE" != 504 \
       && ! ( "$DEP_TOLERER_COUPURE" == true && "$HTTP_CODE" == 404 ) ]]; then
-      MESSAGE="Lecture de la tâche $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
+      MESSAGE="Lecture du run $id refusée: $(erreur_proxy "$HTTP_BODY")"; FIN_STATUT=erreur; return 1
     else
       # Coupure de l'API (la gateway se redéploie, ou le réseau tombe) : on réessaie après la pause habituelle, jusqu'au plafond global.
       # Au redémarrage, la gateway reprend la tâche et la conclut : le résultat final se lit alors normalement.
@@ -199,7 +205,7 @@ attendre() {
     fi
     if (( SECONDS - debut >= DEP_DELAI )); then
       FIN_STATUT=delai_depasse
-      ERREUR_PROXY="délai de l'action dépassé (${DEP_DELAI} s) : la tâche $id n'est pas terminée"
+      ERREUR_PROXY="délai de l'action dépassé (${DEP_DELAI} s) : le run $id n'est pas terminé"
       return 0
     fi
     sleep "$DEP_POLL"
@@ -216,7 +222,7 @@ rollback() {
     return 1
   fi
   id="$TACHE_ID"
-  info "📡 tâche de retour arrière $id lancée"
+  info "📡 run de retour arrière $id lancé"
   attendre "$id"
   T_ROLLBACK=$((SECONDS - t0))
   if [[ "$FIN_STATUT" == termine ]]; then
@@ -264,8 +270,10 @@ main() {
     return 1
   fi
   local tache="$TACHE_ID"
+  RUN_ID="$tache"; RUN_URL="$DEP_URL_UI/runs/$tache"
   info "🔐 jeton OIDC obtenu (masqué)"
-  info "✅ acceptée (HTTP $HTTP_CODE) : tâche $tache"
+  info "🆔 Run deployer : $tache ($RUN_URL)"
+  info "✅ acceptée (HTTP $HTTP_CODE)"
   fin_groupe
   etape "📡" "Demande à la gateway" "✅ acceptée" "$((SECONDS - t0))"
 
