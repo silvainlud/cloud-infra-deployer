@@ -49,6 +49,51 @@ fn kc(e: CoolifyError) -> KeycloakError {
     KeycloakError::Autre(e.to_string())
 }
 
+/// Résout `serveur/stack[/sous-stack]` vers sa ressource Coolify : `.coolify.yaml` du dossier lui-même (clé « . »), sinon celui du
+/// dossier parent (clé = dernier segment : `project/headscale/headplane` → `project/headscale/.coolify.yaml`, clé `headplane`).
+pub(crate) fn trouver_ressource<'a>(
+    fichiers: &'a [deployer_domain::coolify_link::LinkFile],
+    ressource: &str,
+) -> Result<
+    (
+        &'a deployer_domain::coolify_link::LinkFile,
+        LinkDoc,
+        deployer_domain::coolify_link::Res,
+    ),
+    KeycloakError,
+> {
+    let parent = ressource.rsplit_once('/').map(|(p, _)| p);
+    let dernier = ressource.rsplit('/').next().unwrap_or(ressource);
+    let cherche = format!(
+        "chemins cherchés : src/{ressource}/.coolify.yaml (clé « . ») et src/{}/.coolify.yaml (clé « {dernier} »)",
+        parent.unwrap_or("")
+    );
+    for (dir, cle) in [(Some(ressource), "."), (parent, dernier)] {
+        let Some(dir) = dir else { continue };
+        let Some(f) = fichiers.iter().find(|f| f.dir == dir) else {
+            continue;
+        };
+        let doc = LinkDoc::parse(&f.text).map_err(KeycloakError::Autre)?;
+        if let Some(res) = doc.ressources.get(cle).cloned() {
+            return Ok((f, doc, res));
+        }
+    }
+    // un .coolify.yaml existe mais ne désigne pas cette ressource : dire laquelle est ambiguë plutôt que « aucun fichier »
+    for dir in [Some(ressource), parent].into_iter().flatten() {
+        if let Some(f) = fichiers.iter().find(|f| f.dir == dir) {
+            let doc = LinkDoc::parse(&f.text).map_err(KeycloakError::Autre)?;
+            let cles: Vec<&str> = doc.ressources.keys().map(String::as_str).collect();
+            return Err(KeycloakError::Autre(format!(
+                "ressource Coolify ambiguë : {ressource} n'est pas désignée par src/{dir}/.coolify.yaml (ressources : {}) ; {cherche}",
+                cles.join(", ")
+            )));
+        }
+    }
+    Err(KeycloakError::Autre(format!(
+        "{ressource} : aucun .coolify.yaml ({cherche})"
+    )))
+}
+
 impl CoolifyEnvs {
     pub fn new(repo: Arc<dyn InfraRepo>, env: EnvFn, envs_path: &str) -> Self {
         Self {
@@ -65,16 +110,7 @@ impl CoolifyEnvs {
             .link_files()
             .await
             .map_err(|e| KeycloakError::Autre(e.to_string()))?;
-        let f = fichiers
-            .iter()
-            .find(|f| f.dir == ressource)
-            .ok_or_else(|| KeycloakError::Autre(format!("{ressource} : aucun .coolify.yaml")))?;
-        let doc = LinkDoc::parse(&f.text).map_err(KeycloakError::Autre)?;
-        let res = doc.ressources.get(".").ok_or_else(|| {
-            KeycloakError::Autre(format!(
-                "{ressource} : ressource « . » absente du .coolify.yaml"
-            ))
-        })?;
+        let (_, doc, res) = trouver_ressource(&fichiers, ressource)?;
         let (url, token) = team_env_keys(&doc.coolify)
             .into_iter()
             .find_map(|k| {
@@ -227,5 +263,152 @@ impl CoolifyVariables for CoolifyEnvs {
             .await
             .map(|_| ())
             .map_err(kc)
+    }
+}
+
+#[cfg(test)]
+mod tests_ressource {
+    use super::*;
+    use deployer_domain::coolify_link::LinkFile;
+
+    const HEADSCALE: &str = "version: 1\nserveur: project\ncoolify: infra\nprojet: { nom: VPN, uuid: p }\nenvironnement: { nom: production, uuid: e }\nressources:\n  .: { uuid: u1, type: application, nom: headscale }\n  headplane: { uuid: u2, type: application, nom: headplane }\n  headscale-admin: { uuid: u3, type: application, nom: headscale-admin }\n";
+    const BACKUPS: &str = "version: 1\nserveur: data2\ncoolify: infra\nprojet: { nom: B, uuid: p }\nenvironnement: { nom: production, uuid: e }\nressources:\n  databasus: { uuid: d1, type: application, nom: databasus }\n  zerobyte: { uuid: z1, type: application, nom: zerobyte }\n";
+
+    fn fichiers() -> Vec<LinkFile> {
+        vec![
+            LinkFile {
+                dir: "project/headscale".into(),
+                text: HEADSCALE.into(),
+            },
+            LinkFile {
+                dir: "data2/backups".into(),
+                text: BACKUPS.into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn la_ressource_d_une_sous_stack_vient_du_coolify_yaml_de_la_stack_mere() {
+        let f = fichiers();
+        for (ressource, uuid) in [
+            ("project/headscale", "u1"),
+            ("project/headscale/headplane", "u2"),
+            ("project/headscale/headscale-admin", "u3"),
+            ("data2/backups/zerobyte", "z1"),
+        ] {
+            let (_, _, r) =
+                trouver_ressource(&f, ressource).unwrap_or_else(|e| panic!("{ressource} : {e}"));
+            assert_eq!(r.uuid, uuid, "{ressource}");
+        }
+    }
+
+    #[test]
+    fn une_ressource_ambigue_ou_absente_est_expliquee_avec_les_chemins_cherches() {
+        let f = fichiers();
+        let e = trouver_ressource(&f, "data2/backups")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("ambiguë") && e.contains("databasus, zerobyte"),
+            "{e}"
+        );
+        let e = trouver_ressource(&f, "project/headscale/inconnue")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("ambiguë") && e.contains("src/project/headscale/.coolify.yaml"),
+            "{e}"
+        );
+        let e = trouver_ressource(&f, "project/hub")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("aucun .coolify.yaml")
+                && e.contains("src/project/hub/.coolify.yaml")
+                && e.contains("src/project/.coolify.yaml"),
+            "{e}"
+        );
+    }
+
+    fn lister(dir: &std::path::Path, rel: &str, sortie: &mut Vec<LinkFile>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if e.path().is_dir() && !n.starts_with('.') {
+                lister(
+                    &e.path(),
+                    &if rel.is_empty() {
+                        n
+                    } else {
+                        format!("{rel}/{n}")
+                    },
+                    sortie,
+                );
+            } else if n == ".coolify.yaml" {
+                sortie.push(LinkFile {
+                    dir: rel.into(),
+                    text: std::fs::read_to_string(e.path()).unwrap(),
+                });
+            }
+        }
+    }
+
+    /// Sur une copie locale du vrai dépôt (ignoré si absent) : la ressource Coolify de CHAQUE client déclaré se résout, sans ambiguïté.
+    #[test]
+    fn toutes_les_ressources_des_clients_du_depot_reel_se_resolvent() {
+        let racine =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra/src");
+        if !racine.is_dir() {
+            return;
+        }
+        let mut fichiers = vec![];
+        lister(&racine, "", &mut fichiers);
+        for serveur in ["data2", "project"] {
+            let mut stacks = vec![];
+            let mut pile = vec![racine.join(serveur)];
+            while let Some(d) = pile.pop() {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    if e.path().is_dir() && !n.starts_with('.') {
+                        pile.push(e.path());
+                    } else if n == "keycloak.yaml"
+                        && !d.components().any(|c| c.as_os_str() == "config")
+                    {
+                        stacks.push(e.path());
+                    }
+                }
+            }
+            for chemin in stacks {
+                let t = std::fs::read_to_string(&chemin).unwrap();
+                let dossier = chemin
+                    .parent()
+                    .unwrap()
+                    .strip_prefix(&racine)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                for c in deployer_domain::keycloak::StackFile::from_yaml(&t)
+                    .unwrap()
+                    .clients
+                {
+                    let mut cibles: Vec<String> = c.ressource.iter().cloned().collect();
+                    for i in &c.injection {
+                        cibles.extend(i.ressource.iter().cloned());
+                        cibles.extend(i.ressources.iter().cloned());
+                    }
+                    if cibles.is_empty() {
+                        cibles.push(dossier.clone());
+                    }
+                    for r in cibles {
+                        match trouver_ressource(&fichiers, &r) {
+                            Ok((f, _, res)) => println!(
+                                "RAPPORT {}/{} -> {r} : src/{}/.coolify.yaml ({} / {})",
+                                c.realm, c.client_id, f.dir, res.nom, res.kind
+                            ),
+                            Err(e) => panic!("{}/{} -> {r} : {e}", c.realm, c.client_id),
+                        }
+                    }
+                }
+            }
+        }
     }
 }

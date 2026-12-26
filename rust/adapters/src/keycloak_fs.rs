@@ -58,7 +58,11 @@ fn parcourir(
             continue;
         };
         if md.is_dir() {
-            if profondeur < PROFONDEUR_MAX && !nom.starts_with('.') && nom != "node_modules" {
+            // `config/` porte la configuration du deployer (fichier central, définitions de clusters, …) : jamais une stack.
+            if profondeur < PROFONDEUR_MAX
+                && !nom.starts_with('.')
+                && !matches!(nom.as_str(), "node_modules" | "config")
+            {
                 parcourir(&e.path(), &format!("{rel}/{nom}"), profondeur + 1, sortie);
             }
         } else if nom == "keycloak.yaml" && profondeur >= 2 {
