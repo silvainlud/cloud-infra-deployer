@@ -22,7 +22,16 @@ if ! node tests/lib/navigateur.cjs >/dev/null 2>&1; then
 fi
 echo "Navigateur : $(node tests/lib/navigateur.cjs)"
 # Vérification préalable : un lancement unique sur about:blank, avec les mêmes arguments que les scénarios.
-if ! verif="$(timeout 60 node tests/lib/navigateur.cjs --verifier 2>&1)"; then
+verifier() { verif="$(timeout 60 node tests/lib/navigateur.cjs --verifier 2>&1)"; }
+if ! verifier && echo "$verif" | grep -q "error while loading shared libraries"; then
+  # Bibliothèques système manquantes (cas du devcontainer) : installation automatique si root ou sudo sans mot de passe.
+  echo "Bibliothèques système manquantes pour Chrome : installation (npx playwright-core install-deps chromium)"
+  if [ "$(id -u)" -eq 0 ]; then npx playwright-core install-deps chromium
+  elif sudo -n true 2>/dev/null; then sudo -n env "PATH=$PATH" npx playwright-core install-deps chromium
+  else echo "Ni root ni sudo sans mot de passe : lancez-le à la main (voir web/tests/README.md)" >&2; fi
+  verifier
+fi
+if [ -n "${verif:-}" ] && ! echo "$verif" | grep -q "^Navigateur OK"; then
   abandon "Le navigateur ne démarre pas, aucun scénario lancé :
 $verif"
 fi

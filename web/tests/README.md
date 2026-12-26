@@ -12,6 +12,9 @@ Rien ne touche un vrai Coolify, GitHub ou cloud-infra.
 - `npm run build` dans `web/` (le mock sert `dist/`, à refaire après chaque changement du front ; `make test-e2e` le fait).
 
 ### Devcontainer / Docker / root
+**Chrome du devcontainer qui meurt avec « error while loading shared libraries: libglib-2.0.so.0 »** : il manque les bibliothèques système. Une fois : `cd web && sudo env "PATH=$PATH" npx playwright-core install-deps chromium`
+(`run-e2e.sh` le fait tout seul si vous êtes root ou avez `sudo` sans mot de passe, et le `postCreateCommand` du devcontainer l'exécute pour les nouveaux conteneurs).
+
 `tests/lib/navigateur.cjs` lance Chrome **en headless** avec `--disable-gpu`, et, si le processus est root ou dans un conteneur (`/.dockerenv`, `REMOTE_CONTAINERS`, `CODESPACES`, cgroup docker…),
 `--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage` (le `/dev/shm` des conteneurs est petit). `E2E_CHROME_ARGS="--foo --bar"` ajoute des arguments ; `E2E_CHROME_ARGS="!--no-sandbox"` en retire un.
 Avant les 7 scénarios, `run-e2e.sh` lance une fois le navigateur sur `about:blank` (`node tests/lib/navigateur.cjs --verifier`, à relancer à la main pour diagnostiquer). S'il ne démarre pas, rien d'autre ne
