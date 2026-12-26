@@ -1080,3 +1080,22 @@ async fn surveillance_personnalisee_et_arretee_par_une_nouvelle_operation() {
     let s = e.svc.surveillance("keycloak").unwrap();
     assert!(s.active && s.run_id == id && s.historique.len() == 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn apercu_avec_avertissements_est_un_succes_sans_ecriture() {
+    // « Automatic Deploy » non vérifiable : avertissement, jamais un échec ; l'aperçu n'écrit rien.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    for u in ["u-srv/a/web", "u-srv/b/web", "u-srv/c/web"] {
+        e.monde.deploiement_auto(u, None);
+    }
+    let r = lancer(&e, params("grappe", json!({"apercu": true}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    let rep = r.report.unwrap();
+    assert!(rep
+        .findings
+        .iter()
+        .any(|f| f.message.contains("Automatic Deploy")));
+    assert!(rep.findings.iter().all(|f| f.severity != Severity::Error));
+    assert_eq!(rep.result["apercu"], true);
+    assert!(actions(&e).is_empty());
+}

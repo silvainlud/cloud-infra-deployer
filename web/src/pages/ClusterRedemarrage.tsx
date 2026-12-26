@@ -57,7 +57,8 @@ export default function ClusterRedemarrage() {
   const [envoi, setEnvoi] = useState(false);
   const [refus, setRefus] = useState<ApiError | Error | null>(null);
   const annule = useRef(false);
-  useEffect(() => () => { annule.current = true; }, []);
+  // Remis à faux au montage : sous StrictMode (ou après un rechargement à chaud) le nettoyage s'exécute une fois tout de suite et figerait l'interrogation.
+  useEffect(() => { annule.current = false; return () => { annule.current = true; }; }, []);
 
   const tous = useMemo(() => d?.definition ? Object.keys(d.definition.membres) : [], [d]);
   const membres = choisis ?? tous;
@@ -81,6 +82,7 @@ export default function ClusterRedemarrage() {
       const id = await clustersApi.lancer(params({ apercu: true }));
       let issue = await clustersApi.issue(id);
       while (!issue.termine && !annule.current) { await sleep(600); issue = await clustersApi.issue(id); }
+      if (!issue.termine) return; // assistant quitté pendant l'attente : rien à afficher
       const run = await api.run(id).catch(() => undefined);
       setVerif({ issue, run, enCours: false });
     } catch (e) { setVerif({ erreur: e as Error, enCours: false }); }
@@ -162,7 +164,7 @@ export default function ClusterRedemarrage() {
         <section className="space-y-4" data-testid="etape-verif">
           {verif.enCours && <div className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin" />Contrôles préalables en cours (rien n'est modifié)…</div>}
           {verif.erreur && <div role="alert" className="alert alert-error text-sm">{verif.erreur.message}</div>}
-          {verif.issue && verif.issue.statut !== "succeeded" && (
+          {verif.issue && verif.issue.termine && verif.issue.statut !== "succeeded" && (
             <div role="alert" className="alert alert-error text-sm items-start" data-testid="verif-refusee">
               <CircleAlert size={16} className="mt-0.5 shrink-0" />
               <div className="min-w-0 space-y-1">
