@@ -9,7 +9,7 @@ sous-commande `gateway`) : une ressource Coolify, un conteneur, une base SQLite.
 
 | Domaine | Port du conteneur | Accès |
 |---|---|---|
-| `https://api.deploy.silvain.eu:8081` sur le service `deployer` (appelé par GitHub : `/api/tasks`, jeton OIDC) | `DEPLOY_LISTEN` (8081) | public |
+| `https://api.deploy.project.silvain.eu:8081` sur le service `deployer` (appelé par GitHub : `/api/tasks`, jeton OIDC) | `DEPLOY_LISTEN` (8081) | public |
 | `https://deploy.silvain.eu:8080` sur le service `caddy` (interface, `/api/*`, `/auth/*`) | `DEPLOYER_LISTEN` (8080) | Keycloak (`private-app` ajouté plus tard sur `caddy`) |
 
 Image Rust (`cloud-infra-deployer-rs`) ; le proxy Go (`deploy-gateway`) reste en service tant que la bascule n'est pas validée (§2).
@@ -20,7 +20,7 @@ L'image Rust est publiée à côté de l'image Go (`ghcr.io/silvainlud/cloud-inf
 production reste sur Go tant que chaque étape ci-dessous n'est pas validée. Il n'y a **plus de domaine d'essai** (`deploy-rs`) ni de copie
 temporaire du proxy : le proxy Rust se valide par la bascule elle-même, avec retour arrière (§3) ; l'interface, elle, se valide en entier avant.
 
-**Contrat des actions.** Les actions (`actions/*@v2`) soumettent désormais des tâches (`POST /api/tasks`, puis `GET /api/tasks/{id}/result`) au lieu des routes `/v1/*` : elles ne parlent plus qu'au service Rust (le proxy Go ne sert pas `/api/tasks`). La version de l'action et l'image déployée sur `api.deploy.silvain.eu` doivent donc changer ensemble ; les anciens contrats `/v1/*` n'existent plus côté Rust.
+**Contrat des actions.** Les actions (`actions/*@v2`) soumettent désormais des tâches (`POST /api/tasks`, puis `GET /api/tasks/{id}/result`) au lieu des routes `/v1/*` : elles ne parlent plus qu'au service Rust (le proxy Go ne sert pas `/api/tasks`). La version de l'action et l'image déployée sur `api.deploy.project.silvain.eu` doivent donc changer ensemble ; les anciens contrats `/v1/*` n'existent plus côté Rust.
 
 Ce document ne modifie pas cloud-infra.
 
