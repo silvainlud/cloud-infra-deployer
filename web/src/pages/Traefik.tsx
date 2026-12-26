@@ -306,8 +306,8 @@ export default function TraefikPage() {
     <div className="space-y-4">
       <PageHero icon={Route} titre="Traefik" sousTitre="Routes déclarées, fichiers dynamiques et synchronisation du proxy.">
         {d.actif && d.configuration?.complete
-          ? <IconeTooltip icon={CircleCheck} tone="ok" size={20} label="Synchronisation configurée" detail="les variables DEPLOY_TRAEFIK_* sont réglées" testId="synchro-ok" />
-          : <IconeTooltip icon={TriangleAlert} tone="warn" size={20} label="Synchronisation non configurée" detail="voir l'onglet Synchronisation pour les variables manquantes" testId="synchro-ko" />}
+          ? <IconeTooltip icon={CircleCheck} tone="ok" size={20} label="Synchronisation configurée" detail="les variables DEPLOY_TRAEFIK_* sont réglées" testId="synchro-ok" sens="bottom" />
+          : <IconeTooltip icon={TriangleAlert} tone="warn" size={20} label="Synchronisation non configurée" detail="voir l'onglet Synchronisation pour les variables manquantes" testId="synchro-ko" sens="bottom" />}
       </PageHero>
       <div role="tablist" className="tabs tabs-border">
         {tabs.map(([k, l, n]) => <button key={k} role="tab" type="button" data-testid={`onglet-${k}`} className={`tab gap-1.5 ${tab === k ? "tab-active" : ""}`} onClick={() => setTab(k)}>{l}{n !== null && <span className="ui-pastille" data-ton={tab === k ? "primary" : "neutre"}>{n}</span>}</button>)}

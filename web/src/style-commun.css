@@ -1,12 +1,14 @@
 /* Style commun « moins austère » (généralisation des classes keycloak-*, qui restent en place). Préfixe ui- ;
    animations et transitions coupées sous prefers-reduced-motion. Textes teintés : mélange couleur + base-content pour garder 4,5:1 en clair et en sombre. */
 .ui-hero {
-  position: relative; overflow: hidden; border-radius: 1.25rem; padding: 1.1rem 1.4rem;
+  /* Pas d'overflow:hidden : les info-bulles ne doivent pas être rognées. Le disque décoratif est un dégradé radial du fond, que border-radius clippe déjà. */
+  position: relative; z-index: 20; border-radius: 1.25rem; padding: 1.1rem 1.4rem;
   border: 1px solid color-mix(in oklab, var(--color-primary) 28%, var(--color-base-300));
-  background: linear-gradient(120deg, color-mix(in oklab, var(--color-primary) 16%, var(--color-base-100)), var(--color-base-100) 65%);
+  background:
+    radial-gradient(circle at calc(100% - 2.5rem) 2.5rem, color-mix(in oklab, var(--color-primary) 14%, transparent) 0 5.5rem, transparent 5.55rem),
+    linear-gradient(120deg, color-mix(in oklab, var(--color-primary) 16%, var(--color-base-100)), var(--color-base-100) 65%);
   box-shadow: 0 6px 24px -14px color-mix(in oklab, var(--color-primary) 60%, transparent);
 }
-.ui-hero::after { content: ""; position: absolute; right: -3rem; top: -3rem; width: 11rem; height: 11rem; border-radius: 9999px; background: color-mix(in oklab, var(--color-primary) 14%, transparent); pointer-events: none; }
 .ui-hero-icone { display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 1rem; position: relative; z-index: 1; flex-shrink: 0;
   background: var(--color-base-100); box-shadow: 0 0 0 1px var(--color-base-300), 0 4px 10px -6px rgb(0 0 0 / .45); color: color-mix(in oklab, var(--color-primary) 80%, var(--color-base-content)); }
 .ui-hero > *:not(.ui-hero-icone) { position: relative; z-index: 1; }
