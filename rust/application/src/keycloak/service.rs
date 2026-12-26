@@ -1060,11 +1060,21 @@ impl KeycloakService {
         vivant: &Classe,
     ) -> Result<Secret, String> {
         if cible.confidentielle() {
+            // Le secret n'est lu que pour un client géré, en mode écriture, et seulement pour comparer : chaque refus dit quoi faire.
             let Classe::Gere(g) = vivant else {
-                return Err("client absent ou non géré : pas de secret à lire".into());
+                return Err("client non géré : le secret n'est jamais lu. Adoptez le client (administrateur, mode écriture) ou créez-le par un plan".into());
             };
+            if self.mode != Mode::Ecriture {
+                return Err("mode lecture : le secret n'est pas lu. Passez DEPLOYER_KEYCLOAK_MODE à ecriture pour comparer et injecter".into());
+            }
             let (secrets, _) = self.injection.as_ref().ok_or("injection non montée")?;
-            secrets.secret(g).await.map_err(|e| e.to_string())
+            secrets.secret(g).await.map_err(|e| match e {
+                KeycloakError::Refuse(_) => format!(
+                    "droit manage-clients manquant pour lire le secret : accordez-le au client d'accès du realm {} ({e})",
+                    g.realm()
+                ),
+                autre => format!("lecture du secret Keycloak impossible : {autre}"),
+            })
         } else {
             valeur_information(
                 &cible.information,
@@ -1128,7 +1138,7 @@ impl KeycloakService {
                     Ok(k) => {
                         let mut m = k.motif;
                         if let (Err(e), EtatVariable::NonVerifiable) = (&voulu, k.etat) {
-                            m = format!("présente ; valeur voulue illisible : {e}");
+                            m = format!("présente, non vérifiable — {e}");
                         }
                         (k.etat, Some(k.ressource), m)
                     }

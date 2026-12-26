@@ -164,11 +164,14 @@ impl AuditStore for MemAudit {
 
 /// Faux secrets de clients : un secret par `client_id` (valeurs de test).
 #[derive(Default)]
-pub struct FakeSecrets(pub Mutex<BTreeMap<String, String>>);
+pub struct FakeSecrets(pub Mutex<BTreeMap<String, String>>, pub Mutex<bool>);
 
 #[async_trait]
 impl KeycloakSecrets for FakeSecrets {
     async fn secret(&self, c: &ClientGere) -> Result<Secret, KeycloakError> {
+        if *self.1.lock().unwrap() {
+            return Err(KeycloakError::Refuse("droits insuffisants (faux)".into()));
+        }
         self.0
             .lock()
             .unwrap()

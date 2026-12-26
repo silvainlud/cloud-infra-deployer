@@ -685,34 +685,63 @@ async fn adoption_et_suppression_exigent_le_mode_ecriture_les_bons_clients_et_so
     assert_eq!(e.audit.verifier().unwrap(), Ok(()));
 }
 
+async fn motif_secret(svc: &KeycloakService, client: &str) -> (EtatVariable, String) {
+    let v = svc.etat_variables().await.unwrap();
+    let l = v
+        .iter()
+        .find(|l| {
+            l.client_id == client && l.variable == "OIDC_SECRET" && l.ressource == "data2/dozzle"
+        })
+        .unwrap();
+    assert!(!format!("{v:?}").contains(SECRET_TEST));
+    (l.etat, l.motif.clone())
+}
+
 #[tokio::test]
-async fn un_secret_illisible_ne_fait_jamais_dire_que_la_variable_est_absente() {
-    let (e, coolify) = avec_injection(Mode::Lecture);
-    // Coolify possède la variable, mais le secret Keycloak n'est pas lisible (aucun secret dans le faux)
+async fn le_motif_non_verifiable_dit_pourquoi_et_quoi_faire() {
+    // (a) client non géré : jamais lu → adopter
+    let (e, coolify) = avec_injection(Mode::Ecriture);
     coolify.valeurs.lock().unwrap().insert(
         ("data2/dozzle".into(), "OIDC_SECRET".into()),
         ("x".into(), true),
     );
-    let svc = {
-        let secrets = Arc::new(FakeSecrets::default());
-        e.service.avec_injection(secrets, coolify.clone())
-    };
-    let v = svc.etat_variables().await.unwrap();
-    let l = v
-        .iter()
-        .find(|l| l.ressource == "data2/dozzle" && l.variable == "OIDC_SECRET")
-        .unwrap();
-    assert_eq!(l.etat, EtatVariable::NonVerifiable, "{}", l.motif);
+    e.kc.definir("Silvain.Eu", Ok(vec![]));
+    let (etat, m) = motif_secret(&e.service, "dozzle").await;
+    assert_eq!(etat, EtatVariable::NonVerifiable);
     assert!(
-        l.motif.contains("illisible") && l.coolify.as_ref().unwrap().uuid == "uuid-data2/dozzle"
+        m.contains("client non géré") && m.contains("Adoptez"),
+        "{m}"
     );
+
+    // (b) mode lecture : client géré mais le secret n'est pas lu → passer en écriture
+    let (e, coolify) = avec_injection(Mode::Lecture);
+    coolify.valeurs.lock().unwrap().insert(
+        ("data2/dozzle".into(), "OIDC_SECRET".into()),
+        ("x".into(), true),
+    );
+    let (etat, m) = motif_secret(&e.service, "dozzle").await;
+    assert_eq!(etat, EtatVariable::NonVerifiable);
+    assert!(m.contains("mode lecture") && m.contains("ecriture"), "{m}");
+
+    // (c) droit manage-clients manquant
+    let (e, coolify) = avec_injection(Mode::Ecriture);
+    coolify.valeurs.lock().unwrap().insert(
+        ("data2/dozzle".into(), "OIDC_SECRET".into()),
+        ("x".into(), true),
+    );
+    let secrets = Arc::new(FakeSecrets::default());
+    *secrets.1.lock().unwrap() = true;
+    let svc = e.service.avec_injection(secrets, coolify.clone());
+    let (_, m) = motif_secret(&svc, "dozzle").await;
+    assert!(
+        m.contains("manage-clients") && m.contains("Silvain.Eu"),
+        "{m}"
+    );
+
     // et ce qui manque vraiment reste absent
-    let a = v
-        .iter()
-        .find(|l| l.ressource == "project/bield" && l.variable == "OIDC_SECRET")
-        .unwrap();
-    assert_eq!(a.etat, EtatVariable::Absent);
-    assert!(!format!("{v:?}").contains(SECRET_TEST));
+    let (e, _) = avec_injection(Mode::Ecriture);
+    let v = e.service.etat_variables().await.unwrap();
+    assert!(v.iter().all(|l| l.etat == EtatVariable::Absent));
 }
 
 #[tokio::test]
