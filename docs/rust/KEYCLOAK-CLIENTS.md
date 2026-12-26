@@ -36,6 +36,8 @@ avant l'étape correspondante (voir « Découpage »).
 | B. Realm import / `partialImport` | pousser un JSON de realm | simple | écrase des objets entiers, exige `manage-realm`, aucune notion de « possédé » : rejeté |
 | C. keycloak-config-cli / Terraform | outil externe, état externe | éprouvé | droits larges, état à part, pensé pour être lancé depuis CI/dépôt (contraire à la contrainte 3) : rejeté |
 
+**Décision (2026-12-26) : option A validée.**
+
 ### 3.2 Comment reconnaître un client « géré »
 
 | Option | Principe | Verdict |
@@ -56,6 +58,8 @@ avant l'étape correspondante (voir « Découpage »).
 Le **fichier central** `src/project/deployer/config/keycloak.yaml` ne déclare pas de clients : il liste les realms couverts, l'URL de Keycloak, les clients d'accès (noms, jamais de secret), des protections **supplémentaires** et les plafonds (§5.3).
 Les protections intégrées au code ne peuvent pas être retirées par un fichier.
 
+**Décision (2026-12-26) : un `keycloak.yaml` par stack + un fichier central de garde-fous, validés.**
+
 ### 3.4 Où est le secret d'un client
 
 | Option | Verdict |
@@ -64,6 +68,8 @@ Les protections intégrées au code ne peuvent pas être retirées par un fichie
 | Secret choisi dans le dépôt ou l'interface | rejeté : secret en clair dans un fichier ou saisi par un humain |
 | Secret chiffré dans SQLite | rejeté : on ajoute une clé de chiffrement à protéger et une copie à sauvegarder |
 | Coffre externe (Vault…) | hors périmètre ; réexaminable plus tard |
+
+**Décision (2026-12-26) : Keycloak génère le secret, le deployer le recopie dans Coolify sans le conserver, validé.**
 
 ## 4. Recommandation (résumé)
 
