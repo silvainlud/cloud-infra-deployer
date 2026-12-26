@@ -238,6 +238,26 @@ async fn healthz_reports_the_published_version_and_responses_are_never_cached() 
     assert_eq!(r.headers[header::CACHE_CONTROL], "no-store");
 }
 
+/// Diagnostic : le port du proxy ne parle jamais « session ». Un 401 `non_authentifie` (cookie requis) sur /api/tasks signifie que le
+/// domaine public atteint l'interface (8080) au lieu du proxy (8081) : défaut de routage, pas de jeton.
+#[tokio::test]
+async fn the_proxy_port_never_answers_with_a_session_error_and_serves_no_ui_routes() {
+    let e = env(20);
+    let r = send(&e.gw, "GET", "/api/me", (None, None), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = send(
+        &e.gw,
+        "POST",
+        "/api/tasks",
+        (Some("mauvais"), None),
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.json["code"], "jeton_invalide");
+    assert_ne!(r.json["code"], "non_authentifie");
+}
+
 #[tokio::test]
 async fn a_missing_or_bad_token_is_a_uniform_401() {
     let e = env(20);

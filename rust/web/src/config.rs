@@ -163,7 +163,9 @@ mod tests {
     fn depot_absent_avec_synchro_parle_du_clone() {
         let d = dossier_temp("synchro").join("current");
         let msg = infra_dir_problem(&d, true).expect("problème attendu");
-        assert!(msg.contains("DEPLOYER_REPO_GIT_TOKEN") && msg.contains("première synchronisation"));
+        assert!(
+            msg.contains("DEPLOYER_REPO_GIT_TOKEN") && msg.contains("première synchronisation")
+        );
         assert!(!msg.contains("absent"));
     }
 
