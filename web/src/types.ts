@@ -28,7 +28,7 @@ export interface TaskItem<R = unknown> extends RunSummary { resultat?: R }
 export interface TaskSearch<R = unknown> { total: number; limit: number; offset: number; taches: TaskItem<R>[] }
 /** Critères de `GET /api/tasks` (voir openapi.json). Les listes sont séparées par des virgules. */
 export interface TaskQuery {
-  pipeline?: string; exclure?: string; statut?: string; ressource?: string; origine?: string; acteur?: string;
+  pipeline?: string; exclure?: string; statut?: string; ressource?: string; origine?: string; acteur?: string; q?: string;
   depuis?: string; avant?: string; tri?: "debut" | "fin" | "pipeline" | "statut"; ordre?: "asc" | "desc"; limit?: number; offset?: number; avec?: "resultat";
 }
 export interface TraceEvent { at: string; level: "debug" | "info" | "warn" | "error"; step: string; message: string }

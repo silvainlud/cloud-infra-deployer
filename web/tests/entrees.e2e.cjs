@@ -1,5 +1,5 @@
 // Entrées d'une pipeline : panneau « Entrées » du détail d'une exécution (reçues, validation, origine, secrets masqués)
-// et fiche des entrées attendues sur la page Pipelines (tableau, corps d'exemple copiable).
+// et fiche des entrées attendues sur la page Pipelines (/pipelines) (tableau, corps d'exemple copiable).
 // API simulée : python3 web/tests/mock/mock.py 8765 ; variables : BASE, CAPTURES (avec « / » final).
 const { chromium } = require('playwright-core');
 const BASE = process.env.BASE || 'http://127.0.0.1:8765';
@@ -26,7 +26,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   await p.goto(BASE + '/runs/run-001'); await p.waitForTimeout(1000);
   chk('exécution sans entrée', /aucune entrée/.test(await p.getByTestId('entrees-run').innerText()));
 
-  await p.goto(BASE + '/'); await p.waitForTimeout(1200);
+  await p.goto(BASE + '/pipelines'); await p.waitForTimeout(1200);
   const fiche = p.getByTestId('entrees-sauvegardes-sync');
   await fiche.locator('summary').click(); await p.waitForTimeout(250);
   chk('entrées attendues listées', (await fiche.locator('[data-testid=entree-attendue]').count()) === 2);

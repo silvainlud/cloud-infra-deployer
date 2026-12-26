@@ -285,6 +285,15 @@ async fn la_recherche_filtre_trie_et_pagine() {
     // Origine et acteur.
     let (_, v) = get("origine=manual&acteur=lecteur").await;
     assert_eq!(v["total"], 3);
+    // Recherche texte : sans casse, sur le type, l'auteur ou la ressource ; se cumule avec les autres filtres.
+    let (_, v) = get("q=DEPLOIEMENT").await;
+    assert_eq!(v["total"], 1);
+    let (_, v) = get("q=api-prod").await;
+    assert_eq!(v["total"], 1);
+    let (_, v) = get("q=api-prod&pipeline=applications-lecture").await;
+    assert_eq!(v["total"], 0);
+    let (_, v) = get("q=introuvable-xyz").await;
+    assert_eq!(v["total"], 0);
     // Pagination : total inchangé, page bornée.
     let (_, v) = get("pipeline=applications-lecture&limit=2&offset=2&ordre=asc").await;
     assert_eq!(

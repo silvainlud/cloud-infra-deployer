@@ -153,7 +153,7 @@ export default function RunDetail({ me }: { me: Me }) {
   if (!r) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-6">
-      <Link to="/" className="btn btn-ghost btn-sm"><ArrowLeft size={16} /> Accueil</Link>
+      <Link to="/executions" className="btn btn-ghost btn-sm"><ArrowLeft size={16} /> Exécutions</Link>
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold font-mono">{r.id}</h1>
         <StatusBadge status={r.status} reprise={!!r.resume} />

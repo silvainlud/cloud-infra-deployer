@@ -35,7 +35,7 @@ export function DepotChip({ me, depot }: { me: Me; depot: ReturnType<typeof useD
   };
   const tip = r ? [r.sujet, r.date ? "commit du " + new Date(r.date).toLocaleString("fr-FR") + (r.date_source === "fichier" ? " (dernière mise à jour du clone)" : "") : null, d.derniere_synchro ? "dernière synchronisation le " + new Date(d.derniere_synchro).toLocaleString("fr-FR") : null, r.cible ? `worktree ${r.cible}` : null].filter(Boolean).join(" · ") : "Révision du clone inconnue";
   return (
-    <span className="inline-flex items-center gap-1 text-xs" data-testid="depot">
+    <span className="inline-flex items-center gap-1 text-xs whitespace-nowrap" data-testid="depot">
       <span className="tooltip tooltip-bottom tooltip-left inline-flex items-center gap-1" data-tip={tip} title={tip}>
         <GitCommitHorizontal size={14} className={d.perime ? "text-warning" : "text-base-content/60"} />
         <span className="font-mono" data-testid="depot-sha">{r?.court ?? "?"}</span>

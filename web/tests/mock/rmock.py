@@ -1,15 +1,50 @@
 # Pipelines et exécutions simulées (succès, échec, en cours) pour contrôler les pages Pipelines, Exécutions et le détail d'une exécution.
 from datetime import datetime, timedelta, timezone
+import random
 def iso(d): return d.strftime('%Y-%m-%dT%H:%M:%SZ')
-NOW=datetime(2026,12,25,14,0,0,tzinfo=timezone.utc)
+NOW=datetime.now(timezone.utc).replace(microsecond=0)  # les fenêtres 24 h / 7 j du tableau de bord sont relatives à l'instant réel
 PIPES=[{'id':'coherence','title':'Cohérence cloud-infra','description':'Compare reseau.yaml, les compose et Coolify','launchable':True,'read_only':True},
  {'id':'traefik-sync','title':'Synchronisation Traefik','description':'Applique les routes dynamiques','launchable':True,'read_only':False},
  {'id':'sauvegardes-sync','title':'Synchronisation des sauvegardes','description':'Databasus, Zerobyte, Healthchecks','launchable':True,'read_only':False,'inputs':[{'name':'apply','kind':'boolean','required':False,'description':'Appliquer les écarts ; absent = simulation.'},{'name':'supprimer_orphelins','kind':'boolean','required':False,'description':'Supprimer les orphelins.'}]},
  {'id':'deploiement-application','title':'Déploiement d\'une application','description':'Change la variable de version et déploie','launchable':True,'read_only':False,'inputs':[{'name':'ressource','kind':'string','required':True,'description':'Alias dans ressources.yaml.'},{'name':'valeur','kind':'string','required':True,'description':'Nouvelle valeur de la variable.'}]}]
 def mk(i,pipe,status,mins,actor,kind):
     start=NOW-timedelta(minutes=mins)
-    return {'id':'run-%03d'%i,'pipeline':pipe,'trigger':{'kind':kind,'actor':actor},'status':status,'started_at':iso(start),'finished_at':None if status=='running' else iso(start+timedelta(seconds=42)),'summary':{'succeeded':'3 étapes, aucun écart','failed':'2 constats : project/bield (erreur)','running':None}[status]}
+    return {'id':'run-%03d'%i,'pipeline':pipe,'trigger':{'kind':kind,'actor':actor},'status':status,'started_at':iso(start),'finished_at':None if status=='running' else iso(start+timedelta(seconds=42)),'summary':{'succeeded':'3 étapes, aucun écart','failed':'2 constats : project/bield (erreur)','running':None,'interrupted':None}[status]}
 RUNS=[mk(1,'coherence','succeeded',5,'Ludwig','manual'),mk(2,'traefik-sync','failed',30,'github-actions','webhook'),mk(3,'sauvegardes-sync','running',1,'Ludwig','manual'),mk(4,'coherence','succeeded',240,'planificateur','schedule'),mk(5,'coherence','failed',900,'Ludwig','manual')]
+# Historique varié pour les filtres, la pagination et le bilan : 7 jours de tâches (pipelines, acteurs, origines, états, ressources).
+random.seed(7)
+_P=['coherence','traefik-sync','sauvegardes-sync','deploiement-application','crons-synchronisation']
+_A=[('Ludwig','manual'),('Alice','manual'),('github-actions','github'),('planificateur','schedule'),('silvainlud/api','github')]
+for _i in range(6,50):
+    _pipe=random.choice(_P); _a,_k=random.choice(_A); _st=random.choices(['succeeded','failed','interrupted'],[7,2,1])[0]
+    _r=mk(_i,_pipe,_st,random.randint(10,7*24*60-60),_a,_k)
+    if _pipe=='deploiement-application':
+        _r['params']={'ressource':random.choice(['api-prod','hub','keycloak']),'valeur':'1.%d'%_i}; _r['summary']='déploiement de %s'%_r['params']['ressource']
+    if _st=='interrupted': _r['summary']='interrompue par un redémarrage'
+    RUNS.append(_r)
+RUNS.sort(key=lambda r:r['started_at'],reverse=True)
+def search(q):
+    """GET /api/tasks : mêmes filtres que le serveur (pipeline, exclure, statut, ressource, origine, acteur, q, depuis, avant, tri, ordre, limit, offset)."""
+    g=lambda k:(q.get(k) or [''])[0]
+    csv=lambda k:[x for x in g(k).split(',') if x]
+    out=[]
+    for r in RUNS:
+        if csv('pipeline') and r['pipeline'] not in csv('pipeline'): continue
+        if r['pipeline'] in csv('exclure'): continue
+        if csv('statut') and r['status'] not in csv('statut'): continue
+        if g('ressource') and (r.get('params') or {}).get('ressource')!=g('ressource'): continue
+        if g('origine') and r['trigger']['kind']!=g('origine'): continue
+        if g('acteur') and r['trigger']['actor']!=g('acteur'): continue
+        if g('depuis') and r['started_at'][:19]<g('depuis')[:19]: continue
+        if g('avant') and r['started_at'][:19]>=g('avant')[:19]: continue
+        if g('q'):
+            t=g('q').lower(); hay=[r['id'],r['pipeline'],r['trigger']['actor'],(r.get('params') or {}).get('ressource') or '',r.get('summary') or '']
+            if not any(t in h.lower() for h in hay): continue
+        out.append(r)
+    key={'debut':lambda r:r['started_at'],'fin':lambda r:r['finished_at'] or '9','pipeline':lambda r:r['pipeline'],'statut':lambda r:r['status']}[g('tri') or 'debut']
+    out.sort(key=key,reverse=(g('ordre') or 'desc')=='desc')
+    lim=int(g('limit') or 50); off=int(g('offset') or 0)
+    return {'total':len(out),'limit':lim,'offset':off,'taches':out[off:off+lim]}
 def _el(kind,key,action,status='ok',ns='',detail=None,liens=None):
     e={'kind':kind,'key':key,'action':action,'status':status}
     if ns: e['namespace']=ns

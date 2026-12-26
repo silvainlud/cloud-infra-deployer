@@ -79,6 +79,8 @@ pub struct RunQuery {
     /// Type de déclencheur : `manual`, `github`, `webhook`…
     pub origin: Option<String>,
     pub actor: Option<String>,
+    /// Recherche texte (sans casse) dans l'identifiant, le type, l'auteur, la ressource et le résumé de la tâche.
+    pub text: Option<String>,
     pub since: Option<chrono::DateTime<chrono::Utc>>,
     pub until: Option<chrono::DateTime<chrono::Utc>>,
     pub sort: RunSort,
@@ -111,6 +113,18 @@ impl RunQuery {
                 .is_none_or(|x| resource() == Some(x))
             && self.origin.as_deref().is_none_or(|x| r.trigger.kind == x)
             && self.actor.as_deref().is_none_or(|x| r.trigger.actor == x)
+            && self.text.as_deref().is_none_or(|t| {
+                let t = t.to_lowercase();
+                [
+                    r.id.as_str(),
+                    r.pipeline.as_str(),
+                    r.trigger.actor.as_str(),
+                    resource().unwrap_or(""),
+                    r.report.as_ref().map_or("", |x| x.summary.as_str()),
+                ]
+                .iter()
+                .any(|f| f.to_lowercase().contains(&t))
+            })
             && self.since.is_none_or(|t| r.started_at >= t)
             && self.until.is_none_or(|t| r.started_at < t)
     }

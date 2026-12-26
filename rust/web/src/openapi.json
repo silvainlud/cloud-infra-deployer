@@ -1023,6 +1023,15 @@
             "example": "silvainlud/api"
           },
           {
+            "name": "q",
+            "in": "query",
+            "description": "Recherche texte, sans casse : sous-chaîne de l'identifiant, du type, de l'auteur, de la ressource ou du résumé de la tâche.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "api-prod"
+          },
+          {
             "name": "depuis",
             "in": "query",
             "description": "Début de la tâche à partir de (inclus), RFC 3339.",

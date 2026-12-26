@@ -1,4 +1,4 @@
-import { DatabaseBackup, FileCheck2, LogOut, Menu, Monitor, Moon, Network, Package, Rocket, Sun, Timer, Waypoints } from "lucide-react";
+import { DatabaseBackup, FileCheck2, History, LayoutDashboard, LogOut, Menu, Monitor, Moon, Network, Package, Rocket, Sun, Timer, Waypoints } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { api } from "../api";
@@ -8,7 +8,9 @@ import { DepotChip, useDepot } from "./DepotFraicheur";
 
 /** Entrées de navigation. */
 const NAV: { to: string; label: string; icon: typeof Rocket; end?: boolean }[] = [
-  { to: "/", label: "Pipelines", icon: Rocket, end: true },
+  { to: "/", label: "Tableau de bord", icon: LayoutDashboard, end: true },
+  { to: "/pipelines", label: "Pipelines", icon: Rocket },
+  { to: "/executions", label: "Exécutions", icon: History },
   { to: "/applications", label: "Applications", icon: Package },
   { to: "/sauvegardes", label: "Sauvegardes", icon: DatabaseBackup },
   { to: "/traefik", label: "Traefik", icon: Waypoints },
@@ -96,7 +98,7 @@ function UserMenu({ me }: { me: Me }) {
 }
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
-  `flex items-center gap-2 px-3 h-14 text-sm border-b-2 transition-colors ${isActive ? "border-primary text-base-content font-medium" : "border-transparent text-base-content/65 hover:text-base-content"}`;
+  `flex items-center gap-2 px-3 h-14 text-sm whitespace-nowrap border-b-2 transition-colors ${isActive ? "border-primary text-base-content font-medium" : "border-transparent text-base-content/65 hover:text-base-content"}`;
 
 export function Navbar({ me, depot }: { me: Me; depot: ReturnType<typeof useDepot> }): ReactNode {
   const [drawer, setDrawer] = useState(false);
@@ -109,7 +111,7 @@ export function Navbar({ me, depot }: { me: Me; depot: ReturnType<typeof useDepo
           <span>Deployer</span>
         </NavLink>
         <nav className="hidden lg:flex self-stretch" aria-label="Principal">
-          {NAV.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={navClass}><Icon size={15} />{label}</NavLink>)}
+          {NAV.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} className={navClass} title={label} aria-label={label}><Icon size={15} /><span className="hidden min-[1500px]:inline">{label}</span></NavLink>)}
         </nav>
         <div className="flex-1" />
         <div className="hidden sm:block"><DepotChip me={me} depot={depot} /></div>

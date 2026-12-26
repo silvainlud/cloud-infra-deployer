@@ -3,6 +3,7 @@ import http.server, json, os, sys, yaml, glob, random
 sys.path.insert(0, os.path.dirname(__file__))
 import bmock, rmock, cmock
 import re
+import urllib.parse
 ENDP='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra/src/'
 def expo(p):
     out=[]
@@ -61,13 +62,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             pic={'ok':'/avatar.svg','casse':'/absent.png'}.get(os.environ.get('PICTURE',''))
             return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'picture':pic,'groups':[]},'role':os.environ.get('ROLE','operator')})
         if s.path=='/api/confirmations': return s.j(cmock.view())
+        if s.path=='/api/depot': return s.j({'revision':{'sha':'abc1234567','court':'abc1234','sujet':'feat','date':None,'date_source':'commit','cible':None},'age_secondes':os.environ.get('DEPOT_AGE') and int(os.environ['DEPOT_AGE']) or 600,'age_source':'synchronisation','derniere_synchro':None,'seuil_secondes':3600,'perime':bool(os.environ.get('DEPOT_AGE')),'synchro':{'disponible':True,'raison':None,'cible':None}})
+        if s.path=='/api/conformite/coolify': return s.j({'stacks':[],'equipes_illisibles':{},'resume':{'total':5,'lies':3,'manquants':1,'incoherents':1,'illisibles':0,'non_verifiables':0,'brouillons':0}})
+        if s.path=='/api/conformite': return s.j({'sources':[],'total':2,'apercu':[],'publication':{'disponible':False,'raison':'x','depot':'','base':''},'derniere_pr':None,'blocage':None})
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
         if s.path.startswith('/api/tasks?') and 'pipeline=sauvegardes-sync' in s.path: return s.j(bmock.syncs())
         if s.path.startswith('/api/tasks?'):
             m=os.environ.get('RUNSERR')
             if m=='erreur': return s.j({'code':'interne','message':'base indisponible'},500)
             if m=='forme': return s.j({'runs':[]})
-            return s.j({'total':len(rmock.RUNS),'limit':100,'offset':0,'taches':rmock.RUNS})
+            return s.j(rmock.search(urllib.parse.parse_qs(urllib.parse.urlparse(s.path).query)))
         if s.path.startswith('/api/tasks/') and s.path.endswith('/result'): return _result(s,s.path.split('/')[3])
         if s.path.startswith('/api/tasks/'):
             o=rmock.detail(s.path.rsplit('/',1)[1]); return s.j(o) if o else s.j({'message':'inconnu'},404)
@@ -91,6 +95,10 @@ def _result(s,tid):
         code,o=t
         res={'erreur':{'code':o.get('code'),'statut':code,'message':o.get('message')}} if code>=400 else o
         return s.j({'id':tid,'pipeline':'confirmations-pull-request','statut':'failed' if code>=400 else 'succeeded','termine':True,'resultat':res})
+    if tid.startswith('read-app'):
+        if os.environ.get('NOAPPS'): return s.j({'id':tid,'pipeline':'applications-lecture','statut':'succeeded','termine':True,'resultat':{'actif':False,'raison':'ressources.yaml absent','applications':[]}})
+        app=lambda a,v=None:{'alias':a,'uuid':'u-'+a,'serveur':'project','coolify':'projet','variable':'TAG','motif':'^.+$','rollback':True,'depots':[],'coolify_url':None,'valeur_courante':'1.0',**({'verrou':v} if v else {})}
+        return s.j({'id':tid,'pipeline':'applications-lecture','statut':'succeeded','termine':True,'resultat':{'actif':True,'applications':[app('api-prod',{'deploiement':'dep_abc','tache':'run-003','depuis':'2026-12-25T09:00:00Z','acteur':'Ludwig','statut':'en_cours'}),app('hub')]}})
     if tid.startswith('read-bk'):
         if os.environ.get('BKDOWN'): return s.j({'id':tid,'pipeline':'sauvegardes-lecture','statut':'failed','termine':True,'resume':'service indisponible','resultat':{'erreur':{'code':'x','statut':502,'message':'service indisponible'}}})
         return s.j({'id':tid,'pipeline':'sauvegardes-lecture','statut':'succeeded','termine':True,'resultat':bmock.view()})
@@ -102,6 +110,7 @@ def _post(s):
     if s.path=='/api/tasks':
         n=int(s.headers.get('Content-Length') or 0); b=json.loads(s.rfile.read(n) or b'{}')
         pipe=b.get('pipeline'); par=b.get('params') or {}
+        if pipe=='applications-lecture': return s.j({'id':'read-app-1','pipeline':pipe,'statut':'running'},202)
         if pipe=='sauvegardes-lecture': return s.j({'id':'read-bk-%d'%len(TASKS),'pipeline':pipe,'statut':'running'},202)  # ouverte au rôle lecteur
         if os.environ.get('ROLE')=='viewer': return s.j({'code':'role_insuffisant','message':'le rôle opérateur est requis'},403)
         if pipe=='confirmations-pull-request':

@@ -10,6 +10,8 @@ import Confirmations from "./pages/Confirmations";
 import Conformite, { type ConformiteCtx } from "./pages/Conformite";
 import CoolifyLiens from "./pages/CoolifyLiens";
 import Dashboard from "./pages/Dashboard";
+import Executions from "./pages/Executions";
+import Pipelines from "./pages/Pipelines";
 import RunDetail from "./pages/RunDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Navbar } from "./components/Navbar";
@@ -32,7 +34,9 @@ function Shell({ me }: { me: Me }) {
       <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <ErrorBoundary key={path}>
         <Routes>
-          <Route path="/" element={<Dashboard me={me} />} />
+          <Route path="/" element={<Dashboard me={me} depot={depot} />} />
+          <Route path="/pipelines" element={<Pipelines me={me} />} />
+          <Route path="/executions" element={<Executions />} />
           <Route path="/runs/:id" element={<RunDetail me={me} />} />
           <Route path="/applications" element={<Applications me={me} />} />
           <Route path="/sauvegardes" element={<Backups me={me} />} />

@@ -166,6 +166,8 @@ struct ListQuery {
     /// Origine : `manual`, `github`, `webhook`…
     origine: Option<String>,
     acteur: Option<String>,
+    /// Recherche texte (sans casse) : identifiant, type, auteur, ressource, résumé.
+    q: Option<String>,
     /// Début de la tâche, RFC 3339 : `depuis` inclus, `avant` exclu.
     depuis: Option<String>,
     avant: Option<String>,
@@ -255,6 +257,7 @@ impl ListQuery {
                 resource: non_empty(&self.ressource),
                 origin: non_empty(&self.origine),
                 actor: non_empty(&self.acteur),
+                text: non_empty(&self.q),
                 since: instant("depuis", &self.depuis)?,
                 until: instant("avant", &self.avant)?,
                 sort,

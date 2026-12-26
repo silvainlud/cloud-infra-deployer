@@ -45,11 +45,14 @@ const submitTask = (pipeline: string, params: Record<string, unknown>) =>
 export const READ_TASKS = ["applications-lecture", "sauvegardes-lecture"];
 
 /** Recherche de tâches : `GET /api/tasks` avec ses filtres (type, statut, ressource, origine, dates, tri, pagination). */
-export function searchTasks<R = unknown>(q: TaskQuery = {}): Promise<TaskSearch<R>> {
+export async function searchTasks<R = unknown>(q: TaskQuery = {}): Promise<TaskSearch<R>> {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
   const qs = p.toString();
-  return request<TaskSearch<R>>(`/api/tasks${qs ? `?${qs}` : ""}`);
+  const r = await request<TaskSearch<R>>(`/api/tasks${qs ? `?${qs}` : ""}`);
+  // Toute autre forme est une erreur explicite, jamais une liste vide : l'écran affiche « indisponible ».
+  if (!Array.isArray(r?.taches)) throw new ApiError(502, "Réponse inattendue de /api/tasks (liste des tâches absente).");
+  return r;
 }
 
 /** Pipeline absente (volet non configuré) ou interdite : l'écran affiche « inactif » au lieu d'une erreur. */

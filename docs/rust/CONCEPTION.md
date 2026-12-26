@@ -266,8 +266,19 @@ Dans le devcontainer, `DEPLOYER_AUTH_DEV=1` est déjà défini et le dépôt voi
 Aucun endpoint dédié : les deux vues lisent les routes existantes.
 
 - **Page de la tâche** (`/runs/{id}`, panneau « Entrées ») : `params` de `GET /api/tasks/{id}` (clé, type, valeur), validées côté interface par les mêmes règles que `validate_inputs` (entrée inconnue, requise absente, mauvais type), avec l'origine (`trigger.kind` et `trigger.actor`). Le serveur n'enregistre jamais de secret ; par précaution, l'interface masque aussi toute clé qui ressemble à un secret (`token`, `secret`, `password`, `api_key`…).
-- **Page Pipelines** : chaque carte porte une fiche dépliable « Entrées » (nom, type `kind`, obligatoire, description, lue dans `inputs` de `GET /api/pipelines`) et un corps d'exemple de `POST /api/tasks` copiable (entrées obligatoires seulement). Les pipelines à entrées obligatoires, sans bouton « Lancer » ici, ont leur propre section.
+- **Page Pipelines** (`/pipelines`, plus sur le tableau de bord) : chaque carte porte une fiche dépliable « Entrées » (nom, type `kind`, obligatoire, description, lue dans `inputs` de `GET /api/pipelines`) et un corps d'exemple de `POST /api/tasks` copiable (entrées obligatoires seulement). Les pipelines à entrées obligatoires, sans bouton « Lancer » ici, ont leur propre section.
 - Limite : `InputSpec` ne déclare ni motif/format ni valeur par défaut ; ces précisions restent dans `description`.
+
+## Interface : tableau de bord, pipelines, exécutions
+
+Trois écrans, tous alimentés par les routes existantes (aucun agrégat côté serveur).
+
+- **Pipelines** (`/pipelines`) : les pipelines de `GET /api/pipelines`, leur fiche d'entrées et le lancement (opérateur) ; chaque carte renvoie vers son historique (`/executions?pipeline=…`).
+- **Exécutions** (`/executions`) : la recherche de tâches `GET /api/tasks`. Filtres : pipeline, état (plusieurs, OU), origine, acteur, ressource, période (1 h, 24 h, 7 j, 30 j, tout, ou dates précises, jour de fin inclus), recherche texte (`q`), tri, taille de page et pagination. **Tout l'état est dans l'URL** (`pipeline`, `statut`, `origine`, `acteur`, `ressource`, `q`, `periode` ou `depuis`/`avant`, `tri`, `ordre`, `page`, `taille`, `lectures`) : copier l'adresse (bouton « Copier le lien ») partage la vue ; une valeur inconnue dans l'URL est ignorée. Les lectures périodiques d'état (`applications-lecture`, `sauvegardes-lecture`) sont écartées sauf case « Lectures d'état ». Une période prédéfinie est relative à l'instant de l'affichage.
+- **Tableau de bord** (`/`) : bilan sur 24 h ou 7 j (`?fenetre=7j`) : réussites, échecs, interrompues, en cours, durée médiane (tâches réussies ou en échec) et histogramme horaire ; santé (service, clone cloud-infra, Coolify) ; verrous de déploiement (tâche `applications-lecture`, bouton « Débloquer » pour l'opérateur) ; alertes à traiter (échecs et interruptions de 24 h, clone périmé, éléments à confirmer, liens Coolify manquants ou incohérents, corrections en brouillon) ; tâches en cours rafraîchies toutes les 2 s ; activité par pipeline sur 7 jours ; accès rapides ; dernières exécutions. Chaque carte charge ses données seule et affiche sa propre erreur (`erreur-<carte>`) : une source en panne ou une réponse de forme inattendue n'emporte pas la page (un `ErrorBoundary` par carte, plus celui de la page).
+- Limite : le bilan lit au plus les 200 tâches les plus récentes des 7 jours (`limit` maximal de `GET /api/tasks`) ; au-delà, l'écran l'indique et les chiffres portent sur cet échantillon.
+
+Nouveau critère de `GET /api/tasks` : `q`, recherche texte sans casse dans l'identifiant, le type, l'auteur, la ressource et le résumé de la tâche (documenté dans `openapi.json`).
 
 ## Avatar OIDC
 
