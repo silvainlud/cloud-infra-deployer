@@ -50,8 +50,6 @@ function PastilleInfo({ ton, icon: Icon, label, detail, testId, data, children }
 type Accent = "ui-ok" | "ui-info" | "ui-examiner" | "ui-neutre";
 const accentRoute = (r: Route_): Accent =>
   r.etat === "aucune_exposition" ? "ui-neutre" : r.etat === "url_non_renseignee" || r.dns_headscale === false || r.middlewares_inconnus.length > 0 ? "ui-examiner" : r.reseau === "restreint_vpn" ? "ui-ok" : "ui-info";
-const ORDRE: Accent[] = ["ui-neutre", "ui-ok", "ui-info", "ui-examiner"];
-const pire = (rs: Route_[]): Accent => rs.map(accentRoute).sort((a, b) => ORDRE.indexOf(b) - ORDRE.indexOf(a))[0] ?? "ui-neutre";
 
 /** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (pastilles colorées avec info-bulles). */
 function Acces({ r }: { r: Route_ }) {
@@ -85,10 +83,10 @@ function Routes({ d }: { d: Depot }) {
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="ui-pastille" data-ton="primary">{s.routes.length} route{s.routes.length > 1 ? "s" : ""}</span></h2>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {[...byStack].map(([stack, rs]) => (
-                <div key={stack} className={`border border-base-300 bg-base-100 p-3 space-y-2 ui-carte ui-entree ${pire(rs)}`} data-testid="carte-stack">
-                  <div className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-medium">{stack}</span></div>
+                <div key={stack} className="space-y-2 min-w-0" data-testid="carte-stack">
+                  <h3 className="flex items-center gap-2 px-1"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-semibold">{stack}</span></h3>
                   {rs.map((r, i) => (
-                    <div key={i} className={`rounded-lg border border-base-300 border-l-4 px-2.5 py-2 text-sm space-y-1 ${{ "ui-ok": "border-l-success", "ui-info": "border-l-info", "ui-examiner": "border-l-warning", "ui-neutre": "border-l-base-300" }[accentRoute(r)]}`}>
+                    <div key={i} className={`border border-base-300 bg-base-100 px-3 py-2.5 text-sm space-y-1.5 ui-carte ui-entree ${accentRoute(r)}`}>
                       {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a>
                         : r.etat === "aucune_exposition" ? <span className="text-base-content/70" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
                         : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
