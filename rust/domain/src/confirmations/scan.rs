@@ -1,18 +1,8 @@
 use super::{Item, ItemKind};
-use regex::Regex;
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
 
 /// Fichier des flux réseau du dépôt cloud-infra.
 pub const FLOWS_FILE: &str = "diagrammes/reseau.yaml";
-
-pub(super) fn mention_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        // Séparateur éventuel avant (« , », « ; », « : » ou espace), gras éventuel, puis le marqueur.
-        Regex::new(r"(?i)(?:\s*[,;]\s*|\s+:\s+|\s+)?(\*\*)?(à confirmer)(\*\*)?").unwrap()
-    })
-}
 
 pub(super) fn short_hash(parts: &[&str]) -> String {
     let mut h = Sha256::new();
@@ -54,47 +44,13 @@ fn field<'a>(block: &[&'a str], key: &str) -> Option<&'a str> {
     })
 }
 
-/// Éléments d'un fichier : les flux `a_confirmer: true` pour `reseau.yaml`, les mentions « à confirmer » sinon.
+/// Éléments d'un fichier : les flux `a_confirmer: true` de `reseau.yaml` ; tout autre fichier n'en porte pas.
 pub fn scan_file(path: &str, content: &str) -> Vec<Item> {
+    if path != FLOWS_FILE {
+        return vec![];
+    }
     let lines: Vec<&str> = content.lines().collect();
-    if path == FLOWS_FILE {
-        return scan_flows(path, &lines);
-    }
-    let re = mention_re();
-    let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
-    let mut out = vec![];
-    for (i, l) in lines.iter().enumerate() {
-        let n = re.find_iter(l).count();
-        if n == 0 {
-            continue;
-        }
-        let key = l.trim().to_string();
-        let rank = seen.entry(key.clone()).or_default();
-        for occ in 0..n {
-            let id = format!("mention:{path}:{}:{}", short_hash(&[&key]), *rank);
-            *rank += 1;
-            out.push(Item {
-                id,
-                kind: ItemKind::Mention,
-                file: path.into(),
-                line: i + 1,
-                title: title_of(l),
-                excerpt: key.clone(),
-                detail: None,
-                occurrence: occ,
-            });
-        }
-    }
-    out
-}
-
-fn title_of(line: &str) -> String {
-    let t = line
-        .trim()
-        .trim_start_matches(['-', '*', '|', '#', '/', ' '])
-        .trim();
-    let t: String = t.chars().take(90).collect();
-    t.trim().to_string()
+    scan_flows(path, &lines)
 }
 
 fn scan_flows(path: &str, lines: &[&str]) -> Vec<Item> {

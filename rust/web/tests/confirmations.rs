@@ -17,8 +17,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 const FLOWS: &str =
-    "flux:\n  - de: a/x\n    vers: b/y\n    via: public\n    usage: Un\n    a_confirmer: true\n";
-const NOTES: &str = "| disque | à confirmer |\n";
+    "flux:\n  - de: a/x\n    vers: b/y\n    via: public\n    usage: Un\n    a_confirmer: true\n  - de: a/x\n    vers: b/z\n    via: local\n    usage: Deux\n    a_confirmer: true\n";
 
 struct Ctx {
     app: axum::Router,
@@ -33,10 +32,7 @@ fn ctx(github: FakePullRequests, with_service: bool) -> Ctx {
     let github = Arc::new(github);
     let service = with_service.then(|| {
         Arc::new(ConfirmationService::new(
-            Arc::new(FakeConfigSource::with(&[
-                ("diagrammes/reseau.yaml", FLOWS),
-                ("BACKUPS.md", NOTES),
-            ])),
+            Arc::new(FakeConfigSource::with(&[("diagrammes/reseau.yaml", FLOWS)])),
             Arc::new(MemDraftStore::default()),
             github.clone(),
             Arc::new(SystemClock),
@@ -306,7 +302,7 @@ async fn draft_then_pull_request_end_to_end() {
     )
     .await;
     assert_eq!(v["brouillon"]["a_proposer"], 2);
-    assert_eq!(v["apercu"].as_array().unwrap().len(), 2);
+    assert_eq!(v["apercu"].as_array().unwrap().len(), 1);
     assert!(v["apercu"][0]["diff"].as_str().unwrap().contains("@@"));
     // « attente » retire la décision
     call(

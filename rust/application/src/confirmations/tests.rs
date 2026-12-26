@@ -4,8 +4,7 @@ use crate::SystemClock;
 use deployer_domain::confirmations::Decision;
 use std::sync::Arc;
 
-const FLOWS: &str = "flux:\n  - de: a/x\n    vers: b/y\n    via: public\n    a_confirmer: true\n  - de: a/x\n    vers: b/z\n    via: local\n";
-const NOTES: &str = "| disque | à confirmer |\n";
+const FLOWS: &str = "flux:\n  - de: a/x\n    vers: b/y\n    via: public\n    a_confirmer: true\n  - de: a/x\n    vers: b/z\n    via: local\n    a_confirmer: true\n";
 
 fn setup(
     publisher: FakePullRequests,
@@ -15,10 +14,7 @@ fn setup(
     Arc<FakePullRequests>,
     Arc<MemDraftStore>,
 ) {
-    let src = Arc::new(FakeConfigSource::with(&[
-        ("diagrammes/reseau.yaml", FLOWS),
-        ("BACKUPS.md", NOTES),
-    ]));
+    let src = Arc::new(FakeConfigSource::with(&[("diagrammes/reseau.yaml", FLOWS)]));
     let draft = Arc::new(MemDraftStore::default());
     let publisher = Arc::new(publisher);
     let svc = ConfirmationService::new(
@@ -74,7 +70,7 @@ async fn proposing_sends_one_proposal_and_marks_decisions() {
     let sent = publisher.proposals.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     assert!(sent[0].branch.starts_with("confirmations/"));
-    assert_eq!(sent[0].changes.len(), 2);
+    assert_eq!(sent[0].changes.len(), 1);
     assert!(!sent[0]
         .changes
         .iter()
@@ -117,10 +113,7 @@ async fn decision_for_a_vanished_item_is_obsolete_and_ignored() {
     svc.decide(&o.elements[1].item.id, Some(Decision::Confirme), "x")
         .await
         .unwrap();
-    src.set(&[
-        ("diagrammes/reseau.yaml", FLOWS),
-        ("BACKUPS.md", "| disque | ok |\n"),
-    ]);
+    src.set(&[("diagrammes/reseau.yaml", "flux: []\n")]);
     let o = svc.overview().await.unwrap();
     assert_eq!(o.brouillon.obsoletes, 1);
     assert!(o.apercu.is_empty());

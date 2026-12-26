@@ -8,14 +8,6 @@ ITEMS=[
  {'id':'flux:dd33ee44ff:0','kind':'flux','file':'diagrammes/reseau.yaml','line':177,'title':'data2/dozzle/dozzle → project/dozzle-agent/dozzle-agent',
   'excerpt':'  - de: data2/dozzle/dozzle\n    vers: project/dozzle-agent/dozzle-agent\n    ports: [7007]\n    via: tailnet\n    usage: Journaux de project (gRPC, ACL tag:dozzle-hub vers tag:dozzle-agent)\n    a_confirmer: true',
   'detail':'Journaux de project (gRPC, ACL tag:dozzle-hub vers tag:dozzle-agent) · via tailnet, ports [7007]'},
- {'id':'mention:BACKUPS.md:11aa22bb33:0','kind':'mention','file':'BACKUPS.md','line':34,'title':'immich | `/mnt/hdd/app-data/immich/library` | photos et vidéos | fichiers | ZB | …',
-  'excerpt':'| immich | `/mnt/hdd/app-data/immich/library` | photos et vidéos | fichiers | ZB | `0 4 * * *`, grâce 4 h | le plus critique : un job dédié et une copie hors site sont à confirmer |','detail':None},
- {'id':'mention:BACKUPS.md:44cc55dd66:0','kind':'mention','file':'BACKUPS.md','line':43,'title':'paperless | `/mnt/hdd/app-data/paperless/pgdata-18` | base PostgreSQL 18 | DB (à confirmer)',
-  'excerpt':'| paperless | `/mnt/hdd/app-data/paperless/pgdata-18` | base PostgreSQL 18 | base de données | DB (à confirmer) | `0 2 * * *` + `0 14 * * *`, grâce 2 h |','detail':None},
- {'id':'mention:MIGRATION.md:77ee88ff99:0','kind':'mention','file':'MIGRATION.md','line':773,'title':'Healthcheck absent : à ajouter (à confirmer).',
-  'excerpt':'- Healthcheck absent : à ajouter (à confirmer).','detail':None},
- {'id':'mention:src/data2/informaniak-discord-bot/compose.yaml:99aabbccdd:0','kind':'mention','file':'src/data2/informaniak-discord-bot/compose.yaml','line':38,'title':'Healthcheck DE PURE FORME, à confirmer : l\'image (privée) n\'a pas pu être inspectée et on ne',
-  'excerpt':'    # Healthcheck DE PURE FORME, à confirmer : l\'image (privée) n\'a pas pu être inspectée et on ne','detail':None},
 ]
 STATE={}   # id -> {'d':decision,'by':..,'pr':url|None}
 PRS=[]

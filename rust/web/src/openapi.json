@@ -271,7 +271,7 @@
       },
       "ConfirmationElement": {
         "type": "object",
-        "description": "Élément « à confirmer » de cloud-infra (flux en pointillés de reseau.yaml ou mention « à confirmer »), avec l'état de sa décision dans le brouillon",
+        "description": "Élément « à confirmer » de cloud-infra (flux en pointillés de reseau.yaml), avec l'état de sa décision dans le brouillon",
         "properties": {
           "id": {
             "type": "string",
@@ -280,8 +280,7 @@
           "kind": {
             "type": "string",
             "enum": [
-              "flux",
-              "mention"
+              "flux"
             ]
           },
           "file": {

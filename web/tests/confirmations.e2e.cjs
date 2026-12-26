@@ -24,32 +24,31 @@ const noOverflow = (p) => p.evaluate(() => { const w = document.documentElement.
     chk('bouton désactivé (rien à proposer)', await p.getByTestId('proposer').isDisabled());
   } else {
     // 1. Cartes (pas de tableau), source et état
-    chk('une carte par élément (6)', (await cards.count()) === 6);
+    chk('une carte par élément (2 flux)', (await cards.count()) === 2);
     chk('aucun <table>', (await p.locator('table').count()) === 0);
     chk('source fichier:ligne', /diagrammes\/reseau\.yaml:129/.test(await cards.first().getByTestId('source').innerText()));
-    chk('état « En attente » au départ', (await p.locator('[data-state="en_attente"]').count()) === 6);
+    chk('état « En attente » au départ', (await p.locator('[data-state="en_attente"]').count()) === 2);
     chk('extrait du flux affiché', /a_confirmer: true/.test(await cards.first().getByTestId('extrait').innerText()));
     chk('pas de débordement', await noOverflow(p));
     // 2. Filtres et recherche
     await p.getByRole('button', { name: /^Flux/ }).click();
     chk('filtre Flux (2)', (await cards.count()) === 2);
-    await p.getByRole('button', { name: /^Mentions/ }).click();
-    chk('filtre Mentions (4)', (await cards.count()) === 4);
+    chk('plus de filtre « Mentions »', (await p.getByRole('button', { name: /^Mentions/ }).count()) === 0);
     await p.getByRole('button', { name: /^Tous/ }).click();
-    await p.getByLabel('Rechercher').fill('paperless');
+    await p.getByLabel('Rechercher').fill('dozzle');
     chk('recherche', (await cards.count()) === 1);
     await p.getByLabel('Rechercher').fill('');
     await p.screenshot({ path: C + '20-confirmations-attente-sombre.png' });
   }
   if (SC === 'normal' || SC === 'sans-jeton' || SC === 'echec-pr') {
     // 3. Décider : le brouillon s'accumule et l'aperçu apparaît
-    const flux = 'flux:aa11bb22cc:0', note = 'mention:BACKUPS.md:44cc55dd66:0';
+    const flux = 'flux:aa11bb22cc:0', note = 'flux:dd33ee44ff:0';
     await decide(flux, 'Confirmer'); await p.waitForTimeout(400);
     await decide(note, 'Infirmer'); await p.waitForTimeout(400);
     chk('carte confirmée', (await p.locator(`[data-item="${flux}"]`).getAttribute('data-state')) === 'confirme');
     chk('carte infirmée', (await p.locator(`[data-item="${note}"]`).getAttribute('data-state')) === 'infirme');
     chk('résumé du brouillon (2 à proposer)', /2 décisions à proposer/.test(await p.getByTestId('brouillon-resume').innerText()));
-    chk('aperçu du diff (fichiers modifiés)', (await p.getByTestId('apercu').locator('[data-testid="diff"]').count()) === 2);
+    chk('aperçu du diff (fichiers modifiés)', (await p.getByTestId('apercu').locator('[data-testid="diff"]').count()) === 1);
     chk('diff coloré (+/-)', (await p.getByTestId('diff').first().locator('.text-error').count()) >= 1);
     chk('filtre Confirmés', (await (async () => { await p.getByRole('button', { name: /^Confirmés/ }).click(); const n = await cards.count(); await p.getByRole('button', { name: /^Tous/ }).click(); return n; })()) === 1);
     await decide(note, 'Remettre en attente'); await p.waitForTimeout(400);
@@ -71,7 +70,7 @@ const noOverflow = (p) => p.evaluate(() => { const w = document.documentElement.
       } else {
         const ok_ = p.getByTestId('pr-creee');
         chk('lien de la pull request', (await ok_.locator('a').getAttribute('href')) === 'https://github.com/silvainlud/cloud-infra/pull/41');
-        chk('cartes rattachées à la pull request', (await p.locator('a[href$="/pull/41"]').count()) >= 3);
+        chk('cartes rattachées à la pull request', (await p.locator('a[href$="/pull/41"]').count()) >= 2);
         chk('plus rien à proposer', /0 décision/.test(await p.getByTestId('brouillon-resume').innerText()) && (await btn.isDisabled()));
         await p.reload(); await p.waitForTimeout(800);
         chk('état conservé après rechargement (brouillon en base)', (await p.locator('[data-state="confirme"]').count()) === 2);

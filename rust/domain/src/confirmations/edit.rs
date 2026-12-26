@@ -1,4 +1,4 @@
-use super::scan::{flow_block, mention_re, scan_file};
+use super::scan::{flow_block, scan_file};
 use super::{Decision, ItemKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,9 +10,6 @@ impl std::fmt::Display for EditError {
     }
 }
 impl std::error::Error for EditError {}
-
-/// Texte mis à la place d'une mention infirmée : une personne reprend ensuite la phrase.
-pub const INFIRMED_TEXT: &str = "infirmé : à corriger";
 
 /// Applique des décisions (`id` de l'élément, décision) au contenu d'un fichier. Un élément qui n'est plus dans le fichier est une
 /// erreur : le dépôt a changé depuis la décision. Les fins de ligne et le reste du fichier sont conservés.
@@ -47,10 +44,6 @@ pub fn apply_decisions(
                     *l = None;
                 }
             }
-            (ItemKind::Mention, d) => {
-                let line = lines[at].clone().unwrap_or_default();
-                lines[at] = Some(edit_mention(&line, item.occurrence, d));
-            }
         }
     }
     let mut out = lines.into_iter().flatten().collect::<Vec<_>>().join("\n");
@@ -58,32 +51,4 @@ pub fn apply_decisions(
         out.push('\n');
     }
     Ok(out)
-}
-
-fn edit_mention(line: &str, occurrence: usize, d: Decision) -> String {
-    let re = mention_re();
-    let Some(c) = re.captures_iter(line).nth(occurrence) else {
-        return line.to_string();
-    };
-    let whole = c.get(0).unwrap();
-    let marker = c.get(2).unwrap();
-    let (from, to, repl) = match d {
-        Decision::Confirme => (whole.start(), whole.end(), ""),
-        Decision::Infirme => (marker.start(), marker.end(), INFIRMED_TEXT),
-    };
-    let mut out = format!("{}{repl}{}", &line[..from], &line[to..]);
-    if d == Decision::Confirme {
-        out = tidy(&out);
-    }
-    out
-}
-
-/// Retire les parenthèses vides et les espaces de fin laissés par la suppression d'une mention.
-fn tidy(line: &str) -> String {
-    let mut s = line.to_string();
-    while let Some(i) = s.find("()") {
-        let start = s[..i].trim_end().len();
-        s.replace_range(start..i + 2, "");
-    }
-    s.trim_end().to_string()
 }

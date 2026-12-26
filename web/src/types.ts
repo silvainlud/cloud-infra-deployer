@@ -118,7 +118,7 @@ export type BackupsRead = Omit<BackupsView, "sync">;
 
 export type ConfirmationState = "en_attente" | "confirme" | "infirme";
 export interface ConfirmationElement {
-  id: string; kind: "flux" | "mention"; file: string; line: number; title: string; excerpt: string; detail: string | null;
+  id: string; kind: "flux"; file: string; line: number; title: string; excerpt: string; detail: string | null;
   etat: ConfirmationState; decide_par: string | null; decide_le: string | null; proposee: string | null;
 }
 export interface ConfirmationsView {

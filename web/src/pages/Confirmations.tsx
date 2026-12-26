@@ -1,15 +1,15 @@
 // Onglet « Confirmations » : confirmer ou infirmer les éléments « à confirmer » de cloud-infra, brouillon partagé, puis pull request.
-import { CheckCircle2, CircleHelp, ExternalLink, FileText, GitPullRequest, Loader2, Network, RotateCcw, Search, XCircle } from "lucide-react";
+import { CheckCircle2, CircleHelp, ExternalLink, GitPullRequest, Loader2, Network, RotateCcw, Search, XCircle } from "lucide-react";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import type { ConfirmationElement, ConfirmationState, ConfirmationsView, Me, ProposedPr } from "../types";
 
-type Filter = "tous" | ConfirmationState | "flux" | "mention";
+type Filter = "tous" | ConfirmationState | "flux";
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "tous", label: "Tous" }, { id: "en_attente", label: "En attente" }, { id: "confirme", label: "Confirmés" },
-  { id: "infirme", label: "Infirmés" }, { id: "flux", label: "Flux" }, { id: "mention", label: "Mentions" },
+  { id: "infirme", label: "Infirmés" }, { id: "flux", label: "Flux" }
 ];
 const STATE: Record<ConfirmationState, { label: string; badge: string; border: string; icon: typeof CheckCircle2 }> = {
   en_attente: { label: "En attente", badge: "badge-warning", border: "border-base-300", icon: CircleHelp },
@@ -19,10 +19,8 @@ const STATE: Record<ConfirmationState, { label: string; badge: string; border: s
 
 function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDecide: boolean; busy: boolean; onDecide: (d: "confirme" | "infirme" | "attente") => void }) {
   const st = STATE[e.etat], Icon = st.icon;
-  const KindIcon = e.kind === "flux" ? Network : FileText;
-  const verbs = e.kind === "flux"
-    ? { ok: "Confirmer : retire a_confirmer", ko: "Infirmer : supprime le flux" }
-    : { ok: "Confirmer : retire la mention", ko: "Infirmer : marque « infirmé : à corriger »" };
+  const KindIcon = Network;
+  const verbs = { ok: "Confirmer : retire a_confirmer", ko: "Infirmer : supprime le flux" };
   return (
     <article data-item={e.id} data-state={e.etat} aria-label={e.title} className={`card bg-base-100 border min-w-0 ${st.border}`}>
       <div className="card-body gap-3 p-4">
@@ -34,7 +32,7 @@ function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDec
         <pre className="text-xs bg-base-200 rounded-box p-2 overflow-x-auto whitespace-pre-wrap break-words max-h-40" data-testid="extrait">{e.excerpt}</pre>
         <div className="text-xs text-base-content/60 flex flex-wrap items-center gap-x-3 gap-y-1">
           <code className="break-all" data-testid="source">{e.file}:{e.line}</code>
-          <span className="badge badge-ghost badge-sm">{e.kind === "flux" ? "flux réseau" : "mention"}</span>
+          <span className="badge badge-ghost badge-sm">flux réseau</span>
           {e.decide_par && <span>par {e.decide_par}{e.decide_le ? `, ${fmtDate(e.decide_le)}` : ""}</span>}
         </div>
         {e.proposee && (
@@ -138,7 +136,7 @@ export default function Confirmations({ me, embedded = false, onChange }: { me: 
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold">Confirmations</h1>
-        <p className="text-sm text-base-content/70">Éléments « à confirmer » de cloud-infra : flux en pointillés du diagramme et mentions des notes. Vos décisions forment un brouillon partagé, proposé ensuite dans une pull request.</p>
+        <p className="text-sm text-base-content/70">Éléments « à confirmer » de cloud-infra : flux en pointillés du diagramme. Vos décisions forment un brouillon partagé, proposé ensuite dans une pull request.</p>
       </div>
       {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent le rôle opérateur.</div>}
       {!embedded && <DraftPanel v={v} isAdmin={isAdmin} onProposed={q.reload} />}

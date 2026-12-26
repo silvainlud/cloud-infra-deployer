@@ -351,9 +351,7 @@ fn body(pending: &[(&Item, &StoredDecision)], by: &str) -> String {
 
 /// Corps décrivant les décisions (sans l'introduction), réutilisé par la pull request de la conformité.
 fn list_section(pending: &[(&Item, &StoredDecision)]) -> String {
-    let mut s = String::from(
-        "Confirmer retire le marqueur ; infirmer supprime le flux ou remplace la mention par « infirmé : à corriger » (à reprendre à la relecture).\n",
-    );
+    let mut s = String::from("Confirmer retire le marqueur ; infirmer supprime le flux.\n");
     for (title, d) in [
         ("Confirmés", Decision::Confirme),
         ("Infirmés", Decision::Infirme),
@@ -366,7 +364,6 @@ fn list_section(pending: &[(&Item, &StoredDecision)]) -> String {
         for (i, st) in list {
             let what = match i.kind {
                 ItemKind::Flux => format!("flux `{}`", i.title),
-                ItemKind::Mention => format!("« {} »", i.title),
             };
             s.push_str(&format!(
                 "- `{}:{}` : {what} (décidé par {})\n",

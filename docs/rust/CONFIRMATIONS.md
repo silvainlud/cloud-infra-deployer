@@ -5,10 +5,11 @@ dans une **pull request**. Le deployer ne modifie jamais le dépôt cloud-infra 
 
 ## Ce qui est « à confirmer »
 
+Seuls les **flux** de `reseau.yaml` sont repérés. Les mentions « à confirmer » du texte (notes `*.md`, compose, README) ne sont plus repérées : elles ont été retirées de la page, des contrôles et de l'API (les décisions déjà enregistrées pour des mentions sont ignorées, comme obsolètes).
+
 | Origine | Repérage | Confirmer | Infirmer |
 |---|---|---|---|
 | Flux de `diagrammes/reseau.yaml` | ligne `a_confirmer: true` d'un flux (trait en pointillés) | supprime la ligne `a_confirmer: true` | supprime le flux entier |
-| Mentions « à confirmer » (notes `*.md` à la racine sauf `README.md`, `src/**/README.md`, `endpoint.md`, `compose.yaml`) | chaque occurrence de « à confirmer » | retire la mention (et le séparateur, les parenthèses devenues vides) | remplace la mention par « infirmé : à corriger » (une personne reprend la phrase en relecture) |
 
 Un élément a un identifiant dérivé du **texte** (pas du numéro de ligne) : un fichier qui bouge n'invalide pas les décisions. Une
 décision dont l'élément a disparu (pull request fusionnée, phrase réécrite) est comptée « obsolète » et ignorée. Les flux écrits en

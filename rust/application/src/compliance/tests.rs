@@ -126,8 +126,8 @@ fn world(prs: FakePullRequests) -> World {
     let prs = Arc::new(prs);
     let conf = Arc::new(ConfirmationService::new(
         Arc::new(FakeConfigSource::with(&[(
-            "BACKUPS.md",
-            "| disque | à confirmer |\n",
+            "diagrammes/reseau.yaml",
+            "flux:\n  - de: a/x\n    vers: b/y\n    via: public\n    a_confirmer: true\n",
         )])),
         Arc::new(MemDraftStore::default()),
         prs.clone(),
