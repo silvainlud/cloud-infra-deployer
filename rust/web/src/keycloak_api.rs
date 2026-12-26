@@ -231,6 +231,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/keycloak/brouillon", get(brouillon))
         .route("/api/keycloak/plan", get(plan))
         .route("/api/keycloak/audit", get(audit))
+        .route("/api/keycloak/derive", get(derive))
         .route("/api/keycloak/variables", get(variables))
 }
 
@@ -331,4 +332,17 @@ async fn variables(State(st): State<Shared>, Authed(s): Authed) -> Result<Json<V
         )
     })?;
     Ok(Json(json!({ "variables": l })))
+}
+
+/// Écarts entre le dépôt et Keycloak (indicateur de dérive) : lecture seule, aucune notification externe.
+async fn derive(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value>, ApiError> {
+    let kc = actif(&st)?;
+    let l = kc.service.derive().await.map_err(|e| {
+        ApiError(
+            StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_GATEWAY),
+            e.code(),
+            e.to_string(),
+        )
+    })?;
+    Ok(Json(json!({ "ecarts": l.len(), "lignes": l })))
 }

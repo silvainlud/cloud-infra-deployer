@@ -71,6 +71,24 @@ function CarteRealm({ r, onOuvrir }: { r: InventaireRealm; onOuvrir: () => void 
   );
 }
 
+/** Indicateur de dérive (page des realms) : « N écarts avec le dépôt ». Silencieux si indisponible (mode off, dépôt invalide). */
+function Derive() {
+  const d = useAsync(() => keycloakApi.derive().catch(() => null), []);
+  if (!d.data) return null;
+  if (d.data.ecarts === 0) return <p className="text-sm text-success flex items-center gap-1.5" data-testid="derive-ok"><ShieldCheck size={15} />Keycloak est conforme au dépôt.</p>;
+  const par = new Map<string, number>();
+  for (const l of d.data.lignes) par.set(l.realm, (par.get(l.realm) ?? 0) + 1);
+  return (
+    <div role="status" className="alert alert-warning text-sm items-start" data-testid="derive">
+      <TriangleAlert size={16} className="mt-0.5" />
+      <div className="flex-1">
+        <strong>{d.data.ecarts} écart{d.data.ecarts > 1 ? "s" : ""} avec le dépôt</strong>
+        <span className="text-base-content/70"> — {[...par].map(([r, n]) => `${r} : ${n}`).join(" · ")}. Calculez le plan ci-dessous pour le détail.</span>
+      </div>
+    </div>
+  );
+}
+
 function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, geree, onAdmin }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; mode: string; estAdmin: boolean; geree: (realm: string, client_id: string) => boolean; onAdmin: (c: CibleAdmin) => void }) {
   // État des variables injectées : indisponible (injection non configurée, mode off) = rien d'affiché, sans bruit.
   const vars = useAsync(() => keycloakApi.variables().catch(() => [] as LigneVariable[]), [r.realm]);
@@ -261,6 +279,7 @@ export default function Keycloak() {
             <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={() => ouvrir(precedent)} data-testid="reprendre"><Undo2 size={14} />Reprendre : {precedent}</button>
           )}
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{realms.map((r) => <CarteRealm key={r.realm} r={r} onOuvrir={() => ouvrir(r.realm)} />)}</div>
+          <Derive />
           <KeycloakPlan peut={peutLier && s.mode !== "off"} mode={s.mode} admin={s.role_keycloak === "admin"} />
         </div>
       ) : !courant ? (

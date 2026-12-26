@@ -783,3 +783,16 @@ async fn le_plafond_journalier_demande_une_confirmation_forte_sans_bloquer() {
         2
     );
 }
+
+#[tokio::test]
+async fn la_derive_compte_les_ecarts_sans_remplacer_le_plan_memorise() {
+    let e = prepare(Mode::Lecture);
+    assert!(e.service.dernier_plan().is_none());
+    let d = e.service.derive().await.unwrap();
+    assert_eq!(d.len(), 2, "dozzle à mettre à jour, nouveau à créer");
+    assert!(
+        e.service.dernier_plan().is_none(),
+        "aucun plan mémorisé par la simple mesure de dérive"
+    );
+    assert!(e.writer.appels().is_empty());
+}

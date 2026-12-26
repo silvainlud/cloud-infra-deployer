@@ -77,6 +77,8 @@ export const keycloakApi = {
   liens: () => request<{ liens: LienKeycloak[]; declarations: DeclarationKeycloak[]; problemes: string[] }>("/api/keycloak/liens"),
   /** Tâche `keycloak-lien-brouillon` : ajoute au brouillon l'entrée `mode: observe` du client dans le keycloak.yaml de la stack ; n'écrit ni Keycloak ni le dépôt. */
   ajouterAuBrouillon: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
+  /** Indicateur de dérive : écarts entre le dépôt et Keycloak (lecture seule, rien n'est mémorisé ni notifié). */
+  derive: () => request<{ ecarts: number; lignes: LignePlan[] }>("/api/keycloak/derive"),
   /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */
   planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
   /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */

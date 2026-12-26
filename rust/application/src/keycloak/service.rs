@@ -3,8 +3,8 @@ use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
     a_adopter, a_creer, a_supprimer, cibles, planifier, realm_valide, souhaite, valeur_information,
-    valider_depot, Action, ClientDecl, ClientObserve, Niveau, NouvelleEntree, Plan, Secret,
-    StackFile, VariableCible,
+    valider_depot, Action, ClientDecl, ClientObserve, LignePlan, Niveau, NouvelleEntree, Plan,
+    Secret, StackFile, VariableCible,
 };
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
@@ -362,6 +362,22 @@ impl KeycloakService {
         let c = self.calculer().await?;
         self.garder_plan(&c.plan);
         Ok(c.plan)
+    }
+
+    /// Dérive entre le dépôt et Keycloak : lignes du plan qui écriraient ou demanderaient une adoption. Lecture seule ; ne remplace pas le
+    /// plan mémorisé (celui que l'on s'apprête peut-être à appliquer).
+    pub async fn derive(&self) -> Result<Vec<LignePlan>, LienError> {
+        let c = self.calculer().await?;
+        Ok(c.plan
+            .lignes
+            .into_iter()
+            .filter(|l| {
+                matches!(
+                    l.action,
+                    Action::Creer | Action::MettreAJour | Action::AdoptionRequise
+                )
+            })
+            .collect())
     }
 
     async fn calculer(&self) -> Result<Calcul, LienError> {
