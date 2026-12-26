@@ -37,34 +37,18 @@ const get = <T,>(path: string) =>
     return r.json() as Promise<T>;
   });
 
-/** Pastille d'accès : libellé visible + info-bulle (data-tip, title, aria-label) ; le testId reste celui des anciennes icônes. */
-function PastilleInfo({ ton, icon: Icon, label, detail, testId, data, children }: { ton: TonPastille; icon: typeof Globe; label: string; detail?: string; testId?: string; data?: Record<string, string>; children: string }) {
-  const text = detail ? `${label} — ${detail}` : label;
-  return (
-    <span className="ui-pastille tooltip tooltip-top" data-ton={ton} data-tip={text} title={text} aria-label={text} role="img" data-testid={testId}
-      {...Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [`data-${k}`, v]))}><Icon size={12} aria-hidden />{children}</span>
-  );
-}
-
-/** Gravité d'une route, pour la bande latérale : restreint = ok, public = info, à examiner (URL ou DNS manquant), non publiée = neutre. */
-type Accent = "ui-ok" | "ui-info" | "ui-examiner" | "ui-neutre";
-const accentRoute = (r: Route_): Accent =>
-  r.etat === "aucune_exposition" ? "ui-neutre" : r.etat === "url_non_renseignee" || r.dns_headscale === false || r.middlewares_inconnus.length > 0 ? "ui-examiner" : r.reseau === "restreint_vpn" ? "ui-ok" : "ui-info";
-
-const ACCENT_BORD: Record<Accent, string> = { "ui-ok": "border-success", "ui-info": "border-info", "ui-examiner": "border-warning", "ui-neutre": "border-base-300" };
-
-/** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (pastilles colorées avec info-bulles). */
+/** Indicateurs d'accès d'une route : réseau, authentification OIDC, DNS Headscale, middlewares (icônes + info-bulles). */
 function Acces({ r }: { r: Route_ }) {
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5" data-testid="acces" data-reseau={r.reseau} data-auth={r.auth}>
+    <span className="inline-flex items-center gap-1.5" data-testid="acces" data-reseau={r.reseau} data-auth={r.auth}>
       {r.reseau === "restreint_vpn"
-        ? <PastilleInfo ton="ok" icon={Lock} label="Accès restreint · VPN requis" detail="réservé au réseau Headscale (middleware private-app)" testId="icone-vpn">VPN requis</PastilleInfo>
-        : <PastilleInfo ton="warn" icon={Globe} label="Public" detail="aucun middleware d'accès : joignable depuis Internet" testId="icone-public">Public</PastilleInfo>}
-      {r.auth === "oidc_forward_auth" && <PastilleInfo ton="primary" icon={KeyRound} label="Authentification OIDC" detail="un middleware forwardAuth (oauth2-proxy, Keycloak) authentifie l'utilisateur par-dessus" testId="icone-oidc">OIDC</PastilleInfo>}
-      {r.dns_headscale === true && <PastilleInfo ton="info" icon={Network} label="DNS Headscale présent" detail="le domaine figure dans commun/headscale/ips-tailnet.yaml" testId="icone-dns-ok">DNS</PastilleInfo>}
-      {r.dns_headscale === false && <PastilleInfo ton="warn" icon={TriangleAlert} label="DNS Headscale manquant" detail="un domaine en private-app doit figurer dans commun/headscale/ips-tailnet.yaml, puis make dns" testId="icone-dns-manquant">DNS manquant</PastilleInfo>}
-      {r.middlewares.length > 0 && <PastilleInfo ton="neutre" icon={Layers} label="Middlewares" detail={r.middlewares.join(", ")}>{`${r.middlewares.length} middleware${r.middlewares.length > 1 ? "s" : ""}`}</PastilleInfo>}
-      {r.middlewares_inconnus.map((m) => <PastilleInfo key={m} ton="warn" icon={Puzzle} label={`Middleware non reconnu : ${m}`} detail="affiché tel quel, sans effet sur l'accès">{m}</PastilleInfo>)}
+        ? <IconeTooltip icon={Lock} tone="ok" label="Accès restreint · VPN requis" detail="réservé au réseau Headscale (middleware private-app)" testId="icone-vpn" />
+        : <IconeTooltip icon={Globe} tone="warn" label="Public" detail="aucun middleware d'accès : joignable depuis Internet" testId="icone-public" />}
+      {r.auth === "oidc_forward_auth" && <IconeTooltip icon={KeyRound} tone="accent" label="Authentification OIDC" detail="un middleware forwardAuth (oauth2-proxy, Keycloak) authentifie l'utilisateur par-dessus" testId="icone-oidc" />}
+      {r.dns_headscale === true && <IconeTooltip icon={Network} tone="info" label="DNS Headscale présent" detail="le domaine figure dans commun/headscale/ips-tailnet.yaml" testId="icone-dns-ok" />}
+      {r.dns_headscale === false && <IconeTooltip icon={TriangleAlert} tone="warn" label="DNS Headscale manquant" detail="un domaine en private-app doit figurer dans commun/headscale/ips-tailnet.yaml, puis make dns" testId="icone-dns-manquant" />}
+      {r.middlewares.length > 0 && <IconeTooltip icon={Layers} label="Middlewares" detail={r.middlewares.join(", ")} />}
+      {r.middlewares_inconnus.map((m) => <IconeTooltip key={m} icon={Puzzle} label={`Middleware non reconnu : ${m}`} detail="affiché tel quel, sans effet sur l'accès" />)}
     </span>
   );
 }
@@ -83,18 +67,18 @@ function Routes({ d }: { d: Depot }) {
         return (
           <section key={s.serveur} className="space-y-3" data-testid={`serveur-${s.serveur}`}>
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="ui-pastille" data-ton="primary">{s.routes.length} route{s.routes.length > 1 ? "s" : ""}</span></h2>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="ui-grille-sections md:grid-cols-2 xl:grid-cols-3">
               {[...byStack].map(([stack, rs]) => (
-                <div key={stack} className="rounded-box border border-base-300 bg-base-100 p-3 space-y-2 min-w-0" data-testid="carte-stack">
+                <div key={stack} className="space-y-2 min-w-0" data-testid="carte-stack">
                   <h3 className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-semibold">{stack}</span></h3>
                   {rs.map((r, i) => (
-                    <div key={i} className={`rounded-lg bg-base-200/60 border-l-4 px-2.5 py-2 text-sm space-y-1 ${ACCENT_BORD[accentRoute(r)]}`}>
+                    <div key={i} className="rounded border border-base-300 bg-base-100 px-2 py-1.5 text-sm space-y-0.5">
                       {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a>
-                        : r.etat === "aucune_exposition" ? <span className="text-base-content/70" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
-                        : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
+                        : r.etat === "aucune_exposition" ? <span className="text-base-content/60" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
+                        : <span className="text-base-content bg-warning/25 rounded px-1" data-testid="url-non-renseignee">URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
-                        {r.service && <span className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
-                        {r.port && <span className="ui-pastille" data-ton="neutre">port {r.port}</span>}
+                        {r.service && <span className="badge badge-ghost badge-sm gap-1"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
+                        {r.port && <span>port {r.port}</span>}
                         <Acces r={r} />
                       </div>
                     </div>
