@@ -12,8 +12,8 @@ mod stack_file;
 
 pub use central::{CentralConfig, RealmCouvert, Seuils, ACCES_CLIENT_ID_PAR_DEFAUT};
 pub use classify::{
-    classify, Classe, ClientGere, Declarations, Protections, RaisonSysteme, BUILTIN_CLIENTS,
-    DEPLOYER_UI_CLIENT, REALM_MASTER,
+    classify, Classe, ClientGere, Declarations, Declare, Protections, RaisonSysteme,
+    BUILTIN_CLIENTS, DEPLOYER_UI_CLIENT, REALM_MASTER,
 };
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
