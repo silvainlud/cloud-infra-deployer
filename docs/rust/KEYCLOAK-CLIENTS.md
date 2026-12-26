@@ -150,9 +150,10 @@ clients:
     profil: web-confidentiel      # web-confidentiel | spa-public-pkce | service | bearer
     urls:
       racine: https://dozzle.silvain.eu
-      redirections: [/api/auth/callback]   # chemin relatif = résolu sur racine (implicite) ; une URL complète reste admise
-      deconnexion:  [/login]
-      origines:     [https://dozzle.silvain.eu]    # défaut : origine (schéma + hôte) de racine
+      redirections: [/api/auth/callback]   # chemin relatif : résolu contre racine
+      deconnexion:  [{racine}/login]       # placeholder {racine} équivalent à /login
+      # origines : défaut = origine de racine (schéma + hôte + port, sans chemin)
+      # hotes_supplementaires: [autre.silvain.eu]   # seulement si une URL absolue sort de l'hôte de racine
     injection:                    # variables Coolify alimentées (détail §6.6) ; absent pour une stack configurée à la main
       coolify: INFRA
       ressource: sauzxqgxemwyjdd0blovklpe
@@ -169,7 +170,7 @@ clients:
     client_id: bield
     ressource: project/bield
     profil: web-confidentiel
-    urls: { racine: https://bield.silvain.eu, redirections: [/auth/oidc/callback] }
+    urls: { racine: https://bield.silvain.eu, redirection: /auth/oidc/callback }   # forme courte, une seule redirection
     injection: { coolify: PROJECT, ressource: <uuid>, variables: { client_secret: BIELD_OIDC_CLIENT_SECRET } }
     mappers:
       - roles-realm: { claim: roles, multivalue: true, id_token: true }   # « juste un mapper de rôles », rien d'autre
@@ -180,13 +181,20 @@ clients:
     client_id: deployer
     ressource: project/deployer
     profil: web-confidentiel
-    urls: { racine: https://deploy.project.silvain.eu, redirections: [/auth/callback] }
+    urls: { racine: https://deploy.project.silvain.eu, redirection: /auth/callback }
     mappers:
       - groupes: { claim: groups, chemin_complet: false, id_token: true }
     protection: critique          # confirmation forte ; le client est de toute façon système (§5.2) : exemple, ne serait pas géré
 ```
 
-**URLs relatives à `racine`** : toute entrée de `redirections` ou `deconnexion` qui commence par `/` est résolue sur `racine` (`racine` + chemin) ; une entrée sans `/` initial doit être une URL complète. `racine` est donc écrite **une seule fois** par client. Règles : la résolution est faite par le deployer avant toute vérification (les interdits du §5.3 s'appliquent aux URLs **résolues**) ; le plan et le diff affichent toujours les URLs résolues, jamais la forme abrégée seule ; `racine` doit être une URL `https://` sans paramètre ni fragment ; un chemin contenant `..`, `//` ou `*` hors dernier segment est refusé ; une URL complète vers un autre hôte que celui de `racine` reste possible mais est signalée dans le plan (exception visible, comme un changement de `redirections`, T1). Valeurs implicites sans rien écrire : `origines` = origine de `racine` ; `url racine` du client Keycloak (`baseUrl`, `rootUrl`) = `racine`.
+**URL racine implicite** (bloc `urls`) :
+1. `racine` est la **seule URL absolue obligatoire** (`https://`, sans paramètre ni fragment).
+2. `redirections` et `deconnexion` acceptent des **chemins relatifs** (`/api/auth/callback`) résolus contre `racine`, ou le placeholder `{racine}` (`{racine}/login`). Une URL absolue reste permise, mais ne peut sortir de l'hôte de `racine` que si cet hôte figure dans la clé explicite `hotes_supplementaires` ; sinon la validation la refuse.
+3. `origines` : par défaut, l'origine de `racine` (schéma + hôte + port, sans chemin).
+4. `deconnexion` : par défaut, `racine`.
+5. Root URL, Home URL et Admin URL du client Keycloak valent `racine`.
+6. Les URL sont **résolues avant** la validation de politique du §5.3 (pas de joker, pas de `http` hors localhost, refus de `..` et `//`) ; le plan et le diff affichent toujours les **URL absolues résolues**, jamais la forme abrégée seule.
+7. Forme courte : `redirection: /chemin` (une seule) est acceptée à la place de `redirections: [...]`.
 
 (`deployer` est un client **système** : l'exemple ci-dessus ne sera donc pas appliqué ; le deployer le signale. L'interface se documente toujours dans `KEYCLOAK-CLIENT.md`.)
 
