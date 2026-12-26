@@ -283,7 +283,7 @@ Règles :
 - Une variable Coolify non listée n'est jamais modifiée ni supprimée.
 - Écriture dans la **ressource** (variables de l'application ou du service Compose), jamais dans les variables partagées d'équipe ou d'environnement ; l'écriture ne redéploie pas : l'interface propose le redéploiement (§10, rotation).
 - **État affiché** `ok` / `divergent` / `absent` pour **chaque variable listée**, calculé en mémoire par comparaison avec Coolify ; l'interface montre les noms et l'état, **jamais les valeurs**. **Échec partiel** sur plusieurs ressources (décidé le 26/12) : en cas d'échec d'écriture d'un secret sur une ressource parmi plusieurs, la tâche **réessaie automatiquement** la ressource en échec (3 tentatives par défaut, délai croissant, dans la même tâche), sans retour arrière sur les ressources déjà écrites ; le secret n'est jamais conservé : il est relu depuis Keycloak à chaque tentative. Si les tentatives échouent, la tâche se termine en échec, la ressource est affichée `divergent` et l'interface propose un bouton « Reprendre » (opérateur Keycloak) qui relance seulement les écritures manquantes ; jamais de reprise en tâche de fond ni par minuteur (rien ne se déclenche hors interface).
-- Variables **du deployer lui-même** (hors stacks gérées) : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID`, `KEYCLOAK_ACCES_<REALM>_CLE_PRIVEE` (clé privée *Signed JWT*, `private_key_jwt` dès le début ; pas de secret client simple) et `DEPLOYER_KEYCLOAK_MODE` (§8.1, §9.4) ; posées à la main dans Coolify, jamais écrites par le deployer.
+- Variables **du deployer lui-même** (hors stacks gérées) : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_CLIENT_ID`, `KEYCLOAK_ACCES_<REALM>_SECRET` au départ (secret client), puis `KEYCLOAK_ACCES_<REALM>_CLE_PRIVEE` (clé privée *Signed JWT*) au durcissement et `DEPLOYER_KEYCLOAK_MODE` (§8.1, §9.4) ; posées à la main dans Coolify, jamais écrites par le deployer.
 
 ## 7. Modèle de données (SQLite, migrations suivantes de la base partagée)
 
@@ -386,8 +386,8 @@ Défenses, par ordre :
 
 | Option | Verdict |
 |---|---|
-| ~~Secret client simple~~ (`KEYCLOAK_ACCES_<REALM>_SECRET`) | **non retenu** (décidé le 26/12) |
-| **Signed JWT** (`private_key_jwt`) : clé privée dans Coolify, clé publique (JWKS) dans le client | **retenu dès l'étape 1** (décidé le 26/12) : une fuite de la base Keycloak ne livre plus d'identifiant utilisable |
+| Secret client simple, variable Coolify du deployer (`KEYCLOAK_ACCES_<REALM>_SECRET`) | **démarrage** (étapes 1 à 4, décidé le 26/12) |
+| **Signed JWT** (`private_key_jwt`) : clé privée dans Coolify, clé publique (JWKS) dans le client | **recommandé** pour le durcissement (étape 7, décidé le 26/12) : une fuite de la base Keycloak ne livre plus d'identifiant utilisable |
 | Restriction réseau avec le provider `keycloak-restrict-client-auth` | **(à vérifier)** s'il limite par IP/réseau : n'accepter ces clients que depuis l'IP tailnet de `project` (`100.64.0.13`) |
 
 Dans tous les cas : le jeton d'accès n'est demandé qu'au début d'une tâche, gardé en mémoire, jamais écrit sur disque ni journalisé ; URL de Keycloak lue de l'environnement (jamais dérivée d'une entrée utilisateur : pas de SSRF).
@@ -395,7 +395,7 @@ Dans tous les cas : le jeton d'accès n'est demandé qu'au début d'une tâche, 
 ### 9.5 Procédure de création (à documenter, pour chaque realm couvert)
 
 1. Realm → Clients → *Create client* : `deployer-acces`, OpenID Connect, **Client authentication : On**, **Service accounts roles : On**, tous les flows « Standard / Implicit / Direct access / Device » à **Off**.
-2. Credentials : *Client Authenticator* = **Signed JWT** ; générer la paire de clés, mettre la clé privée **directement** dans Coolify (`KEYCLOAK_ACCES_<REALM>_CLE_PRIVEE`, ne la conserver nulle part ailleurs) et la clé publique en JWKS dans le client.
+2. Credentials : authentification par secret au départ (`KEYCLOAK_ACCES_<REALM>_SECRET`, copié **directement** dans Coolify, ne pas le conserver ailleurs) ; au durcissement (étape 7), *Client Authenticator* = **Signed JWT** : paire de clés, clé privée dans Coolify (`KEYCLOAK_ACCES_<REALM>_CLE_PRIVEE`), clé publique en JWKS dans le client.
 3. Onglet *Service accounts roles* → *Assign role* → filtre « Filter by clients » → `realm-management` → le palier du §9.2, rien d'autre.
 4. Onglet *Advanced* : durée de vie du jeton d'accès 60 s (ou `Access Token Lifespan` du client), désactiver le refresh.
 5. Contrôle : *Client scopes → Evaluate* sur le service account, ne montrer que les rôles du palier ; essayer `GET /admin/realms/<realm>/users` avec ce jeton : **doit renvoyer 403**.
@@ -425,7 +425,7 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 | T1 | Quelqu'un avec accès en écriture au dépôt modifie un `keycloak.yaml` (ex. redirect URI vers un domaine à lui) | prise de contrôle d'un client, vol de comptes | rien ne s'applique sans clic ; plan relu (diff rédigé) ; politique §5.3 au plan ; alerte pour tout changement de `redirections`/`origines` ; commit épinglé dans le plan ; branche `main` protégée (à documenter) |
 | T2 | Compromission de GitHub Actions / d'un jeton OIDC GitHub | tentative de déclencher des tâches | pipelines absentes de l'écoute 8081 ; test d'absence ; aucune origine `github` admise |
 | T3 | Compromission d'une session utilisateur de l'interface | actions Keycloak sensibles | groupe dédié, ré-authentification récente pour les actions destructrices, saisie de confirmation, CSRF (`X-Requested-With`), cookie `HttpOnly`/`SameSite`, mode `lecture` par défaut, validation supplémentaire au-delà des seuils |
-| T4 | Compromission du deployer (processus ou conteneur) | accès à tous les clients d'accès, à Coolify | paliers minimaux (§9), `manage-clients` limité par FGAP v2 (à tester à l'étape 0, décision après essai), client d'accès en Signed JWT et limité par IP, jeton d'accès de 60 s, alerte sur changement de client système, Admin Events Keycloak |
+| T4 | Compromission du deployer (processus ou conteneur) | accès à tous les clients d'accès, à Coolify | paliers minimaux (§9), `manage-clients` limité par FGAP v2 (à tester à l'étape 0, décision après essai), client d'accès limité par IP et passé en Signed JWT au durcissement (étape 7), jeton d'accès de 60 s, alerte sur changement de client système, Admin Events Keycloak |
 | T5 | Fuite de secret (logs, UI, base, sauvegardes, traces de tâche) | usurpation d'un client | §10 : type `Secret`, rédaction, aucune persistance, tests de non-fuite (voir §14) |
 | T6 | Modification d'un client système (ex. `security-admin-console`, `broker`, `realm-management`) | perte ou prise de contrôle de Keycloak | liste intégrée dans le code, type `ClientGere`, double vérification avant écriture (TOCTOU), 403 serveur même en appel manuel, test qui parcourt tous les clients intégrés |
 | T7 | Auto-verrouillage (suppression/modif du client d'accès ou de `deployer`) | deployer coupé de Keycloak, connexion impossible | ces clients sont système (§5.2) ; procédure de secours : création manuelle dans la console Keycloak |
@@ -441,13 +441,13 @@ Un seul document de procédure sera livré (`KEYCLOAK-ACCES.md`), avec les captu
 ## 12. Découpage en étapes (chacune livrable seule)
 
 0. **Documents et realm de test** : cette étude relue, `KEYCLOAK-ACCES.md`, un Keycloak jetable (conteneur) pour vérifier les points « à vérifier » (§9.2, FGAP v2, `restrict-client-auth`, secret-rotation). Aucune écriture en production.
-1. **Lecture seule + classification** : client d'accès `private_key_jwt` (Signed JWT) palier P0 dans chaque realm ; fichier central ; domaine `classify` + tests ; tâche `keycloak-lecture` ; page « Keycloak » avec les onglets Gérés (vide), Non liés, Système (tout en lecture). Rôles dédiés dans le deployer.
+1. **Lecture seule + classification** : client d'accès par secret palier P0 dans chaque realm ; fichier central ; domaine `classify` + tests ; tâche `keycloak-lecture` ; page « Keycloak » avec les onglets Gérés (vide), Non liés, Système (tout en lecture). Rôles dédiés dans le deployer.
 2. **Liaison** : table `kc_liens`, action *Lier* (observe), liens depuis/vers les ressources ; migration SQLite.
 3. **Configuration et plan** : schéma JSON, `valider-keycloak`, expansion des profils/mappers, `keycloak-plan` (diff rédigé, sans écriture), écran de plan. Toujours `MODE=lecture`.
 4. **Écriture clients** (palier P1) : création/mise à jour de clients, rôles de client, mappers pour les clients **créés par le deployer** (nouveaux, pas existants) ; audit append-only ; `MODE=ecriture` activé réalm par realm.
 5. **Secrets → Coolify** : écriture, état ok/divergent/absent, rotation explicite.
 6. **Adoption des existants, suppression** : adoption (`dozzle`, `bield`, hub…) en deux temps (liaison → plan sans effet → adoption), suppression des non liés, ré-authentification récente, validation supplémentaire au-delà des seuils (§5.3, §8.2).
-7. **Durcissement** : restriction réseau, FGAP v2, alerte de dérive des clients système, tests de mutation et de non-fuite, revue de menaces.
+7. **Durcissement** : `private_key_jwt` (Signed JWT), restriction réseau, FGAP v2, alerte de dérive des clients système, tests de mutation et de non-fuite, revue de menaces.
 
 Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont aucun effet d'écriture sur Keycloak.
 
@@ -458,7 +458,7 @@ Chaque étape ajoute sa migration SQLite et ses tests ; les étapes 1 à 3 n'ont
 1. **Realms à couvrir** — **Décidé le 26/12** : `Silvain.Eu` et `headScale.silvain.eu`, deux clients d'accès ; Bield reste dans `headScale.silvain.eu`.
 2. **Rôles et groupes** — **Décidé le 26/12** : non, vérification seule (paliers `view-clients` / `manage-clients`, `view-realm` au besoin ; groupes et rôles créés à la main). Question initiale : acceptes-tu que le deployer ne crée jamais groupes ni rôles de realm (création manuelle, vérification seule) ? Sinon il faudrait `manage-realm`/`manage-users`, ce qui élargit beaucoup les droits.
 3. **Clients des autres stacks** (hub, riftbound, losc, warpgate, healthchecks, paperless…) : à lister pour préparer les `keycloak.yaml` et l'inventaire des non liés au premier passage.
-4. **Mode d'authentification du client d'accès** — **Décidé le 26/12** : `private_key_jwt` (clé signée) dès le début, pas de secret client simple.
+4. **Mode d'authentification du client d'accès** — **Décidé le 26/12** : secret client au démarrage, puis clé signée (`private_key_jwt`) à l'étape de durcissement (réponse corrigée par l'utilisateur à 13:15, remplace « clé signée dès le début »).
 5. **`keycloak-restrict-client-auth`** : que restreint exactement ce provider (IP ? type de client ?) ; peut-il limiter les clients d'accès au tailnet ?
 6. **FGAP v2** — **Décidé le 26/12** : à tester d'abord sur un Keycloak jetable à l'étape 0, décision après essai. Question initiale : accepter le geste manuel supplémentaire à chaque nouveau client géré en échange de la limite de portée de `manage-clients` ?
 7. **Deux personnes** pour les actions critiques — **Décidé le 26/12** : non, une personne suffit (confirmation par saisie + ré-authentification récente). Question initiale : utile ou superflu (utilisateur unique) ?
