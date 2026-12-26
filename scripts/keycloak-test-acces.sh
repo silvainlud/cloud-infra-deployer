@@ -3,7 +3,7 @@
 # Usage : scripts/keycloak-test-acces.sh [realm ...]   (par défaut : Silvain.Eu headScale.silvain.eu riftbound)
 # Lit .env.local (à la racine du dépôt) sans l'exécuter ; une variable déjà dans l'environnement prime, comme pour le deployer.
 # N'affiche que les lignes de statut HTTP et les en-têtes server, www-authenticate, content-type, location :
-# ni jeton, ni secret ; du corps d'un refus 401/403, seuls les champs error et error_description. Le secret et le jeton passent par l'entrée standard de curl (jamais en argument, jamais dans un fichier).
+# ni jeton, ni secret ; noms des revendications du jeton (iss, azp, typ, aud, exp-iat, resource_access) et rôles realm-management ; du corps d'un refus 401/403, seuls les champs error et error_description. Le secret et le jeton passent par l'entrée standard de curl (jamais en argument, jamais dans un fichier).
 set -u
 cd "$(dirname "$0")/.." || exit 2
 fichier=.env.local
@@ -59,6 +59,23 @@ test_realm() {
       "$base/realms/$realm/protocol/openid-connect/token" 2>/dev/null |
     sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')"
   [ -n "$jeton" ] || { echo "jeton non obtenu"; return 1; }
+  echo "-- revendications du jeton (noms et rôles seulement)"
+  printf '%s' "$jeton" | python3 -c '
+import sys, json, base64
+t = sys.stdin.read().strip().split(".")
+try:
+    c = json.loads(base64.urlsafe_b64decode(t[1] + "=" * (-len(t[1]) % 4)))
+except Exception:
+    print("jeton illisible"); sys.exit()
+ra = c.get("resource_access") or {}
+aud = c.get("aud")
+print("iss:", c.get("iss")); print("azp:", c.get("azp")); print("typ:", c.get("typ"))
+print("aud:", ",".join(aud) if isinstance(aud, list) else aud)
+print("exp-iat:", (c["exp"] - c["iat"]) if "exp" in c and "iat" in c else "?", "s")
+print("sid:", "oui" if "sid" in c else "non")
+print("resource_access:", ",".join(sorted(ra)) or "(aucune)")
+print("realm-management.roles:", ",".join(sorted((ra.get("realm-management") or {}).get("roles", []))) or "(aucun)")
+' 2>&1 || echo "python3 requis pour décoder le jeton"
   echo "-- API Admin : GET $admin/admin/realms/$realm/clients?max=1"
   local tout code corps
   tout="$(printf 'header = "Authorization: Bearer %s"\n' "$jeton" |
