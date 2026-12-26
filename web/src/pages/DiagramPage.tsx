@@ -265,9 +265,9 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
   }, [clearSelection, model]);
 
   return (
-    <div className="space-y-3">
+    <div className="h-full min-h-[480px] flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <h1 className="text-2xl font-semibold">Diagramme réseau</h1>
+        <h1 className="text-xl font-semibold">Diagramme réseau</h1>
         <div className="join" role="group" aria-label="Niveau de détail">
           {LEVELS.map((l) => (
             <button key={l.id} title={l.hint} className={`btn btn-sm join-item ${level === l.id ? "btn-primary" : ""}`} onClick={() => { prevViewport.current = null; setLevel(l.id); setSelection(null); }}>{l.label}</button>
@@ -295,8 +295,8 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
         )}
         <StatusLine status={status} unavailable={!coolifyAvailable} onRefresh={() => { status.reload(); onRefresh(); }} />
       </div>
-      <div className="relative">
-        <div ref={wrapRef} className={`h-[calc(100vh-11rem)] min-h-[480px] bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
+      <div className="relative flex-1 min-h-0">
+        <div ref={wrapRef} className={`h-full bg-base-100 border border-base-300 rounded-box overflow-hidden ${zoom < 0.7 ? "diagram-lowzoom" : ""} lod-${lod} ${animating ? "diagram-animating" : ""}`} data-testid="diagram">
           <ReactFlow
             className={theme.effective === "dark" ? "dark" : "light"}
             nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={{ padding: 0.08 }} minZoom={0.05} maxZoom={2}

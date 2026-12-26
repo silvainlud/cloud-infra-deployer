@@ -22,17 +22,18 @@ import type { Me } from "./types";
 
 function Shell({ me }: { me: Me }) {
   const path = useLocation().pathname;
-  const wide = path.startsWith("/diagramme") || path.startsWith("/sauvegardes");
+  const plein = path.startsWith("/diagramme");
+  const wide = plein || path.startsWith("/sauvegardes");
   const depot = useDepot();
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [path]);
   return (
-    <div className="min-h-screen bg-base-200 overflow-x-clip lg:flex">
+    <div className={`bg-base-200 overflow-x-clip lg:flex ${plein ? "h-dvh" : "min-h-screen"}`}>
       <Sidebar me={me} depot={depot} drawer={drawer} onClose={() => setDrawer(false)} />
-      <div className="flex-1 min-w-0">
+      <div className={`flex-1 min-w-0 ${plein ? "flex flex-col min-h-0 h-full" : ""}`}>
       <BarreMobile drawer={drawer} onOpen={() => setDrawer(true)} />
       <DepotBandeau depot={depot} />
-      <main className={wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
+      <main className={plein ? "flex-1 min-h-0 p-2 overflow-auto" : wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
         <ErrorBoundary key={path}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} depot={depot} />} />
