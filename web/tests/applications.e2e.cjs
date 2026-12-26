@@ -1,12 +1,12 @@
 // Page Applications : liste, droits, changement de version (dialogue, contrôle du motif, tâche créée puis redirection vers l'exécution).
 // API simulée : python3 web/tests/mock/amock.py 8766 [operateur|lecteur|inactif|refus] ; variables : BASE, CAPTURES, SCENARIO.
-const { chromium } = require('playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8766';
 const C = process.env.CAPTURES || 'captures/';
 const SC = process.env.SCENARIO || 'operateur';
 let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = ok && !!c; };
 (async () => {
-  const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const p = await (await b.newContext({ viewport: { width: 1440, height: 800 }, colorScheme: 'dark' })).newPage();
   p.on('pageerror', (e) => { console.log('pageerror', e.message); ok = false; });
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));

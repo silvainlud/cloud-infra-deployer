@@ -91,14 +91,14 @@ web-dev: ## Serveur vite (port 5173, proxy vers 8080)
 	cd web && npm run dev
 
 # Tests e2e Playwright (7 scénarios, API simulée) + rapport HTML (web/tests/rapport/index.html, aussi en cas d'échec ; le code de sortie reste celui des tests).
-# Node 22 requis : pris dans le PATH s'il est >= 18, sinon dans ~/.nvm/versions/node/v22*.
+# Node 22 requis : pris dans le PATH s'il est >= 20, sinon dans ~/.nvm/versions/node/v22*.
 test-e2e: ## Build web, 7 scénarios Playwright, rapport HTML ouvert à la fin
-	@node_ok() { command -v node >/dev/null 2>&1 && [ "$$(node -p 'process.versions.node.split(".")[0]')" -ge 18 ]; }; \
+	@node_ok() { command -v node >/dev/null 2>&1 && [ "$$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ]; }; \
 	if ! node_ok; then \
 	  d=$$(ls -d $$HOME/.nvm/versions/node/v22* 2>/dev/null | sort -V | tail -1); \
 	  [ -n "$$d" ] && PATH="$$d/bin:$$PATH"; \
 	fi; \
-	node_ok || { echo "Node >= 18 requis (22 recommandé) : nvm install 22 (le Node 16 par défaut casse tsc et Playwright)" >&2; exit 2; }; \
+	node_ok || { echo "Node >= 20 requis (22 recommandé) : nvm install 22 (le Node 16 par défaut casse tsc et Playwright)" >&2; exit 2; }; \
 	echo "Node $$(node -v)"; \
 	code=1; \
 	if (cd web && { [ -d node_modules ] || npm ci; } && npm run build); then \

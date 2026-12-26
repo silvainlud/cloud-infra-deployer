@@ -1,9 +1,9 @@
 // Test de bout en bout du thème (Playwright, API simulée sur 127.0.0.1:8765) : node web/tests/theme.e2e.cjs
-const { chromium } = require('playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const C='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra-deployer/web/captures/';
 const choisir=async(p,sel)=>{if(!(await p.locator(sel).isVisible()))await p.click('[data-testid=user-menu]');await p.click(sel);};
 const th=p=>p.evaluate(()=>document.documentElement.getAttribute('data-theme'));
-(async()=>{const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
+(async()=>{const b=await chromium.launch({args:['--no-sandbox']});
 let ok=true;const chk=(n,c)=>{console.log(c?'OK ':'KO ',n);ok=ok&&c;};
 // 1. système sombre sans choix
 let ctx=await b.newContext({viewport:{width:1600,height:1000},deviceScaleFactor:2,colorScheme:'dark'});let p=await ctx.newPage();

@@ -1,13 +1,13 @@
 // Exécutions : filtres (pipeline, état, origine, acteur, ressource, période, recherche texte), pagination, tri, état des filtres dans l'URL
 // (lien partageable : ouvrir l'adresse dans un nouvel onglet restitue la même vue), erreurs explicites.
 // API simulée : python3 web/tests/mock/mock.py 8765 [RUNSERR=erreur|forme] ; variables : BASE, CAPTURES.
-const { chromium } = require('playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8765';
 const MODE = process.env.RUNSERR || '';
 const C = process.env.CAPTURES || 'captures/';
 let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = ok && !!c; };
 (async () => {
-  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const ctx = await b.newContext({ viewport: { width: 1440, height: 1100 }, colorScheme: 'dark' });
   const p = await ctx.newPage();
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));

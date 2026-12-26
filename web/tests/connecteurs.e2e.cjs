@@ -1,11 +1,11 @@
 // Garde-fou des connecteurs du diagramme (Playwright) : aucun lien intérieur ne franchit le cadre d'une stack sans passer par un connecteur,
 // aucun lien ne traverse une carte, aucune poignée ni flèche ne se chevauche. Variables : BASE, LEVEL (Stacks|Conteneurs), OPEN (stacks dépliées, séparées par des virgules),
 // THEME (light|dark), CAPTURES (dossier, avec « / » final ; sinon pas de capture). Code de sortie 1 si une règle est violée.
-const { chromium } = require(process.env.PW || 'playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const C = process.env.CAPTURES || '';
 const BASE = process.env.BASE || 'http://127.0.0.1:8765';
 (async () => {
-  const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const theme = process.env.THEME || 'light', level = process.env.LEVEL || 'Stacks', open = process.env.OPEN, tag = process.env.TAG || 'apres';
   const p = await b.newPage({ viewport: { width: 1600, height: 1000 }, colorScheme: theme });
   const errs = []; p.on('pageerror', e => errs.push(e.message));

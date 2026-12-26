@@ -4,12 +4,12 @@ Les tests sont des scripts `tests/*.e2e.cjs` qui pilotent Chrome contre une **AP
 Rien ne touche un vrai Coolify, GitHub ou cloud-infra.
 
 ## Prérequis
-- **Node 22** : `export PATH=$HOME/.nvm/versions/node/v22.17.1/bin:$PATH`. Le Node 16 par défaut fait échouer `tsc` (build) et Playwright (« requires Node.js 18 or higher »).
-- **google-chrome** à `/usr/bin/google-chrome` (chemin écrit en dur dans les scripts).
-- **playwright-core**, résolu par `NODE_PATH` (pas une dépendance du projet). Ici, il vient du cache npx :
-  `NODE_PATH=/home/ludwig/.npm/_npx/e41f203b7505f1fb/node_modules`. Pour en obtenir un : `npx --yes playwright-core --version` puis chercher
-  `~/.npm/_npx/*/node_modules/playwright-core` (non revérifié). Aucun navigateur à télécharger : Chrome système.
-- `npm ci` puis `npm run build` dans `web/` (le mock sert `dist/`, à refaire après chaque changement du front).
+- **Node 22** (>= 20 pour playwright-core) : `export PATH=$HOME/.nvm/versions/node/v22.17.1/bin:$PATH`. Le Node 16 par défaut fait échouer `tsc` (build) et Playwright.
+- **playwright-core** est une devDependency de `web/` : `npm ci` suffit (fait automatiquement par `make test-e2e` / `npm run test:e2e` s'il manque). Plus de `NODE_PATH` ni de cache npx.
+- **Navigateur**, trouvé par `tests/lib/navigateur.cjs` dans cet ordre : `CHROME_PATH` (ou `PLAYWRIGHT_CHROMIUM_EXECUTABLE`) › `google-chrome`, `google-chrome-stable`,
+  `chromium`, `chromium-browser` (PATH, `/usr/bin`) › Chromium de Playwright déjà téléchargé (`~/.cache/ms-playwright`). Sinon `run-e2e.sh` lance
+  `npx playwright-core install chromium`. `node tests/lib/navigateur.cjs` affiche celui qui sera utilisé.
+- `npm run build` dans `web/` (le mock sert `dist/`, à refaire après chaque changement du front ; `make test-e2e` le fait).
 
 ## Lancer
 Depuis la racine du dépôt, **tout en une commande** (Node 22 détecté, build web, 7 scénarios, rapport ouvert à la fin) :
@@ -29,7 +29,7 @@ Un seul scénario, à la main :
 ```bash
 cd web
 (python3 tests/mock/fmock.py 8765 operator >/dev/null 2>&1 &)     # operator | viewer | sans-jeton
-NODE_PATH=/home/ludwig/.npm/_npx/e41f203b7505f1fb/node_modules SCENARIO=operator CAPTURES=/tmp/ BASE=http://127.0.0.1:8765 node tests/conformite.e2e.cjs
+SCENARIO=operator CAPTURES=/tmp/ BASE=http://127.0.0.1:8765 node tests/conformite.e2e.cjs
 pkill -f fmock.py
 ```
 Variables : `BASE` (défaut `http://127.0.0.1:8765`), `CAPTURES` (dossier des captures, avec « / » final), `SCENARIO`.

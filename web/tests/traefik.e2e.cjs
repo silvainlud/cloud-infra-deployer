@@ -1,12 +1,12 @@
 // Page Traefik : routes par serveur (cartes, exposition), fichiers dynamiques parsés (comparaison dépôt ↔ déployé, graphe), synchronisation.
 // API simulée : python3 web/tests/mock/tmock.py 8765 [vide] ; variables : BASE, CAPTURES (avec « / » final), SCENARIO = normal | vide.
-const { chromium } = require('playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8765';
 const C = process.env.CAPTURES || 'captures/';
 const SC = process.env.SCENARIO || 'normal';
 let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = ok && !!c; };
 (async () => {
-  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: 'dark' })).newPage();
   p.on('pageerror', (e) => { console.log('pageerror', e.message); ok = false; });
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));

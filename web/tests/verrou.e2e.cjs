@@ -1,12 +1,12 @@
 // Verrou de déploiement : détenteur affiché (page Applications et exécution), bouton « Débloquer » avec confirmation (tâche tracée),
 // état « interrompue » et « reprise en attente ». API simulée : python3 web/tests/mock/amock.py 8767 verrou|verrou-lecteur ; variables : BASE, CAPTURES, SCENARIO.
-const { chromium } = require('playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8767';
 const C = process.env.CAPTURES || 'captures/';
 const SC = process.env.SCENARIO || 'verrou';
 let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = ok && !!c; };
 (async () => {
-  const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const p = await (await b.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage();
   p.on('pageerror', (e) => { console.log('pageerror', e.message); ok = false; });
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));

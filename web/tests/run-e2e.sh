@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Enchaîne les scénarios e2e des deux pages Conformité (Liens Coolify, Confirmations) contre l'API simulée fmock.py, puis écrit un rapport HTML.
-# Prérequis : Node >= 18 (22 recommandé), google-chrome, playwright-core résolu via NODE_PATH, `npm run build` déjà fait (le mock sert dist/).
-# Variables : PORT (8765), REPORT (dossier du rapport, défaut tests/rapport), NODE_PATH (node_modules contenant playwright-core).
+# Prérequis : Node >= 20 (22 recommandé), `npm run build` déjà fait (le mock sert dist/). playwright-core et le navigateur sont gérés ici.
+# Variables : PORT (8765), REPORT (dossier du rapport, défaut tests/rapport), CHROME_PATH (navigateur à utiliser).
 # Le code de sortie est celui des tests ; le rapport est écrit même en cas d'échec.
 set -u
 cd "$(dirname "$0")/.."
@@ -10,11 +10,14 @@ mkdir -p "$REPORT/logs" "$REPORT/captures"
 rm -f "$REPORT"/logs/*.log "$REPORT"/captures/*.png "$REPORT"/resultats.tsv "$REPORT"/index.html   # résultats de la dernière exécution seulement
 export CAPTURES="$PWD/$REPORT/captures/" BASE
 case "$REPORT" in /*) export CAPTURES="$REPORT/captures/" ;; esac
-if [ -z "${NODE_PATH:-}" ]; then
-  for d in "$HOME"/.npm/_npx/*/node_modules; do [ -d "$d/playwright-core" ] && NODE_PATH="$d" && break; done
+# playwright-core est une devDependency de web/ : récupérée par npm ci si absente (aucun NODE_PATH, aucun cache npx).
+[ -d node_modules/playwright-core ] || { echo "playwright-core absent : npm ci"; npm ci || exit 2; }
+# Navigateur : CHROME_PATH, Chrome/Chromium du système, sinon celui de Playwright ; à défaut, téléchargement de Chromium.
+if ! node tests/lib/navigateur.cjs >/dev/null 2>&1; then
+  echo "Aucun Chrome/Chromium trouvé : npx playwright-core install chromium"
+  npx playwright-core install chromium || { echo "Installez google-chrome/chromium ou définissez CHROME_PATH" >&2; exit 2; }
 fi
-[ -n "${NODE_PATH:-}" ] || { echo "playwright-core introuvable : voir web/tests/README.md" >&2; exit 2; }
-export NODE_PATH
+echo "Navigateur : $(node tests/lib/navigateur.cjs)"
 : > "$REPORT/resultats.tsv"
 fail=0
 lancer() { # nom  scénario-mock  script  scénario-test  [VAR=valeur…]

@@ -1,9 +1,9 @@
 // Le sens des liens se lit au mouvement, sans pointe de flèche (Playwright). Variables : BASE, LEVEL, THEME, CAPTURES (avec « / » final).
-const { chromium } = require(process.env.PW || 'playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8765', C = process.env.CAPTURES || '', level = process.env.LEVEL || 'Stacks';
 let fails = 0; const chk = (n, ok, x = '') => { console.log((ok ? 'OK  ' : 'KO  ') + n + (ok ? '' : ' ' + x)); if (!ok) fails++; };
 (async () => {
-  const b = await chromium.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const p = await b.newPage({ viewport: { width: 1600, height: 1000 }, colorScheme: process.env.THEME || 'light' });
   await p.goto(BASE + '/diagramme'); await p.waitForTimeout(1800);
   if (level !== 'Stacks') { await p.getByRole('button', { name: level, exact: true }).click(); await p.waitForTimeout(2200); }

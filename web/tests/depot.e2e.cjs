@@ -1,12 +1,12 @@
 // Fraîcheur du clone cloud-infra : puce (SHA, âge), bandeau « données périmées », bouton « Synchroniser maintenant » (opérateur).
 // API simulée : python3 web/tests/mock/dmock.py 8765 [frais|perime|sans-synchro|viewer] ; variables : BASE, CAPTURES, SCENARIO.
-const { chromium } = require('playwright-core');
+const { chromium } = require('./lib/navigateur.cjs');
 const BASE = process.env.BASE || 'http://127.0.0.1:8765';
 const C = process.env.CAPTURES || 'captures/';
 const SC = process.env.SCENARIO || 'frais';
 let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = ok && !!c; };
 (async () => {
-  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const b = await chromium.launch({ args: ['--no-sandbox'] });
   const p = await (await b.newContext({ viewport: { width: 1440, height: 700 }, colorScheme: 'dark' })).newPage();
   // la page d'exécution n'est pas simulée par ce mock : ses erreurs ne comptent pas.
   p.on('pageerror', (e) => { if (/\/runs\//.test(p.url())) return; console.log('pageerror', e.message); ok = false; });
