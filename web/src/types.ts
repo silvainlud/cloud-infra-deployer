@@ -12,7 +12,7 @@ export interface Application {
   valeur_courante: string | null; erreur?: string;
   dernier: { id: string; statut: RunStatus; valeur: string | null; acteur: string; debut: string; fin: string | null; resume: string | null } | null;
 }
-export interface ApplicationsView { actif: boolean; peut_deployer: boolean; applications: Application[] }
+export interface ApplicationsView { actif: boolean; peut_deployer: boolean; applications: Application[]; raison?: string | null }
 export interface RunSummary {
   id: string; pipeline: string; trigger: { kind: string; actor: string }; status: RunStatus;
   started_at: string; finished_at: string | null; summary: string | null;

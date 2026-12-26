@@ -118,7 +118,7 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|m| m == "DEPLOY_TRAEFIK_FILE"));
+        .any(|m| m == "DEPLOY_TRAEFIK_COOLIFY"));
     assert!(t["configuration"]["exemple_env"]
         .as_str()
         .unwrap()

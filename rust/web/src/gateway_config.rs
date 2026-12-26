@@ -71,10 +71,10 @@ pub fn owner_ids(single: Option<&str>, list: Option<&str>) -> Result<Vec<String>
 }
 
 impl GatewayConfig {
-    /// `file_arg` (ligne de commande) l'emporte sur `DEPLOY_RESSOURCES_FILE`.
+    /// `resources_file` : `ressources.yaml` du dépôt lu (voir [`resources_file_in`]).
     pub fn from_env(
         env: EnvFn,
-        file_arg: Option<&str>,
+        resources_file: &std::path::Path,
         default_listen: &str,
     ) -> Result<Self, String> {
         let issuer = env("DEPLOY_OIDC_ISSUER").unwrap_or_else(|| GITHUB_ISSUER.into());
@@ -82,11 +82,7 @@ impl GatewayConfig {
             .unwrap_or_else(|| format!("{}/.well-known/jwks", issuer.trim_end_matches('/')));
         Ok(Self {
             listen: env("DEPLOY_LISTEN").unwrap_or_else(|| default_listen.into()),
-            resources_file: file_arg
-                .map(String::from)
-                .or_else(|| env("DEPLOY_RESSOURCES_FILE"))
-                .unwrap_or_else(|| "/config/ressources.yaml".into())
-                .into(),
+            resources_file: resources_file.to_path_buf(),
             state_dir: env("DEPLOY_STATE_DIR").map(PathBuf::from),
             db_path: env("DEPLOYER_DB_PATH").map(PathBuf::from),
             audience: env("DEPLOY_OIDC_AUDIENCE").unwrap_or_else(|| "deploy-gateway".into()),
@@ -104,7 +100,20 @@ impl GatewayConfig {
     }
 }
 
-/// Charge et valide `ressources.yaml` ; une erreur interdit le démarrage.
+/// Dossier de configuration du deployer dans le dépôt cloud-infra lu.
+const CONFIG_DIR: &str = "src/project/deployer/config";
+
+/// `ressources.yaml` du dépôt lu (`<dépôt>/src/project/deployer/config/ressources.yaml`) : aucune variable d'environnement dédiée.
+pub fn resources_file_in(infra: &std::path::Path) -> PathBuf {
+    infra.join(CONFIG_DIR).join("ressources.yaml")
+}
+
+/// `traefik.yaml` du dépôt lu.
+pub fn traefik_file_in(infra: &std::path::Path) -> PathBuf {
+    infra.join(CONFIG_DIR).join("traefik.yaml")
+}
+
+/// Charge et valide `ressources.yaml`.
 pub fn load_resources(path: &std::path::Path) -> Result<ResourcesConfig, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     ResourcesConfig::parse(&text).map_err(|e| e.to_string())
@@ -242,22 +251,25 @@ pub fn build_crons(
     })
 }
 
-/// Synchronisation Traefik, active si `DEPLOY_TRAEFIK_FILE` est défini. `DEPLOY_TRAEFIK_COOLIFY` désigne la paire
-/// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui porte les deux serveurs). Un `traefik.yaml` invalide
-/// interdit le démarrage.
+/// Synchronisation Traefik, active si `traefik.yaml` existe dans le dépôt lu (`file`) et que `DEPLOY_TRAEFIK_COOLIFY` désigne la paire
+/// `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui porte les deux serveurs). Un `traefik.yaml` illisible ou invalide
+/// est une erreur : le volet reste inactif et le service démarre.
 pub fn build_traefik(
     cfg: &GatewayConfig,
     env: EnvFn,
+    file: &std::path::Path,
     ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 ) -> Result<Option<Arc<deployer_application::traefik::TraefikManager>>, String> {
-    let Some(file) = env("DEPLOY_TRAEFIK_FILE") else {
+    if !file.is_file() {
+        return Ok(None);
+    }
+    let Some(name) = env("DEPLOY_TRAEFIK_COOLIFY") else {
         return Ok(None);
     };
-    let text = std::fs::read_to_string(&file).map_err(|e| format!("traefik.yaml {file} : {e}"))?;
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("traefik.yaml {} : {e}", file.display()))?;
     let tcfg = deployer_domain::traefik::TraefikConfig::parse(&text)
-        .map_err(|e| format!("traefik.yaml invalide (refus de démarrer): {e}"))?;
-    let name = env("DEPLOY_TRAEFIK_COOLIFY")
-        .ok_or("DEPLOY_TRAEFIK_COOLIFY est obligatoire avec DEPLOY_TRAEFIK_FILE")?;
+        .map_err(|e| format!("traefik.yaml invalide : {e}"))?;
     let (url, token) = match (
         env(&format!("COOLIFY_{name}_URL")),
         env(&format!("COOLIFY_{name}_TOKEN")),
@@ -412,6 +424,7 @@ pub fn instance_name(env: EnvFn, mode: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |k| {
@@ -425,9 +438,9 @@ mod tests {
     #[test]
     fn defaults_match_the_go_gateway() {
         let e = env_of(&[("DEPLOY_OWNER_ID", "37145433")]);
-        let c = GatewayConfig::from_env(&e, None, "0.0.0.0:8080").unwrap();
+        let c = GatewayConfig::from_env(&e, Path::new("/repo/r.yaml"), "0.0.0.0:8080").unwrap();
         assert_eq!(c.listen, "0.0.0.0:8080");
-        assert_eq!(c.resources_file, PathBuf::from("/config/ressources.yaml"));
+        assert_eq!(c.resources_file, PathBuf::from("/repo/r.yaml"));
         assert_eq!(c.audience, "deploy-gateway");
         assert_eq!(c.issuer, "https://token.actions.githubusercontent.com");
         assert_eq!(
@@ -440,10 +453,9 @@ mod tests {
     }
 
     #[test]
-    fn every_documented_variable_is_honoured_and_the_argument_wins() {
+    fn every_documented_variable_is_honoured_() {
         let e = env_of(&[
             ("DEPLOY_LISTEN", ":9000"),
-            ("DEPLOY_RESSOURCES_FILE", "/a.yaml"),
             ("DEPLOY_STATE_DIR", "/state"),
             ("DEPLOY_OIDC_ISSUER", "https://iss.example/"),
             ("DEPLOY_OIDC_AUDIENCE", "aud"),
@@ -453,7 +465,7 @@ mod tests {
             ("DEPLOY_RATE_RESSOURCE", "3"),
             ("DEPLOY_SANTE_GRACE", "7"),
         ]);
-        let c = GatewayConfig::from_env(&e, Some("/b.yaml"), "x").unwrap();
+        let c = GatewayConfig::from_env(&e, Path::new("/b.yaml"), "x").unwrap();
         assert_eq!(c.resources_file, PathBuf::from("/b.yaml"));
         assert_eq!(c.listen, ":9000");
         assert_eq!(c.jwks_url, "https://iss.example/.well-known/jwks");
@@ -461,10 +473,8 @@ mod tests {
         assert_eq!((c.rate_repo, c.rate_resource, c.grace_s), (5, 3, 7));
         assert_eq!(c.state_dir, Some(PathBuf::from("/state")));
         assert_eq!(
-            GatewayConfig::from_env(&e, None, "x")
-                .unwrap()
-                .resources_file,
-            PathBuf::from("/a.yaml")
+            resources_file_in(Path::new("/repo")),
+            PathBuf::from("/repo/src/project/deployer/config/ressources.yaml")
         );
     }
 
@@ -487,7 +497,7 @@ mod tests {
         ] {
             let pairs = [("DEPLOY_OWNER_ID", "1"), (k, v)];
             let e = env_of(&pairs);
-            let err = GatewayConfig::from_env(&e, None, "x").unwrap_err();
+            let err = GatewayConfig::from_env(&e, Path::new("/x"), "x").unwrap_err();
             assert!(err.contains(k), "{err}");
         }
     }

@@ -64,7 +64,7 @@ appelé par GitHub avec une signature HMAC (sans session) et qui ne fait lui-mê
 | `GET /api/tasks` | viewer | liste (`limit`, `pipeline`, `statut`), sans les traces |
 | `GET /api/tasks/{id}` | viewer | exécution complète : entrées, traces (info, avertissements, erreurs), étapes (le workflow), rapport, constats |
 | `GET /api/tasks/{id}/result` | viewer | **202** tant qu'elle tourne, **200** une fois finie (réussie ou échouée : champ `statut`) avec `resume`, `resultat`, `constats` |
-| `GET /api/applications` | viewer | applications déployables (`ressources.yaml`) : version courante lue dans Coolify, dépôts, lien Coolify, dernier changement lancé depuis l'interface ; vide (`actif: false`) sans `DEPLOY_RESSOURCES_FILE` |
+| `GET /api/applications` | viewer | applications déployables (`ressources.yaml`) : version courante lue dans Coolify, dépôts, lien Coolify, dernier changement lancé depuis l'interface ; vide (`actif: false`, avec `raison`) si `ressources.yaml` est absent ou invalide dans le dépôt lu |
 | `GET /api/diagram` | viewer | diagramme, catalogue, constats du dernier rapport |
 
 Un refus constaté pendant l'exécution (conflit, GitHub indisponible…) fait échouer la tâche : le résultat porte alors `resultat.erreur {code, statut, message}` avec
@@ -106,9 +106,9 @@ Règles : champs inconnus refusés, un déploiement actif par ressource, limitat
 
 Chaque déploiement est une exécution de l'historique de l'interface (déclencheur `github` + dépôt), avec ses traces et un rapport.
 
-Variables : `DEPLOY_LISTEN`, `DEPLOY_RESSOURCES_FILE`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`.
+Variables : `DEPLOY_LISTEN`, `DEPLOY_STATE_DIR`, `DEPLOY_OIDC_ISSUER`, `DEPLOY_OIDC_JWKS_URL`, `DEPLOY_OIDC_AUDIENCE`, `DEPLOY_OWNER_ID` / `DEPLOY_OWNER_IDS` (obligatoire), `DEPLOY_COOLIFY_ENVS_PATH`, `DEPLOY_RATE_REPO`, `DEPLOY_RATE_RESSOURCE`, `DEPLOY_SANTE_GRACE`, `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN`.
 
-Démarrage : `deployer-web serve` (défaut), un seul processus : interface et API sur `DEPLOYER_LISTEN` (8080), et, si `DEPLOY_RESSOURCES_FILE` est défini, l'écoute GitHub sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, l'écoute GitHub est exposée. Le sous-commande `gateway` n'existe plus.
+Démarrage : `deployer-web serve` (défaut), un seul processus : interface et API sur `DEPLOYER_LISTEN` (8080), et, si le dépôt lu contient `src/project/deployer/config/ressources.yaml`, l'écoute GitHub sur son propre port (`DEPLOY_LISTEN`, 8081 par défaut) : l'interface reste derrière le VPN, l'écoute GitHub est exposée. Le sous-commande `gateway` n'existe plus.
 
 Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.yaml]` (lecture seule de Coolify), `valider-sauvegardes`, `sync-sauvegardes`, `diagnostic-sauvegardes`, `valider-crons`, `ecrire-crons` (voir ci-dessous), `sante` (sonde `/healthz` sur `DEPLOY_LISTEN`), `version`.
 
@@ -125,7 +125,7 @@ Sous-commandes : `valider <ressources.yaml>`, `diagnostic <alias> [ressources.ya
 - **Domaine** (`domain::traefik`) : lot de fichiers dynamiques (`Batch`, JSON `fichiers` en base64, 32 fichiers, 64 Kio par fichier, 256 Kio au total, clés privées refusées, certificats PEM contrôlés, références `/traefik/dynamic/…` vérifiées), `TraefikConfig` (`traefik.yaml`, claims épinglés pour les volets fichiers et proxy), `ProxyConfig` (compose du proxy).
 - **Application** (`application::traefik`) : `TraefikManager` (synchronisation, restauration, mise à jour du proxy avec retour arrière, verrou global à bail persisté dans `<état>/traefik.lock`, reprise des services `traefik-sync-*` orphelins au démarrage), port `TraefikCoolify` (adaptateur `HttpCoolifyDeployer`, double en mémoire `FakeTraefikCoolify` qui exécute le vrai `FsWriter`).
 - **Tâches** : `traefik-synchronisation`, `traefik-restauration`, `traefik-proxy` (corps ≤ 512 Kio, 202/403/409/422/429) ; l'état se lit dans `GET /api/traefik` (interface).
-- **Configuration** : `DEPLOY_TRAEFIK_FILE` (traefik.yaml) et `DEPLOY_TRAEFIK_COOLIFY` (équipe Coolify, avec `COOLIFY_<NOM>_URL` / `_TOKEN`) ; sans elles les routes ne sont pas montées.
+- **Configuration** : `traefik.yaml` est lu dans le dépôt lu (`src/project/deployer/config/`), sans variable pour le désigner ; `DEPLOY_TRAEFIK_COOLIFY` (équipe Coolify, avec `COOLIFY_<NOM>_URL` / `_TOKEN`) active le volet.
 - **Binaire `traefik-writer`** (crate `traefik-writer`, remplace `legacy-go/cmd/traefik-writer`) : exécuté dans le service Coolify éphémère ; `appliquer`, `restaurer <id>`, `lister`, `version`, variables `CIBLE`, `HISTORIQUE`, `HISTORIQUE_MAX`, `FICHIERS_B64` ; dernière ligne de stdout = résultat JSON.
 
 ## Crons (tâche `crons-synchronisation` et commandes locales)
@@ -184,13 +184,13 @@ Statut `failed` si l'exécution échoue ou si le rapport contient une erreur.
 ## Un seul mode de lancement
 
 `deployer-web serve` lance, dans le même processus : l'interface, `/api/*` (dont l'API des tâches), `/auth/*` sur `DEPLOYER_LISTEN` (8080) et, si
-`DEPLOY_RESSOURCES_FILE` est défini, l'écoute GitHub (tâches des workflows) sur `DEPLOY_LISTEN` (8081). Les deux écoutes restent séparées parce que l'interface est
+le dépôt lu contient `ressources.yaml`, l'écoute GitHub (tâches des workflows) sur `DEPLOY_LISTEN` (8081). Les deux écoutes restent séparées parce que l'interface est
 derrière le VPN alors que le proxy est exposé à GitHub (deux domaines, deux routeurs Traefik, une seule stack).
 
 | Sert | Écoute | Exige |
 |---|---|---|
 | interface, `/api/*`, `/auth/*`, Swagger (en dev) | `DEPLOYER_LISTEN` (8080) | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URL` (ou `DEPLOYER_AUTH_DEV=1`) |
-| écoute GitHub (`/api/tasks` : déploiements, crons, Traefik, sauvegardes) | `DEPLOY_LISTEN` (8081) | `DEPLOY_RESSOURCES_FILE`, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` ; absent = proxy désactivé |
+| écoute GitHub (`/api/tasks` : déploiements, crons, Traefik, sauvegardes) | `DEPLOY_LISTEN` (8081) | `ressources.yaml` du dépôt lu, `DEPLOY_OWNER_IDS`, `COOLIFY_<NOM>_URL` / `_TOKEN` ; absent = proxy désactivé |
 
 `DEPLOYER_MODE` et le sous-commande `gateway` sont supprimés : les définir est refusé au démarrage (code 2, message explicite), pour qu'une ancienne stack ne démarre pas
 autrement qu'annoncé. La sonde `deployer-web sante` (HEALTHCHECK de l'image) vise `DEPLOYER_LISTEN`. Tests : `web/tests/modes.rs` (vrai binaire : refus de l'ancienne
@@ -213,8 +213,7 @@ Synchronisation Traefik (mêmes variables que le Go, `build_traefik` dans `rust/
 
 | Variable | Rôle | Défaut / obligation |
 |---|---|---|
-| `DEPLOY_TRAEFIK_FILE` | **chemin** du fichier `traefik.yaml` (projet et environnement Coolify, image du writer, cibles, dépôts et workflows autorisés, historique) ; sa présence **active** les tâches `traefik-*` | absent = volet désactivé (`/api/traefik` : `actif:false`) ; fichier illisible ou invalide = refus de démarrer. Prod : `/config/traefik.yaml` (monté depuis `src/project/deploy-gateway/config/traefik.yaml`) |
-| `DEPLOY_TRAEFIK_COOLIFY` | nom de la paire `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui voit les deux serveurs) | obligatoire dès que `DEPLOY_TRAEFIK_FILE` est défini ; prod : `INFRA` |
+| `DEPLOY_TRAEFIK_COOLIFY` | nom de la paire `COOLIFY_<NOM>_URL` / `COOLIFY_<NOM>_TOKEN` (jeton de l'équipe qui voit les deux serveurs) | active les tâches `traefik-*` avec `traefik.yaml` du dépôt lu (absent ou invalide : volet inactif, le service démarre) ; prod : `INFRA` |
 
 `CLOUD_INFRA_DIR`, `DEPLOYER_DATA_DIR`, `DEPLOYER_DB_PATH`, `DEPLOYER_RETENTION_DAYS`, `DEPLOYER_WEB_DIST`, `DEPLOYER_LISTEN`, `COOLIFY_<EQUIPE>_URL` / `COOLIFY_<EQUIPE>_TOKEN` (équipes nommées dans les `.coolify.yaml`).
 

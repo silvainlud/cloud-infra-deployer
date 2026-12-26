@@ -50,12 +50,10 @@ _INFRA := $(_INFRA_VOISIN)
 endif
 override CLOUD_INFRA_DIR := $(_INFRA)
 
-# Fichiers de la stack unique du deployer dans le clone ; absents, le proxy de déploiement / la synchro Traefik restent désactivés.
-_CFG := $(CLOUD_INFRA_DIR)/src/project/deployer/config
-_RESSOURCES := $(wildcard $(_CFG)/ressources.yaml)
-_TRAEFIK := $(wildcard $(_CFG)/traefik.yaml)
+# `ressources.yaml` et `traefik.yaml` sont lus dans le dépôt lu (<dépôt>/src/project/deployer/config) : aucune variable dédiée ; absents,
+# le proxy de déploiement et la synchro Traefik restent inactifs et la page Applications le dit.
 
-# En local, .env.local ne doit pas déclencher la synchro git ni pointer des fichiers d'un autre dossier : on pose des valeurs vides
+# En local, .env.local ne doit pas déclencher la synchro git : on pose une valeur vide
 # (une variable d'environnement, même vide, l'emporte sur .env.local). Pour tester le mode serveur : `make rust-run SYNC=1`
 # (l'environnement et .env.local s'appliquent alors tels quels : DEPLOYER_REPO_GIT_URL, CLOUD_INFRA_DIR = dossier de travail…).
 # SYNC s'active tout seul quand .env.local définit DEPLOYER_REPO_GIT_URL (ligne non commentée et non vide) .
@@ -66,14 +64,9 @@ ifdef SYNC
 # En mode synchro, CLOUD_INFRA_DIR est le dossier de travail défini par .env.local : on l'impose, car une variable déjà exportée par le shell
 # (ex. CLOUD_INFRA_DIR=/cloud-infra du devcontainer) l'emporterait sur .env.local et ferait lire un autre dépôt.
 _ENVLOCAL_DIR := $(shell sed -n 's/^[[:space:]]*CLOUD_INFRA_DIR=//p' .env.local 2>/dev/null | tail -n 1)
-_SYNC_CFG := $(_ENVLOCAL_DIR)/current/src/project/deployer/config
-# Les fichiers de config sont lus dans le clone synchronisé ; absents (premier lancement, ou pas encore poussés sur la branche suivie),
-# le proxy de déploiement / la synchro Traefik sont coupés au lieu de refuser de démarrer.
-_LOCAL_ENV := $(if $(_ENVLOCAL_DIR),CLOUD_INFRA_DIR='$(_ENVLOCAL_DIR)' \
-	DEPLOY_RESSOURCES_FILE='$(wildcard $(_SYNC_CFG)/ressources.yaml)' DEPLOY_TRAEFIK_FILE='$(wildcard $(_SYNC_CFG)/traefik.yaml)')
+_LOCAL_ENV := $(if $(_ENVLOCAL_DIR),CLOUD_INFRA_DIR='$(_ENVLOCAL_DIR)')
 else
-_LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN= \
-	DEPLOY_RESSOURCES_FILE='$(_RESSOURCES)' DEPLOY_TRAEFIK_FILE='$(_TRAEFIK)'
+_LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN=
 endif
 
 rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080) ; mode serveur (clone git) automatique si .env.local définit DEPLOYER_REPO_GIT_URL, sinon lecture directe de ../cloud-infra
@@ -83,7 +76,6 @@ ifndef SYNC
 	  echo "Cloner cloud-infra à côté de ce dépôt (../cloud-infra) ou : make rust-run CLOUD_INFRA_DIR=/chemin/absolu/cloud-infra"; \
 	  exit 1; }
 	@echo "cloud-infra lu en direct : $(CLOUD_INFRA_DIR)"
-	@echo "proxy de déploiement : $(if $(_RESSOURCES),$(_RESSOURCES),désactivé (ressources.yaml absent de $(_CFG)))"
 endif
 	cd rust && DEPLOYER_AUTH_DEV=1 $(_LOCAL_ENV) DEPLOYER_DATA_DIR=/tmp/deployer-data \
 	DEPLOYER_WEB_DIST=../web/dist DEPLOYER_LISTEN=127.0.0.1:8080 cargo run -p deployer-web

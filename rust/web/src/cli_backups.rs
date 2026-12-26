@@ -474,11 +474,13 @@ pub async fn diagnose_backups(
     if args.len() > 1 {
         return Err("usage: deployer-web diagnostic-sauvegardes [ressources.yaml]".into());
     }
-    let path = args
-        .first()
-        .cloned()
-        .or_else(|| env("DEPLOY_RESSOURCES_FILE"))
-        .unwrap_or_else(|| "/config/ressources.yaml".into());
+    let path = args.first().cloned().unwrap_or_else(|| {
+        crate::gateway_config::resources_file_in(Path::new(
+            &env("CLOUD_INFRA_DIR").unwrap_or_else(|| ".".into()),
+        ))
+        .display()
+        .to_string()
+    });
     let cfg = load_resources(Path::new(&path))?;
     let b = cfg
         .backups

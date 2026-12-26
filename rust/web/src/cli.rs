@@ -7,10 +7,15 @@ use deployer_adapters::HttpCoolifyDeployer;
 use deployer_application::deploy::diagnose_resource;
 use std::io::Write;
 
+/// Fichier en argument, sinon celui du dépôt lu (`CLOUD_INFRA_DIR`).
 fn resources_path(env: EnvFn, arg: Option<&String>) -> String {
-    arg.cloned()
-        .or_else(|| env("DEPLOY_RESSOURCES_FILE"))
-        .unwrap_or_else(|| "/config/ressources.yaml".into())
+    arg.cloned().unwrap_or_else(|| {
+        crate::gateway_config::resources_file_in(std::path::Path::new(
+            &env("CLOUD_INFRA_DIR").unwrap_or_else(|| ".".into()),
+        ))
+        .display()
+        .to_string()
+    })
 }
 
 /// `valider <ressources.yaml>` : utilisé par la CI de cloud-infra.

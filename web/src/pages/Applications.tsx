@@ -172,7 +172,7 @@ export default function Applications({ me }: { me: Me }) {
         )}
       </div>
       {!v.data.actif ? (
-        <div className="alert" data-testid="applications-inactives">Aucune application : <code>DEPLOY_RESSOURCES_FILE</code> (ressources.yaml) n'est pas défini sur ce service.</div>
+        <div className="alert" data-testid="applications-inactives">Aucune application : {v.data.raison ?? <><code>ressources.yaml</code> est absent du dépôt cloud-infra lu par ce service.</>}</div>
       ) : v.data.applications.length === 0 ? (
         <div className="alert">Aucune application enregistrée.</div>
       ) : groups.length === 0 ? (

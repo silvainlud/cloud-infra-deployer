@@ -14,6 +14,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   chk('entrée « Applications » dans la navigation', (await p.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Applications' }).count()) === 1);
   if (SC === 'inactif') {
     chk('message sans ressources.yaml', (await p.getByTestId('applications-inactives').count()) === 1);
+    chk('raison affichée', /ressources\.yaml est absent/.test(await p.getByTestId('applications-inactives').innerText()));
     await p.screenshot({ path: C + 'applications-inactif.png' }); await b.close(); process.exit(ok ? 0 : 1);
   }
   chk('deux applications', (await p.locator('[data-testid^="app-"]').count()) === 2);

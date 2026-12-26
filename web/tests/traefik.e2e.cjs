@@ -17,7 +17,7 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     await p.getByTestId('onglet-dynamique').click();
     chk('absence de fichiers dynamiques dite clairement', /Aucun dossier commun\/traefik\/dynamic/.test(await p.getByTestId('dynamique-absent').innerText()));
     await p.getByTestId('onglet-synchro').click();
-    chk('variables manquantes nommées', /DEPLOY_TRAEFIK_FILE/.test(await p.getByTestId('traefik-config').innerText()));
+    chk('variables manquantes nommées', /DEPLOY_TRAEFIK_COOLIFY/.test(await p.getByTestId('traefik-config').innerText()));
     await p.screenshot({ path: C + 'traefik-vide.png', fullPage: true });
   } else {
     chk('serveurs data2 et project', (await p.getByTestId('serveur-data2').isVisible()) && (await p.getByTestId('serveur-project').isVisible()));

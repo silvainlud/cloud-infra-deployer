@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// Variables d'environnement de la synchronisation Traefik (noms) et exemple de `.env.local` (valeurs fictives).
-pub const EXAMPLE_ENV: &str = "DEPLOY_TRAEFIK_FILE=../cloud-infra/src/project/deployer/api/config/traefik.yaml\nDEPLOY_TRAEFIK_COOLIFY=INFRA\nCOOLIFY_INFRA_URL=https://coolify.example.org\nCOOLIFY_INFRA_TOKEN=<jeton Coolify de l'équipe qui voit les deux serveurs>";
+pub const EXAMPLE_ENV: &str = "DEPLOY_TRAEFIK_COOLIFY=INFRA\nCOOLIFY_INFRA_URL=https://coolify.example.org\nCOOLIFY_INFRA_TOKEN=<jeton Coolify de l'équipe qui voit les deux serveurs>";
 
 fn present(env: &dyn Fn(&str) -> Option<String>, k: &str) -> bool {
     env(k).is_some_and(|v| !v.trim().is_empty())
@@ -16,14 +16,10 @@ fn present(env: &dyn Fn(&str) -> Option<String>, k: &str) -> bool {
 
 /// État de la configuration : ce qui est réglé, ce qui manque (noms seulement).
 pub fn configuration(env: &dyn Fn(&str) -> Option<String>) -> Value {
-    let file = present(env, "DEPLOY_TRAEFIK_FILE");
     let team = env("DEPLOY_TRAEFIK_COOLIFY")
         .map(|t| t.trim().to_uppercase())
         .filter(|t| !t.is_empty());
     let mut missing: Vec<String> = vec![];
-    if !file {
-        missing.push("DEPLOY_TRAEFIK_FILE".into());
-    }
     match &team {
         None => missing.push("DEPLOY_TRAEFIK_COOLIFY".into()),
         Some(t) => {
@@ -37,7 +33,6 @@ pub fn configuration(env: &dyn Fn(&str) -> Option<String>) -> Value {
     }
     json!({
         "variables": {
-            "DEPLOY_TRAEFIK_FILE": file,
             "DEPLOY_TRAEFIK_COOLIFY": team.is_some(),
         },
         "equipe_coolify": team,
@@ -411,12 +406,8 @@ mod tests {
     fn missing_variables_are_named_without_values() {
         let c = configuration(&|_| None);
         assert_eq!(c["complete"], false);
-        assert_eq!(
-            c["manquant"],
-            json!(["DEPLOY_TRAEFIK_FILE", "DEPLOY_TRAEFIK_COOLIFY"])
-        );
+        assert_eq!(c["manquant"], json!(["DEPLOY_TRAEFIK_COOLIFY"]));
         let env = |k: &str| match k {
-            "DEPLOY_TRAEFIK_FILE" => Some("/x/traefik.yaml".to_string()),
             "DEPLOY_TRAEFIK_COOLIFY" => Some("infra".to_string()),
             "COOLIFY_INFRA_URL" => Some("https://secret-host.test".to_string()),
             _ => None,
@@ -425,10 +416,7 @@ mod tests {
         assert_eq!(c["manquant"], json!(["COOLIFY_INFRA_TOKEN"]));
         assert_eq!(c["equipe_coolify"], "INFRA");
         let txt = c.to_string();
-        assert!(
-            !txt.contains("secret-host") && !txt.contains("/x/traefik"),
-            "{txt}"
-        );
+        assert!(!txt.contains("secret-host"), "{txt}");
         let all = |_: &str| Some("v".to_string());
         assert_eq!(configuration(&all)["complete"], true);
     }

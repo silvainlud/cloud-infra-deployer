@@ -148,14 +148,14 @@ fn serve_without_a_resources_file_has_no_github_listener() {
 #[test]
 fn one_process_serves_the_interface_and_the_task_api_on_both_listeners() {
     let (ui_port, gw_port, dir) = (free_port(), free_port(), tempfile::tempdir().unwrap());
-    let file = dir.path().join("ressources.yaml");
-    std::fs::write(&file, RESOURCES).unwrap();
-    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    // ressources.yaml est lu dans le dépôt lu : aucune variable dédiée.
+    let cfg_dir = dir.path().join("src/project/deployer/config");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::write(cfg_dir.join("ressources.yaml"), RESOURCES).unwrap();
     let env = [
         ("DEPLOYER_AUTH_DEV", "1".to_string()),
         ("DEPLOYER_LISTEN", format!("127.0.0.1:{ui_port}")),
         ("DEPLOY_LISTEN", format!("127.0.0.1:{gw_port}")),
-        ("DEPLOY_RESSOURCES_FILE", file.display().to_string()),
         ("DEPLOY_OWNER_IDS", "1".into()),
         ("DEPLOY_OIDC_JWKS_URL", "http://127.0.0.1:1/jwks".into()),
         ("COOLIFY_PROJECT_URL", "http://127.0.0.1:1".into()),

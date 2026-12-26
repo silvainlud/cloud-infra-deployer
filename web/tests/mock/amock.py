@@ -26,7 +26,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_GET(s):
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='lecteur' else 'operator'})
         if s.path=='/api/applications':
-            if SC=='inactif': return s.j({'actif':False,'peut_deployer':False,'applications':[]})
+            if SC=='inactif': return s.j({'actif':False,'peut_deployer':False,'applications':[],'raison':'/data/repo/current/src/project/deployer/config/ressources.yaml est absent du dépôt lu'})
             return s.j({'actif':True,'peut_deployer':SC!='lecteur','applications':APPS})
         if s.path=='/api/diagram': return s.j({'diagram':{'serveurs':{},'proxy':'','bases':{},'externes':{},'flux':[]},'catalog':{'nodes':{},'revision':None},'findings':[],'findings_run':None})
         if s.path=='/api/diagram/status': return s.j({'generated_at':'2026-01-01T00:00:00Z','unreachable':{},'resources':[{'path':'project/api','team':'PROJECT','uuid':'aaaaaaaa','kind':'application','name':'api','state':'running','health':'healthy','raw_status':'running:healthy','updated_at':None,'last_online_at':None,'url':None,'domains':['https://api.example.eu'],'exposures':[{'url':'https://api.example.eu','port':None,'service':None,'source':'coolify'}],'middlewares':[]}]})

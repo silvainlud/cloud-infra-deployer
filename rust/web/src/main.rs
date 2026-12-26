@@ -131,14 +131,11 @@ struct GatewayParts {
 async fn start_gateway(
     gcfg: &GatewayConfig,
     state_store: Arc<dyn deployer_application::deploy::DeployStateStore>,
+    traefik_file: &std::path::Path,
     ops: Option<Arc<dyn deployer_application::operations::OperationStore>>,
 ) -> Result<GatewayParts, String> {
-    let resources = load_resources(&gcfg.resources_file).map_err(|e| {
-        format!(
-            "fichier d'autorisation invalide ou absent (refus de démarrer) : {e}. DEPLOY_RESSOURCES_FILE doit pointer vers \
-             <cloud-infra>/src/project/deployer/config/ressources.yaml (en local, `make rust-run` le renseigne ; sinon l'enlever pour couper le proxy)"
-        )
-    })?;
+    let resources = load_resources(&gcfg.resources_file)
+        .map_err(|e| format!("ressources.yaml invalide : {e}"))?;
     tracing::info!(
         emetteur = %gcfg.issuer, audience = %gcfg.audience, jwks = %gcfg.jwks_url,
         owner_ids = %gcfg.owner_ids.join(","), "configuration OIDC"
@@ -164,7 +161,8 @@ async fn start_gateway(
     if crons.is_some() {
         tracing::info!("synchronisation des crons active (tâche crons-synchronisation)");
     }
-    let traefik = deployer_web::gateway_config::build_traefik(gcfg, &process_env, ops)?;
+    let traefik =
+        deployer_web::gateway_config::build_traefik(gcfg, &process_env, traefik_file, ops)?;
     if let Some(t) = &traefik {
         // balayage des services éphémères orphelins d'un arrêt brutal ; un échec ne bloque pas le démarrage
         match tokio::time::timeout(std::time::Duration::from_secs(30), t.recover()).await {
@@ -204,6 +202,7 @@ async fn start_gateway(
         depot: None,
         compliance: None,
         deployments: None,
+        deployments_problem: None,
     };
     Ok(GatewayParts {
         listener,
@@ -215,7 +214,7 @@ async fn start_gateway(
     })
 }
 
-/// Un seul mode de lancement : l'interface, l'API des tâches et (si `DEPLOY_RESSOURCES_FILE` est défini) le proxy de déploiement
+/// Un seul mode de lancement : l'interface, l'API des tâches et (si `ressources.yaml` existe dans le dépôt lu) le proxy de déploiement
 /// `/v1/*` tournent dans le même processus. `DEPLOYER_MODE` n'existe plus : le refuser évite qu'une ancienne stack démarre autrement.
 async fn serve() {
     if let Some(m) = process_env("DEPLOYER_MODE") {
@@ -284,23 +283,23 @@ async fn serve() {
         .unwrap_or_else(|e| fail(&e));
     let store = Arc::new(SqliteRunStore::new(db.clone()));
     // Volet sauvegardes de l'interface : actif si jobs.yaml existe dans le dépôt ; les identifiants des bases sont lus dans Coolify
-    // quand DEPLOY_RESSOURCES_FILE décrit le bloc `sauvegardes`, sinon dans DBADMIN_*.
+    // quand le `ressources.yaml` du dépôt lu décrit le bloc `sauvegardes`, sinon dans DBADMIN_*.
     let backups_ui = {
         use deployer_application::backups::overview::BackupsUi;
         let env = deployer_web::backups_ui::process_env_arc();
-        let variables = process_env("DEPLOY_RESSOURCES_FILE")
-            .and_then(|f| {
-                deployer_web::gateway_config::load_resources(std::path::Path::new(&f)).ok()
-            })
-            .and_then(|r| r.backups)
-            .map(|cfg| deployer_web::backups_ui::CoolifyVariables {
-                clients: deployer_web::gateway_config::coolify_variable_clients(
-                    &cfg,
-                    &env,
-                    deployer_adapters::coolify_deployer::DEFAULT_ENVS_PATH,
-                ),
-                cfg,
-            });
+        let variables = deployer_web::gateway_config::load_resources(
+            &deployer_web::gateway_config::resources_file_in(&cfg.infra_dir),
+        )
+        .ok()
+        .and_then(|r| r.backups)
+        .map(|cfg| deployer_web::backups_ui::CoolifyVariables {
+            clients: deployer_web::gateway_config::coolify_variable_clients(
+                &cfg,
+                &env,
+                deployer_adapters::coolify_deployer::DEFAULT_ENVS_PATH,
+            ),
+            cfg,
+        });
         let source = deployer_web::backups_ui::InfraBackupsSource::new(
             cfg.infra_dir.clone(),
             env,
@@ -312,16 +311,26 @@ async fn serve() {
             )))
         })
     };
-    // Proxy de déploiement GitHub : activé par DEPLOY_RESSOURCES_FILE. Démarré avant le répartiteur, car le service de déploiement
-    // sert aussi la pipeline `deploiement-application` (page Applications) : un seul verrou par ressource pour les deux entrées.
-    let gateway = if let Some(file) = process_env("DEPLOY_RESSOURCES_FILE") {
-        let mut gcfg = GatewayConfig::from_env(&process_env, Some(&file), "0.0.0.0:8081")
-            .unwrap_or_else(|e| fail(&e));
-        gcfg.state_dir = None;
-        Some(
+    // Proxy de déploiement GitHub : activé quand le dépôt lu contient `ressources.yaml`. Démarré avant le répartiteur, car le service de
+    // déploiement sert aussi la pipeline `deploiement-application` (page Applications) : un seul verrou par ressource pour les deux entrées.
+    // Fichier absent ou invalide : le service démarre quand même, sans proxy, et la page Applications dit pourquoi.
+    let resources_file = deployer_web::gateway_config::resources_file_in(&cfg.infra_dir);
+    let traefik_file = deployer_web::gateway_config::traefik_file_in(&cfg.infra_dir);
+    let (gateway, gateway_problem) = if !resources_file.is_file() {
+        let m = format!(
+            "{} est absent du dépôt lu : le proxy de déploiement et la page Applications sont inactifs",
+            resources_file.display()
+        );
+        tracing::warn!("{m}");
+        (None, Some(m))
+    } else {
+        let started = async {
+            let mut gcfg = GatewayConfig::from_env(&process_env, &resources_file, "0.0.0.0:8081")?;
+            gcfg.state_dir = None;
             start_gateway(
                 &gcfg,
                 Arc::new(SqliteDeployStateStore::new(db.clone())),
+                &traefik_file,
                 Some(Arc::new(deployer_adapters::SqliteOperationStore::new(
                     db.clone(),
                 ))),
@@ -491,6 +500,7 @@ async fn serve() {
 async fn healthcheck() -> i32 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listen = std::env::var("DEPLOYER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
+    state.operations.deployments_problem = gateway_problem;
     let port = listen.rsplit(':').next().unwrap_or("8080");
     let Ok(mut s) = tokio::net::TcpStream::connect(format!("127.0.0.1:{port}")).await else {
         return 1;

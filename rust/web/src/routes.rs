@@ -58,6 +58,8 @@ pub struct OperationViews {
     /// Fraîcheur du clone cloud-infra lu (révision, âge, synchronisation immédiate).
     pub depot: Option<Arc<deployer_application::depot::DepotService>>,
     /// Menu « Conformité » : suivi commun, pull request unique, liaisons `.coolify.yaml`.
+    /// Pourquoi le service de déploiement est absent (fichier absent du clone, invalide…), affiché sur la page Applications.
+    pub deployments_problem: Option<String>,
     pub compliance: Option<Arc<crate::compliance_api::Compliance>>,
     /// Service de déploiement (`ressources.yaml`) : page Applications ; absent sans `DEPLOY_RESSOURCES_FILE`.
     pub deployments: Option<Arc<deployer_application::deploy::DeploymentService>>,
