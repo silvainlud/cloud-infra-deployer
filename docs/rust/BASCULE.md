@@ -5,12 +5,12 @@ ressource Coolify (voir « Cloud-infra : une seule stack » ci-dessous) sur proj
 `stack.env`, `.env.example`, `endpoint.md` et `KEYCLOAK-CLIENT.md`) :
 
 **Une seule stack.** L'interface, l'API des tâches et le proxy GitHub tournent dans le même processus (`deployer-web serve`, plus de `DEPLOYER_MODE`, plus de
-sous-commande `gateway`) : une ressource Coolify, un conteneur, une base SQLite. Deux domaines pointent sur ce conteneur, comme avant :
+sous-commande `gateway`) : une ressource Coolify, un conteneur, une base SQLite. Un seul domaine, `deploy.project.silvain.eu`, pointe sur ce conteneur ; Traefik aiguille d'après l'en-tête `Authorization` :
 
 | Domaine | Port du conteneur | Accès |
 |---|---|---|
-| `https://deploy.project.silvain.eu` (inchangé, appelé par GitHub : `/api/tasks`, jeton OIDC) | `DEPLOY_LISTEN` (8081) | public |
-| `https://deployer.project.silvain.eu` (interface, `/api/*`, `/auth/*`) | `DEPLOYER_LISTEN` (8080) | tailnet (`private-app`) + Keycloak |
+| `https://deploy.project.silvain.eu` avec jeton `Bearer` (appelé par GitHub : `/api/tasks`, jeton OIDC) | `DEPLOY_LISTEN` (8081) | public |
+| `https://deploy.project.silvain.eu` sans jeton Bearer (interface, `/api/*`, `/auth/*`) | `DEPLOYER_LISTEN` (8080) | Keycloak (`private-app` ajouté plus tard sur ce seul routeur) |
 
 Image Rust (`cloud-infra-deployer-rs`) ; le proxy Go (`deploy-gateway`) reste en service tant que la bascule n'est pas validée (§2).
 
@@ -27,7 +27,7 @@ Ce document ne modifie pas cloud-infra.
 ## 0. Prérequis (à faire une fois, sans effet sur la production)
 
 1. **Keycloak** : client `deployer` et groupes `deployer-viewers` / `deployer-admins` (`src/project/deployer/ui/KEYCLOAK-CLIENT.md`).
-2. **DNS Headscale** : `deployer.project.silvain.eu` sous `domaines.project` de `commun/headscale/ips-tailnet.yaml` puis `make dns` ; ACL des utilisateurs
+2. **DNS Headscale** : `deploy.project.silvain.eu` sous `domaines.project` de `commun/headscale/ips-tailnet.yaml` puis `make dns` ; ACL des utilisateurs
    autorisés à joindre `100.64.0.13`. DNS public vers project pour le certificat.
 3. **Images** : la première release qui contient `publier-rs` publie `cloud-infra-deployer-rs:vX.Y.Z` (privée ; le jeton `read:packages` déjà
    enregistré dans Coolify convient). Vérifier dans l'onglet *Packages* du dépôt avant de continuer.
@@ -67,7 +67,7 @@ Le découpage `deployer/api` + `deployer/ui` n'a plus de raison d'être : un seu
 Dans cloud-infra :
 
 1. Fusionner `src/project/deployer/{api,ui}` en `src/project/deployer/` : un `compose.yaml` (service `deployer`, volume `/app-data/deployer:/data`, deux jeux d'étiquettes
-   Traefik : `deployer.project.silvain.eu` vers 8080 avec `private-app`, `deploy.project.silvain.eu` vers 8081, public), un `stack.env` (variables des deux sous-stacks, sans
+   Traefik : `deploy.project.silvain.eu` avec jeton Bearer vers 8081 (public, priorité 100), `deploy.project.silvain.eu` sinon vers 8080), un `stack.env` (variables des deux sous-stacks, sans
    `DEPLOYER_MODE` ni `DEPLOYER_INSTANCE`), `config/` (`ressources.yaml`, `traefik.yaml`), un seul `.env.example`, un seul `README.md`, `KEYCLOAK-CLIENT.md` et `endpoint.md`.
 2. Healthcheck : `["CMD", "/usr/local/bin/deployer-web", "sante"]` (sonde `DEPLOYER_LISTEN`).
 3. Une seule ressource Coolify : conserver celle de l'ancien `deploy-gateway` (même domaine appelé par GitHub), y ajouter le domaine de l'interface ; supprimer la ressource `ui`.
@@ -84,7 +84,7 @@ Dans cloud-infra :
 Ressource Coolify : Base Directory `/src/project/deployer`, Docker Compose Location `/ui/compose.yaml`, « Preserve Repository » activé. Chaque case est cochée
 avec une preuve (lien du run, extrait de journal sans secret). Arrêt à la première anomalie.
 
-- [ ] Conteneurs `deployer-ui`, `deployer-sqlite-snapshot` `healthy` ; `https://deployer.project.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
+- [ ] Conteneurs `deployer-ui`, `deployer-sqlite-snapshot` `healthy` ; `https://deploy.project.silvain.eu/healthz` → 200 depuis le VPN, **403 hors tailnet**.
 - [ ] Connexion Keycloak : un membre de `deployer-admins` est opérateur, de `deployer-viewers` lecteur, un autre compte → 403.
 - [ ] Le diagramme montre l'état de `main` : un commit de test dans cloud-infra apparaît en moins de 3 minutes (git-sync) sans redéploiement (webhook : quelques secondes ; sinon minuteur de secours).
 - [ ] **Diagnostic** (`deployer-web diagnostic-sauvegardes` dans le conteneur) : variables Coolify lues, références `{{team.X}}` résolues, aucune valeur affichée.
