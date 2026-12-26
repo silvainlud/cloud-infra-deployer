@@ -147,7 +147,7 @@ traité comme `Ko` pour avancer, mais le rapport distingue « le membre est mala
 |---|---|---|
 | `coolify_sante` | `ressource` (ou toutes celles du membre), `attendu` (défaut `running:healthy`) | santé Coolify ; `running:starting`/`unknown` tolérés `DEPLOY_SANTE_GRACE` (30 s) |
 | `http` | `url`, `statut` (200), `json` (chemin → valeur attendue, facultatif) | readiness, réponse fonctionnelle |
-| `metrique` | `url`, `nom`, `valeur` (nombre, ou `taille_groupe`) | taille de groupe, retard de réplication exposé par une métrique |
+| `metrique` | `url`, `nom`, `valeur` (nombre = égalité, ou `taille_groupe` = au moins le nombre de membres : un nœud temporaire en plus passe) | taille de groupe, retard de réplication exposé par une métrique |
 
 Règles de sécurité des contrôles : **GET uniquement**, délai court, redirections non suivies, `url` validée (schéma `http(s)`, hôte dans les plages
 tailnet `100.64.0.0/10` ou dans une liste déclarée côté Coolify `DEPLOYER_CLUSTER_SONDES_HOTES`), aucune interpolation de secret. Des types

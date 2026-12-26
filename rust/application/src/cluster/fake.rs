@@ -410,10 +410,10 @@ impl Controles for FakeControles {
                             && Monde::revenu_a(x, now).is_none_or(|r| now >= r + x.groupe_apres)
                     })
                     .count();
-                if vus == taille_groupe {
+                if vus >= taille_groupe {
                     EtatControle::Ok
                 } else {
-                    EtatControle::Ko(format!("taille {vus} au lieu de {taille_groupe}"))
+                    EtatControle::Ko(format!("taille {vus} : au moins {taille_groupe} attendu"))
                 }
             }
             Controle::CoolifySante { .. } => EtatControle::Ok,

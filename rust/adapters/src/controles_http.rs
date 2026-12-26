@@ -110,13 +110,22 @@ impl Controles for HttpControles {
                     EtatControle::Ko(format!("HTTP {code} au lieu de 200"))
                 }
                 Ok((_, corps)) => {
-                    let attendu: f64 = if valeur == "taille_groupe" {
+                    // `taille_groupe` : « au moins N » (un nœud temporaire en plus ne bloque pas) ;
+                    // un nombre littéral reste une égalité stricte.
+                    let au_moins = valeur == "taille_groupe";
+                    let attendu: f64 = if au_moins {
                         taille_groupe as f64
                     } else {
                         valeur.parse().unwrap_or(f64::NAN)
                     };
                     match valeur_metrique(&corps, nom) {
-                        Some(v) if (v - attendu).abs() < f64::EPSILON => EtatControle::Ok,
+                        Some(v) if au_moins && v >= attendu => EtatControle::Ok,
+                        Some(v) if !au_moins && (v - attendu).abs() < f64::EPSILON => {
+                            EtatControle::Ok
+                        }
+                        Some(v) if au_moins => {
+                            EtatControle::Ko(format!("{nom} = {v} (au moins {attendu} attendu)"))
+                        }
                         Some(v) => EtatControle::Ko(format!("{nom} = {v} (attendu {attendu})")),
                         None => EtatControle::Ko(format!("métrique {nom} absente")),
                     }

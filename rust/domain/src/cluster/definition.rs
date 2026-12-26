@@ -78,7 +78,7 @@ pub enum Controle {
     Metrique {
         url: String,
         nom: String,
-        /// Un nombre, ou `taille_groupe` (= nombre de membres).
+        /// Un nombre (égalité), ou `taille_groupe` (au moins le nombre de membres).
         valeur: String,
     },
 }

@@ -302,8 +302,10 @@ async fn sondes_hotes_bornes_et_metriques() {
     };
     assert_eq!(s.evaluer(&m("taille_groupe"), 2).await, EtatControle::Ok);
     assert!(
-        matches!(s.evaluer(&m("taille_groupe"), 3).await, EtatControle::Ko(c) if c.contains("attendu 3"))
+        matches!(s.evaluer(&m("taille_groupe"), 3).await, EtatControle::Ko(c) if c.contains("au moins 3 attendu"))
     );
+    // Un nœud de plus que prévu (nœud temporaire) ne fait pas échouer le contrôle.
+    assert_eq!(s.evaluer(&m("taille_groupe"), 1).await, EtatControle::Ok);
     assert_eq!(s.evaluer(&m("2"), 9).await, EtatControle::Ok);
     let absente = Controle::Metrique {
         url: format!("{url}/metrics"),
