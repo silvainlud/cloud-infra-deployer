@@ -200,7 +200,12 @@ export default function CoolifyLiens() {
     : <div className="space-y-3" data-testid="chargement-liens" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-20 w-full" />)}</div>;
   const draft = async (stack: string, a: "ajouter" | "retirer", r?: { equipe: string; uuid: string }) => {
     setBusy(stack); setErr(undefined);
-    try { await api.conformiteBrouillon(stack, a, r); await load(false); refresh(); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
+    try {
+      await api.conformiteBrouillon(stack, a, r);
+      // Tout de suite sur la carte ; les étapes Coolify (mises en cache côté serveur) confirment ensuite.
+      setStacks((cur) => cur?.map((c) => (c.stack === stack ? { ...c, brouillon: a === "ajouter" ? "en_attente" : null } : c)));
+      refresh(); load(false);
+    } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setBusy(undefined); }
   };
   const needle = text.trim().toLowerCase();
   const pending = (s: LienStack) => !!s.attente;
