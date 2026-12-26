@@ -1,4 +1,4 @@
-import type { BackupJob, BackupsView, HcState } from "../types";
+import type { BackupJob, BackupsRead, HcState } from "../types";
 import type { Model, ResolvedFlow } from "./model";
 import { kindOf, type Kind } from "./model";
 import type { Rect } from "./layout";
@@ -31,7 +31,7 @@ const sourceContainer = (src: string) => src.replace(/:.*$/, "").replace("#", "/
 const stackOfSource = (src: string) => src.split("#")[0].split("/").slice(0, 2).join("/");
 
 /** Jobs de sauvegarde d'une stack (toutes ses sources) ou d'un conteneur (sa source exacte). */
-export function jobsOf(backups: BackupsView | undefined, id: string, isStack: boolean): BackupJob[] {
+export function jobsOf(backups: BackupsRead | undefined, id: string, isStack: boolean): BackupJob[] {
   if (!backups) return [];
   return backups.jobs.filter((j) => (isStack ? j.sources.some((s) => stackOfSource(s) === id) || j.stack === id : j.sources.some((s) => sourceContainer(s) === id)));
 }
@@ -51,7 +51,7 @@ const nameOf = (ep: string) => ep.split("/")[1] ?? ep;
 const isLogs = (rf: ResolvedFlow, dir: "in" | "out") => /dozzle/.test(nameOf(dir === "in" ? rf.flow.de : rf.flow.vers));
 
 /** Ports d'un nœud (stack ou conteneur) d'après les flux du modèle, les domaines Coolify et les jobs de sauvegarde. Rien n'est inventé : pas de donnée, pas de port. */
-export function portsOf(model: Model, id: string, opts: { backups?: BackupsView; status?: StackStatus; hideSvc?: boolean }): Port[] {
+export function portsOf(model: Model, id: string, opts: { backups?: BackupsRead; status?: StackStatus; hideSvc?: boolean }): Port[] {
   const stack = model.stacks.get(id), c = model.containers.get(id);
   if (!stack && !c) return [];
   const mine = (ep: ResolvedFlow["from"]) => (stack ? ep.stack === id : ep.container === id);

@@ -553,7 +553,16 @@ function NamespaceView({ view, id, sel, onSel }: { view: BackupsView; id: string
 }
 
 export default function Backups({ me }: { me: Me }) {
-  const data = useAsync(api.backups, [], (v) => (v?.sync.running ? REFRESH_SYNC_MS : REFRESH_MS));
+  // État courant : tâche `sauvegardes-lecture` ; synchronisations : recherche de tâches `sauvegardes-sync` (plus de route /api/sauvegardes).
+  const read = useAsync(api.backupsRead, [], () => REFRESH_MS);
+  const syncs = useAsync(api.backupSyncs, [], (v) => (v?.running ? REFRESH_SYNC_MS : REFRESH_MS));
+  const data = useMemo(() => ({
+    data: read.data ? { ...read.data, sync: syncs.data ?? { running: false } } as BackupsView : undefined,
+    error: read.error, reload: () => { void read.reload(); void syncs.reload(); },
+  }), [read.data, read.error, read.reload, syncs.data, syncs.reload]);
+  // Une synchronisation qui se termine change l'état des outils : relire.
+  const wasRunning = useRef(false);
+  useEffect(() => { const r = !!syncs.data?.running; if (wasRunning.current && !r) void read.reload(); wasRunning.current = r; }, [syncs.data?.running]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sp, setSp] = useSearchParams();
   const [syncing, setSyncing] = useState(false);
   const view = data.data;
@@ -564,6 +573,7 @@ export default function Backups({ me }: { me: Me }) {
   const nsId = nsParam && view?.namespaces.some((n) => n.id === nsParam) ? nsParam : null;
   const setSel = (id: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (id) n.set("job", id); else n.delete("job"); return n; }, { replace: true });
 
+  if (read.data === null) return <div className="alert" data-testid="sauvegardes-inactives">Le volet sauvegardes n'est pas configuré (<code>jobs.yaml</code> du dépôt cloud-infra introuvable).</div>;
   if (data.error && !view) return <div role="alert" className="alert alert-error"><TriangleAlert size={16} />Impossible de charger les sauvegardes : {data.error.message}</div>;
   if (!view) return <div className="grid place-items-center py-24"><span className="loading loading-spinner loading-lg" /></div>;
 

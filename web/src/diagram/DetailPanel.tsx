@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, ArrowLeftRight, ChevronRight, Crosshair, Database, ExternalLink, Globe, TriangleAlert, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { fmtDate } from "../format";
-import type { BackupsView, ResourceStatus, Severity } from "../types";
+import type { BackupsRead, ResourceStatus, Severity } from "../types";
 import { NodeIcon } from "./icons";
 import { type Endpoint, kindOf, type Model, type ResolvedFlow, VIA_COLOR, VIA_LABEL } from "./model";
 import { PortIcon, StateDot, TONE } from "./nodes";
@@ -169,7 +169,7 @@ function CoolifyCard({ status, available, only, onSelect }: { status: StackStatu
 }
 
 /** Vue d'un connecteur de bord : sens, flux qui y passent (conteneur → cible), détail propre au type. */
-function ConnectorView({ model, sel, status, backups, coolifyAvailable, onPick, onClose }: { model: Model; sel: { stack: string; key: string }; status: Map<string, StackStatus>; backups?: BackupsView; coolifyAvailable: boolean; onPick: (id: string) => void; onClose: () => void }) {
+function ConnectorView({ model, sel, status, backups, coolifyAvailable, onPick, onClose }: { model: Model; sel: { stack: string; key: string }; status: Map<string, StackStatus>; backups?: BackupsRead; coolifyAvailable: boolean; onPick: (id: string) => void; onClose: () => void }) {
   const stack = model.stacks.get(sel.stack);
   const stackStatus = status.get(sel.stack);
   const port = stack ? portsOf(model, sel.stack, { backups, status: stackStatus }).find((p) => p.key === sel.key) : undefined;
@@ -234,7 +234,7 @@ function ConnectorView({ model, sel, status, backups, coolifyAvailable, onPick, 
 }
 
 /** Jobs de sauvegarde (Databasus / Zerobyte) de la stack ou du conteneur, avec l'état Healthchecks (dernier ping, pas dernière sauvegarde). */
-function BackupSection({ id, backups, isStack }: { model: Model; id: string; backups: BackupsView | undefined; isStack: boolean }) {
+function BackupSection({ id, backups, isStack }: { model: Model; id: string; backups: BackupsRead | undefined; isStack: boolean }) {
   const jobs = jobsOf(backups, id, isStack);
   if (!jobs.length) return null;
   const tone = { up: "badge-success", late: "badge-warning", down: "badge-error", new: "badge-ghost", paused: "badge-ghost", unknown: "badge-ghost" } as const;
@@ -393,7 +393,7 @@ interface Props {
   selection: Selection;
   status: Map<string, StackStatus>;
   coolifyAvailable: boolean;
-  backups?: BackupsView;
+  backups?: BackupsRead;
   onPick: (id: string) => void;
   onClose: () => void;
 }

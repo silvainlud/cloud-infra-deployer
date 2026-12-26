@@ -71,16 +71,15 @@ export const api = {
   },
   /** Dernières tâches : `GET /api/tasks` renvoie `{ total, limit, offset, taches }` ; toute autre forme est une erreur, pas un tableau vide. */
   runs: async (): Promise<RunSummary[]> => {
-    const r = await request<{ taches?: RunSummary[] }>("/api/tasks?limit=100");
+    const r = await request<{ taches?: RunSummary[] }>(`/api/tasks?limit=100&exclure=${READ_TASKS.join(",")}`);
     if (!Array.isArray(r?.taches)) throw new ApiError(502, "Réponse inattendue de /api/tasks (liste des tâches absente).");
     return r.taches;
   },
+  search: searchTasks,
   run: (id: string) => request<Run>(`/api/tasks/${encodeURIComponent(id)}`),
   launch: (id: string) => submitTask(id, {}),
-  /** État courant des applications : tâche `applications-lecture` (ouverte au rôle lecteur). Volet inactif : `null`. */
-  applicationsRead: async (): Promise<ApplicationRead[] | null> => {
-    try { return (await runTask<{ applications: ApplicationRead[] }>("applications-lecture")).applications; } catch (e) { if (inactive(e)) return null; throw e; }
-  },
+  /** État courant des applications : tâche `applications-lecture` (ouverte au rôle lecteur). `actif: false` + `raison` sans ressources.yaml. */
+  applicationsRead: () => runTask<{ actif: boolean; raison?: string | null; applications: ApplicationRead[] }>("applications-lecture"),
   /** Changements de version : la recherche de tâches `deploiement-application`, les plus récents d'abord. */
   deployments: () => searchTasks({ pipeline: "deploiement-application", limit: 200 }).then((r) => r.taches),
   submitTask,

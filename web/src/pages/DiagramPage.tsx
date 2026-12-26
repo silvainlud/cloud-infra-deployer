@@ -86,8 +86,8 @@ function DiagramCanvas({ view, onRefresh }: { view: DiagramView; onRefresh: () =
 
   const status = useAsync(api.diagramStatus, [], () => REFRESH_MS);
   // Sauvegardes : source facultative ; si l'API est absente ou en erreur, les ports de sauvegarde n'apparaissent simplement pas.
-  const backupsRes = useAsync(api.backups, [], () => 60_000);
-  const backups = backupsRes.error ? undefined : backupsRes.data;
+  const backupsRes = useAsync(api.backupsRead, [], () => 60_000);
+  const backups = backupsRes.error ? undefined : backupsRes.data ?? undefined;
   const [hideSvc, setHideSvc] = useState(false);
   const [hoverPort, setHoverPort] = useState<Port | null>(null);
   const statusIndex = useMemo(() => indexStatus(status.error ? undefined : status.data), [status.data, status.error]);

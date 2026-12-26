@@ -1,13 +1,13 @@
-# API simulée de la page Applications : sert web/dist. Usage : python3 web/tests/mock/amock.py 8766 [operateur|lecteur|inactif|refus]
+# API simulée de la page Applications (tâche applications-lecture, recherche de tâches deploiement-application) : sert web/dist. Usage : python3 web/tests/mock/amock.py 8766 [operateur|lecteur|inactif|refus]
 import http.server, json, os, sys
 DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
 SC=sys.argv[2] if len(sys.argv)>2 else 'operateur'
 APPS=[
  {'alias':'api-prod','uuid':'aaaaaaaa','serveur':'project','coolify':'PROJECT','variable':'IMAGE_TAG','motif':'^[0-9]+\\.[0-9]+\\.[0-9]+$','rollback':True,
   'depots':[{'nom':'silvainlud/api','url':'https://github.com/silvainlud/api'}],'coolify_url':'https://coolify.example.eu','valeur_courante':'1.4.1',
-  'dernier':{'id':'run-20260101-000001-000','statut':'succeeded','valeur':'1.4.1','acteur':'Ludwig','debut':'2026-01-01T10:00:00Z','fin':'2026-01-01T10:03:00Z','resume':'api-prod déployée en 1.4.1'}},
+  },
  {'alias':'web-prod','uuid':'bbbbbbbb','serveur':'data2','coolify':'DATA2','variable':'IMAGE_TAG','motif':'^v[0-9]+$','rollback':False,
-  'depots':[{'nom':'silvainlud/web','url':'https://github.com/silvainlud/web'}],'coolify_url':None,'valeur_courante':None,'erreur':'Coolify a répondu HTTP 401','dernier':None},
+  'depots':[{'nom':'silvainlud/web','url':'https://github.com/silvainlud/web'}],'coolify_url':None,'valeur_courante':None,'erreur':'Coolify a répondu HTTP 401'},
 ]
 DEPOT={'revision':{'sha':'e54139c0a1b2c3d4e5f60718293a4b5c6d7e8f90','court':'e54139c','sujet':'feat','date':'2026-01-01T00:00:00+00:00','date_source':'commit','cible':'6f1c2a'},
  'age_secondes':240,'seuil_secondes':900,'perime':False,'synchro':{'disponible':True,'raison':None,'cible':None}}
@@ -20,14 +20,18 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_POST(s):
         n=int(s.headers.get('Content-Length') or 0); body=json.loads(s.rfile.read(n) or b'{}')
         if s.path=='/api/tasks' and s.headers.get('X-Requested-With')=='deployer':
+            if body.get('pipeline')=='applications-lecture': return s.j({'id':'read-apps-1','pipeline':'applications-lecture','statut':'running'},202)  # ouverte au rôle lecteur
             if SC=='refus': return s.j({'code':'entrees_invalides','message':'entrées invalides : la valeur ne respecte pas le motif'},422)
             CALLS.append(body); return s.j({'id':'run-20260102-000000-000','pipeline':body['pipeline'],'statut':'running'},202)
         s.j({'code':'x','message':'refusé'},400)
     def do_GET(s):
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':'viewer' if SC=='lecteur' else 'operator'})
-        if s.path=='/api/applications':
-            if SC=='inactif': return s.j({'actif':False,'peut_deployer':False,'applications':[],'raison':'/data/repo/current/src/project/deployer/config/ressources.yaml est absent du dépôt lu'})
-            return s.j({'actif':True,'peut_deployer':SC!='lecteur','applications':APPS})
+        if s.path=='/api/tasks/read-apps-1/result':
+            r={'actif':False,'raison':'/data/repo/current/src/project/deployer/config/ressources.yaml est absent du dépôt lu','applications':[]} if SC=='inactif' else {'actif':True,'applications':APPS}
+            return s.j({'id':'read-apps-1','pipeline':'applications-lecture','statut':'succeeded','termine':True,'resultat':r})
+        if s.path.startswith('/api/tasks?'):
+            t=[] if SC=='inactif' else [{'id':'run-20260101-000001-000','pipeline':'deploiement-application','trigger':{'kind':'manual','actor':'Ludwig'},'status':'succeeded','started_at':'2026-01-01T10:00:00Z','finished_at':'2026-01-01T10:03:00Z','summary':'api-prod déployée en 1.4.1','params':{'ressource':'api-prod','valeur':'1.4.1'}}]
+            return s.j({'total':len(t),'limit':200,'offset':0,'taches':t})
         if s.path=='/api/diagram': return s.j({'diagram':{'serveurs':{},'proxy':'','bases':{},'externes':{},'flux':[]},'catalog':{'nodes':{},'revision':None},'findings':[],'findings_run':None})
         if s.path=='/api/diagram/status': return s.j({'generated_at':'2026-01-01T00:00:00Z','unreachable':{},'resources':[{'path':'project/api','team':'PROJECT','uuid':'aaaaaaaa','kind':'application','name':'api','state':'running','health':'healthy','raw_status':'running:healthy','updated_at':None,'last_online_at':None,'url':None,'domains':['https://api.example.eu'],'exposures':[{'url':'https://api.example.eu','port':None,'service':None,'source':'coolify'}],'middlewares':[]}]})
         if s.path=='/api/depot': return s.j(DEPOT)

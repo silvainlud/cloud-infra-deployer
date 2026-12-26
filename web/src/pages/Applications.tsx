@@ -1,8 +1,9 @@
 // Page Applications : applications enregistrées dans ressources.yaml dont la version (tag) se change depuis l'interface.
 // Chaque carte est reliée au diagramme (même ressource Coolify : état, domaines, lien vers la stack). Le changement est une tâche
-// (`deploiement-application`, POST /api/tasks) : elle se retrouve avec ses traces dans l'historique.
+// (`deploiement-application`, POST /api/tasks) : elle se retrouve avec ses traces dans l'historique. L'état courant vient de la tâche
+// `applications-lecture`, le dernier changement de la recherche de tâches (GET /api/tasks) : plus de route /api/applications.
 import { ExternalLink, GitBranch, Globe, Network, Rocket, Search, TriangleAlert } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { StatusBadge } from "../components/Badges";
@@ -11,7 +12,7 @@ import { StateDot } from "../diagram/nodes";
 import { STATE_STYLE, stackOf } from "../diagram/status";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
-import type { Application, DiagramStatus, DiagramView, Me, ResourceStatus } from "../types";
+import type { Application, ApplicationsView, DiagramStatus, DiagramView, Me, ResourceStatus } from "../types";
 
 /** Contrôle côté navigateur du motif ancré de la ressource ; le serveur reste l'autorité (un motif non transposable n'est pas contrôlé ici). */
 function matches(motif: string, value: string): boolean {
@@ -133,7 +134,22 @@ function Card({ app, canDeploy, linked }: { app: Application; canDeploy: boolean
 }
 
 export default function Applications({ me }: { me: Me }) {
-  const v = useAsync(api.applications, [], (d) => (d?.applications.some((a) => a.dernier?.statut === "running") ? 3000 : null));
+  // État courant : tâche `applications-lecture` ; historique des changements : recherche de tâches `deploiement-application`.
+  const read = useAsync(api.applicationsRead, []);
+  const hist = useAsync(api.deployments, [], (d) => (d?.some((t) => t.status === "running") ? 3000 : null));
+  const busyNow = !!hist.data?.some((t) => t.status === "running");
+  const wasBusy = useRef(false);
+  // Un déploiement qui se termine change la version déployée : relire l'état courant.
+  useEffect(() => { if (wasBusy.current && !busyNow) void read.reload(); wasBusy.current = busyNow; }, [busyNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  const v = useMemo(() => {
+    if (read.data === undefined) return { data: undefined, error: read.error };
+    const apps: Application[] = read.data.applications.map((a) => {
+      const t = hist.data?.find((x) => x.params?.ressource === a.alias);
+      return { ...a, dernier: t ? { id: t.id, statut: t.status, valeur: t.params?.valeur ?? null, acteur: t.trigger.actor, debut: t.started_at, fin: t.finished_at, resume: t.summary } : null };
+    });
+    const data: ApplicationsView = { actif: read.data.actif, raison: read.data.raison, peut_deployer: me.role === "operator", applications: apps };
+    return { data, error: read.error };
+  }, [read.data, read.error, hist.data, me.role]);
   // Le diagramme et l'état Coolify sont facultatifs : sans eux, les cartes restent utilisables (stack non reliée, état inconnu).
   const diagram = useAsync<DiagramView | null>(() => api.diagram().catch(() => null), []);
   const status = useAsync<DiagramStatus | null>(() => api.diagramStatus().catch(() => null), []);

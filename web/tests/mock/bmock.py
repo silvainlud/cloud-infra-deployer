@@ -1,4 +1,4 @@
-# Contrat simulé de GET /api/sauvegardes et POST /api/sauvegardes/sync, bâti sur le vrai jobs.yaml de cloud-infra. Variables : HCDOWN ZBDOWN BKDOWN EMPTY NOLOCK ; ROLE=viewer (mock.py).
+# Contrat simulé de la tâche sauvegardes-lecture (résultat = vue), des tâches sauvegardes-sync et de leur historique (GET /api/tasks?pipeline=sauvegardes-sync&avec=resultat), bâti sur le vrai jobs.yaml de cloud-infra. Variables : HCDOWN ZBDOWN BKDOWN EMPTY NOLOCK ; ROLE=viewer (mock.py).
 import yaml, os, re, json, time, random
 from datetime import datetime, timedelta, timezone
 JOBS='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra/src/data2/backups/jobs.yaml'
@@ -42,12 +42,20 @@ def build():
     return v
 OPS={}; RUNNING={'id':None}
 def view():
-    v=build(); last=None
-    if OPS: last=sorted(OPS.values(),key=lambda o:o['debut'])[-1]
-    hist=sorted(OPS.values(),key=lambda o:o['debut'],reverse=True)
-    hist=[{k:x for k,x in o.items() if not k.startswith('_')} for o in hist]
-    if not hist: hist=[{'id':'h0','etat':'reussi','dry_run':True,'debut':iso(datetime.now(timezone.utc)-timedelta(days=1)),'fin':iso(datetime.now(timezone.utc)-timedelta(days=1)+timedelta(seconds=9)),'run_id':'run-h0'}]
-    v['sync']={'running':bool(RUNNING['id']),'current_id':RUNNING['id'],'last':last,'history':hist}; return v
+    """Résultat de la tâche `sauvegardes-lecture` : l'état courant, sans les synchronisations (elles se lisent dans les tâches)."""
+    return build()
+def _task(o):
+    fin=o['etat']!='en_cours'
+    return {'id':o['id'],'pipeline':'sauvegardes-sync','trigger':{'kind':'manual','actor':'Dev'},'status':{'en_cours':'running','reussi':'succeeded','echec':'failed'}[o['etat']],
+      'started_at':o['debut'],'finished_at':o.get('fin'),'summary':None if not fin else 'synchronisation terminée','params':{'apply':not o['dry_run']},
+      'resultat':{k:x for k,x in o.items() if not k.startswith('_')} if fin else None}
+def syncs():
+    """Résultat de GET /api/tasks?pipeline=sauvegardes-sync&avec=resultat : les plus récentes d'abord."""
+    for oid in list(OPS): get(oid)
+    ops=sorted(OPS.values(),key=lambda o:o['debut'],reverse=True)
+    if not ops: ops=[{'id':'h0','etat':'reussi','dry_run':True,'debut':iso(datetime.now(timezone.utc)-timedelta(days=1)),'fin':iso(datetime.now(timezone.utc)-timedelta(days=1)+timedelta(seconds=9)),'run_id':'run-h0'}]
+    t=[_task(o) for o in ops]
+    return {'total':len(t),'limit':10,'offset':0,'taches':t}
 def start(dry):
     if RUNNING['id'] and not os.environ.get('NOLOCK'): return None
     oid='op%d'%(len(OPS)+1); now=datetime.now(timezone.utc)

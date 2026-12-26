@@ -12,10 +12,22 @@ export interface Application {
   valeur_courante: string | null; erreur?: string;
   dernier: { id: string; statut: RunStatus; valeur: string | null; acteur: string; debut: string; fin: string | null; resume: string | null } | null;
 }
+/** Résultat de la tâche `applications-lecture` (sans l'historique : voir `dernier`, tiré de la recherche de tâches). */
+export type ApplicationRead = Omit<Application, "dernier">;
 export interface ApplicationsView { actif: boolean; peut_deployer: boolean; applications: Application[]; raison?: string | null }
 export interface RunSummary {
   id: string; pipeline: string; trigger: { kind: string; actor: string }; status: RunStatus;
   started_at: string; finished_at: string | null; summary: string | null;
+  /** Entrées enregistrées de la tâche (jamais de secret). */
+  params?: Record<string, any>;
+}
+/** Une tâche de `GET /api/tasks`, avec son résultat quand `avec=resultat` est demandé. */
+export interface TaskItem<R = unknown> extends RunSummary { resultat?: R }
+export interface TaskSearch<R = unknown> { total: number; limit: number; offset: number; taches: TaskItem<R>[] }
+/** Critères de `GET /api/tasks` (voir openapi.json). Les listes sont séparées par des virgules. */
+export interface TaskQuery {
+  pipeline?: string; exclure?: string; statut?: string; ressource?: string; origine?: string; acteur?: string;
+  depuis?: string; avant?: string; tri?: "debut" | "fin" | "pipeline" | "statut"; ordre?: "asc" | "desc"; limit?: number; offset?: number; avec?: "resultat";
 }
 export interface TraceEvent { at: string; level: "debug" | "info" | "warn" | "error"; step: string; message: string }
 export type StepStatus = "ok" | "warning" | "failed";
@@ -63,7 +75,7 @@ export interface DiagramStatus {
   resources: ResourceStatus[];
 }
 
-// --- Sauvegardes (Databasus, Zerobyte, Healthchecks) : contrat de GET /api/sauvegardes et de la tâche sauvegardes-sync (POST /api/tasks) ---
+// --- Sauvegardes (Databasus, Zerobyte, Healthchecks) : contrat de la tâche de lecture sauvegardes-lecture et de la tâche sauvegardes-sync (POST /api/tasks) ---
 export type HcState = "up" | "late" | "down" | "new" | "paused" | "unknown";
 export type ToolRunState = "ok" | "echec" | "en_cours" | "unknown";
 export type ToolReach = "ok" | "injoignable" | "non_configure";
@@ -95,8 +107,10 @@ export interface BackupsView {
   avertissements?: string[];
   /** jobs.yaml illisible ou invalide : la liste est vide et ce motif l'explique. */
   jobs_error?: string;
+  /** Synchronisations : jamais dans le résultat de la lecture, assemblées depuis la recherche de tâches (`pipeline=sauvegardes-sync`). */
   sync: { running: boolean; current_id?: string | null; last?: SyncOp | null; history?: SyncOp[] };
 }
+export type BackupsRead = Omit<BackupsView, "sync">;
 
 export type ConfirmationState = "en_attente" | "confirme" | "infirme";
 export interface ConfirmationElement {

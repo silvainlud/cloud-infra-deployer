@@ -55,11 +55,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         b=json.dumps(o).encode(); s.send_response(code); s.send_header('Content-Type','application/json'); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)
     def do_GET(s):
         if s.path=='/api/me': return s.j({'identity':{'subject':'dev','name':'Dev','email':None,'groups':[]},'role':os.environ.get('ROLE','operator')})
-        if s.path=='/api/sauvegardes':
-            if os.environ.get('BKDOWN'): return s.j({'code':'x','message':'service indisponible'},502)
-            return s.j(bmock.view())
         if s.path=='/api/confirmations': return s.j(cmock.view())
         if s.path=='/api/pipelines': return s.j(rmock.PIPES)
+        if s.path.startswith('/api/tasks?') and 'pipeline=sauvegardes-sync' in s.path: return s.j(bmock.syncs())
         if s.path.startswith('/api/tasks?'):
             m=os.environ.get('RUNSERR')
             if m=='erreur': return s.j({'code':'interne','message':'base indisponible'},500)
@@ -88,14 +86,18 @@ def _result(s,tid):
         code,o=t
         res={'erreur':{'code':o.get('code'),'statut':code,'message':o.get('message')}} if code>=400 else o
         return s.j({'id':tid,'pipeline':'confirmations-pull-request','statut':'failed' if code>=400 else 'succeeded','termine':True,'resultat':res})
+    if tid.startswith('read-bk'):
+        if os.environ.get('BKDOWN'): return s.j({'id':tid,'pipeline':'sauvegardes-lecture','statut':'failed','termine':True,'resume':'service indisponible','resultat':{'erreur':{'code':'x','statut':502,'message':'service indisponible'}}})
+        return s.j({'id':tid,'pipeline':'sauvegardes-lecture','statut':'succeeded','termine':True,'resultat':bmock.view()})
     o=bmock.get(tid)
     if not o: return s.j({'message':'inconnu'},404)
     if o['etat']=='en_cours': return s.j({'id':tid,'pipeline':'sauvegardes-sync','statut':'running','termine':False,'resultat':None},202)
-    return s.j({'id':tid,'pipeline':'sauvegardes-sync','statut':'succeeded' if o['etat']=='reussi' else 'failed','termine':True,'resultat':{}})
+    return s.j({'id':tid,'pipeline':'sauvegardes-sync','statut':'succeeded' if o['etat']=='reussi' else 'failed','termine':True,'resultat':o})
 def _post(s):
     if s.path=='/api/tasks':
         n=int(s.headers.get('Content-Length') or 0); b=json.loads(s.rfile.read(n) or b'{}')
         pipe=b.get('pipeline'); par=b.get('params') or {}
+        if pipe=='sauvegardes-lecture': return s.j({'id':'read-bk-%d'%len(TASKS),'pipeline':pipe,'statut':'running'},202)  # ouverte au rôle lecteur
         if os.environ.get('ROLE')=='viewer': return s.j({'code':'role_insuffisant','message':'le rôle opérateur est requis'},403)
         if pipe=='confirmations-pull-request':
             tid='task-pr-%d'%(len(TASKS)+1); TASKS[tid]=cmock.propose(); return s.j({'id':tid,'pipeline':pipe,'statut':'running'},202)
