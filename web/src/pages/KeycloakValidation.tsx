@@ -4,7 +4,6 @@
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Copy, CircleCheck, CircleX, ExternalLink, FileCode, GitPullRequest, ListChecks, Loader2, ShieldCheck, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api";
-import { FilArianeHero } from "../components/FilAriane";
 import FicheEntree, { type EntreeFiche } from "./KeycloakFiche";
 import KeycloakEtapes from "./KeycloakEtapes";
 import DiffView from "../components/DiffView";
@@ -81,7 +80,6 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
     <section className="max-w-3xl mx-auto space-y-5 keycloak-page" aria-label="Validation du brouillon Keycloak" data-testid="validation-keycloak">
       <button type="button" className="btn btn-ghost btn-sm gap-1.5" onClick={onFermer} data-testid="wizard-fermer"><ArrowLeft size={14} />Retour à Keycloak</button>
       <header className="keycloak-hero space-y-1">
-        <FilArianeHero />
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><span className="grid place-items-center size-10 rounded-xl bg-primary/15 text-primary"><GitPullRequest size={20} /></span>Valider les liens Keycloak</h1>
         <p className="text-sm text-base-content/70">Les liens du brouillon deviennent une pull request sur cloud-infra. Rien n'est écrit dans Keycloak.</p>
       </header>
