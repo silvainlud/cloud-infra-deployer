@@ -18,7 +18,7 @@ export function useDepot() {
   return useAsync(api.depot, [], () => 30000);
 }
 
-export function DepotChip({ me, depot }: { me: Me; depot: ReturnType<typeof useDepot> }) {
+export function DepotChip({ me, depot, collapsed = false }: { me: Me; depot: ReturnType<typeof useDepot>; collapsed?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string>();
   const nav = useNavigate();
@@ -34,20 +34,26 @@ export function DepotChip({ me, depot }: { me: Me; depot: ReturnType<typeof useD
     finally { setBusy(false); }
   };
   const tip = r ? [r.sujet, r.date ? "commit du " + new Date(r.date).toLocaleString("fr-FR") + (r.date_source === "fichier" ? " (dernière mise à jour du clone)" : "") : null, d.derniere_synchro ? "dernière synchronisation le " + new Date(d.derniere_synchro).toLocaleString("fr-FR") : null, r.cible ? `worktree ${r.cible}` : null].filter(Boolean).join(" · ") : "Révision du clone inconnue";
-  return (
-    <span className="inline-flex items-center gap-1 text-xs whitespace-nowrap" data-testid="depot">
-      <span className="tooltip tooltip-bottom tooltip-left inline-flex items-center gap-1" data-tip={tip} title={tip}>
-        <GitCommitHorizontal size={14} className={d.perime ? "text-warning" : "text-base-content/60"} />
-        <span className="font-mono" data-testid="depot-sha">{r?.court ?? "?"}</span>
-        <span className="text-base-content/60" data-testid="depot-age">{ageText(d.age_secondes)}</span>
-      </span>
-      <span className="tooltip tooltip-bottom tooltip-left inline-flex" data-tip={canSync ? "Synchroniser le clone maintenant" : why} title={canSync ? "Synchroniser le clone maintenant" : why}>
-        <button className="btn btn-ghost btn-xs btn-square" disabled={!canSync || busy} onClick={run} aria-label="Synchroniser maintenant" data-testid="depot-sync">
-          <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
-        </button>
-      </span>
-      {msg && <span className="text-base-content/60" role="status">{msg}</span>}
+  const syncTip = canSync ? "Synchroniser le clone maintenant" : why;
+  const sync = (
+    <span className="tooltip tooltip-right inline-flex" data-tip={syncTip} title={syncTip}>
+      <button className="btn btn-ghost btn-xs btn-square" disabled={!canSync || busy} onClick={run} aria-label="Mettre à jour le clone" data-testid="depot-sync">
+        <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
+      </button>
     </span>
+  );
+  return (
+    <div className={collapsed ? "flex flex-col items-center gap-1 text-xs" : "flex items-center justify-between gap-2 px-3 py-1 text-xs"} data-testid="depot">
+      <span className="tooltip tooltip-right inline-flex items-center gap-2 min-w-0 text-left" data-tip={tip} title={tip}>
+        <GitCommitHorizontal size={collapsed ? 17 : 14} className={`shrink-0 ${d.perime ? "text-warning" : "text-base-content/60"}`} />
+        <span className={collapsed ? "sr-only" : "min-w-0 leading-tight"}>
+          <span className="block font-mono" data-testid="depot-sha">{r?.court ?? "?"}</span>
+          <span className="block text-base-content/60 truncate" data-testid="depot-age">{ageText(d.age_secondes)}</span>
+        </span>
+      </span>
+      {sync}
+      {msg && <span className={collapsed ? "sr-only" : "basis-full text-base-content/60"} role="status">{msg}</span>}
+    </div>
   );
 }
 

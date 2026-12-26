@@ -5,7 +5,7 @@ const BASE = process.env.BASE || 'http://127.0.0.1:8765';
 const C = process.env.CAPTURES || 'captures/';
 const SC = process.env.SCENARIO || 'normal';
 let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = ok && !!c; };
-// Mesure le contenu de la page (<main>) : la barre de navigation globale (App.tsx) déborde sur mobile, hors périmètre de cette page.
+// Mesure le contenu de la page (<main>) : la barre latérale globale est hors périmètre de cette page.
 const noOverflow = (p) => p.evaluate(() => { const w = document.documentElement.clientWidth; return [...document.querySelectorAll('main, main *')].every((e) => { const r = e.getBoundingClientRect(); return r.width === 0 || r.right <= w + 1 || e.closest('svg'); }); });
 const theme = (p, t) => p.evaluate((x) => { localStorage.setItem('deployer-theme', x); document.documentElement.setAttribute('data-theme', x); }, t);
 (async () => {

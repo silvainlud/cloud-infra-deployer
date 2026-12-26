@@ -12,7 +12,8 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
   await p.addInitScript(() => localStorage.setItem('deployer-theme', 'dark'));
   await p.goto(BASE + '/conformite'); await p.waitForTimeout(1000);
   chk('redirection vers les liaisons .coolify.yaml', p.url().endsWith('/conformite/coolify'));
-  chk('menu Conformité actif, plus d\'entrée Exécutions', (await p.locator('nav, .navbar').getByText('Conformité').count()) > 0 && (await p.locator('.navbar').getByText('Exécutions').count()) === 0);
+  const nav = p.locator('nav[aria-label=Principal]');
+  chk('menu Conformité actif dans la barre latérale, avec ses sous-pages', (await nav.locator('a[aria-label=Conformité][aria-current=page]').count()) === 1 && (await nav.locator('a[aria-label="Liaisons Coolify"][aria-current=page]').count()) === 1 && (await nav.locator('a[aria-label=Confirmations]').count()) === 1);
   chk('un état par stack, 6 cartes', (await p.getByTestId('carte-lien').count()) === 6);
   const etat = async (s) => p.locator(`[data-stack="${s}"]`).getAttribute('data-etat');
   chk('états : lié, manquant, incohérent, illisible, non vérifiable', (await etat('data2/immich')) === 'lie' && (await etat('project/deployer/ui')) === 'manquant' && (await etat('data2/pelican')) === 'incoherent' && (await etat('data2/warpgate')) === 'illisible' && (await etat('project/hub')) === 'non_verifiable');
