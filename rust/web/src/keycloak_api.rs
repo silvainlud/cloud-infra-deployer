@@ -16,9 +16,10 @@ use deployer_adapters::{
 };
 use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
-    AuditStore, KeycloakApplyPipeline, KeycloakInjectionPipeline, KeycloakLinkDrafts,
-    KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
-    KeycloakReadPipeline, KeycloakReader, KeycloakService,
+    AuditStore, KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
+    KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
+    KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
+    KeycloakSuppressionPipeline,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -121,6 +122,12 @@ pub fn build(
 pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistry {
     registry
         .with(Arc::new(KeycloakReadPipeline {
+            service: kc.service.clone(),
+        }))
+        .with(Arc::new(KeycloakAdoptionPipeline {
+            service: kc.service.clone(),
+        }))
+        .with(Arc::new(KeycloakSuppressionPipeline {
             service: kc.service.clone(),
         }))
         .with(Arc::new(KeycloakInjectionPipeline {

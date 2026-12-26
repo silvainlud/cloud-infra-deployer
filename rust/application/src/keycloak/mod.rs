@@ -12,8 +12,9 @@ pub use fake::{
     FakeConfigSource, FakeCoolifyVariables, FakeKeycloak, FakeSecrets, FakeWriter, MemAudit,
 };
 pub use pipelines::{
-    KeycloakApplyPipeline, KeycloakInjectionPipeline, KeycloakLinkPipeline, KeycloakLinkPrPipeline,
-    KeycloakLinkRemovePipeline, KeycloakPlanPipeline, KeycloakReadPipeline,
+    KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
+    KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
+    KeycloakReadPipeline, KeycloakSuppressionPipeline,
 };
 pub use ports::{
     AuditStore, ConfigSource, CoolifyVariables, EtatVariable, KeycloakConfig, KeycloakError,

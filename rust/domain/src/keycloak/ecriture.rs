@@ -61,3 +61,195 @@ pub fn a_creer(
         nom: d.nom.clone(),
     })
 }
+
+/// Client existant, non marqué, que l'administrateur adopte : le deployer le marque (`deployer.managed`, `deployer.id`) et l'aligne sur
+/// sa déclaration. Ne se construit que par [`a_adopter`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientAAdopter {
+    realm: String,
+    id: String,
+    client_id: String,
+    uuid: String,
+}
+
+impl ClientAAdopter {
+    pub fn realm(&self) -> &str {
+        &self.realm
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+/// Autorise l'adoption : déclaration gérée (pas `observe`), client vivant **non protégé et non marqué** (un client marqué autrement est
+/// « à examiner », jamais adopté en silence).
+pub fn a_adopter(
+    d: &ClientDecl,
+    vivant: &ClientObserve,
+    protections: &Protections,
+) -> Result<ClientAAdopter, String> {
+    if d.observe() {
+        return Err("déclaration en mode observe : rien à adopter".into());
+    }
+    if vivant.client_id != d.client_id || vivant.realm != d.realm {
+        return Err("le client lu ne correspond pas à la déclaration".into());
+    }
+    match classify(vivant, &Declarations::default(), protections) {
+        Classe::NonLie => Ok(ClientAAdopter {
+            realm: d.realm.clone(),
+            id: d.id.clone(),
+            client_id: d.client_id.clone(),
+            uuid: vivant.uuid.clone(),
+        }),
+        Classe::Systeme { raison } => Err(format!(
+            "{} est protégé : {}",
+            d.client_id,
+            raison.libelle()
+        )),
+        _ => Err(format!(
+            "{} est déjà marqué par le deployer : à examiner, pas à adopter",
+            d.client_id
+        )),
+    }
+}
+
+/// Client créé par le deployer (marqué) mais retiré de tout `keycloak.yaml` : seul type que l'on puisse supprimer. Ne se construit que par
+/// [`a_supprimer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientASupprimer {
+    realm: String,
+    client_id: String,
+    uuid: String,
+}
+
+impl ClientASupprimer {
+    pub fn realm(&self) -> &str {
+        &self.realm
+    }
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+    pub fn uuid(&self) -> &str {
+        &self.uuid
+    }
+}
+
+/// Autorise la suppression : client non protégé, marqué `deployer.managed` avec un `deployer.id`, **absent de toute déclaration**, et la
+/// confirmation tapée égale le `client_id`.
+pub fn a_supprimer(
+    vivant: &ClientObserve,
+    decls: &Declarations,
+    protections: &Protections,
+    confirmation: &str,
+) -> Result<ClientASupprimer, String> {
+    if confirmation != vivant.client_id {
+        return Err("confirmation : tapez le client_id exact".into());
+    }
+    match classify(vivant, decls, protections) {
+        Classe::Systeme { raison } => Err(format!(
+            "{} est protégé : {}",
+            vivant.client_id,
+            raison.libelle()
+        )),
+        Classe::Gere(_) => Err(
+            "le client est encore déclaré dans un keycloak.yaml : retirez d'abord sa déclaration"
+                .into(),
+        ),
+        Classe::AExaminer { raison }
+            if raison == "client marqué géré mais absent de tout keycloak.yaml" =>
+        {
+            Ok(ClientASupprimer {
+                realm: vivant.realm.clone(),
+                client_id: vivant.client_id.clone(),
+                uuid: vivant.uuid.clone(),
+            })
+        }
+        _ => Err(format!(
+            "{} n'a pas été créé par le deployer : suppression refusée",
+            vivant.client_id
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keycloak::{StackFile, ATTR_GERE, ATTR_ID};
+
+    fn decl(observe: bool) -> ClientDecl {
+        let m = if observe { ", mode: observe" } else { "" };
+        StackFile::from_yaml(&format!(
+            "version: 1\nclients:\n  - {{id: a, realm: R, client_id: a, profil: service{m}}}\n"
+        ))
+        .unwrap()
+        .clients
+        .remove(0)
+    }
+    fn vivant(id: &str) -> ClientObserve {
+        ClientObserve {
+            realm: "R".into(),
+            uuid: "u".into(),
+            client_id: id.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn adoption_seulement_d_un_client_vivant_non_marque_et_non_protege() {
+        let p = Protections::default();
+        assert!(a_adopter(&decl(false), &vivant("a"), &p).is_ok());
+        assert!(a_adopter(&decl(true), &vivant("a"), &p).is_err(), "observe");
+        assert!(
+            a_adopter(&decl(false), &vivant("b"), &p).is_err(),
+            "autre client"
+        );
+        let mut marque = vivant("a");
+        marque.attributs.insert(ATTR_GERE.into(), "true".into());
+        assert!(a_adopter(&decl(false), &marque, &p)
+            .unwrap_err()
+            .contains("examiner"));
+        let mut d = decl(false);
+        d.client_id = "account".into();
+        assert!(a_adopter(&d, &vivant("account"), &p)
+            .unwrap_err()
+            .contains("protégé"));
+    }
+
+    #[test]
+    fn suppression_seulement_d_un_orphelin_marque_avec_confirmation() {
+        let p = Protections::default();
+        let aucune = Declarations::default();
+        let mut orphelin = vivant("a");
+        orphelin.attributs.insert(ATTR_GERE.into(), "true".into());
+        orphelin.attributs.insert(ATTR_ID.into(), "a".into());
+        assert!(a_supprimer(&orphelin, &aucune, &p, "a").is_ok());
+        assert!(a_supprimer(&orphelin, &aucune, &p, "A")
+            .unwrap_err()
+            .contains("confirmation"));
+        // non marqué : jamais supprimé, même confirmé
+        assert!(a_supprimer(&vivant("a"), &aucune, &p, "a").is_err());
+        // encore déclaré : refus
+        let d = Declarations::new(vec![crate::keycloak::Declare {
+            realm: "R".into(),
+            id: "a".into(),
+            client_id: "a".into(),
+            ressource: None,
+        }]);
+        assert!(a_supprimer(&orphelin, &d, &p, "a")
+            .unwrap_err()
+            .contains("encore déclaré"));
+        // système : refus
+        let mut sys = vivant("account");
+        sys.attributs.insert(ATTR_GERE.into(), "true".into());
+        sys.attributs.insert(ATTR_ID.into(), "x".into());
+        assert!(a_supprimer(&sys, &aucune, &p, "account")
+            .unwrap_err()
+            .contains("protégé"));
+    }
+}

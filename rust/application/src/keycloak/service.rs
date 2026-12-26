@@ -2,8 +2,9 @@ use super::ports::*;
 use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
-    a_creer, cibles, planifier, realm_valide, souhaite, valeur_information, valider_depot, Action,
-    ClientDecl, ClientObserve, Niveau, NouvelleEntree, Plan, Secret, StackFile, VariableCible,
+    a_adopter, a_creer, a_supprimer, cibles, planifier, realm_valide, souhaite, valeur_information,
+    valider_depot, Action, ClientDecl, ClientObserve, Niveau, NouvelleEntree, Plan, Secret,
+    StackFile, VariableCible,
 };
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
@@ -811,6 +812,171 @@ pub struct LigneVariable {
 }
 
 const ESSAIS: usize = 3;
+
+impl KeycloakService {
+    /// Contexte commun d'une opération administrateur sur UN client : écriture montée et mode `ecriture`, déclarations, client vivant relu.
+    async fn client_vivant(
+        &self,
+        realm: &str,
+        client_id: &str,
+    ) -> Result<(ClientObserve, Declarations, Protections, Option<ClientDecl>), LienError> {
+        if self.mode != Mode::Ecriture || self.ecriture.is_none() {
+            return Err(LienError::ModeNonEcriture);
+        }
+        let (cfg, decls, prot, problemes) = self.contexte().await;
+        if !problemes.is_empty() {
+            return Err(LienError::Invalide(problemes));
+        }
+        let clients = self
+            .reader
+            .clients(realm)
+            .await
+            .map_err(|e| LienError::Keycloak(e.to_string()))?;
+        let vivant = clients
+            .iter()
+            .find(|c| c.client_id == client_id)
+            .cloned()
+            .ok_or_else(|| {
+                LienError::Interne(format!(
+                    "{realm}/{client_id} : client introuvable dans Keycloak"
+                ))
+            })?;
+        let decl = cfg
+            .stacks
+            .iter()
+            .flat_map(|s| s.contenu.clients.iter())
+            .find(|c| c.realm == realm && c.client_id == client_id)
+            .cloned();
+        Ok((vivant, decls.avec_observes(&clients), prot, decl))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn entree(
+        &self,
+        acteur: &str,
+        role: &str,
+        action: &str,
+        realm: &str,
+        client: &str,
+        diff: &str,
+        res: &str,
+    ) -> NouvelleEntree {
+        NouvelleEntree {
+            at: self.clock.now(),
+            acteur: acteur.into(),
+            role: role.into(),
+            action: action.into(),
+            realm: realm.into(),
+            client_id: client.into(),
+            diff_redige: diff.into(),
+            resultat: res.into(),
+            plan: String::new(),
+        }
+    }
+
+    /// Adopte un client existant (administrateur Keycloak) : le marque et l'aligne sur sa déclaration. Refusé si le client est protégé,
+    /// déjà marqué ou sans déclaration gérée ; le client est relu juste avant.
+    pub async fn adopter(
+        &self,
+        realm: &str,
+        client_id: &str,
+        acteur: &str,
+        role: &str,
+    ) -> Result<(), LienError> {
+        let (vivant, _, prot, decl) = self.client_vivant(realm, client_id).await?;
+        let decl =
+            decl.ok_or_else(|| LienError::Interne("aucune déclaration pour ce client".into()))?;
+        let cible = a_adopter(&decl, &vivant, &prot).map_err(LienError::Interne)?;
+        let voulu = souhaite(&decl)
+            .ok_or_else(|| LienError::Interne("profil absent : rien à appliquer".into()))?;
+        let (writer, audit) = self.ecriture.as_ref().expect("vérifié");
+        let interne = |e: crate::AppError| LienError::Interne(e.to_string());
+        let diff = format!("marquage deployer.managed, deployer.id={}", cible.id());
+        audit
+            .ajouter(&self.entree(
+                acteur,
+                role,
+                "adopter",
+                realm,
+                client_id,
+                &diff,
+                "tentative",
+            ))
+            .map_err(interne)?;
+        match writer.adopter(&cible, &voulu).await {
+            Ok(()) => {
+                audit
+                    .ajouter(&self.entree(acteur, role, "adopter", realm, client_id, &diff, "ok"))
+                    .map_err(interne)?;
+                Ok(())
+            }
+            Err(e) => {
+                audit
+                    .ajouter(&self.entree(
+                        acteur,
+                        role,
+                        "adopter",
+                        realm,
+                        client_id,
+                        &diff,
+                        &format!("echec : {e}"),
+                    ))
+                    .map_err(interne)?;
+                Err(LienError::Keycloak(e.to_string()))
+            }
+        }
+    }
+
+    /// Supprime un client orphelin créé par le deployer (administrateur Keycloak, confirmation = `client_id` tapé).
+    pub async fn supprimer(
+        &self,
+        realm: &str,
+        client_id: &str,
+        confirmation: &str,
+        acteur: &str,
+        role: &str,
+    ) -> Result<(), LienError> {
+        let (vivant, decls, prot, _) = self.client_vivant(realm, client_id).await?;
+        let cible =
+            a_supprimer(&vivant, &decls, &prot, confirmation).map_err(LienError::Interne)?;
+        let (writer, audit) = self.ecriture.as_ref().expect("vérifié");
+        let interne = |e: crate::AppError| LienError::Interne(e.to_string());
+        let diff = "suppression du client".to_string();
+        audit
+            .ajouter(&self.entree(
+                acteur,
+                role,
+                "supprimer",
+                realm,
+                client_id,
+                &diff,
+                "tentative",
+            ))
+            .map_err(interne)?;
+        match writer.supprimer(&cible).await {
+            Ok(()) => {
+                audit
+                    .ajouter(&self.entree(acteur, role, "supprimer", realm, client_id, &diff, "ok"))
+                    .map_err(interne)?;
+                Ok(())
+            }
+            Err(e) => {
+                audit
+                    .ajouter(&self.entree(
+                        acteur,
+                        role,
+                        "supprimer",
+                        realm,
+                        client_id,
+                        &diff,
+                        &format!("echec : {e}"),
+                    ))
+                    .map_err(interne)?;
+                Err(LienError::Keycloak(e.to_string()))
+            }
+        }
+    }
+}
 
 impl KeycloakService {
     /// Valeur voulue d'une cible : secret lu dans Keycloak (client géré vivant), sinon calculée depuis le fichier central.

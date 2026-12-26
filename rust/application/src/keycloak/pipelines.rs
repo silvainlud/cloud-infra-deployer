@@ -458,3 +458,113 @@ impl Pipeline for KeycloakInjectionPipeline {
         })
     }
 }
+
+pub struct KeycloakAdoptionPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakAdoptionPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_ADOPTION.into(),
+            title: "Adopter un client Keycloak".into(),
+            description: "Marque un client existant (deployer.managed, deployer.id) et l'aligne sur sa déclaration. Administrateur Keycloak ; mode ecriture ; refuse un client protégé ou déjà marqué.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![InputSpec::new("realm", "string", true, "Realm du client."), InputSpec::new("client_id", "string", true, "client_id Keycloak.")],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        crate::pipelines::validate_inputs(&self.spec().inputs, params)
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let p = ctx.params().clone();
+        let texte = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (realm, client_id) = (texte("realm"), texte("client_id"));
+        let _ = &texte("confirmation");
+        let par = ctx.actor();
+        let r: Result<(), LienError> = ctx
+            .step_with("Adopter un client Keycloak", async {
+                match self
+                    .service
+                    .adopter(&realm, &client_id, &par, "administrateur-keycloak")
+                    .await
+                {
+                    Ok(()) => Ok((Ok(()), StepOutcome::ok(format!("{realm}/{client_id}")))),
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(()) => Report {
+                summary: format!("client adopté : {realm}/{client_id}"),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"realm": realm, "client_id": client_id}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}
+
+pub struct KeycloakSuppressionPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakSuppressionPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_SUPPRESSION.into(),
+            title: "Supprimer un client Keycloak".into(),
+            description: "Supprime un client créé par le deployer et retiré de tout keycloak.yaml. Administrateur Keycloak ; mode ecriture ; confirmation = client_id tapé.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![InputSpec::new("realm", "string", true, "Realm du client."), InputSpec::new("client_id", "string", true, "client_id Keycloak."), InputSpec::new("confirmation", "string", true, "Retapez le client_id pour confirmer.")],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        crate::pipelines::validate_inputs(&self.spec().inputs, params)
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let p = ctx.params().clone();
+        let texte = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let (realm, client_id) = (texte("realm"), texte("client_id"));
+        let _ = &texte("confirmation");
+        let par = ctx.actor();
+        let r: Result<(), LienError> = ctx
+            .step_with("Supprimer un client Keycloak", async {
+                match self
+                    .service
+                    .supprimer(
+                        &realm,
+                        &client_id,
+                        &texte("confirmation"),
+                        &par,
+                        "administrateur-keycloak",
+                    )
+                    .await
+                {
+                    Ok(()) => Ok((Ok(()), StepOutcome::ok(format!("{realm}/{client_id}")))),
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(()) => Report {
+                summary: format!("client supprimé : {realm}/{client_id}"),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"realm": realm, "client_id": client_id}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}

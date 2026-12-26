@@ -21,7 +21,9 @@ pub use classify::{
     classify, Classe, ClientGere, Declarations, Declare, Protections, RaisonSysteme,
     BUILTIN_CLIENTS, DEPLOYER_UI_CLIENT, REALM_MASTER,
 };
-pub use ecriture::{a_creer, ClientACreer};
+pub use ecriture::{
+    a_adopter, a_creer, a_supprimer, ClientAAdopter, ClientACreer, ClientASupprimer,
+};
 pub use injection::{cibles, valeur_information, VariableCible};
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
@@ -42,6 +44,10 @@ pub const PIPELINE_LECTURE: &str = "keycloak-lecture";
 pub const PIPELINE_LIEN: &str = "keycloak-lien-brouillon";
 /// Plan sans écriture (valide, lit, compare ; empreinte et expiration).
 pub const PIPELINE_PLAN: &str = "keycloak-plan";
+/// Adopte un client existant (administrateur Keycloak).
+pub const PIPELINE_ADOPTION: &str = "keycloak-adoption";
+/// Supprime un client orphelin créé par le deployer (administrateur Keycloak, confirmation tapée).
+pub const PIPELINE_SUPPRESSION: &str = "keycloak-suppression";
 /// Écrit les variables Keycloak dans les ressources Coolify (mode écriture seulement).
 pub const PIPELINE_INJECTION: &str = "keycloak-injection";
 /// Applique un plan précis (mode écriture seulement).

@@ -15,8 +15,8 @@ use deployer_application::keycloak::{
     KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter,
 };
 use deployer_domain::keycloak::{
-    realm_env_key, realm_valide, ClientACreer, ClientGere, ClientObserve, Secret, Souhaite,
-    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
+    realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
+    ClientObserve, Secret, Souhaite, ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -505,6 +505,89 @@ impl KeycloakWriter for HttpKeycloak {
             },
             &[204],
             "mise à jour du client",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Relit, ajoute les deux marques et aligne les champs voulus ; `secret` jamais renvoyé.
+    async fn adopter(&self, c: &ClientAAdopter, v: &Souhaite) -> Result<(), KeycloakError> {
+        let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
+        if uuid.is_empty()
+            || !uuid
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        {
+            return Err(KeycloakError::Autre(
+                "identifiant interne du client non admis".into(),
+            ));
+        }
+        let r = self
+            .envoyer(
+                &realm,
+                |h, base, jeton| {
+                    h.get(format!("{base}/admin/realms/{realm}/clients/{uuid}"))
+                        .bearer_auth(jeton)
+                },
+                &[200],
+                "lecture du client",
+            )
+            .await?;
+        let mut corps: serde_json::Value = r
+            .json()
+            .await
+            .map_err(|_| KeycloakError::Autre("représentation du client illisible".into()))?;
+        let Some(o) = corps.as_object_mut() else {
+            return Err(KeycloakError::Autre(
+                "représentation du client illisible".into(),
+            ));
+        };
+        o.remove("secret");
+        o.remove("registrationAccessToken");
+        o.insert("publicClient".into(), v.public.into());
+        o.insert("bearerOnly".into(), v.bearer_only.into());
+        o.insert("serviceAccountsEnabled".into(), v.compte_de_service.into());
+        o.insert("redirectUris".into(), serde_json::json!(v.redirections));
+        let attrs = o
+            .entry("attributes")
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(a) = attrs.as_object_mut() {
+            a.insert(ATTR_GERE.into(), "true".into());
+            a.insert(ATTR_ID.into(), c.id().into());
+        }
+        self.envoyer(
+            &realm,
+            |h, base, jeton| {
+                h.put(format!("{base}/admin/realms/{realm}/clients/{uuid}"))
+                    .bearer_auth(jeton)
+                    .json(&corps)
+            },
+            &[204],
+            "adoption du client",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn supprimer(&self, c: &ClientASupprimer) -> Result<(), KeycloakError> {
+        let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
+        if uuid.is_empty()
+            || !uuid
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        {
+            return Err(KeycloakError::Autre(
+                "identifiant interne du client non admis".into(),
+            ));
+        }
+        self.envoyer(
+            &realm,
+            |h, base, jeton| {
+                h.delete(format!("{base}/admin/realms/{realm}/clients/{uuid}"))
+                    .bearer_auth(jeton)
+            },
+            &[204],
+            "suppression du client",
         )
         .await
         .map(|_| ())

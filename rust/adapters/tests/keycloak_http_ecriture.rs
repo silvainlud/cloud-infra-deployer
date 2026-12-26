@@ -39,6 +39,10 @@ async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
 async fn secret() -> Json<Value> {
     Json(json!({"type": "secret", "value": SECRET_KC}))
 }
+async fn effacer(State(e): State<Etat>) -> StatusCode {
+    e.recu.lock().unwrap().push(("DELETE".into(), Value::Null));
+    StatusCode::NO_CONTENT
+}
 async fn mettre(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
     e.recu.lock().unwrap().push(("PUT".into(), c));
     StatusCode::NO_CONTENT
@@ -49,7 +53,10 @@ async fn demarrer() -> (HttpKeycloak, Etat) {
     let app = Router::new()
         .route("/realms/{r}/protocol/openid-connect/token", post(token))
         .route("/admin/realms/{r}/clients", post(creer))
-        .route("/admin/realms/{r}/clients/{id}", get(lire).put(mettre))
+        .route(
+            "/admin/realms/{r}/clients/{id}",
+            get(lire).put(mettre).delete(effacer),
+        )
         .route("/admin/realms/{r}/clients/{id}/client-secret", get(secret))
         .with_state(etat.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -158,4 +165,38 @@ async fn le_secret_d_un_client_gere_se_lit_sans_jamais_s_afficher() {
     let s = kc.secret(&g).await.unwrap();
     assert_eq!(s.expose(), SECRET_KC);
     assert!(!format!("{s:?}").contains("SENTINELLE"));
+}
+
+#[tokio::test]
+async fn adoption_pose_les_marques_et_suppression_cible_l_uuid() {
+    let (kc, etat) = demarrer().await;
+    let d = decl();
+    let vivant = ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: "u-9".into(),
+        client_id: "dozzle".into(),
+        ..Default::default()
+    };
+    let c = a_adopter(&d, &vivant, &Protections::default()).unwrap();
+    kc.adopter(&c, &souhaite(&d).unwrap()).await.unwrap();
+    {
+        let recu = etat.recu.lock().unwrap();
+        let (m, corps) = &recu[0];
+        assert_eq!(m, "PUT");
+        assert_eq!(corps["attributes"][ATTR_GERE], "true");
+        assert_eq!(corps["attributes"][ATTR_ID], "dozzle");
+        assert!(corps.get("secret").is_none());
+    }
+    let mut o = vivant.clone();
+    o.attributs.insert(ATTR_GERE.into(), "true".into());
+    o.attributs.insert(ATTR_ID.into(), "dozzle".into());
+    let s = a_supprimer(
+        &o,
+        &Declarations::default(),
+        &Protections::default(),
+        "dozzle",
+    )
+    .unwrap();
+    kc.supprimer(&s).await.unwrap();
+    assert_eq!(etat.recu.lock().unwrap()[1].0, "DELETE");
 }

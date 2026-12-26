@@ -4,8 +4,8 @@ use super::ports::*;
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
-    hacher, verifier_chaine, ClientACreer, ClientGere, ClientObserve, EntreeAudit, NouvelleEntree,
-    Secret, Souhaite,
+    hacher, verifier_chaine, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
+    ClientObserve, EntreeAudit, NouvelleEntree, Secret, Souhaite,
 };
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -104,6 +104,12 @@ impl KeycloakWriter for FakeWriter {
     }
     async fn mettre_a_jour(&self, c: &ClientGere, _: &Souhaite) -> Result<(), KeycloakError> {
         self.enregistrer("mettre_a_jour", c.realm(), c.client_id())
+    }
+    async fn adopter(&self, c: &ClientAAdopter, _: &Souhaite) -> Result<(), KeycloakError> {
+        self.enregistrer("adopter", c.realm(), c.client_id())
+    }
+    async fn supprimer(&self, c: &ClientASupprimer) -> Result<(), KeycloakError> {
+        self.enregistrer("supprimer", c.realm(), c.client_id())
     }
 }
 

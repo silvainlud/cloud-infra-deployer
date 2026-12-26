@@ -1,8 +1,8 @@
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
-    CentralConfig, ClientACreer, ClientGere, ClientObserve, EntreeAudit, NouvelleEntree, Secret,
-    Souhaite, StackFile,
+    CentralConfig, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere, ClientObserve,
+    EntreeAudit, NouvelleEntree, Secret, Souhaite, StackFile,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -81,6 +81,11 @@ pub trait KeycloakWriter: Send + Sync {
         client: &ClientGere,
         voulu: &Souhaite,
     ) -> Result<(), KeycloakError>;
+    /// Marque (`deployer.managed`, `deployer.id`) et aligne un client existant sur sa déclaration.
+    async fn adopter(&self, client: &ClientAAdopter, voulu: &Souhaite)
+        -> Result<(), KeycloakError>;
+    /// Supprime un client orphelin créé par le deployer.
+    async fn supprimer(&self, client: &ClientASupprimer) -> Result<(), KeycloakError>;
 }
 
 /// Journal d'audit append-only chaîné par hachage (voir `deployer_domain::keycloak::audit`). Aucune méthode de modification.

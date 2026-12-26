@@ -524,6 +524,17 @@ async fn l_application_exige_le_droit_keycloak_le_mode_ecriture_et_l_audit_est_r
     let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-injection", json!({})).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     assert_eq!(r["erreur"]["code"], "mode_ecriture_requis");
+    // adoption et suppression : administrateur seulement (l'opérateur est refusé)
+    for p in ["keycloak-adoption", "keycloak-suppression"] {
+        let (s, _) = lancer(
+            &e,
+            &e.op_keycloak,
+            p,
+            json!({"realm": "R", "client_id": "c", "confirmation": "c"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{p}");
+    }
     // journal : ni le lecteur ni l'opérateur
     for cookie in [&e.lecteur, &e.op_keycloak] {
         let (s, _) = envoyer(

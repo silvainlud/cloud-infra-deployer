@@ -611,3 +611,76 @@ async fn l_injection_est_refusee_hors_mode_ecriture_ou_sans_client_gere() {
     assert!(e.service.injecter_variables("x", "op").await.is_err());
     assert!(coolify.valeurs.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn adoption_et_suppression_exigent_le_mode_ecriture_les_bons_clients_et_sont_auditees() {
+    let e = prepare(Mode::Lecture);
+    assert_eq!(
+        e.service
+            .adopter("Silvain.Eu", "bield", "a", "adm")
+            .await
+            .unwrap_err(),
+        LienError::ModeNonEcriture
+    );
+    assert_eq!(
+        e.service
+            .supprimer("Silvain.Eu", "orphelin", "orphelin", "a", "adm")
+            .await
+            .unwrap_err(),
+        LienError::ModeNonEcriture
+    );
+
+    let e = prepare(Mode::Ecriture);
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(
+        "version: 1\nclients:\n  - {id: bield, realm: Silvain.Eu, client_id: bield, profil: service}\n  - {id: account, realm: Silvain.Eu, client_id: account, profil: service}\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}}\n",
+    )
+    .unwrap();
+    // adoption : un client non lié et non protégé seulement
+    assert!(e
+        .service
+        .adopter("Silvain.Eu", "account", "a", "adm")
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("protégé"));
+    assert!(e
+        .service
+        .adopter("Silvain.Eu", "dozzle", "a", "adm")
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("déjà marqué"));
+    assert!(e.writer.appels().is_empty());
+    e.service
+        .adopter("Silvain.Eu", "bield", "ludwig", "adm")
+        .await
+        .unwrap();
+    assert_eq!(e.writer.appels(), vec!["adopter Silvain.Eu/bield"]);
+
+    // suppression : mauvaise confirmation, client encore déclaré, client non marqué, puis orphelin confirmé
+    for (id, conf) in [
+        ("orphelin", "autre"),
+        ("dozzle", "dozzle"),
+        ("authentik-prod", "authentik-prod"),
+    ] {
+        assert!(
+            e.service
+                .supprimer("Silvain.Eu", id, conf, "a", "adm")
+                .await
+                .is_err(),
+            "{id}"
+        );
+    }
+    assert_eq!(e.writer.appels().len(), 1);
+    e.service
+        .supprimer("Silvain.Eu", "orphelin", "orphelin", "ludwig", "adm")
+        .await
+        .unwrap();
+    assert_eq!(e.writer.appels()[1], "supprimer Silvain.Eu/orphelin");
+    let a = e.audit.dernieres(20).unwrap();
+    assert_eq!(a.len(), 4);
+    assert!(a
+        .iter()
+        .all(|x| x.entree.acteur == "ludwig" || x.entree.acteur == "a"));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+}
