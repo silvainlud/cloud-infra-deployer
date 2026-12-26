@@ -3,7 +3,7 @@
 # Usage : scripts/keycloak-test-acces.sh [realm ...]   (par défaut : Silvain.Eu headScale.silvain.eu riftbound)
 # Lit .env.local (à la racine du dépôt) sans l'exécuter ; une variable déjà dans l'environnement prime, comme pour le deployer.
 # N'affiche que les lignes de statut HTTP et les en-têtes server, www-authenticate, content-type, location :
-# ni jeton, ni secret, ni corps. Le secret et le jeton passent par l'entrée standard de curl (jamais en argument, jamais dans un fichier).
+# ni jeton, ni secret ; du corps d'un refus 401/403, seuls les champs error et error_description. Le secret et le jeton passent par l'entrée standard de curl (jamais en argument, jamais dans un fichier).
 set -u
 cd "$(dirname "$0")/.." || exit 2
 fichier=.env.local
@@ -60,8 +60,20 @@ test_realm() {
     sed -n 's/.*"access_token" *: *"\([^"]*\)".*/\1/p')"
   [ -n "$jeton" ] || { echo "jeton non obtenu"; return 1; }
   echo "-- API Admin : GET $admin/admin/realms/$realm/clients?max=1"
-  printf 'header = "Authorization: Bearer %s"\n' "$jeton" |
-    curl -sS -m 20 -D - -o /dev/null -K - "$admin/admin/realms/$realm/clients?max=1" 2>&1 | filtre
+  local tout code corps
+  tout="$(printf 'header = "Authorization: Bearer %s"\n' "$jeton" |
+    curl -sS -m 20 -i -K - "$admin/admin/realms/$realm/clients?max=1" 2>&1 | tr -d '\r')"
+  printf '%s\n' "$tout" | sed '/^$/q' | filtre
+  code="$(printf '%s\n' "$tout" | sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p')"
+  # Corps lu seulement pour un refus 401/403, et réduit à error / error_description ; jamais celui d'un 2xx.
+  case "$code" in
+    401|403)
+      corps="$(printf '%s\n' "$tout" | sed '1,/^$/d')"
+      for champ in error error_description; do
+        v="$(printf '%s' "$corps" | sed -n "s/.*\"$champ\" *: *\"\([^\"]*\)\".*/\1/p" | head -n 1 | cut -c1-200)"
+        [ -n "$v" ] && echo "$champ: $v"
+      done ;;
+  esac
   jeton=""
 }
 
