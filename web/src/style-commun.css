@@ -39,4 +39,8 @@
 .ui-ariane a:hover { color: var(--color-base-content); }
 .ui-ariane [aria-current="page"] { color: var(--color-base-content); }
 
+/* Respiration entre sections : grands écarts entre blocs, écarts serrés (gap/space-y courts) à l'intérieur d'un bloc. */
+.ui-sections { display: flex; flex-direction: column; gap: 3rem; }
+.ui-grille-sections { display: grid; gap: 2.5rem 1.25rem; }
+
 @media (prefers-reduced-motion: reduce) { .ui-entree { animation: none; } .ui-carte { transition: none; } .ui-carte:hover { transform: none; } }

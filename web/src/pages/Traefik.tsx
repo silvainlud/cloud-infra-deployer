@@ -74,14 +74,14 @@ const opAccent = (s: string) => (s === "reussi" ? "ui-ok" : s === "echec" ? "ui-
 function Routes({ d }: { d: Depot }) {
   if (!d.serveurs.length) return <EtatVide icon={RouteOff} titre="Aucune route trouvée">Aucun <code>endpoint.md</code> trouvé dans le dépôt.</EtatVide>;
   return (
-    <div className="space-y-6" data-testid="routes">
+    <div className="ui-sections" data-testid="routes">
       {d.serveurs.map((s) => {
         const byStack = new Map<string, Route_[]>();
         s.routes.forEach((r) => byStack.set(r.stack, [...(byStack.get(r.stack) ?? []), r]));
         return (
-          <section key={s.serveur} className="space-y-3" data-testid={`serveur-${s.serveur}`}>
+          <section key={s.serveur} className="space-y-5" data-testid={`serveur-${s.serveur}`}>
             <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="ui-pastille" data-ton="primary">{s.routes.length} route{s.routes.length > 1 ? "s" : ""}</span></h2>
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="ui-grille-sections md:grid-cols-2 xl:grid-cols-3">
               {[...byStack].map(([stack, rs]) => (
                 <div key={stack} className="space-y-2 min-w-0" data-testid="carte-stack">
                   <h3 className="flex items-center gap-2 px-1"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-semibold">{stack}</span></h3>
@@ -201,7 +201,7 @@ function Dynamique({ d, targets, dep }: { d?: Dynamic; targets: string[]; dep?: 
   const g = useMemo(() => (lot ? lotGraph(lot.fichiers) : null), [lot]);
   if (!d?.present) return <EtatVide icon={FolderOpen} titre="Aucun fichier dynamique" testId="dynamique-absent">{d?.note ?? "Aucun fichier dynamique Traefik dans le dépôt."}</EtatVide>;
   return (
-    <div className="space-y-4" data-testid="dynamique">
+    <div className="space-y-7" data-testid="dynamique">
       <p className="text-sm text-base-content/70">Fichiers de <code>{d.racine}</code>, tels que lus dans le dépôt (lecture seule). Le lot <code>commun</code> vise toutes les cibles ; les autres lots, la cible du même nom. Les valeurs sensibles des middlewares sont masquées.</p>
       <div className="flex flex-wrap items-center gap-2">
         <div role="tablist" className="tabs tabs-box tabs-sm">{lots.map((l) => <button key={l.lot} role="tab" type="button" className={`tab ${l.lot === lot?.lot ? "tab-active" : ""}`} onClick={() => setSel(l.lot)}>{l.lot} <span className="badge badge-xs ml-1">{l.fichiers.length}</span></button>)}</div>
@@ -210,7 +210,7 @@ function Dynamique({ d, targets, dep }: { d?: Dynamic; targets: string[]; dep?: 
           <button type="button" className={`btn btn-xs join-item ${view === "graphe" ? "btn-active" : ""}`} onClick={() => setView("graphe")}><Workflow size={12} /> Routeurs → services</button>
         </div>
       </div>
-      {lot && view === "fichiers" && <div className="space-y-3">{lot.fichiers.map((f) => <FileCard key={f.fichier} f={f} targets={lot.lot === "commun" ? targets : [lot.lot]} dep={dep} />)}</div>}
+      {lot && view === "fichiers" && <div className="space-y-6">{lot.fichiers.map((f) => <FileCard key={f.fichier} f={f} targets={lot.lot === "commun" ? targets : [lot.lot]} dep={dep} />)}</div>}
       {lot && view === "graphe" && g && (g.nodes.length ? <FlowCanvas nodes={g.nodes} edges={g.edges} nodeTypes={dynTypes} height={g.height} minimap={false} /> : <EtatVide icon={Inbox} titre="Lot vide">Aucun routeur ni service dans ce lot.</EtatVide>)}
     </div>
   );
@@ -240,9 +240,9 @@ function Sync({ v }: { v: View }) {
   const sync = v.depot?.synchronisation;
   const targets = sync?.cibles ?? v.cibles ?? [];
   return (
-    <div className="space-y-5" data-testid="synchro">
+    <div className="ui-sections" data-testid="synchro">
       <ConfigCard c={v.configuration} actif={v.actif} />
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-6 md:grid-cols-2">
         <div className="border border-base-300 bg-base-100 p-4 space-y-2 ui-carte ui-neutre">
           <h3 className="font-semibold">Cibles</h3>
           {targets.length === 0 && <p className="text-sm text-base-content/70">Aucune cible connue.</p>}
@@ -270,10 +270,10 @@ function Sync({ v }: { v: View }) {
           )}
         </div>
       </div>
-      <section className="space-y-2">
+      <section className="space-y-4">
         <h3 className="font-semibold">Historique</h3>
         {v.operations.length === 0 && <EtatVide icon={Inbox} titre="Aucune synchronisation enregistrée">Les opérations apparaissent ici quand le workflow du dépôt appelle le proxy.</EtatVide>}
-        <div className="grid gap-2 md:grid-cols-2">
+        <div className="grid gap-5 md:grid-cols-2">
           {v.operations.map((o) => (
             <div key={o.id} className={`border border-base-300 bg-base-100 p-3 space-y-1 ui-carte ui-entree ${opAccent(o.etat)}`} data-testid="operation">
               <div className="flex flex-wrap items-center gap-2"><span className="ui-pastille" data-ton={opTon(o.etat)}>{o.etat}</span><span className="ui-pastille" data-ton="neutre">{o.type}</span><span className="font-mono text-xs">{o.id}</span></div>
