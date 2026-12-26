@@ -21,7 +21,8 @@ let ok = true; const chk = (n, c) => { console.log(c ? 'OK ' : 'KO ', n); ok = o
     await p.screenshot({ path: C + 'traefik-vide.png', fullPage: true });
   } else {
     chk('serveurs data2 et project', (await p.getByTestId('serveur-data2').isVisible()) && (await p.getByTestId('serveur-project').isVisible()));
-    chk('logo de l\'application dans les cartes de stacks', (await p.locator('[data-testid=carte-stack] img').count()) >= 3);
+    chk('URL non renseignée explicite avec le fichier fautif', /src\/sans-url\/endpoint\.md/.test(await p.getByTestId('url-non-renseignee').first().innerText()));
+  chk('logo de l\'application dans les cartes de stacks', (await p.locator('[data-testid=carte-stack] img').count()) >= 3);
     chk('carte par stack, y compris deployer/ui', (await p.getByText('deployer/ui').count()) > 0);
     chk('icônes réseau : public et VPN requis', (await p.getByTestId('icone-public').count()) > 0 && (await p.getByTestId('icone-vpn').count()) > 0);
     chk('icône OIDC cumulée avec l\'accès', (await p.getByTestId('icone-oidc').count()) === 2 && (await p.locator('[data-reseau=restreint_vpn][data-auth=oidc_forward_auth]').count()) === 1);

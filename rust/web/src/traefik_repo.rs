@@ -99,6 +99,40 @@ fn host_of(url: &str) -> String {
     u.split(['/', ':']).next().unwrap_or("").to_lowercase()
 }
 
+/// Domaine réel d'une stack d'après le portail du dépôt (`hub.yaml` : entrée dont `id` est le dossier de la stack, champ `url`).
+/// Sert à remplacer un `<domaine>` d'`endpoint.md` ; `None` si le portail ne le connaît pas.
+fn hub_host(root: &Path, stack: &str) -> Option<String> {
+    let id = stack.split('/').next()?;
+    let y: serde_yaml::Value = serde_yaml::from_str(
+        &std::fs::read_to_string(root.join("src/project/hub/config/hub.yaml")).ok()?,
+    )
+    .ok()?;
+    fn find(v: &serde_yaml::Value, id: &str) -> Option<String> {
+        match v {
+            serde_yaml::Value::Mapping(m) => {
+                if m.get("id").and_then(|x| x.as_str()) == Some(id) {
+                    if let Some(u) = m.get("url").and_then(|x| x.as_str()) {
+                        return Some(u.to_string());
+                    }
+                }
+                m.values().find_map(|x| find(x, id))
+            }
+            serde_yaml::Value::Sequence(l) => l.iter().find_map(|x| find(x, id)),
+            _ => None,
+        }
+    }
+    let host = host_of(&find(&y, id)?);
+    (!host.is_empty()).then_some(host)
+}
+
+/// Remplace l'hôte `<domaine>` (espace réservé) par `host`.
+fn fill_placeholder(url: &str, host: &str) -> String {
+    match (url.find('<'), url.find('>')) {
+        (Some(a), Some(b)) if a < b => format!("{}{}{}", &url[..a], host, &url[b + 1..]),
+        _ => url.to_string(),
+    }
+}
+
 /// Noms (minuscules, sans fournisseur) des middlewares de type `forwardAuth` déclarés dans les fichiers dynamiques du dépôt.
 fn forward_auth_names(root: &Path) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
@@ -169,6 +203,7 @@ pub fn depot(root: &Path) -> Value {
                 continue;
             };
             let doc = parse_endpoint_md(&md);
+            let fichier = format!("src/{server}/{stack}/endpoint.md");
             let i = interpret(
                 &doc.middlewares,
                 &forward_auth,
@@ -176,6 +211,16 @@ pub fn depot(root: &Path) -> Value {
             );
             let restricted = i.reseau == Reseau::RestreintVpn;
             for d in &doc.domains {
+                let mut d = d.clone();
+                if d.url.contains('<') {
+                    match hub_host(root, &stack) {
+                        Some(h) => d.url = fill_placeholder(&d.url, &h),
+                        None => {
+                            routes.push(json!({"stack": stack, "service": d.service, "domaine": null, "port": d.port, "middlewares": doc.middlewares, "reseau": i.reseau, "auth": i.auth, "middlewares_inconnus": i.inconnus, "dns_headscale": null, "etat": "url_non_renseignee", "fichier": fichier, "espace_reserve": d.url}));
+                            continue;
+                        }
+                    }
+                }
                 // Règle du dépôt : tout domaine en `private-app` figure dans le DNS Headscale (ips-tailnet.yaml).
                 let dns = match (&headscale, restricted) {
                     (Some(h), true) => json!(h.contains(&host_of(&d.url))),
@@ -191,10 +236,18 @@ pub fn depot(root: &Path) -> Value {
                     "auth": i.auth,
                     "middlewares_inconnus": i.inconnus,
                     "dns_headscale": dns,
+                    "etat": "url",
+                    "fichier": fichier,
                 }));
             }
             if doc.domains.is_empty() {
-                routes.push(json!({"stack": stack, "service": null, "domaine": null, "port": null, "middlewares": doc.middlewares, "reseau": i.reseau, "auth": i.auth, "middlewares_inconnus": i.inconnus, "dns_headscale": null}));
+                // « aucune_exposition » : déclaré volontairement non publié ; « url_non_renseignee » : le fichier ne donne aucun domaine exploitable.
+                let etat = if doc.aucune_exposition {
+                    "aucune_exposition"
+                } else {
+                    "url_non_renseignee"
+                };
+                routes.push(json!({"stack": stack, "service": null, "domaine": null, "port": null, "middlewares": doc.middlewares, "reseau": i.reseau, "auth": i.auth, "middlewares_inconnus": i.inconnus, "dns_headscale": null, "etat": etat, "fichier": fichier}));
             }
         }
         if !routes.is_empty() {
@@ -400,6 +453,32 @@ mod tests {
         std::fs::create_dir_all(&gw).unwrap();
         std::fs::write(gw.join("traefik.yaml"), "version: 1\ncibles:\n  project: { serveur: \"x\" }\n  data2: { serveur: \"y\" }\ndepots: [org/repo]\nrefs: [refs/heads/main]\nenvironnements: [infra-traefik]\nworkflows: [\".github/workflows/a.yml@refs/heads/main\"]\nhistorique: 10\n").unwrap();
         d
+    }
+
+    #[test]
+    fn a_domain_placeholder_is_resolved_from_the_hub_or_reported() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |p: &str, c: &str| {
+            let f = d.path().join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, c).unwrap();
+        };
+        let md = "## Domaine\n\n| Service | Domaine | Port |\n|---|---|---|\n| api | `https://<domaine>/api:8080` | 8080 |\n";
+        w("src/project/losc/api/endpoint.md", md);
+        w("src/project/autre/endpoint.md", md);
+        w(
+            "src/project/hub/config/hub.yaml",
+            "apps:\n  - id: losc\n    url: https://losc.example.test\n",
+        );
+        let v = depot(d.path());
+        let routes = v["serveurs"][0]["routes"].as_array().unwrap();
+        let losc = routes.iter().find(|r| r["stack"] == "losc/api").unwrap();
+        assert_eq!(losc["domaine"], "https://losc.example.test/api");
+        assert_eq!(losc["port"], "8080");
+        let autre = routes.iter().find(|r| r["stack"] == "autre").unwrap();
+        assert_eq!(autre["etat"], "url_non_renseignee");
+        assert_eq!(autre["espace_reserve"], "https://<domaine>/api");
+        assert_eq!(autre["fichier"], "src/project/autre/endpoint.md");
     }
 
     #[test]

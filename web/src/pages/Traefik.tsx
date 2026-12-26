@@ -13,7 +13,7 @@ import { useAsync } from "../hooks";
 interface TargetResult { etat: string; erreur?: string; resultat?: { ecrits?: string[]; supprimes?: string[]; inchanges?: string[] } }
 interface TraefikOp { id: string; type: string; etat: string; commit?: string; debut: string; fin?: string; cibles: Record<string, TargetResult> }
 interface TraefikConfig { variables: Record<string, boolean>; equipe_coolify: string | null; manquant: string[]; complete: boolean; exemple_env: string }
-interface Route_ { stack: string; service: string | null; domaine: string | null; port: string | null; middlewares: string[]; reseau: "public" | "restreint_vpn"; auth: "aucune" | "oidc_forward_auth"; middlewares_inconnus: string[]; dns_headscale: boolean | null }
+interface Route_ { stack: string; service: string | null; domaine: string | null; port: string | null; middlewares: string[]; reseau: "public" | "restreint_vpn"; auth: "aucune" | "oidc_forward_auth"; middlewares_inconnus: string[]; dns_headscale: boolean | null; etat?: "url" | "aucune_exposition" | "url_non_renseignee"; fichier?: string; espace_reserve?: string }
 interface DynRouter { nom: string; protocole: string; regle?: string; service?: string; points_entree?: string[]; middlewares?: string[]; tls?: boolean }
 interface DynService { nom: string; protocole: string; serveurs: string[]; transport?: string }
 interface DynMiddleware { nom: string; protocole: string; type: string; parametres: Record<string, unknown> }
@@ -71,7 +71,9 @@ function Routes({ d }: { d: Depot }) {
                   <div className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-medium">{stack}</span></div>
                                     {rs.map((r, i) => (
                     <div key={i} className="rounded border border-base-300 px-2 py-1.5 text-sm space-y-0.5">
-                      {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a> : <span className="text-base-content/50">aucun domaine déclaré</span>}
+                      {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all">{r.domaine}</a>
+                        : r.etat === "aucune_exposition" ? <span className="text-base-content/50" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
+                        : <span className="text-warning" data-testid="url-non-renseignee">URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
                         {r.service && <span className="badge badge-ghost badge-sm gap-1"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
                         {r.port && <span>port {r.port}</span>}

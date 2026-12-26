@@ -2,10 +2,10 @@
 import http.server, json, os, sys
 DIST=os.path.join(os.path.dirname(__file__),'..','..','dist')
 EMPTY=len(sys.argv)>2 and sys.argv[2]=='vide'
-def r(stack,service,domaine,port,mw,expo,dns=None,auth='aucune',inc=None): return {'stack':stack,'service':service,'domaine':domaine,'port':port,'middlewares':mw,'reseau':'restreint_vpn' if 'private-app' in expo else 'public','auth':auth,'middlewares_inconnus':inc or [],'dns_headscale':dns}
+def r(stack,service,domaine,port,mw,expo,dns=None,auth='aucune',inc=None): return {'stack':stack,'service':service,'domaine':domaine,'port':port,'middlewares':mw,'reseau':'restreint_vpn' if 'private-app' in expo else 'public','auth':auth,'middlewares_inconnus':inc or [],'dns_headscale':dns,'etat':'url' if domaine else 'url_non_renseignee','fichier':'src/'+stack+'/endpoint.md'}
 DEPOT={'serveurs':[
  {'serveur':'data2','routes':[r('immich','immich-server','https://immich.silvain.eu','2283',[],['public']),r('paperless','webserver','https://paperless.silvain.eu','8000',['private-app@file'],['private-app'],False),r('keycloak','keycloak','https://auth.silvain.eu','8080',['proxy-auth@file','compress@file'],['public'],None,'oidc_forward_auth',['compress@file']),r('dozzle','dozzle','https://logs.silvain.eu','8080',['private-app@file'],['private-app'],True)]},
- {'serveur':'project','routes':[r('deployer/api','deploy-gateway','https://api.deploy.project.silvain.eu','8080',[],['public']),r('deployer/ui','deployer-ui','https://deploy.project.silvain.eu','8080',['private-app@file'],['private-app'],True,'oidc_forward_auth'),r('bield','bield','https://bield.silvain.eu','3000',[],[]),r('headscale','headscale','https://hs.silvain.eu','8080',[],['public'])]}],
+ {'serveur':'project','routes':[r('sans-url',None,None,None,[],['public']),r('deployer/api','deploy-gateway','https://api.deploy.project.silvain.eu','8080',[],['public']),r('deployer/ui','deployer-ui','https://deploy.project.silvain.eu','8080',['private-app@file'],['private-app'],True,'oidc_forward_auth'),r('bield','bield','https://bield.silvain.eu','3000',[],[]),r('headscale','headscale','https://hs.silvain.eu','8080',[],['public'])]}],
  'synchronisation':{'fichier':'src/project/deployer/api/config/traefik.yaml','cibles':['data2','project'],'depots':['silvainlud/cloud-infra'],'refs':['refs/heads/main'],'environnements':['infra-traefik'],'workflows':['.github/workflows/sync-traefik.yml@refs/heads/main'],'historique':10},
  'dynamique':{'present':True,'racine':'commun/traefik/dynamic','lots':[
   {'lot':'commun','fichiers':[
