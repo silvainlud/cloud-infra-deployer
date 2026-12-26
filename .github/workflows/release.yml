@@ -284,7 +284,8 @@ jobs:
 
   redeployer:
     name: Redéployer la gateway avec sa propre action
-    needs: [preparer, publier]
+    # Attend aussi les images Rust (matrice publier-rs) : le déploiement ne démarre qu'une fois les deux images publiées.
+    needs: [preparer, publier, publier-rs]
     if: needs.preparer.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     environment: production
