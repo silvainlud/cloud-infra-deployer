@@ -143,14 +143,14 @@ function FileCard({ f, targets, dep }: { f: DynFile; targets: string[]; dep?: Re
         <>
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOpen(!open)}>{open ? "Masquer le détail" : "Voir le détail"}</button>
           {open && (
-            <div className="flex flex-col gap-3">
-              <div className="space-y-2">{f.routeurs?.map((r) => (
+            <div className="grid gap-4 lg:grid-cols-3">
+              <div className="space-y-2"><h4 className="text-sm font-semibold">Routeurs</h4>{f.routeurs?.map((r) => (
                 <div key={r.nom} className="rounded-lg bg-base-200/60 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Route size={14} />{r.nom}</div><KV o={{ règle: r.regle ?? "", service: r.service ?? "", entrées: (r.points_entree ?? []).join(", "), middlewares: (r.middlewares ?? []).join(", "), tls: r.tls ? "oui" : "non" }} /></div>
               ))}</div>
-              <div className="space-y-2">{f.services?.map((s) => (
+              <div className="space-y-2"><h4 className="text-sm font-semibold">Services</h4>{f.services?.map((s) => (
                 <div key={s.nom} className="rounded-lg bg-base-200/60 p-2 text-sm"><div className="font-medium flex items-center gap-1"><Server size={14} />{s.nom}</div><KV o={{ serveurs: s.serveurs.join(", "), ...(s.transport ? { transport: s.transport } : {}) }} /></div>
               ))}</div>
-              <div className="space-y-2">{f.middlewares?.map((m) => (
+              <div className="space-y-2"><h4 className="text-sm font-semibold">Middlewares</h4>{f.middlewares?.map((m) => (
                 <div key={m.nom} className="rounded-lg bg-base-200/60 p-2 text-sm"><div className="font-medium flex items-center gap-1"><ShieldCheck size={14} />{m.nom} <span className="ui-pastille" data-ton="neutre">{m.type}</span></div><KV o={m.parametres} /></div>
               ))}</div>
             </div>
@@ -242,7 +242,7 @@ function Sync({ v }: { v: View }) {
   return (
     <div className="ui-sections" data-testid="synchro">
       <ConfigCard c={v.configuration} actif={v.actif} />
-      <div className="flex flex-col gap-6">
+      <div className="grid gap-6 md:grid-cols-2">
         <div className="border border-base-300 bg-base-100 p-4 space-y-2 ui-carte ui-neutre">
           <h3 className="font-semibold">Cibles</h3>
           {targets.length === 0 && <p className="text-sm text-base-content/70">Aucune cible connue.</p>}
@@ -273,7 +273,7 @@ function Sync({ v }: { v: View }) {
       <section className="space-y-4">
         <h3 className="font-semibold">Historique</h3>
         {v.operations.length === 0 && <EtatVide icon={Inbox} titre="Aucune synchronisation enregistrée">Les opérations apparaissent ici quand le workflow du dépôt appelle le proxy.</EtatVide>}
-        <div className="flex flex-col gap-5">
+        <div className="grid gap-5 md:grid-cols-2">
           {v.operations.map((o) => (
             <div key={o.id} className={`border border-base-300 bg-base-100 p-3 space-y-1 ui-carte ui-entree ${opAccent(o.etat)}`} data-testid="operation">
               <div className="flex flex-wrap items-center gap-2"><span className="ui-pastille" data-ton={opTon(o.etat)}>{o.etat}</span><span className="ui-pastille" data-ton="neutre">{o.type}</span><span className="font-mono text-xs">{o.id}</span></div>
