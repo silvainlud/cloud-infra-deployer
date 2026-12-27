@@ -158,8 +158,11 @@ pub struct KeycloakService {
     /// Ouvertures de l'étape finale d'une suppression : `realm/client_id` → instant de l'ouverture.
     ouvertures: Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>,
     /// Liens en attente dans le brouillon (`realm/client_id`) : un client en brouillon de lien n'est pas supprimable. Posé après coup.
-    brouillons: Mutex<Option<std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>>>,
+    brouillons: Mutex<Option<FournisseurBrouillons>>,
 }
+
+/// Lecture des liens en attente dans le brouillon (`realm/client_id`).
+pub type FournisseurBrouillons = std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 /// Durée de validité d'une ouverture de l'étape finale de suppression.
 const OUVERTURE_VALIDE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
@@ -1297,7 +1300,7 @@ impl KeycloakService {
     }
 
     /// Branche la lecture des liens en brouillon (`realm/client_id`), consultée par les contrôles de suppression.
-    pub fn definir_brouillons(&self, f: std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>) {
+    pub fn definir_brouillons(&self, f: FournisseurBrouillons) {
         *self.brouillons.lock().unwrap() = Some(f);
     }
 
