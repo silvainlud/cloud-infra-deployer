@@ -368,8 +368,17 @@ impl KeycloakService {
                         .find(|l| l.realm == c.realm && l.client_id == c.client_id)
                         .and_then(|l| l.ressource.clone())
                 });
+                let client = if matches!(classe, Classe::Systeme { .. }) {
+                    ClientObserve {
+                        realm: c.realm.clone(),
+                        client_id: c.client_id.clone(),
+                        ..Default::default()
+                    }
+                } else {
+                    c
+                };
                 LigneClient {
-                    client: c,
+                    client,
                     classe,
                     ressource,
                 }
@@ -853,7 +862,7 @@ impl KeycloakService {
         if self.mode == Mode::Off {
             return Err(LienError::ModeOff);
         }
-        let (cfg, _, _, _) = self.contexte().await;
+        let (cfg, decls, prot, _) = self.contexte().await;
         if !realm_valide(realm)
             || !cfg
                 .central
@@ -871,6 +880,16 @@ impl KeycloakService {
             return Err(LienError::ClientIntrouvable(client_id.into()));
         };
         let minimale = entree_minimale(client_id, realm, client_id);
+        let decls = decls.clone().avec_observes(&clients);
+        if matches!(classify(&client, &decls, &prot), Classe::Systeme { .. }) {
+            return Ok(FicheClient {
+                realm: realm.into(),
+                client_id: client_id.into(),
+                lue: false,
+                entree: minimale,
+                rapport: vec![],
+            });
+        }
         Ok(match self.reader.detail(realm, &client.uuid).await {
             Ok(Some(d)) => {
                 let r = reprendre(client_id, realm, client_id, &d);

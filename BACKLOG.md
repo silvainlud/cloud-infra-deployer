@@ -5,18 +5,18 @@
 Priorités restantes, dans un ordre indicatif selon le risque opérationnel, la sécurité et les blocages constatés. Les identifiants restent stables et ne sont pas renumérotés lorsqu'une priorité est terminée. Il reste à valider l'ordre avec les personnes concernées.
 
 1. **P3 — Corriger l'injection des variables masquées Coolify** : permettre l'écriture d'une nouvelle valeur masquée sans devoir modifier la variable une première fois manuellement.
-2. **P4 — Limiter les informations exposées sur les clients systèmes Keycloak** : n'afficher que les informations infrastructurelles nécessaires, comme l'identifiant et le realm, sans révéler de secrets ni de configuration sensible.
-3. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
-4. **P6 — Inventorier et contrôler les images Docker et leurs vulnérabilités** : centraliser les images et leurs versions, détecter les CVE avec une technologie open source et empêcher en CI le déploiement d'images vulnérables selon une politique configurable.
-5. **P7 — Ajouter des droits par périmètre** : limiter la consultation et les actions d'un utilisateur aux stacks et ressources qui lui sont attribuées.
-6. **P8 — Mettre en place la rotation sécurisée des clés Keycloak** : sélectionner les clients concernés, maintenir une période de transition pendant laquelle les anciens tokens restent valides et vérifier la bonne prise en compte des nouvelles clés.
-7. **P9 — Rendre la gestion des orphelins précise et sélective** : indiquer où chaque orphelin a été trouvé et permettre de supprimer uniquement les éléments explicitement sélectionnés.
-8. **P10 — Compléter les synthèses de pipeline** : identifier les pipelines sans synthèse et fournir un résumé utile pour chacun.
+2. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
+3. **P6 — Inventorier et contrôler les images Docker et leurs vulnérabilités** : centraliser les images et leurs versions, détecter les CVE avec une technologie open source et empêcher en CI le déploiement d'images vulnérables selon une politique configurable.
+4. **P7 — Ajouter des droits par périmètre** : limiter la consultation et les actions d'un utilisateur aux stacks et ressources qui lui sont attribuées.
+5. **P8 — Mettre en place la rotation sécurisée des clés Keycloak** : sélectionner les clients concernés, maintenir une période de transition pendant laquelle les anciens tokens restent valides et vérifier la bonne prise en compte des nouvelles clés.
+6. **P9 — Rendre la gestion des orphelins précise et sélective** : indiquer où chaque orphelin a été trouvé et permettre de supprimer uniquement les éléments explicitement sélectionnés.
+7. **P10 — Compléter les synthèses de pipeline** : identifier les pipelines sans synthèse et fournir un résumé utile pour chacun.
 
 ## Priorités terminées
 
 - **P1 — Préserver les comptes de service Keycloak — terminé et validé** : l'activation et les affectations de rôles restent manuelles. Le plan ignore `serviceAccountsEnabled`, l'adoption et la réconciliation conservent l'état relu, et un nouveau client ne voit pas son compte de service activé automatiquement, même avec le profil `service` (commit `3e4c947`). Tests réussis sur doublure et fonctionnement confirmé par l'utilisateur. La suppression explicitement sélectionnée d'une définition de rôle client peut retirer ce rôle à tous ses détenteurs, notamment aux comptes de service.
 - **P2 — Fiabiliser le rafraîchissement des clusters — terminé et validé** : lecture au démarrage, toutes les 15 minutes et 5 secondes après une modification pertinente ; correction de l'alias Coolify `projet` / `PROJECT`, signalement des lectures périmées ou en échec et affichage de la date de mesure (commit `3cfd598`). Tests ciblés réussis et fonctionnement confirmé par l'utilisateur.
+- **P4 — Limiter les informations exposées sur les clients systèmes Keycloak — terminé et validé** : l'inventaire, les cartes, les panneaux et l'API de fiche ne retournent pour les clients système que l'identifiant, le realm et la raison de protection. Le nom, l'UUID, les URLs, le protocole, l'état, les comptes de service, les redirections, rôles, mappers et configuration détaillée ne sont ni exposés ni lus. Suite Keycloak Rust réussie et type-check frontend réussi ; fonctionnement confirmé par l'utilisateur.
 
 ## Tâches candidates au traitement en parallèle
 
@@ -27,7 +27,6 @@ Travaux à faible dépendance avec les chantiers fonctionnels, pouvant avancer e
 
 ## Identité, clients et autorisations
 
-- **P4 — Protéger les détails des clients systèmes** : dans l'interface des clients Keycloak, limiter les informations visibles pour les clients systèmes à leurs métadonnées infrastructurelles nécessaires (par exemple l'identifiant et le realm). Ne pas exposer les secrets ni les configurations sensibles.
 - **P5 — Renforcer l'authentification des actions critiques** : afficher les détails de l'action puis demander une authentification step-up auprès de Keycloak (OTP ou WebAuthn). Vérifier côté serveur que la validation est liée à l'utilisateur et à l'action précise, qu'elle est suffisamment récente et à usage unique. Refuser l'action si la validation est annulée, échoue ou ne satisfait pas le niveau requis ; une nouvelle action nécessite une nouvelle validation.
 - **P7 — Gérer les droits par périmètre** : attribuer des droits sur des stacks ou ressources précises. Un utilisateur autorisé sur la stack LOSC, par exemple, ne doit consulter que les informations et actions permises pour ce périmètre.
 - **P8 — Faire tourner les clés des clients Keycloak** : permettre de sélectionner les clients concernés, de renouveler leurs clés de manière sécurisée et de conserver les anciens tokens pendant une période de transition.

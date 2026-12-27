@@ -384,6 +384,17 @@ async fn la_lecture_est_ouverte_au_lecteur_et_classe_les_clients() {
             .clone()
     };
     assert_eq!(classe("account"), "systeme");
+    let account = clients
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["client"]["client_id"] == "account")
+        .unwrap();
+    assert_eq!(account["client"]["realm"], "Silvain.Eu");
+    assert_eq!(account["client"]["client_id"], "account");
+    assert_eq!(account["client"]["uuid"], "");
+    assert!(account["client"]["nom"].is_null());
+    assert_eq!(account["client"]["redirections"], json!([]));
     assert_eq!(classe("bield"), "non_lie");
     assert_eq!(classe("dozzle"), "gere");
     assert_eq!(r["mode"], "lecture");
@@ -718,8 +729,9 @@ async fn la_fiche_d_un_client_est_en_lecture_seule_sans_secret_et_bornee_au_real
     assert_eq!(st, StatusCode::OK);
     assert_eq!(f["client_id"], "dozzle");
     assert!(f["entree"].as_str().unwrap().contains("client_id: dozzle"));
-    // client système : consultable
-    let (st, _) = envoyer(
+    let appels_avant = e.kc.appels().len();
+    // client système : consultable uniquement sous forme minimale, sans lecture détaillée
+    let (st, f) = envoyer(
         &e.ui,
         "GET",
         "/api/keycloak/clients/Silvain.Eu/account",
@@ -728,6 +740,18 @@ async fn la_fiche_d_un_client_est_en_lecture_seule_sans_secret_et_bornee_au_real
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    assert_eq!(f["realm"], "Silvain.Eu");
+    assert_eq!(f["client_id"], "account");
+    assert_eq!(f["lue"], false);
+    assert_eq!(f["rapport"], json!([]));
+    assert!(f["entree"].as_str().unwrap().contains("client_id: account"));
+    assert!(!f["entree"].as_str().unwrap().contains("roles:"));
+    assert!(!e
+        .kc
+        .appels()
+        .iter()
+        .skip(appels_avant)
+        .any(|a| a.starts_with("detail ")));
     // inexistant : 404 ; realm non couvert : 422 ; sans connexion : 401
     let (st, v) = envoyer(
         &e.ui,

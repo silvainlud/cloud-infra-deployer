@@ -101,6 +101,9 @@ export function BoutonAdmin({ l, admin }: { l: LigneClient; admin: ActionAdminCa
 
 /** Carte SYNTHÉTIQUE : pastilles, résumé des variables, raison courte, action admin. Redirections, rôles, détail : dans le panneau (clic sur la carte). */
 export function DetailsClient({ l, famille, variables, admin, raison }: { l: LigneClient; famille: Famille; variables: LigneVariable[]; admin?: ActionAdminCarte; raison: string | null }) {
+  if (famille === "systeme") {
+    return raison ? <p className="text-xs flex items-start gap-1.5 text-base-content/60" data-testid="raison"><Lock size={12} className="mt-0.5 shrink-0" /><span>{raison}</span></p> : null;
+  }
   return (
     <>
       <PastillesClient l={l} />
@@ -131,8 +134,8 @@ export function CarteClient({ l, famille, peutLier, onLier, variables = [], admi
         <div className="flex items-start gap-3">
           <div className="grid place-items-center size-11 shrink-0 rounded-xl bg-base-200 ring-1 ring-base-300" aria-hidden><IconeClient l={l} /></div>
           <div className="min-w-0 flex-1">
-            <h4 className="font-semibold leading-tight truncate" title={l.client.nom ?? l.client.client_id}><OuvrirPanneau nom={l.client.nom || l.client.client_id} id={l.client.client_id} onOuvrir={onOuvrir} /></h4>
-            <div className="font-mono text-xs text-base-content/60 truncate" title={l.client.client_id}>{l.client.client_id}</div>
+            <h4 className="font-semibold leading-tight truncate" title={l.client.client_id}><OuvrirPanneau nom={sys ? l.client.client_id : (l.client.nom || l.client.client_id)} id={l.client.client_id} onOuvrir={onOuvrir} /></h4>
+            <div className="font-mono text-xs text-base-content/60 truncate" title={l.client.client_id}>{sys ? `${l.client.client_id} · ${l.client.realm}` : l.client.client_id}</div>
           </div>
           {sys && <Lock size={15} className="text-base-content/50 mt-1 shrink-0" aria-label="Protégé : lecture seule" />}
         </div>

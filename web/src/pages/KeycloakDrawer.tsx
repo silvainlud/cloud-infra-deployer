@@ -73,9 +73,9 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
         <header className="keycloak-drawer-entete">
           <div className="grid place-items-center size-12 shrink-0 rounded-2xl bg-base-200 ring-1 ring-base-300" aria-hidden><IconeClient l={l} taille={26} /></div>
           <div className="min-w-0 flex-1">
-            <h2 id={titre} className="text-lg font-bold leading-tight truncate">{l.client.nom || l.client.client_id}</h2>
+            <h2 id={titre} className="text-lg font-bold leading-tight truncate">{famille === "systeme" ? l.client.client_id : (l.client.nom || l.client.client_id)}</h2>
             <p className="font-mono text-xs text-base-content/60 truncate">{l.client.client_id} · {l.client.realm}</p>
-            <div className="mt-1.5"><PastillesClient l={l} /></div>
+            {famille !== "systeme" && <div className="mt-1.5"><PastillesClient l={l} /></div>}
           </div>
           <button type="button" className="btn btn-ghost btn-sm btn-square" aria-label="Fermer le panneau" onClick={() => ref.current?.close()} data-testid="drawer-fermer"><X size={18} /></button>
         </header>
@@ -88,15 +88,17 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
               : <p className="text-xs text-base-content/60">Aucune ressource liée.</p>}
           </Bloc>
           <Bloc titre="Identité" Icone={Fingerprint} ton="primary">
-            <ul className="flex flex-wrap gap-1.5"><Valeur k="client" v={l.client.client_id} /><Valeur k="realm" v={l.client.realm} />{l.client.nom && <Valeur k="nom" v={l.client.nom} />}<Valeur k="uuid" v={l.client.uuid} /></ul>
+            <ul className="flex flex-wrap gap-1.5"><Valeur k="client" v={l.client.client_id} /><Valeur k="realm" v={l.client.realm} />{famille !== "systeme" && l.client.nom && <Valeur k="nom" v={l.client.nom} />}{famille !== "systeme" && <Valeur k="uuid" v={l.client.uuid} />}</ul>
           </Bloc>
-          <Bloc titre="Accès et flux" Icone={KeyRound} ton="info">
-            <ul className="flex flex-wrap gap-1.5"><Valeur k="protocole" v={l.client.protocole} /><Valeur k="type" v={l.client.bearer_only ? "bearer-only" : l.client.public ? "public" : "confidentiel"} /><Valeur k="état" v={l.client.actif ? "actif" : "désactivé"} /><Valeur k="compte de service" v={l.client.compte_de_service ? "oui" : "non"} /></ul>
-          </Bloc>
-          <Bloc titre={`Redirections (${l.client.redirections.length})`} Icone={Globe} ton="secondary">
-            {l.client.redirections.length ? <Redirections urls={l.client.redirections} tout /> : <p className="text-xs text-base-content/60">Aucune URL de redirection.</p>}
-          </Bloc>
-          <FicheLue realm={l.client.realm} clientId={l.client.client_id} />
+          {famille !== "systeme" && <>
+            <Bloc titre="Accès et flux" Icone={KeyRound} ton="info">
+              <ul className="flex flex-wrap gap-1.5"><Valeur k="protocole" v={l.client.protocole} /><Valeur k="type" v={l.client.bearer_only ? "bearer-only" : l.client.public ? "public" : "confidentiel"} /><Valeur k="état" v={l.client.actif ? "actif" : "désactivé"} /><Valeur k="compte de service" v={l.client.compte_de_service ? "oui" : "non"} /></ul>
+            </Bloc>
+            <Bloc titre={`Redirections (${l.client.redirections.length})`} Icone={Globe} ton="secondary">
+              {l.client.redirections.length ? <Redirections urls={l.client.redirections} tout /> : <p className="text-xs text-base-content/60">Aucune URL de redirection.</p>}
+            </Bloc>
+            <FicheLue realm={l.client.realm} clientId={l.client.client_id} />
+          </>}
           {etatVars === "chargement" && (l.ressource || (l.classe.classe === "gere" && l.classe.ressource)) && (
             <section className="keycloak-fiche-bloc" aria-busy="true" aria-live="polite" data-testid="variables-chargement">
               <h4><span className="keycloak-pastille keycloak-fiche-icone" data-ton="info" aria-hidden><Settings2 size={14} /></span>Variables injectées</h4>
