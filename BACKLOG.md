@@ -1,5 +1,4 @@
 - Ajouter une action pour déclencher un re-déploiement d'un cluster complet. Il faudra donc gérer une nouvelle github action et l'ajouté dans cloud-infra.
-- Dans une pipeline d'éxécution en cours d'éxécution  il fudarait pouvoir voire les logs en direct aisni que le workflow associé. Ce dernier devra évoluer end direct pour refléter l'état actuel de la pipeline et permettre une supervision en temps réel.
 - Il faut revoit les synthéses des pipeline car beaucoup de pipeline n'ont pas de synthése
 - revoir la dispoition et refond l'interface des pages de tâches afin d'améliorer la lisibilité et la navigation entre les différentes étapes et les logs associés.
 - Au démarge du deployer, il faudrait vérifier l'état des clusters et des membres afin de détecter rapidement les éventuels problèmes et d'alerter l'opérateur en conséquence.
