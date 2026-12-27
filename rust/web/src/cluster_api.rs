@@ -399,12 +399,56 @@ async fn un_cluster(
             })
         })
         .collect();
+    // Liens Coolify : adresse PUBLIQUE de l'équipe (`COOLIFY_<ÉQUIPE>_PUBLIC_URL`) seulement ; sans elle, pas de lien (l'adresse de l'API
+    // peut être interne et injoignable depuis le navigateur). La route d'une ressource n'est pas déductible sans ses identifiants de
+    // projet et d'environnement : le lien ouvre l'instance Coolify de l'équipe.
     let liens: BTreeMap<String, String> = st
         .operations
         .links
         .as_ref()
-        .map(|l| l.coolify.iter().cloned().collect())
+        .map(|l| {
+            l.coolify
+                .iter()
+                .filter_map(|(equipe, _)| {
+                    let u = (cw.env)(&format!("COOLIFY_{equipe}_PUBLIC_URL"))?;
+                    crate::run_links::origin(&u).map(|o| (equipe.clone(), o))
+                })
+                .collect()
+        })
         .unwrap_or_default();
+    // Chaque ressource de la définition, avec sa liaison (équipe, uuid, type) et son lien : relie groupes et ressources sans lire Coolify.
+    let liaisons = cw.service.liaisons(&nom).await;
+    let mut ressources = BTreeMap::new();
+    for (mid, m) in &def.membres {
+        for r in &m.ressources {
+            let l = liaisons.get(&r.stack);
+            let equipe = l.map(|l| l.equipe.to_uppercase());
+            let equipe = equipe.map(|e| {
+                if e == "PROJET" {
+                    "PROJECT".to_string()
+                } else {
+                    e
+                }
+            });
+            let lien = equipe.as_ref().and_then(|e| liens.get(e)).cloned();
+            let (motif, variable) = match (&l, &equipe, &lien) {
+                (None, _, _) => (Some("sans liaison Coolify (.coolify.yaml)"), None),
+                (_, Some(e), None) => (
+                    Some("URL publique de Coolify non configurée"),
+                    Some(format!("COOLIFY_{e}_PUBLIC_URL")),
+                ),
+                _ => (None, None),
+            };
+            ressources.insert(
+                r.stack.clone(),
+                json!({
+                    "membre": mid, "serveur": r.stack.split('/').next().unwrap_or(""),
+                    "uuid": l.map(|l| l.uuid.clone()), "equipe": equipe, "type": l.map(|l| l.kind.clone()),
+                    "lien": lien, "motif_sans_lien": motif, "variable_url": variable,
+                }),
+            );
+        }
+    }
     Ok(Json(json!({
         "definition": resume_definition(def),
         "etat": cw.service.dernier(&nom),
@@ -414,6 +458,7 @@ async fn un_cluster(
         "surveillance": cw.service.surveillance(&nom),
         "derniers": derniers,
         "liens_coolify": liens,
+        "ressources": ressources,
     })))
 }
 

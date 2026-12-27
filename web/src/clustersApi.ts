@@ -8,6 +8,8 @@ export type ControleEvalue = { libelle: string } & EtatControle;
 export interface EtatMembreCluster { controles: ControleEvalue[]; groupe: ControleEvalue | null; version: string | null; commit: string | null }
 export interface RessourceMembre { stack: string; role: string; groupe: string | null; uuid: string | null; equipe: string | null; statut: string }
 export interface MembreCluster { id: string; titre: string; sain: boolean; injoignable: boolean; etat: EtatMembreCluster; ressources: RessourceMembre[] }
+/** Ressource de la définition, avec sa liaison Coolify ; `lien` est absent sans URL publique configurée (motif_sans_lien dit pourquoi). */
+export interface RessourceLiee { membre: string; serveur: string; uuid: string | null; equipe: string | null; type: string | null; lien: string | null; motif_sans_lien: string | null; variable_url: string | null }
 export interface EnOperationCluster { run_id: string; depuis: string; groupes_optionnels: string[] }
 export interface GroupeOptionnelCluster { id: string; titre: string; description: string | null; ressources: Record<string, string[]>; impact: boolean }
 export interface DerniereOperationCluster { run_id: string; statut: string; acteur: string; debut: string; resume: string }
@@ -37,7 +39,7 @@ export interface SurveillanceCluster {
 }
 export interface DetailCluster {
   definition: DefinitionCluster; etat: VueCluster | null; mode_ecriture: ModeEcritureCluster; peut_lancer: boolean;
-  en_operation: EnOperationCluster | null; surveillance: SurveillanceCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>;
+  en_operation: EnOperationCluster | null; surveillance: SurveillanceCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>; ressources: Record<string, RessourceLiee>;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

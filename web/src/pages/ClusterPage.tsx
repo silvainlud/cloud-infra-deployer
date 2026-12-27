@@ -1,10 +1,10 @@
 // Page d'un cluster : une carte par membre (ressources, contrôles, version), état global, dernières opérations, accès à l'assistant.
 // Les boutons d'action sont des liens vers l'assistant pleine page ; ils sont désactivés avec leur explication quand ils sont refusés.
-import { AlertTriangle, CheckCircle2, CircleHelp, Loader2, RefreshCw, RotateCw, Server, XCircle } from "lucide-react";
+import { AlertTriangle, Box, CheckCircle2, CircleHelp, Database, ExternalLink, Layers, Loader2, RefreshCw, RotateCw, Server, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Boxes } from "lucide-react";
-import { ETAT_GLOBAL, MODE_ECRITURE, clustersApi, type ControleEvalue, type DetailCluster, type MembreCluster, type SurveillanceCluster } from "../clustersApi";
+import { ETAT_GLOBAL, MODE_ECRITURE, clustersApi, type ControleEvalue, type DetailCluster, type MembreCluster, type RessourceLiee, type SurveillanceCluster } from "../clustersApi";
 import { fmtDate, fmtTime } from "../format";
 import { useAsync } from "../hooks";
 import { useFilAriane } from "../components/FilAriane";
@@ -24,7 +24,7 @@ function Controle({ c }: { c: ControleEvalue }) {
   );
 }
 
-function CarteMembre({ m, liens }: { m: MembreCluster; liens: Record<string, string> }) {
+function CarteMembre({ m, res }: { m: MembreCluster; res: Record<string, RessourceLiee> }) {
   const ton = m.sain ? "ui-ok" : m.injoignable ? "ui-examiner" : "ui-erreur";
   return (
     <article className={`card bg-base-100 border border-base-300 ui-carte ui-statique ui-entree ${ton}`} data-membre={m.id}>
@@ -40,7 +40,7 @@ function CarteMembre({ m, liens }: { m: MembreCluster; liens: Record<string, str
         {m.ressources.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {m.ressources.map((r) => {
-              const url = r.uuid ? liens[r.uuid] : undefined;
+              const url = res[r.stack]?.lien ?? undefined;
               const contenu = <>{r.stack}{r.groupe ? ` (groupe ${r.groupe})` : ""} · {r.statut}</>;
               return url
                 ? <a key={r.stack} className="ui-pastille cursor-pointer" data-ton="neutre" href={url} target="_blank" rel="noreferrer">{contenu}</a>
@@ -51,6 +51,77 @@ function CarteMembre({ m, liens }: { m: MembreCluster; liens: Record<string, str
         {(m.etat.version || m.etat.commit) && <p className="text-xs text-base-content/60">{m.etat.version && <>version {m.etat.version}</>}{m.etat.commit && <> · commit {m.etat.commit.slice(0, 8)}</>}</p>}
       </div>
     </article>
+  );
+}
+
+/** Une ressource : icône selon son rôle, nom de la stack, serveur, lien vers Coolify ou motif clair de son absence. */
+function LigneRessource({ stack, role, impact, r }: { stack: string; role: string; impact?: string | null; r?: RessourceLiee }) {
+  const Icone = role === "donnees" ? Database : Box;
+  const nom = stack.split("/").slice(1).join("/") || stack;
+  return (
+    <li className="flex items-start gap-2 text-sm" data-ressource={stack}>
+      <Icone size={15} className="mt-0.5 shrink-0 text-base-content/60" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium break-words">{nom}</span>
+        <span className="text-base-content/60"> · {r?.serveur ?? stack.split("/")[0]}{r?.equipe ? ` · équipe ${r.equipe.toLowerCase()}` : ""}</span>
+        {impact && <span className="ml-1"><PastilleUi ton="bad">Impact : {impact}</PastilleUi></span>}
+        <br />
+        {r?.lien
+          ? <a className="link inline-flex items-center gap-1 text-xs" href={r.lien} target="_blank" rel="noreferrer">Ouvrir dans Coolify <ExternalLink size={11} aria-hidden /></a>
+          : <span className="text-xs text-base-content/60" data-testid="sans-lien">Pas de lien Coolify : {r?.motif_sans_lien ?? "ressource inconnue de la liaison"}{r?.variable_url ? ` (${r.variable_url})` : ""}</span>}
+      </span>
+    </li>
+  );
+}
+
+/** Ressources de base et groupes optionnels, avec leurs ressources par membre : montre ce qu'un redémarrage touche par défaut et ce qu'un groupe ajoute. */
+function Groupes({ d }: { d: DetailCluster }) {
+  const def = d.definition;
+  const membres = Object.entries(def.membres);
+  const groupes = Object.entries(def.groupes_optionnels ?? {});
+  const parMembre = (filtre: (g: string | null | undefined) => boolean) => membres
+    .map(([id, m]) => ({ id, titre: m.titre || id, rs: m.ressources.filter((r) => filtre(r.groupe)) }))
+    .filter((x) => x.rs.length > 0);
+  const Bloc = ({ blocs }: { blocs: ReturnType<typeof parMembre> }) => (
+    <div className="space-y-2">
+      {blocs.map((b) => (
+        <div key={b.id}>
+          <p className="text-xs font-medium uppercase tracking-wide text-base-content/60">{b.titre}</p>
+          <ul className="space-y-1.5">{b.rs.map((r) => <LigneRessource key={r.stack} stack={r.stack} role={r.role} impact={r.impact} r={d.ressources?.[r.stack]} />)}</ul>
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <section className="space-y-3" aria-label="Ressources et groupes optionnels" data-testid="groupes-cluster">
+      <h2 className="text-lg font-semibold">Ressources et groupes optionnels</h2>
+      <p className="text-sm text-base-content/70">Un redémarrage touche les ressources de base de chaque membre. Les groupes optionnels sont exclus par défaut : ils sont ajoutés à la demande, à chaque opération.</p>
+      <div className="grid gap-4 md:grid-cols-2">
+        <article className="card bg-base-100 border border-base-300 ui-carte ui-statique ui-ok" data-groupe="base">
+          <div className="card-body gap-3 p-4">
+            <div className="flex items-start justify-between gap-2"><h3 className="font-semibold flex items-center gap-2"><Layers size={16} className="text-base-content/60" />Ressources de base</h3><PastilleUi ton="ok">Toujours incluses</PastilleUi></div>
+            <Bloc blocs={parMembre((g) => !g)} />
+          </div>
+        </article>
+        {groupes.map(([id, g]) => {
+          const blocs = parMembre((x) => x === id);
+          const impact = blocs.some((b) => b.rs.some((r) => r.impact));
+          return (
+            <article key={id} className={`card bg-base-100 border border-base-300 ui-carte ui-statique ${impact ? "ui-examiner" : "ui-neutre"}`} data-groupe={id}>
+              <div className="card-body gap-3 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <h3 className="font-semibold flex items-center gap-2 min-w-0"><Layers size={16} className="shrink-0 text-base-content/60" /><span className="truncate">{g.titre}</span></h3>
+                  <div className="flex shrink-0 gap-1.5">{impact && <PastilleUi ton="bad">Impact</PastilleUi>}<PastilleUi ton="neutre">Exclu par défaut</PastilleUi></div>
+                </div>
+                {g.description && <p className="text-sm text-base-content/70">{g.description}</p>}
+                <Bloc blocs={blocs} />
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {groupes.length === 0 && <p className="text-sm text-base-content/60" data-testid="aucun-groupe">Ce cluster ne déclare aucun groupe optionnel.</p>}
+    </section>
   );
 }
 
@@ -161,9 +232,10 @@ export default function ClusterPage() {
       {e && (
         <section className="space-y-3" aria-label="Membres">
           <h2 className="text-lg font-semibold">Membres{e.taille_groupe !== null && <span className="text-sm font-normal text-base-content/60"> · groupe : {e.taille_groupe} nœud{e.taille_groupe > 1 ? "s" : ""}</span>}</h2>
-          <div className="grid gap-4 md:grid-cols-2">{e.membres.map((m) => <CarteMembre key={m.id} m={m} liens={d.liens_coolify} />)}</div>
+          <div className="grid gap-4 md:grid-cols-2">{e.membres.map((m) => <CarteMembre key={m.id} m={m} res={d.ressources ?? {}} />)}</div>
         </section>
       )}
+      <Groupes d={d} />
       {d.surveillance && <Surveillance s={d.surveillance} />}
       <section className="space-y-3" aria-label="Dernières opérations">
         <h2 className="text-lg font-semibold">Dernières opérations</h2>

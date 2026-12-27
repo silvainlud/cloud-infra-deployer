@@ -420,6 +420,14 @@ impl ClusterService {
         impact || n >= def.seuils.operations_par_jour as usize
     }
 
+    /// Liaisons Coolify (équipe, uuid, type) des stacks d'un cluster, lues dans le dépôt : sans appel à Coolify.
+    pub async fn liaisons(&self, nom: &str) -> BTreeMap<String, Liaison> {
+        match self.definition(nom) {
+            Some(def) => self.depot.liaisons(&def).await,
+            None => BTreeMap::new(),
+        }
+    }
+
     /// Lit l'état d'un cluster (lecture seule) et le garde pour les pages.
     pub async fn lire(&self, nom: &str) -> Result<VueCluster, AppError> {
         let lus = self.rafraichir().await;

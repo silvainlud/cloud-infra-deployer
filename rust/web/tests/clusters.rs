@@ -720,6 +720,13 @@ async fn groupes_optionnels_exposes_par_l_api_et_valides_a_l_admission() {
         v["definition"]["membres"]["data2"]["ressources"][1]["groupe"],
         "database"
     );
+    // Chaque ressource est reliée à son membre, son serveur et sa liaison ; sans URL publique configurée, pas de lien et un motif clair.
+    let r = &v["ressources"]["data2/keycloak/database"];
+    assert_eq!(r["membre"], "data2", "{v}");
+    assert_eq!(r["serveur"], "data2");
+    assert!(r["uuid"].is_string(), "{r}");
+    assert!(r["lien"].is_null(), "{r}");
+    assert!(r["motif_sans_lien"].is_string(), "{r}");
     // Un groupe inconnu est refusé avant la ligne d'exécution (422) ; un groupe déclaré est admis.
     let (s, v) = soumettre(
         &e,
