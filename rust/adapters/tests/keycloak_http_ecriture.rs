@@ -58,10 +58,22 @@ async fn composites(Path((_, id)): Path<(String, String)>) -> axum::response::Re
     ]))
     .into_response()
 }
-async fn compte_service() -> Json<Value> {
-    Json(json!({"id": "sa-user-1", "username": "service-account-dozzle"}))
+async fn compte_service(Path((_, id)): Path<(String, String)>) -> Json<Value> {
+    let uid = if id == "refus-123" {
+        "sa-refuse"
+    } else {
+        "sa-user-1"
+    };
+    Json(json!({"id": uid, "username": "service-account-dozzle"}))
 }
-async fn mappings() -> Json<Value> {
+async fn mappings(Path((_, id)): Path<(String, String)>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if id == "sa-refuse" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    mappings_ok().await.into_response()
+}
+async fn mappings_ok() -> Json<Value> {
     Json(json!({
         "realmMappings": [{"name": "default-roles-silvain"}],
         "clientMappings": {"realm-management": {"client": "realm-management", "mappings": [{"name": "view-clients"}]}, "mon-api": {"client": "mon-api", "mappings": [{"name": "lecteur"}]}}
@@ -278,4 +290,24 @@ async fn le_detail_lit_le_client_et_ses_roles_sans_jamais_garder_le_secret() {
         .iter()
         .any(|r| r.client_role() == Some(("mon-api".into(), "lecteur".into()))));
     assert!(kc.detail("Silvain.Eu", "../x").await.is_err());
+}
+
+#[tokio::test]
+async fn un_403_sur_les_role_mappings_donne_une_raison_precise() {
+    use deployer_application::keycloak::KeycloakReader;
+    let (kc, _) = demarrer().await;
+    let d = kc.detail("Silvain.Eu", "refus-123").await.unwrap().unwrap();
+    assert!(d.roles_compte_service.is_none());
+    let m = d
+        .non_lus
+        .iter()
+        .find(|m| m.contains("compte de service"))
+        .expect("raison");
+    assert!(
+        m.contains("role-mappings")
+            && m.contains("403")
+            && m.contains("`view-users`")
+            && m.contains("KEYCLOAK-ACCES.md"),
+        "{m}"
+    );
 }

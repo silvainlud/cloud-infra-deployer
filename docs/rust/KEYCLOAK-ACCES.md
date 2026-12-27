@@ -83,3 +83,18 @@ L'audience dépend de l'URL frontend (`KC_HOSTNAME`) : le jeton et l'appel doive
 ## « Full scope allowed »
 
 Keycloak avertit que « Full scope allowed » est déprécié. Pour le désactiver sur `deployer-acces` : *Client scopes → deployer-acces-dedicated → Scope* → désactiver « Full scope allowed », puis y assigner explicitement les rôles `realm-management` utiles (`view-clients` en P0 ; `manage-clients` en P1). Sans cette assignation, le jeton perd ses rôles et l'API Admin répond 403. À faire seulement après avoir validé l'accès avec `kc-admin-api`.
+
+## Rôles du compte de service (optionnel)
+
+« Lier » lit, en lecture seule, les rôles du compte de service d'un client (realm et clients). Appels effectués, et rôle `realm-management` demandé par l'API Admin de Keycloak pour chacun (à confirmer sur votre version) :
+
+| Appel | Rôle requis |
+|---|---|
+| `GET /admin/realms/{realm}/clients/{uuid}/service-account-user` | `view-clients` (déjà accordé) |
+| `GET /admin/realms/{realm}/users/{id}/role-mappings` | `view-users` |
+
+Ensemble minimal pour cette lecture : `view-clients` + **`view-users`**, ajouté à `deployer-acces` dans chaque realm concerné, en lecture seule. Aucun rôle d'écriture n'est nécessaire. `view-realm` n'est pas demandé par ces deux appels.
+
+Sans `view-users`, la lecture est simplement marquée « non lue » dans le rapport de reprise, avec l'appel en échec, le statut HTTP (403, 404…) et le rôle manquant : le reste de la liaison n'est pas bloqué.
+
+Ces rôles (`view-users`, `view-clients`, `manage-clients`…) restent **hors périmètre du deployer** : il ne les crée, ne les modifie, ne les supprime et ne les affecte jamais (voir `KEYCLOAK-CLIENTS.md` §5.1 bis). C'est à vous de les accorder dans Keycloak.
