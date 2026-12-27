@@ -35,7 +35,7 @@ pub enum LienError {
     AExaminer(String),
     #[error("client déjà déclaré dans le DÉPÔT ({0}) : modifier ce fichier (ou le retirer) plutôt que d'en ajouter une seconde déclaration")]
     DejaDeclare(String),
-    #[error("client déjà au BROUILLON dans {fichier} (ajouté par {par} le {le}) : retirez ce brouillon (bouton « Retirer le brouillon » ou page de validation du brouillon) puis recommencez")]
+    #[error("client déjà au BROUILLON dans {fichier} (ajouté par {par} le {le}) : retirez ce brouillon (bouton « Retirer le brouillon de ce fichier », ou « Valider le brouillon » dans la barre en bas de la page Keycloak) puis recommencez")]
     DejaAuBrouillon {
         fichier: String,
         par: String,

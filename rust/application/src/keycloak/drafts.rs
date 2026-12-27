@@ -68,7 +68,7 @@ impl KeycloakLinkDrafts {
                 // Le brouillon doit encore partir du texte actuel du dépôt, sinon il est obsolète : à retirer d'abord.
                 if d.base != prep.base {
                     return Err(LienError::FichierNonModifiable(format!(
-                        "{} a changé dans le dépôt depuis le brouillon : retirez le brouillon de ce fichier puis recommencez",
+                        "{} a changé dans le dépôt depuis le brouillon : retirez ce brouillon (bouton « Retirer le brouillon de ce fichier », ou « Valider le brouillon » dans la barre en bas de la page Keycloak) puis recommencez",
                         prep.fichier
                     )));
                 }
@@ -183,7 +183,7 @@ impl KeycloakLinkDrafts {
         if let Some(b) = base_brouillon {
             if b != prep.base {
                 return Err(LienError::FichierNonModifiable(format!(
-                    "{fichier} a changé dans le dépôt depuis le brouillon : retirez le brouillon de ce fichier puis recommencez"
+                    "{fichier} a changé dans le dépôt depuis le brouillon : retirez ce brouillon (bouton « Retirer le brouillon de ce fichier », ou « Valider le brouillon » dans la barre en bas de la page Keycloak) puis recommencez"
                 )));
             }
         }
