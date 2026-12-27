@@ -33,8 +33,9 @@ clients Keycloak (`KEYCLOAK-CLIENTS.md`).
 2. **Un cluster = une définition déclarative** dans le dépôt cloud-infra (§6), validée, jamais saisie dans l'interface. Pas de script, pas de commande libre :
    uniquement des **types de contrôle** prédéfinis (§7). Un nouveau cluster qui a besoin d'un type de contrôle inexistant demande une évolution du deployer,
    pas une porte dérobée dans le YAML.
-3. **Interface seulement** (`Audience::Interface`, défaut du trait `Pipeline`) : le routeur exposé à GitHub (8081) ne connaît pas ces pipelines. Aucune
-   action GitHub, aucun déclenchement par push.
+3. **Interface, plus une Action GitHub pour le redémarrage seulement** : `cluster-lecture` et `cluster-redemarrage` sont d'audience interface (le routeur
+   exposé à GitHub (8081) ne les connaît pas). Le redémarrage d'un cluster complet est aussi lançable par l'Action `actions/cluster` (§6.4), par une
+   pipeline distincte d'audience GitHub (`cluster-redemarrage-github`). Aucun déclenchement par push.
 4. **Droits déclarés par la définition**, bornés par le deployer (§4) : une définition peut **durcir** (rôle plus élevé, validation supplémentaire) mais
    jamais **assouplir** le plancher du deployer.
 5. **Une opération d'écriture à la fois par cluster**, et des **familles d'exclusion** entre clusters et autres tâches (§9).
@@ -56,7 +57,7 @@ Coolify 4.7.13 (méthode, réponse, suivi) est **à vérifier** : le port (§12)
 
 Plancher du deployer (non modifiable par une définition) :
 
-- **Réseau** : interface derrière le VPN Headscale (`deploy.project.silvain.eu`, domaine `private-app`), puis OIDC Keycloak ; aucune écoute GitHub.
+- **Réseau** : interface derrière le VPN Headscale (`deploy.project.silvain.eu`, domaine `private-app`), puis OIDC Keycloak ; aucune écoute GitHub sauf `cluster-redemarrage-github` (§6.4).
 - **Rôle** : **administrateur** pour lancer (le rôle lecteur voit l'état seulement). Pour Keycloak, « administrateur » = `deployer-keycloak-admin` ; pour
   un autre cluster, le groupe est celui que la définition nomme (`droits.lancer: [groupe, …]`), **qui doit être inclus dans les groupes administrateurs du
   deployer ou dans une liste déclarée côté Coolify** (variable `DEPLOYER_CLUSTER_<NOM>_ADMIN_GROUPS`) : un nom de groupe écrit dans le dépôt ne suffit
@@ -107,6 +108,8 @@ max_indisponibles: 1                   # membres simultanément hors service (>=
 droits: { lancer: [<groupe>], lire: [<groupe>] }   # durcissement seulement (§4)
 dependance_du_deployer: false          # vrai si le cluster authentifie ou héberge le deployer (§10)
 exclusions: [<famille>, …]             # familles d'exclusion partagées (§9)
+github:                                # facultatif : workflows GitHub autorisés à lancer le redémarrage (§6.4)
+  { depots: [<org/depot>], refs: [refs/heads/main], environnements: [<env>], workflows: [".github/workflows/x.yml@refs/heads/main"] }
 
 membres:                               # l'ordre n'est PAS ici : il vient de `ordre`
   <id>:
@@ -142,9 +145,21 @@ inconnu, ou sans ressource chez les membres sélectionnés (réparation d'un seu
 `impact: ecriture` (ou `service`), permis seulement sur une ressource de groupe, déclare qu'agir dessus **coupe une fonction du cluster** (ex. la base
 primaire coupe les écritures) : l'assistant l'affiche, et la validation supplémentaire (§4) devient obligatoire dès qu'un groupe à impact est inclus.
 
-Seule l'interface du deployer les propose : la pipeline n'est pas exposée à GitHub, et aucune GitHub Action ne passe de groupes (elles les excluraient
-toujours). Le groupe est consigné dans l'audit (« groupes optionnels : … »), le résultat de la tâche (`groupes_optionnels`), le bandeau « opération en
+L'assistant de l'interface et l'Action GitHub (§6.4) les proposent : **c'est à l'appelant de décider** s'ils sont nécessaires. Le groupe est consigné dans l'audit (« groupes optionnels : … »), le résultat de la tâche (`groupes_optionnels`), le bandeau « opération en
 cours » de la page du cluster, et repris par « Reprendre ».
+
+### 6.4 Action GitHub : redémarrer un cluster complet
+
+L'Action composite `actions/cluster` (workflow appelant `redemarrer-cluster.yml` dans cloud-infra, `workflow_dispatch`, runner `ubuntu-latest`, **sans runner
+dédié**) crée la tâche `cluster-redemarrage-github` sur la gateway, la suit jusqu'à sa fin, écrit dans le résumé le lien vers la page du run du deployer
+(identifiant du run en premier) et échoue si l'opération échoue. Entrées : `cluster`, `groupes_optionnels` (liste, vide = aucun), `confirmer`, `apercu`,
+`delai`. C'est le même service que l'interface : mêmes membres, même ordre, mêmes contrôles et mêmes conflits.
+
+Authentification : **jeton OIDC GitHub** comme les autres actions (aucun secret). Le jeton est comparé à la liste blanche exacte du bloc `github` de la
+définition du cluster (`depots`, `refs`, `environnements`, `workflows` sous la forme `.github/workflows/x.yml@refs/heads/main`, sans joker) ; un cluster
+sans bloc `github` n'est pas lançable depuis GitHub, et le refus ne dit rien de la liste. Garde-fous conservés : `DEPLOYER_CLUSTER_MODE=ecriture` (hors
+aperçu) et **confirmation forte toujours exigée** (`confirmer: true` ; `confirmation_forte` côté API), à la place du mot à retaper et de la ré-authentification,
+propres à l'interface. Non repris par l'Action : réparation d'un seul membre (`membres`) et reprise (`reprise_de`), réservées à l'interface.
 
 ## 7. Contrôles : types prédéfinis
 
@@ -363,8 +378,8 @@ Tout s'écrit sur doublures d'abord ; rien n'est vérifié contre le vrai Coolif
 - **Adaptateurs** : `HttpCoolifyCluster` et `HttpControles` contre un faux serveur HTTP (méthode des tests `keycloak_http*.rs`) : chemins, méthodes, formes de
   réponse de Coolify 4.7.13 (une fois relevées), délais, redirections non suivies, **non-fuite du jeton**.
 - **Web** : admission (lecteur et opérateur refusés pour le redémarrage, administrateur accepté ; lecteur accepté en lecture ; groupe d'une définition non
-  reconnu côté Coolify refusé), modes `off`/`lecture`, ré-authentification périmée, confirmation fausse, seuil quotidien, pipelines **absentes** de l'écoute
-  GitHub, `409 en_conflit`, chaîne d'audit vérifiée après une exécution complète et après un échec.
+  reconnu côté Coolify refusé), modes `off`/`lecture`, ré-authentification périmée, confirmation fausse, seuil quotidien, pipelines d'interface **absentes** de l'écoute
+  GitHub (seule `cluster-redemarrage-github` y est lançable, liste blanche, mode, confirmation forte), `409 en_conflit`, chaîne d'audit vérifiée après une exécution complète et après un échec.
 - **À jouer à la main** : premier redémarrage réel en `ecriture`, limité au membre **secondaire** du cluster Keycloak (`membres: [project]`,
   `redemarrer`, sans groupe optionnel) pendant que l'autre porte le service ; puis un cycle complet. Les tests Playwright ne sont pas relancés par cette spec
   (consigne de l'utilisateur).

@@ -75,6 +75,13 @@ class H(BaseHTTPRequestHandler):
                 if code == 202:
                     return accepter(pref, ident)
                 return self.rep(code, {"code": "entrees_invalides", "message": "plan refusé"})
+        if pipeline == "cluster-redemarrage-github":
+            if compteur("cluster_busy") < int(lire("cluster_busy", "0")):
+                return self.rep(409, {"code": "deja_en_cours", "message": "occupée"})
+            code = int(lire("cluster_post_code", "202"))
+            if code == 202:
+                return accepter("cluster", "tk-cl1")
+            return self.rep(code, {"code": "non_autorise", "message": "non autorisé"})
         if pipeline in ("traefik-synchronisation", "traefik-proxy"):
             code = int(lire("traefik_post_code", "202"))
             if code == 202:
@@ -106,6 +113,12 @@ class H(BaseHTTPRequestHandler):
             return self.fini(lire("sauv_reponse.json", '{"id":"sv1","etat":"reussi","rapport":{"dry_run":true,"elements":[]}}'))
         if p == "/api/tasks/tk-cr1/result":
             return self.fini(lire("crons_reponse.json", '{"id":"cr1","etat":"reussi","dry_run":true,"rapport":{"dry_run":true,"ressource":"riftbound-batch","elements":[]}}'))
+        if p == "/api/tasks/tk-cl1/result":
+            lst = lire("cluster_statuts.txt", "termine").split()
+            st = lst[min(compteur("cluster_statuts.txt"), len(lst) - 1)]
+            if st == "en_cours":
+                return self.rep(202, {"id": "tk-cl1", "statut": "running", "termine": False, "resume": None, "resultat": None})
+            return self.rep(200, brut=lire("cluster_reponse.json", '{"id":"tk-cl1","statut":"succeeded","termine":true,"resume":"redémarré project → data2","resultat":{"cluster":"keycloak","apercu":false,"groupes_optionnels":[],"membres":[{"id":"project","etat":"redémarré"},{"id":"data2","etat":"redémarré"}]}}').encode())
         if p in ("/api/tasks/tk-tr1/result", "/api/tasks/tk-tp1/result"):
             return self.fini(lire("traefik_reponse.json", '{"id":"tr1","etat":"reussi","cibles":{}}'))
         if p.startswith("/repos/") and p.count("/") == 3:

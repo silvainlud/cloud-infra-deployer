@@ -304,9 +304,15 @@ fn redemarrer(extra: Value) -> Value {
 const LONG: Duration = Duration::from_secs(600);
 
 #[tokio::test]
-async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_de_cluster() {
+async fn l_ecoute_github_ne_lance_que_le_redemarrage_autorise_par_la_definition() {
     let e = env(ModeEcriture::Ecriture, LONG, KEYCLOAK).await;
-    for p in ["cluster-lecture", "cluster-redemarrage"] {
+    // Lecture et redémarrage d'interface : inconnus de GitHub. L'Action (`cluster-redemarrage-github`) est refusée tant que la
+    // définition ne déclare pas le workflow dans son bloc `github` (les définitions de ce fichier n'en ont pas).
+    for p in [
+        "cluster-lecture",
+        "cluster-redemarrage",
+        "cluster-redemarrage-github",
+    ] {
         let (s, v) = envoyer(
             &e.gw,
             "POST",
@@ -322,7 +328,12 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_de_cluster() {
     }
     let (s, v) = envoyer(&e.gw, "GET", "/api/pipelines", (Some(TOKEN), None), None).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(!v.to_string().contains("cluster-"), "{v}");
+    let texte = v.to_string();
+    assert!(
+        !texte.contains("cluster-lecture") && !texte.contains("\"cluster-redemarrage\""),
+        "{v}"
+    );
+    assert!(texte.contains("cluster-redemarrage-github"), "{v}");
     for uri in [
         "/api/clusters",
         "/api/clusters/keycloak",

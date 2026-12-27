@@ -1,0 +1,68 @@
+name: Redémarrer un cluster (deployer)
+description: >
+  Redémarre un cluster complet (Keycloak…) membre par membre par la gateway du deployer et suit l'opération jusqu'à sa fin ; échoue si elle échoue.
+  L'appelant choisit les groupes optionnels à inclure (aucun par défaut : par exemple « database » ne se redémarre que si c'est nécessaire).
+  Authentification par le jeton OIDC GitHub : le workflow doit être déclaré dans le bloc `github` de la définition du cluster (dépôt, ref,
+  environnement, workflow exact). Aucun runner dédié : un runner GitHub standard suffit. Le mode d'écriture du deployer
+  (DEPLOYER_CLUSTER_MODE=ecriture) reste requis.
+inputs:
+  cluster:
+    description: Nom de la définition du cluster (ex. keycloak)
+    required: true
+  groupes_optionnels:
+    description: >
+      Groupes optionnels à inclure, séparés par des virgules ou des retours à la ligne (ex. « database »). Vide = aucun : seules les
+      ressources de base sont redémarrées. À l'appelant de décider si c'est nécessaire.
+    default: ''
+  confirmer:
+    description: "true = confirme le redémarrage d'un cluster complet (obligatoire, sauf aperçu)"
+    default: 'false'
+  apercu:
+    description: "true = plan et contrôles préalables seulement, aucune écriture dans Coolify"
+    default: 'false'
+  url_proxy:
+    description: URL de la gateway
+    default: https://api.deploy.project.silvain.eu
+  url_ui:
+    description: URL publique de l'interface du deployer (lien vers la page du run)
+    default: https://deploy.project.silvain.eu
+  audience:
+    description: Audience du jeton OIDC
+    default: deploy-gateway
+  delai:
+    description: Délai maximal total en secondes
+    default: '7200'
+  nom-artefact:
+    description: Nom de l'artefact du résumé (cluster-resume.md et .json), envoyé même en cas d'échec ; vide = pas d'envoi
+    default: 'cluster-resume'
+outputs:
+  id:
+    description: Identifiant du run du deployer
+    value: ${{ steps.cluster.outputs.id }}
+  summary-dir:
+    description: Dossier du résumé (cluster-resume.md et .json)
+    value: ${{ steps.cluster.outputs.summary-dir }}
+runs:
+  using: composite
+  steps:
+    - id: cluster
+      shell: bash
+      env:
+        CLUSTER: ${{ inputs.cluster }}
+        GROUPES: ${{ inputs.groupes_optionnels }}
+        CONFIRMER: ${{ inputs.confirmer }}
+        APERCU: ${{ inputs.apercu }}
+        URL_PROXY: ${{ inputs.url_proxy }}
+        DEP_URL_UI: ${{ inputs.url_ui }}
+        AUDIENCE: ${{ inputs.audience }}
+        DELAI: ${{ inputs.delai }}
+        SUMMARY_DIR: ${{ runner.temp }}/cluster-resume
+      run: ${{ github.action_path }}/../../scripts/cluster-redemarrage.sh
+    - name: Envoyer le résumé en artefact
+      if: ${{ always() && inputs.nom-artefact != '' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.nom-artefact }}
+        path: ${{ runner.temp }}/cluster-resume
+        if-no-files-found: ignore
+        retention-days: 30

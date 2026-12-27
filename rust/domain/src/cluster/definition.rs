@@ -44,6 +44,89 @@ pub struct GroupeOptionnel {
     pub description: Option<String>,
 }
 
+/// Liste blanche des workflows GitHub qui peuvent lancer le redémarrage de ce cluster (l'Action `actions/cluster`). Absente : aucun accès GitHub.
+/// Chaque revendication du jeton OIDC doit correspondre : dépôt, ref, environnement GitHub et workflow exact (`.github/workflows/x.yml@refs/heads/main`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccesGithub {
+    pub depots: Vec<String>,
+    pub refs: Vec<String>,
+    pub environnements: Vec<String>,
+    pub workflows: Vec<String>,
+}
+
+impl AccesGithub {
+    /// La raison du refus n'est destinée qu'au journal d'audit.
+    pub fn autoriser(&self, cl: &crate::deploy::Claims) -> Result<(), String> {
+        let a = |l: &[String], v: &str| l.iter().any(|x| x == v);
+        if !a(&self.depots, &cl.repository) {
+            return Err(format!("dépôt non autorisé : {}", cl.repository));
+        }
+        if !a(&self.refs, &cl.git_ref) {
+            return Err(format!("ref non autorisée : {}", cl.git_ref));
+        }
+        if !a(&self.environnements, &cl.environment) {
+            return Err(format!("environnement non autorisé : {}", cl.environment));
+        }
+        let prefixe = format!("{}/", cl.repository.to_lowercase());
+        let Some(suffixe) = cl
+            .job_workflow_ref
+            .to_lowercase()
+            .strip_prefix(&prefixe)
+            .map(String::from)
+        else {
+            return Err(format!(
+                "job_workflow_ref d'un autre dépôt : {}",
+                cl.job_workflow_ref
+            ));
+        };
+        if self.workflows.iter().any(|w| w.to_lowercase() == suffixe) {
+            Ok(())
+        } else {
+            Err(format!("workflow non autorisé : {}", cl.job_workflow_ref))
+        }
+    }
+
+    fn problemes(&self) -> Vec<String> {
+        let mut p = vec![];
+        for (nom, l) in [
+            ("depots", &self.depots),
+            ("refs", &self.refs),
+            ("environnements", &self.environnements),
+            ("workflows", &self.workflows),
+        ] {
+            if l.is_empty() {
+                p.push(format!(
+                    "github.{nom} : au moins une valeur (liste blanche exacte)"
+                ));
+            }
+            for v in l {
+                if v.is_empty()
+                    || v.contains('*')
+                    || v.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
+                    p.push(format!(
+                        "github.{nom} : valeur non admise ({v:?}), pas de joker"
+                    ));
+                }
+            }
+        }
+        for r in &self.refs {
+            if !r.starts_with("refs/") {
+                p.push(format!("github.refs : « refs/… » attendu ({r})"));
+            }
+        }
+        for w in &self.workflows {
+            if !w.starts_with(".github/workflows/") || !w.contains("@refs/") {
+                p.push(format!(
+                    "github.workflows : « .github/workflows/x.yml@refs/heads/main » attendu ({w})"
+                ));
+            }
+        }
+        p
+    }
+}
+
 /// Contrôle typé (liste fermée, §7) ; GET seulement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -253,6 +336,9 @@ pub struct Cluster {
     pub surveillance: Surveillance,
     #[serde(default)]
     pub compatibilite: Option<Compatibilite>,
+    /// Workflows GitHub autorisés à lancer le redémarrage (Action) ; absent : interface seulement.
+    #[serde(default)]
+    pub github: Option<AccesGithub>,
 }
 fn strategie_defaut() -> String {
     "glissante".into()
@@ -383,6 +469,9 @@ impl Cluster {
                 "strategie : « glissante » seule admise en version 1 ({})",
                 self.strategie
             ));
+        }
+        if let Some(g) = &self.github {
+            p.extend(g.problemes());
         }
         let n = self.membres.len();
         if n < 2 {

@@ -13,7 +13,8 @@ use deployer_adapters::{
     HttpControles, HttpCoolifyCluster, HttpCoolifyDeployer, SqliteDb, SqliteKcAudit,
 };
 use deployer_application::cluster::{
-    ClusterReadPipeline, ClusterRestartPipeline, ClusterService, ConfigCluster, Demande,
+    ClusterGithubPipeline, ClusterReadPipeline, ClusterRestartPipeline, ClusterService,
+    ConfigCluster, Demande,
 };
 use deployer_application::keycloak::AuditStore;
 use deployer_application::{PipelineRegistry, SystemClock};
@@ -153,6 +154,7 @@ pub fn register(registry: PipelineRegistry, c: &ClusterWeb) -> PipelineRegistry 
         .with(Arc::new(ClusterRestartPipeline {
             service: c.service.clone(),
         }))
+        .with(Arc::new(ClusterGithubPipeline::new(c.service.clone())))
 }
 
 fn actif(st: &Shared) -> Result<&Arc<ClusterWeb>, ApiError> {

@@ -9,7 +9,7 @@ mod surveillance;
 pub use fake::{
     CommandeMonde, ComportementMonde, FakeControles, FakeCoolifyCluster, FakeDepotClusters, Monde,
 };
-pub use pipelines::{ClusterReadPipeline, ClusterRestartPipeline};
+pub use pipelines::{ClusterGithubPipeline, ClusterReadPipeline, ClusterRestartPipeline};
 pub use ports::{ClustersLus, Controles, CoolifyCluster, DepotClusters, Liaison, StatutRessource};
 pub use service::{
     nom_etape, ClusterService, ConfigCluster, Demande, DerniereOperation, EnOperation, VueCluster,

@@ -299,3 +299,38 @@ fn groupes_optionnels_exclus_par_defaut_inclus_a_la_demande() {
         Err(RefusPlan::GroupeSansRessource("cache".into()))
     );
 }
+
+#[test]
+fn bloc_github_liste_blanche_exacte() {
+    let ok = Cluster::depuis_yaml("keycloak", KEYCLOAK, &[]).unwrap();
+    let g = ok.github.as_ref().expect("bloc github de l'exemple");
+    let mut cl = deployer_domain::deploy::Claims {
+        repository: "silvainlud/cloud-infra".into(),
+        git_ref: "refs/heads/main".into(),
+        environment: "production".into(),
+        job_workflow_ref:
+            "silvainlud/cloud-infra/.github/workflows/redemarrer-cluster.yml@refs/heads/main".into(),
+        ..Default::default()
+    };
+    assert!(g.autoriser(&cl).is_ok());
+    cl.job_workflow_ref =
+        "silvainlud/cloud-infra/.github/workflows/autre.yml@refs/heads/main".into();
+    assert!(g.autoriser(&cl).is_err());
+    cl.job_workflow_ref =
+        "autre/depot/.github/workflows/redemarrer-cluster.yml@refs/heads/main".into();
+    assert!(g.autoriser(&cl).is_err());
+    // Jokers, listes vides et chemins hors workflows refusés par la validation.
+    for (de, vers) in [
+        ("[silvainlud/cloud-infra]", "[silvainlud/*]"),
+        ("[production]", "[]"),
+        (
+            ".github/workflows/redemarrer-cluster.yml@refs/heads/main",
+            "scripts/x.sh",
+        ),
+    ] {
+        assert!(
+            Cluster::depuis_yaml("keycloak", &KEYCLOAK.replacen(de, vers, 1), &[]).is_err(),
+            "{de}"
+        );
+    }
+}

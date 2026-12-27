@@ -23,6 +23,11 @@ titre: Grappe de test
 max_indisponibles: 1
 droits: { lancer: [deployer-admins] }
 exclusions: [grappe]
+github:
+  depots: [silvainlud/cloud-infra]
+  refs: [refs/heads/main]
+  environnements: [production]
+  workflows: [".github/workflows/redemarrer-cluster.yml@refs/heads/main"]
 groupes_optionnels:
   database: { titre: Base de données, description: La base du membre a }
   redis: { titre: Cache Redis }
@@ -130,7 +135,8 @@ fn env(defs: Vec<Cluster>, mode: ModeEcriture, extra: Vec<Arc<dyn Pipeline>>) ->
         }))
         .with(Arc::new(ClusterRestartPipeline {
             service: svc.clone(),
-        }));
+        }))
+        .with(Arc::new(ClusterGithubPipeline::new(svc.clone())));
     for p in extra {
         reg = reg.with(p);
     }
@@ -1152,4 +1158,127 @@ async fn keycloak_groupe_database_exclu_par_defaut_impact_sur_la_primaire_seulem
     assert!(m[0]["impact"].is_null());
     assert_eq!(m[1]["id"], "data2");
     assert_eq!(m[1]["impact"], true);
+}
+
+fn claims_gh() -> deployer_domain::deploy::Claims {
+    deployer_domain::deploy::Claims {
+        repository: "silvainlud/cloud-infra".into(),
+        git_ref: "refs/heads/main".into(),
+        environment: "production".into(),
+        job_workflow_ref:
+            "silvainlud/cloud-infra/.github/workflows/redemarrer-cluster.yml@refs/heads/main".into(),
+        actor: "ludwig".into(),
+        ..Default::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn action_github_groupes_au_choix_de_l_appelant_liste_blanche_et_garde_fous() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    charger(&e).await;
+    let p = "cluster-redemarrage-github";
+    let envoyer = |cl, params| {
+        let runs = e.runs.clone();
+        async move { runs.submit_github(p, cl, params).await }
+    };
+    // Garde-fous : confirmation forte exigée, groupe inconnu refusé, workflow hors liste blanche refusé.
+    let sans = envoyer(claims_gh(), json!({"cluster": "grappe"})).await;
+    assert!(matches!(sans, Err(TaskError::Invalid(_))), "{sans:?}");
+    let inconnu = envoyer(
+        claims_gh(),
+        json!({"cluster": "grappe", "confirmation_forte": true, "groupes_optionnels": ["zzz"]}),
+    )
+    .await;
+    assert!(matches!(inconnu, Err(TaskError::Invalid(_))), "{inconnu:?}");
+    let mut autre = claims_gh();
+    autre.job_workflow_ref =
+        "silvainlud/cloud-infra/.github/workflows/autre.yml@refs/heads/main".into();
+    let refus = envoyer(
+        autre,
+        json!({"cluster": "grappe", "confirmation_forte": true}),
+    )
+    .await;
+    assert!(matches!(refus, Err(TaskError::Forbidden(_))), "{refus:?}");
+    // Une tâche d'interface ne peut pas lancer la pipeline GitHub.
+    let ui = e
+        .runs
+        .submit(
+            p,
+            Trigger {
+                kind: "manual".into(),
+                actor: "x".into(),
+            },
+            json!({"cluster": "grappe"}),
+        )
+        .await;
+    assert!(ui.is_err());
+    // Sans groupe : bases et caches ne sont pas touchés ; avec « redis » : inclus.
+    let id = envoyer(
+        claims_gh(),
+        json!({"cluster": "grappe", "confirmation_forte": true}),
+    )
+    .await
+    .unwrap();
+    let r = e
+        .runs
+        .wait_finished(&id, Duration::from_secs(36_000))
+        .await
+        .unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    assert!(!actions(&e)
+        .iter()
+        .any(|a| a.contains("redis") || a.contains("/db")));
+    let id = envoyer(
+        claims_gh(),
+        json!({"cluster": "grappe", "confirmation_forte": true, "groupes_optionnels": ["redis"]}),
+    )
+    .await
+    .unwrap();
+    let r = e
+        .runs
+        .wait_finished(&id, Duration::from_secs(36_000))
+        .await
+        .unwrap();
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    assert!(actions(&e).iter().any(|a| a.contains("redis")));
+    assert!(!actions(&e).iter().any(|a| a.contains("/db")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn action_github_refusee_hors_mode_ecriture_sans_liste_blanche() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    charger(&e).await;
+    let r = e
+        .runs
+        .submit_github(
+            "cluster-redemarrage-github",
+            claims_gh(),
+            json!({"cluster": "grappe", "confirmation_forte": true}),
+        )
+        .await;
+    assert!(matches!(r, Err(TaskError::Forbidden(_))), "{r:?}");
+    // L'aperçu reste permis en lecture.
+    assert!(e
+        .runs
+        .submit_github(
+            "cluster-redemarrage-github",
+            claims_gh(),
+            json!({"cluster": "grappe", "apercu": true})
+        )
+        .await
+        .is_ok());
+    // Définition sans bloc github : refus.
+    let sans = TROIS.replace("github:\n  depots: [silvainlud/cloud-infra]\n  refs: [refs/heads/main]\n  environnements: [production]\n  workflows: [\".github/workflows/redemarrer-cluster.yml@refs/heads/main\"]\n", "");
+    assert!(!sans.contains("github:"));
+    let e = env(vec![def("grappe", &sans)], ModeEcriture::Ecriture, vec![]);
+    charger(&e).await;
+    let r = e
+        .runs
+        .submit_github(
+            "cluster-redemarrage-github",
+            claims_gh(),
+            json!({"cluster": "grappe", "confirmation_forte": true}),
+        )
+        .await;
+    assert!(matches!(r, Err(TaskError::Forbidden(_))), "{r:?}");
 }

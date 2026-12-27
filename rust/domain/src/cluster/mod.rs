@@ -4,9 +4,9 @@ mod definition;
 mod plan;
 
 pub use definition::{
-    avec_hote, hote_sonde_admis, nom_valide, url_sonde_valide, Cluster, Compatibilite, Controle,
-    Delais, Droits, Groupe, GroupeOptionnel, Impact, JsonAttendu, Membre, Ressource, Role, Seuils,
-    Surveillance, OPERATIONS_PAR_JOUR_MAX,
+    avec_hote, hote_sonde_admis, nom_valide, url_sonde_valide, AccesGithub, Cluster, Compatibilite,
+    Controle, Delais, Droits, Groupe, GroupeOptionnel, Impact, JsonAttendu, Membre, Ressource,
+    Role, Seuils, Surveillance, OPERATIONS_PAR_JOUR_MAX,
 };
 pub use plan::{
     cle_exclusion, conflits_du_cluster, en_conflit, familles_de, planifier, ActionMembre,
@@ -18,6 +18,8 @@ pub use plan::{
 pub const PIPELINE_CLUSTER_LECTURE: &str = "cluster-lecture";
 /// Redémarrage ou redéploiement membre par membre (administrateur, ré-authentification, mode d'écriture).
 pub const PIPELINE_CLUSTER_REDEMARRAGE: &str = "cluster-redemarrage";
+/// Même opération, lancée par l'Action GitHub (audience GitHub) : liste blanche `github` de la définition, groupes optionnels au choix de l'appelant.
+pub const PIPELINE_CLUSTER_REDEMARRAGE_GITHUB: &str = "cluster-redemarrage-github";
 
 /// Mode d'écriture des clusters (`DEPLOYER_CLUSTER_MODE`, surchargeable par cluster, réglé dans Coolify, jamais dans le dépôt).
 pub use crate::keycloak::Mode as ModeEcriture;

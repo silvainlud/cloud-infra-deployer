@@ -2,13 +2,17 @@
 //! Toutes deux **interface seulement** : le routeur exposé à GitHub ne les connaît pas.
 
 use super::service::{ClusterService, Demande};
-use crate::pipelines::{parallel_key, validate_inputs, Pipeline, RunContext, StepOutcome};
+use crate::pipelines::{
+    parallel_key, validate_inputs, Audience, Pipeline, RunContext, StepOutcome,
+};
+use crate::runs::TaskError;
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::cluster::{
-    cle_exclusion, conflits_du_cluster, mot_de_confirmation, nom_valide, EtatGlobal,
-    PIPELINE_CLUSTER_LECTURE, PIPELINE_CLUSTER_REDEMARRAGE,
+    cle_exclusion, conflits_du_cluster, mot_de_confirmation, nom_valide, EtatGlobal, ModeEcriture,
+    PIPELINE_CLUSTER_LECTURE, PIPELINE_CLUSTER_REDEMARRAGE, PIPELINE_CLUSTER_REDEMARRAGE_GITHUB,
 };
+use deployer_domain::deploy::Claims;
 use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Severity};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -304,6 +308,152 @@ fn validate_inputs_cluster(p: &Value) -> Result<Value, Vec<String>> {
             v = json!({});
         }
         v[nom] = m;
+    }
+    Ok(v)
+}
+
+/// Redémarrage d'un cluster complet lancé par l'Action GitHub `actions/cluster`. Même opération que `cluster-redemarrage` (même service, même
+/// ordre, mêmes contrôles), mais d'audience GitHub : le jeton OIDC doit correspondre à la liste blanche `github` de la définition du cluster.
+/// L'appelant choisit les groupes optionnels. Pas de réparation d'un membre ni de reprise (interface seulement) ; mode d'écriture `ecriture`
+/// et `confirmation_forte: true` toujours exigés (hors aperçu) : un workflow ne peut pas lancer l'opération par mégarde.
+pub struct ClusterGithubPipeline {
+    pub service: Arc<ClusterService>,
+    pub interne: ClusterRestartPipeline,
+}
+
+impl ClusterGithubPipeline {
+    pub fn new(service: Arc<ClusterService>) -> Self {
+        Self {
+            interne: ClusterRestartPipeline {
+                service: service.clone(),
+            },
+            service,
+        }
+    }
+    fn inputs() -> Vec<InputSpec> {
+        vec![
+            InputSpec::new("cluster", "string", true, "Nom de la définition du cluster."),
+            InputSpec::new(
+                "groupes_optionnels",
+                "array",
+                false,
+                "Groupes optionnels à inclure (clés de la définition) ; aucun par défaut, à l'appelant de décider.",
+            ),
+            InputSpec::new(
+                "confirmation_forte",
+                "boolean",
+                false,
+                "Doit valoir true : le redémarrage d'un cluster complet est volontaire (sauf aperçu).",
+            ),
+            InputSpec::new("apercu", "boolean", false, "Plan et contrôles préalables, sans rien écrire."),
+        ]
+    }
+}
+
+#[async_trait]
+impl Pipeline for ClusterGithubPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: PIPELINE_CLUSTER_REDEMARRAGE_GITHUB.into(),
+            title: "Redémarrage d'un cluster (workflow GitHub)".into(),
+            description: "Redémarre un cluster complet, membre par membre, depuis un workflow GitHub autorisé par la définition du cluster (bloc `github`). Les groupes optionnels sont choisis par l'appelant.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: Self::inputs(),
+        }
+    }
+    fn audience(&self) -> Audience {
+        Audience::Github
+    }
+    fn admit(&self, claims: Option<&Claims>, params: &Value) -> Result<Value, TaskError> {
+        let cl = claims.ok_or_else(|| TaskError::Forbidden("jeton GitHub requis".into()))?;
+        let mut ok = validate_inputs_liste(params)?;
+        let nom = ok["cluster"].as_str().unwrap_or("").to_string();
+        let Some(def) = self.service.definition(&nom).filter(|_| nom_valide(&nom)) else {
+            return Err(TaskError::Invalid(vec![format!(
+                "cluster : {nom} inconnu (aucune définition valide)"
+            )]));
+        };
+        // Liste blanche de la définition : la raison reste dans les journaux, l'appelant ne reçoit que « non autorisé ».
+        if let Some(Err(raison)) = def
+            .github
+            .as_ref()
+            .map(|g| g.autoriser(cl))
+            .or(Some(Err("aucun accès GitHub déclaré".to_string())))
+        {
+            tracing::warn!(cluster = %nom, depot = %cl.repository, raison = %raison, "cluster : lancement GitHub refusé");
+            return Err(TaskError::Forbidden("non autorisé".into()));
+        }
+        let groupes: Vec<String> = ok["groupes_optionnels"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut pb = vec![];
+        for g in &groupes {
+            if !def.groupes_optionnels.contains_key(g) {
+                pb.push(format!("groupes_optionnels : groupe {g} inconnu"));
+            }
+        }
+        if !pb.is_empty() {
+            return Err(TaskError::Invalid(pb));
+        }
+        let apercu = ok.get("apercu").and_then(Value::as_bool) == Some(true);
+        if !apercu {
+            match self.service.config().mode_de(&nom) {
+                ModeEcriture::Ecriture => {}
+                m => {
+                    return Err(TaskError::Forbidden(format!(
+                        "mode {m:?} : le redémarrage est refusé (DEPLOYER_CLUSTER_MODE=ecriture requis)"
+                    )))
+                }
+            }
+            if ok.get("confirmation_forte").and_then(Value::as_bool) != Some(true) {
+                return Err(TaskError::Invalid(vec![
+                    "confirmation_forte : true requis pour redémarrer un cluster complet".into(),
+                ]));
+            }
+        }
+        // Entrées normalisées de l'opération (la confirmation par mot est celle de l'appelant autorisé, jamais d'un tiers).
+        ok["confirmation"] = json!(mot_de_confirmation());
+        Ok(ok)
+    }
+    fn concurrency_key(&self, p: &Value) -> String {
+        self.interne.concurrency_key(p)
+    }
+    fn conflicts_with(&self, p: &Value) -> Vec<String> {
+        self.interne.conflicts_with(p)
+    }
+    fn stored_params(&self, p: &Value) -> Value {
+        self.interne.stored_params(p)
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        self.interne.execute(ctx).await
+    }
+}
+
+fn validate_inputs_liste(p: &Value) -> Result<Value, TaskError> {
+    let mut copie = p.clone();
+    let liste = copie
+        .as_object_mut()
+        .and_then(|o| o.remove("groupes_optionnels"))
+        .filter(|v| !v.is_null());
+    let mut spec = ClusterGithubPipeline::inputs();
+    spec.retain(|i| i.name != "groupes_optionnels");
+    let mut v = validate_inputs(&spec, &copie).map_err(TaskError::Invalid)?;
+    if let Some(m) = liste {
+        let ok = m
+            .as_array()
+            .is_some_and(|a| a.len() <= 20 && a.iter().all(|x| x.as_str().is_some_and(nom_valide)));
+        if !ok {
+            return Err(TaskError::Invalid(vec![
+                "groupes_optionnels : liste de noms de groupes optionnels attendue".into(),
+            ]));
+        }
+        v["groupes_optionnels"] = m;
     }
     Ok(v)
 }
