@@ -65,7 +65,7 @@ function RetraitBrouillon({ message, onRetire }: { message: string; onRetire: ()
 }
 
 export default function KeycloakLier({ inventaire, ressources, realm, initial, peutLier, mode, onFermer, onAjoute }: {
-  inventaire: InventaireKeycloak; ressources: string[]; realm?: string; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void; onAjoute: () => void;
+  inventaire: InventaireKeycloak; ressources: string[]; realm?: string; initial?: CibleLien; peutLier: boolean; mode: string; onFermer: () => void; onAjoute: (message?: string) => void;
 }) {
   const candidats: Choix[] = useMemo(() => inventaire.realms.filter((r) => !r.erreur && (!realm || r.realm === realm)).flatMap((r) => r.clients.filter((l) => l.classe.classe === "non_lie" && !l.ressource).map((l) => ({ realm: r.realm, ligne: l }))), [inventaire, realm]);
   const [etape, setEtape] = useState(initial ? 1 : 0);
@@ -118,7 +118,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
   const valider = async () => {
     if (!choix || !cible) return;
     setEnvoi(true); setErreur(undefined);
-    try { setFait(await keycloakApi.ajouterAuBrouillon(choix.realm, choix.ligne.client.client_id, cible)); onAjoute(); }
+    try { setFait(await keycloakApi.ajouterAuBrouillon(choix.realm, choix.ligne.client.client_id, cible)); onAjoute(`« ${choix.ligne.client.client_id} » ajouté au brouillon.`); }
     catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); setCodeErreur(e instanceof ApiError ? e.code : undefined); }
     finally { setEnvoi(false); }
   };
@@ -234,7 +234,7 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
             {apercu.erreur && <div role="alert" className="alert alert-error text-sm"><CircleX size={16} />{apercu.erreur}</div>}
             {apercu.lien && <KeycloakApercuEntree lien={apercu.lien} />}
             {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lien"><CircleX size={16} />{erreur}</div>}
-            {erreur && codeErreur === "deja_au_brouillon" && <RetraitBrouillon message={erreur} onRetire={() => { setErreur(undefined); setCodeErreur(undefined); onAjoute(); }} />}
+            {erreur && codeErreur === "deja_au_brouillon" && <RetraitBrouillon message={erreur} onRetire={() => { setErreur(undefined); setCodeErreur(undefined); onAjoute("Brouillon du fichier retiré."); }} />}
           </div>
         )}
       </div>

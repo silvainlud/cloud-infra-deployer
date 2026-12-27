@@ -65,7 +65,7 @@ function EcartLigne({ e, coche, onBascule }: { e: EcartFichier; coche: boolean; 
 
 type Chargement = { etat: "charge" } | { etat: "ok"; d: ResyncEcarts } | { etat: "erreur"; message: string };
 
-export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute }: { cibles: CibleResync[]; titre: string; peut: boolean; onFermer: () => void; onAjoute: () => void }) {
+export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute }: { cibles: CibleResync[]; titre: string; peut: boolean; onFermer: () => void; onAjoute: (message?: string) => void }) {
   const [etape, setEtape] = useState(0);
   const [lu, setLu] = useState<Record<string, Chargement>>({});
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -128,7 +128,7 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
         ok.push(await keycloakApi.resyncBrouillon(x.c.realm, x.c.client_id, x.choisis.map((e) => e.cle)));
         setFaits([...ok]);
       }
-      setTerminee(true); onAjoute();
+      setTerminee(true); onAjoute(`Resynchronisation de ${avecEcarts.length} client(s) ajoutée au brouillon (${total} écart(s)).`);
     } catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); onAjoute(); }
     finally { setEnvoi(false); }
   };

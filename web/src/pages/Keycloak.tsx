@@ -239,6 +239,9 @@ export default function Keycloak() {
   const [lier, setLier] = useState<CibleLien | "choix" | null>(null);
   const [admin, setAdmin] = useState<CibleAdmin | null>(null);
   const [planOuvert, setPlanOuvert] = useState(false);
+  // Retour d'action (comme « Liens Coolify ») : le message reste affiché sur la liste quand l'assistant se ferme.
+  const [info, setInfo] = useState<string>();
+  const ajoute = (message?: string) => { void brouillon.reload(); if (message) setInfo(message); };
   const [resync, setResync] = useState<{ cibles: CibleResync[]; titre: string } | null>(null);
   const declarations = useAsync(() => keycloakApi.liens().then((x) => x.declarations).catch(() => []), []);
   const geree = (re: string, id: string) => (declarations.data ?? []).some((d) => d.realm === re && d.client_id === id && d.mode === "gere");
@@ -264,9 +267,9 @@ export default function Keycloak() {
   ];
   const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={brouillon.data.suivi.total} vers="/keycloak/valider" />;
   if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
-  if (resync) return <><KeycloakResync cibles={resync.cibles} titre={resync.titre} peut={peutLier && s.mode !== "off"} onFermer={() => setResync(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
+  if (resync) return <><KeycloakResync cibles={resync.cibles} titre={resync.titre} peut={peutLier && s.mode !== "off"} onFermer={() => setResync(null)} onAjoute={ajoute} />{barre}</>;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;
-  if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
+  if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={ajoute} />{barre}</>;
   const precedent = memo.lire();
   return (
     <div className="space-y-5 keycloak-page">
@@ -291,6 +294,7 @@ export default function Keycloak() {
       {s.role_keycloak === "aucun" && <DroitAucun d={s.diagnostic_droit} />}
       {s.mode === "off" && <div className="alert text-sm" data-testid="mode-off">La fonctionnalité est désactivée (<code>DEPLOYER_KEYCLOAK_MODE=off</code>) : aucun appel n'est fait à Keycloak.</div>}
       {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lecture">{erreur}</div>}
+      {info && <div role="status" className="alert alert-success alert-soft text-sm flex justify-between" data-testid="ajoute">{info}<button className="btn btn-ghost btn-xs" onClick={() => setInfo(undefined)} aria-label="Fermer">Fermer</button></div>}
       {inventaire?.problemes.map((p) => <div key={p} className="alerte-ambre text-sm" data-testid="probleme"><TriangleAlert size={15} />{p}</div>)}
       {!inventaire ? (
         s.mode !== "off" && (lecture || inv.loading
