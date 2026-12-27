@@ -152,16 +152,6 @@ fn base_valide(brut: &str) -> Result<String, String> {
     Ok(u.as_str().trim_end_matches('/').to_string())
 }
 
-/// Raison « non lus » précise et actionnable : appel en échec, statut HTTP, rôle realm-management manquant déduit, renvoi à la doc.
-fn raison_compte_service(appel: &str, statut: u16, role: &str) -> String {
-    let cause = match statut {
-        401 | 403 => format!("refusé (statut {statut}) : le compte d'accès doit avoir le rôle realm-management `{role}` dans ce realm (lecture seule)"),
-        404 => "introuvable (statut 404) : le compte de service est-il activé sur ce client ?".to_string(),
-        _ => format!("en échec (statut {statut})"),
-    };
-    format!("rôles du compte de service non lus : appel {appel} {cause} ; voir docs/rust/KEYCLOAK-ACCES.md, section « Rôles du compte de service »")
-}
-
 /// Borne des requêtes supplémentaires (composites des rôles, client_id des autres clients) par lecture d'un client.
 const MAX_REQUETES_COMPOSITES: usize = 60;
 
@@ -502,44 +492,34 @@ impl KeycloakReader for HttpKeycloak {
             .and_then(|b| b.as_bool())
             == Some(true)
         {
-            let lu: Result<Vec<RoleCompteService>, String> = async {
+            let lu = async {
                 let ru = get(format!(
                     "{base}/admin/realms/{realm}/clients/{uuid}/service-account-user"
                 ))
                 .await
-                .map_err(|_| {
-                    "utilisateur du compte de service : Keycloak injoignable".to_string()
-                })?;
+                .ok()?;
                 if ru.status().as_u16() != 200 {
-                    return Err(raison_compte_service(
-                        "service-account-user",
-                        ru.status().as_u16(),
-                        "view-clients",
-                    ));
+                    return None;
                 }
                 let uid = ru
                     .json::<serde_json::Value>()
                     .await
-                    .ok()
-                    .and_then(|j| j.get("id").and_then(|i| i.as_str()).map(String::from))
-                    .filter(|u| u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-                    .ok_or("utilisateur du compte de service : réponse inattendue")?;
+                    .ok()?
+                    .get("id")?
+                    .as_str()?
+                    .to_string();
+                if !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                    return None;
+                }
                 let rm = get(format!(
                     "{base}/admin/realms/{realm}/users/{uid}/role-mappings"
                 ))
                 .await
-                .map_err(|_| "role mappings : Keycloak injoignable".to_string())?;
+                .ok()?;
                 if rm.status().as_u16() != 200 {
-                    return Err(raison_compte_service(
-                        "role-mappings (realm et clients)",
-                        rm.status().as_u16(),
-                        "view-users",
-                    ));
+                    return None;
                 }
-                let m: serde_json::Value = rm
-                    .json()
-                    .await
-                    .map_err(|_| "role mappings illisibles".to_string())?;
+                let m: serde_json::Value = rm.json().await.ok()?;
                 let mut out = vec![];
                 for r in m
                     .get("realmMappings")
@@ -576,16 +556,15 @@ impl KeycloakReader for HttpKeycloak {
                         }
                     }
                 }
-                Ok(out)
+                Some(out)
             }
             .await;
-            let lu = match lu {
-                Ok(v) => Some(v),
-                Err(m) => {
-                    non_lus.push(m);
-                    None
-                }
-            };
+            if lu.is_none() {
+                non_lus.push(
+                    "rôles du compte de service non lus (droit view-users / view-realm à vérifier)"
+                        .into(),
+                );
+            }
             roles_compte_service = lu;
         }
         Ok(Some(DetailClient {
