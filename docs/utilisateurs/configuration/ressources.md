@@ -34,6 +34,8 @@ Pour ajouter une application depuis GitHub et la configurer dans Coolify, suivez
 
 Pour ajouter une sauvegarde de base ou de fichiers, consultez [Ajouter une sauvegarde](sauvegarde.md).
 
+Pour configurer un client d'authentification, consultez [Configurer un client Keycloak](client-keycloak.md).
+
 Une ressource autorise généralement :
 
 - un serveur Coolify ;

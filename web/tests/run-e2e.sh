@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enchaîne les scénarios e2e des deux pages Conformité (Liens Coolify, Confirmations) contre l'API simulée fmock.py, puis écrit un rapport HTML.
+# Enchaîne les scénarios e2e contre l'API simulée fmock.py, puis écrit un rapport HTML.
 # Prérequis : Node >= 20 (22 recommandé), `npm run build` déjà fait (le mock sert dist/). playwright-core et le navigateur sont gérés ici.
 # Variables : PORT (8765), REPORT (dossier du rapport, défaut tests/rapport), CHROME_PATH (navigateur à utiliser).
 # Le code de sortie est celui des tests ; le rapport est écrit même en cas d'échec.
@@ -57,6 +57,7 @@ lancer "Confirmations (normal)" operator confirmations.e2e.cjs normal X=1
 lancer "Confirmations (viewer)" viewer confirmations.e2e.cjs viewer X=1
 lancer "Confirmations (sans-jeton)" sans-jeton confirmations.e2e.cjs sans-jeton X=1
 lancer "Confirmations (vide)" operator confirmations.e2e.cjs vide EMPTY=1
+lancer "Documentation" operator documentation.e2e.cjs normal
 node tests/rapport.cjs "$REPORT" || echo "rapport non généré" >&2
 [ "$fail" -eq 0 ] && echo "TOUT OK" || echo "ÉCHECS"
 exit "$fail"

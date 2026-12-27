@@ -60,6 +60,8 @@ Permet de consulter l'état des clients gérés ou liés aux realms autorisés, 
 
 Les secrets ne sont pas affichés. Les clients système restent en lecture seule.
 
+Pour déclarer ou lier un client, consultez [Configurer un client Keycloak](configuration/client-keycloak.md).
+
 ## Droits
 
 Les droits dépendent des groupes Keycloak attribués au compte.

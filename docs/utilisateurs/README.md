@@ -9,6 +9,7 @@ Le deployer permet de déclencher des opérations d'infrastructure depuis GitHub
 - [Comprendre les ressources configurées](configuration/ressources.md)
 - [Ajouter et paramétrer une application](configuration/deploiement-application.md)
 - [Ajouter une sauvegarde](configuration/sauvegarde.md)
+- [Configurer un client Keycloak](configuration/client-keycloak.md)
 - [Diagnostiquer une opération](diagnostic.md)
 - [Mettre en place une GitHub Action](actions/installation.md)
 - [Déployer une application](actions/deployer.md)
