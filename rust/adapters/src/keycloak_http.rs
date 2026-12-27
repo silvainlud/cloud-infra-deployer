@@ -619,6 +619,17 @@ impl HttpKeycloak {
     }
 }
 
+/// Keycloak refuse en entrée une origine invalide même quand c'est lui qui la stockait : on ne renvoie que les origines valides (`+`, `*`,
+/// `schéma://hôte[:port]`).
+fn assainir_origines(o: &mut serde_json::Map<String, serde_json::Value>) {
+    if let Some(serde_json::Value::Array(l)) = o.get_mut("webOrigins") {
+        l.retain(|x| {
+            x.as_str()
+                .is_some_and(deployer_domain::keycloak::origine_valide)
+        });
+    }
+}
+
 /// Motif donné par Keycloak à un refus (`errorMessage`, `error`, `error_description`), borné et nettoyé : jamais le corps brut.
 async fn motif_keycloak(r: reqwest::Response) -> String {
     let Ok(v) = r.json::<serde_json::Value>().await else {
@@ -903,6 +914,7 @@ impl KeycloakWriter for HttpKeycloak {
         };
         o.remove("secret");
         o.remove("registrationAccessToken");
+        assainir_origines(o);
         o.insert("publicClient".into(), v.public.into());
         o.insert("bearerOnly".into(), v.bearer_only.into());
         o.insert("serviceAccountsEnabled".into(), v.compte_de_service.into());
@@ -956,6 +968,7 @@ impl KeycloakWriter for HttpKeycloak {
         };
         o.remove("secret");
         o.remove("registrationAccessToken");
+        assainir_origines(o);
         // Fusion minimale : seules les deux marques changent ; l'alignement des champs voulus relève de la mise à jour qui suit dans le plan.
         let attrs = o.entry("attributes").or_insert(serde_json::Value::Null);
         if !attrs.is_object() {

@@ -50,7 +50,9 @@ pub use stack_file::{
     client_integre, ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil, RoleAgrege,
     RoleDecl, RoleDetail, RolesDecl, StackFile, Urls, CLIENTS_INTEGRES, ROLES_RESERVES,
 };
-pub use validation::{valider_depot, Niveau, Probleme, INFORMATIONS};
+pub use validation::{
+    origine_valide, uri_de_redirection_valide, valider_depot, Niveau, Probleme, INFORMATIONS,
+};
 
 /// Noms de pipelines Keycloak (toutes réservées à l'interface, jamais à un workflow GitHub).
 pub const PIPELINE_LECTURE: &str = "keycloak-lecture";

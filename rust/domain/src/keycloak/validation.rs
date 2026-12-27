@@ -43,6 +43,60 @@ pub const INFORMATIONS: &[&str] = &[
     "jwt_audience",
 ];
 
+/// Origine admise par Keycloak dans `webOrigins` : `+`, `*` ou `schéma://hôte[:port]` sans chemin, sans slash final, sans espace ni joker.
+pub fn origine_valide(o: &str) -> bool {
+    if o == "+" || o == "*" {
+        return true;
+    }
+    let Some((schema, reste)) = o.split_once("://") else {
+        return false;
+    };
+    !schema.is_empty()
+        && schema
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        && !reste.is_empty()
+        && !reste.contains(['/', '?', '#', '*', '@'])
+        && !o.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// URI de redirection ou de déconnexion : pas d'espace ni de caractère de contrôle, joker `*` seulement en dernier caractère.
+pub fn uri_de_redirection_valide(u: &str) -> bool {
+    !u.is_empty()
+        && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+        && u.find('*').is_none_or(|i| i + 1 == u.len())
+}
+
+fn controler_urls(c: &ClientDecl, fichier: &str, err: &mut impl FnMut(&str, String)) {
+    let id = &c.id;
+    if let Some(u) = &c.urls {
+        for o in &u.origines {
+            if !origine_valide(o) {
+                err(fichier, format!("{id} : urls.origines : {o:?} n'est pas une origine valide (schéma://hôte[:port] sans chemin ni espace, ou + ou *)"));
+            }
+        }
+        for (cle, l) in [
+            ("redirections", u.redirections.iter().collect::<Vec<_>>()),
+            ("deconnexion", u.deconnexion.iter().collect()),
+        ] {
+            for x in l {
+                if !uri_de_redirection_valide(x) {
+                    err(fichier, format!("{id} : urls.{cle} : {x:?} n'est pas une URI valide (pas d'espace ; joker * seulement en fin)"));
+                }
+            }
+        }
+    }
+    if let Some(serde_yaml::Value::Mapping(m)) = &c.representation {
+        if let Some(serde_yaml::Value::Sequence(l)) = m.get("webOrigins") {
+            for o in l.iter().filter_map(|x| x.as_str()) {
+                if !origine_valide(o) {
+                    err(fichier, format!("{id} : webOrigins : {o:?} n'est pas une origine valide (schéma://hôte[:port] sans chemin, ou + ou *)"));
+                }
+            }
+        }
+    }
+}
+
 /// Valide l'ensemble des déclarations. `ressources` : catalogue des ressources (`serveur/stack`), `None` si inconnu (contrôle ignoré).
 pub fn valider_depot(
     central: &CentralConfig,
@@ -170,6 +224,7 @@ fn controles_client(
         }
         return;
     }
+    controler_urls(c, fichier, err);
     let profil = c.profil;
     if let Some(r) = &c.ressource {
         if !existe(r) {
@@ -260,6 +315,36 @@ fn controles_client(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn origines_et_uris_invalides_refusees_en_amont() {
+        use super::{origine_valide, uri_de_redirection_valide};
+        for o in ["+", "*", "https://a.silvain.eu", "http://localhost:5173"] {
+            assert!(origine_valide(o), "{o}");
+        }
+        for o in [
+            " http://localhost:8080/*",
+            "https://a.silvain.eu/",
+            "https://a/chemin",
+            "a.silvain.eu",
+            "https://*.x",
+        ] {
+            assert!(!origine_valide(o), "{o}");
+        }
+        assert!(
+            uri_de_redirection_valide("/*") && uri_de_redirection_valide("http://localhost:5173/*")
+        );
+        assert!(
+            !uri_de_redirection_valide(" http://x/*") && !uri_de_redirection_valide("http://x/*/y")
+        );
+        let y = "version: 1\nclients:\n  - id: s\n    realm: Silvain.Eu\n    client_id: s\n    profil: spa-public-pkce\n    urls: { racine: 'https://s.x', origines: ['https://s.x', ' http://localhost:8080/*'] }\n";
+        let p = pb(y);
+        assert!(
+            p.iter()
+                .any(|m| m.contains("urls.origines") && m.contains("n'est pas une origine valide")),
+            "{p:?}"
+        );
+    }
+
     use super::*;
 
     const CENTRAL: &str = "version: 1\nbase_url: https://auth.silvain.eu\nrealms:\n  - nom: Silvain.Eu\nsysteme: [authentik-*]\n";

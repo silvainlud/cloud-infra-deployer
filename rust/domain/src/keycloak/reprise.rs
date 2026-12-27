@@ -329,7 +329,24 @@ pub fn reprendre(id: &str, realm: &str, client_id: &str, d: &DetailClient) -> Re
     let root = c.get("rootUrl").and_then(J::as_str).unwrap_or("");
     let base = c.get("baseUrl").and_then(J::as_str).unwrap_or("");
     let admin = c.get("adminUrl").and_then(J::as_str).unwrap_or("");
-    let origines_kc = liste_chaines(c.get("webOrigins"));
+    let origines_lues = liste_chaines(c.get("webOrigins"));
+    let origines_kc: Vec<String> = origines_lues
+        .iter()
+        .filter(|o| super::validation::origine_valide(o))
+        .cloned()
+        .collect();
+    for o in origines_lues
+        .iter()
+        .filter(|o| !super::validation::origine_valide(o))
+    {
+        rap.push(l(
+            "webOrigins",
+            Origine::NonRepris,
+            format!(
+                "{o:?} n'est pas une origine valide (schéma://hôte[:port], + ou *) : non repris"
+            ),
+        ));
+    }
     let sans_url = profil == "service" || profil == "bearer";
     let racine = if sans_url {
         None

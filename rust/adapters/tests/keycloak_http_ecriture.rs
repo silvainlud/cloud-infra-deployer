@@ -39,7 +39,7 @@ async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
         "dozzle"
     };
     Json(
-        json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
+        json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "webOrigins": ["https://ok.silvain.eu", " http://localhost:8080/*", "+"], "attributes": {"deployer.managed": "true"}}),
     )
 }
 async fn roles() -> Json<Value> {
@@ -314,4 +314,23 @@ async fn un_refus_400_remonte_le_motif_de_keycloak_sans_secret() {
         "{e}"
     );
     assert!(!e.contains("SENTINELLE"), "{e}");
+}
+
+#[tokio::test]
+async fn les_origines_invalides_lues_ne_sont_pas_renvoyees_a_keycloak() {
+    let (kc, etat) = demarrer().await;
+    let d = decl();
+    let vivant = ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: "u-9".into(),
+        client_id: "dozzle".into(),
+        ..Default::default()
+    };
+    let c = a_adopter(&d, &vivant, &Protections::default()).unwrap();
+    kc.adopter(&c, &souhaite(&d).unwrap()).await.unwrap();
+    let recu = etat.recu.lock().unwrap();
+    assert_eq!(
+        recu[0].1["webOrigins"],
+        json!(["https://ok.silvain.eu", "+"])
+    );
 }
