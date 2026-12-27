@@ -3,6 +3,7 @@
 import { CircleSlash, Copy, FileCode, Sparkles, Equal } from "lucide-react";
 import { useState } from "react";
 import type { LienPrepare, LigneRapport } from "../keycloakApi";
+import { RolesListe } from "./KeycloakFiche";
 
 const ORIGINES = {
   deduit: { titre: "Déduit", aide: "calculé à partir de Keycloak (profil, racine, formes abrégées)", Icone: Sparkles, teinte: "info", couleur: "var(--color-info)" },
@@ -13,6 +14,9 @@ const ORIGINES = {
 export default function KeycloakApercuEntree({ lien }: { lien: LienPrepare }) {
   const [copie, setCopie] = useState(false);
   const groupes = (["deduit", "repris", "non_repris"] as const).map((o) => ({ o, lignes: lien.rapport.filter((l: LigneRapport) => l.origine === o) })).filter((g) => g.lignes.length > 0);
+  // bloc `roles:` de l'entrée générée (jusqu'à la clé suivante de même niveau) : rôles avec description et rôles agrégés, sans lire le YAML à l'œil
+  const brut = lien.entree.split("\n"); const debut = brut.findIndex((x) => /^ {4}roles:/.test(x));
+  const rolesTexte = debut < 0 ? "" : brut.slice(debut, debut + 1 + brut.slice(debut + 1).findIndex((x) => /^ {4}\S/.test(x) || /^\S/.test(x)) + (brut.slice(debut + 1).some((x) => /^ {4}\S/.test(x)) ? 0 : brut.length)).join("\n");
   return (
     <div className="space-y-3" data-testid="apercu-entree">
       <div className="flex flex-wrap items-center gap-2 text-sm"><FileCode size={15} className="text-primary" /><span className="font-mono break-all">{lien.fichier}</span>
@@ -21,6 +25,9 @@ export default function KeycloakApercuEntree({ lien }: { lien: LienPrepare }) {
         <h3 className="px-3 py-2 text-sm font-medium bg-base-200/60 border-b border-base-300">Entrée générée <span className="font-normal text-base-content/70">({lien.entree.trim().split("\n").length} lignes, aucun secret)</span></h3>
         <pre className="p-3 text-xs overflow-x-auto max-h-96" data-testid="entree-yaml">{lien.entree}</pre>
       </section>
+      {rolesTexte && (
+        <section aria-label="Rôles repris" className="keycloak-fiche-bloc" data-testid="apercu-roles"><h4>Rôles repris</h4><RolesListe texte={rolesTexte} /></section>
+      )}
       <section aria-label="Rapport de reprise" className="space-y-3" data-testid="rapport">
         <ul className="flex flex-wrap gap-2" aria-label="Légende">
           {groupes.map(({ o, lignes }) => { const m = ORIGINES[o]; return <li key={o} className={`keycloak-legende keycloak-pastille`} data-ton={m.teinte}><m.Icone size={13} />{m.titre} · {lignes.length}</li>; })}
