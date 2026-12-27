@@ -5,7 +5,8 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+COPY docs /docs-source
+RUN DOCS_SOURCE_DIR=/docs-source/utilisateurs npm run build
 
 # Compilation en trois temps (cargo-chef) : les dépendances ne sont recompilées que si Cargo.toml / Cargo.lock changent, pas à chaque
 # modification du code. Le cache de couches est conservé entre les exécutions CI (buildx, cache GitHub Actions).

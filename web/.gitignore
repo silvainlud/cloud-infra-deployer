@@ -2,3 +2,4 @@ node_modules
 dist
 tests/rapport
 tsconfig.tsbuildinfo
+public/docs/

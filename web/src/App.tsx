@@ -14,6 +14,7 @@ import LierStacks from "./pages/LierStacks";
 import ValiderKeycloak from "./pages/ValiderKeycloak";
 import ValiderLiens from "./pages/ValiderLiens";
 import ValiderConfirmations from "./pages/ValiderConfirmations";
+import Documentation from "./pages/Documentation";
 import Dashboard from "./pages/Dashboard";
 import Executions from "./pages/Executions";
 import Keycloak from "./pages/Keycloak";
@@ -67,6 +68,9 @@ function Shell({ me }: { me: Me }) {
           <Route path="/liens-coolify/lier" element={<LierStacks me={me} />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
           <Route path="/confirmations/valider" element={<ValiderConfirmations me={me} />} />
+          <Route path="/documentation" element={<Documentation />} />
+          <Route path="/documentation/lire/*" element={<Documentation />} />
+          <Route path="/documentation/*" element={<Documentation />} />
           <Route path="/conformite" element={<Navigate to="/liens-coolify" replace />} />
           <Route path="/conformite/coolify" element={<Navigate to="/liens-coolify" replace />} />
           <Route path="/conformite/confirmations" element={<Navigate to="/confirmations" replace />} />

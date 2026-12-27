@@ -1,5 +1,5 @@
 import Logo from "./Logo";
-import { Boxes, ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, X } from "lucide-react";
+import { BookOpen, Boxes, ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { api } from "../api";
@@ -10,6 +10,7 @@ import { DepotChip, useDepot } from "./DepotFraicheur";
 type Entree = { to: string; label: string; icon: typeof Rocket };
 /** Entrée isolée en tête de barre. */
 const ACCUEIL: Entree & { end: true } = { to: "/", label: "Tableau de bord", icon: LayoutDashboard, end: true };
+const DOCUMENTATION: Entree = { to: "/documentation", label: "Documentation", icon: BookOpen };
 /** Regroupement d'après les pages qui existent : sections repliables, la section de la page active s'ouvre toute seule. */
 const GROUPES: { id: string; label: string; icon: typeof Rocket; children: Entree[] }[] = [
   { id: "deploiement", label: "Déploiement", icon: Rocket, children: [
@@ -234,6 +235,7 @@ export function Sidebar({ me, depot, drawer, onClose }: { me: Me; depot: ReturnT
       </div>
       <nav className={`flex-1 py-3 space-y-1 ${collapsed ? "px-2 overflow-visible" : "px-3 overflow-y-auto"}`} aria-label="Principal" onKeyDown={clavierNav}>
         <NavItem {...ACCUEIL} collapsed={collapsed} onNavigate={nav} />
+        <NavItem {...DOCUMENTATION} collapsed={collapsed} onNavigate={nav} />
         {GROUPES.map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
       </nav>
       <div className={`shrink-0 border-t border-base-300 py-2 space-y-1 ${collapsed ? "px-2" : "px-3"}`}>

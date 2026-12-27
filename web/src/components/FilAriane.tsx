@@ -7,7 +7,7 @@ import { Link, useLocation } from "react-router-dom";
 /** Un maillon : sans `to`, c'est du texte (section de la navbar) ; le dernier est la page courante. */
 export interface Maillon { label: string; to?: string }
 
-export const SECTION = { deploiement: "Déploiement", infrastructure: "Infrastructure", conformite: "Conformité" } as const;
+export const SECTION = { deploiement: "Déploiement", infrastructure: "Infrastructure", conformite: "Conformité", documentation: "Documentation" } as const;
 
 /** Pages à plat (même regroupement que la Sidebar). */
 const PAGES: Record<string, [string, string]> = {
@@ -15,6 +15,7 @@ const PAGES: Record<string, [string, string]> = {
   "/sauvegardes": [SECTION.infrastructure, "Sauvegardes"], "/traefik": [SECTION.infrastructure, "Traefik"], "/crons": [SECTION.infrastructure, "Crons"],
   "/diagramme": [SECTION.infrastructure, "Diagramme réseau"], "/keycloak": [SECTION.infrastructure, "Keycloak"], "/clusters": [SECTION.infrastructure, "Clusters"],
   "/liens-coolify": [SECTION.conformite, "Liens Coolify"], "/confirmations": [SECTION.conformite, "Confirmations"],
+  "/documentation": [SECTION.documentation, "Documentation"],
 };
 const VALIDER = "Valider le brouillon";
 
@@ -22,6 +23,8 @@ const VALIDER = "Valider le brouillon";
 export function cheminDe(pathname: string, detail?: string): Maillon[] {
   const p = pathname.replace(/\/+$/, "") || "/";
   if (p === "/") return [{ label: "Tableau de bord" }];
+  if (p === "/documentation") return [{ label: SECTION.documentation }, { label: "Choisir une documentation" }];
+  if (p.startsWith("/documentation/lire/")) return [{ label: SECTION.documentation, to: "/documentation" }, { label: detail ?? "Lire la documentation" }];
   const flat = PAGES[p];
   if (flat) return detail ? [{ label: flat[0] }, { label: flat[1], to: p }, { label: detail }] : [{ label: flat[0] }, { label: flat[1] }];
   const run = /^\/runs\/([^/]+)$/.exec(p);
