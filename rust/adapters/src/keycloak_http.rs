@@ -552,7 +552,7 @@ impl KeycloakReader for HttpKeycloak {
 
 /// Corps d'un nouveau client : profil déplié (voir `docs/rust/KEYCLOAK-CLIENTS.md` §6.3). Jamais de secret : Keycloak le génère.
 fn corps_creation(c: &ClientACreer, v: &Souhaite) -> serde_json::Value {
-    let web = !v.bearer_only && !v.compte_de_service;
+    let web = v.flux_standard;
     let mut attributs = serde_json::json!({
         ATTR_GERE: "true",
         ATTR_ID: c.id(),
@@ -567,7 +567,6 @@ fn corps_creation(c: &ClientACreer, v: &Souhaite) -> serde_json::Value {
         "protocol": "openid-connect",
         "publicClient": v.public,
         "bearerOnly": v.bearer_only,
-        "serviceAccountsEnabled": v.compte_de_service,
         "standardFlowEnabled": web,
         "implicitFlowEnabled": false,
         "directAccessGrantsEnabled": false,
@@ -668,6 +667,21 @@ fn uuid_admis(uuid: &str) -> Result<(), KeycloakError> {
     {
         return Err(KeycloakError::Autre(
             "identifiant interne du client non admis".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn verifier_compte_service_lu(
+    client: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), KeycloakError> {
+    if client
+        .get("serviceAccountsEnabled")
+        .and_then(|v| v.as_bool())
+        .is_none()
+    {
+        return Err(KeycloakError::Autre(
+            "état du compte de service illisible : mise à jour refusée pour le préserver".into(),
         ));
     }
     Ok(())
@@ -912,12 +926,12 @@ impl KeycloakWriter for HttpKeycloak {
                 "représentation du client illisible".into(),
             ));
         };
+        verifier_compte_service_lu(o)?;
         o.remove("secret");
         o.remove("registrationAccessToken");
         assainir_origines(o);
         o.insert("publicClient".into(), v.public.into());
         o.insert("bearerOnly".into(), v.bearer_only.into());
-        o.insert("serviceAccountsEnabled".into(), v.compte_de_service.into());
         o.insert("redirectUris".into(), serde_json::json!(v.redirections));
         self.envoyer(
             &realm,
@@ -966,6 +980,7 @@ impl KeycloakWriter for HttpKeycloak {
                 "représentation du client illisible".into(),
             ));
         };
+        verifier_compte_service_lu(o)?;
         o.remove("secret");
         o.remove("registrationAccessToken");
         assainir_origines(o);

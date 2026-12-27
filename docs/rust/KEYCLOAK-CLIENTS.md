@@ -240,10 +240,14 @@ Validation : nom de rôle unique (toutes formes confondues), un agrégat du mêm
 
 | Profil | Se déplie en |
 |---|---|
-| `web-confidentiel` | `publicClient=false`, standard flow, PKCE `S256`, implicit/direct grants/device **désactivés**, service account désactivé |
+| `web-confidentiel` | `publicClient=false`, standard flow, PKCE `S256`, implicit/direct grants/device **désactivés** |
 | `spa-public-pkce` | client public, standard flow, PKCE `S256` obligatoire |
-| `service` | client confidentiel, **seulement** service account (client credentials) ; pas de redirections ; rôles de service account **interdits** s'ils appartiennent à `realm-management` |
+| `service` | client confidentiel sans flux standard ni redirections ; le compte de service et ses droits sont configurés manuellement dans Keycloak |
 | `bearer` | `bearerOnly` (ressource protégée) |
+
+L'activation et les droits des comptes de service restent **toujours manuels** : le deployer ne les compare pas et ne les modifie pas. À la création, il ne demande pas l'activation d'un compte de service, y compris pour le profil `service` : il faut l'activer dans Keycloak pour utiliser `client_credentials`. Pour un client existant, les mises à jour et l'adoption conservent l'état relu ; si cet état est absent ou illisible, l'écriture est refusée. Une ancienne valeur `representation.serviceAccountsEnabled` est ignorée avec un avertissement.
+
+Les définitions de rôles de client restent gérées séparément par la section `roles` : supprimer explicitement une définition de rôle retire ses affectations à tous ses détenteurs, y compris d'éventuels comptes de service. Il faut donc vérifier les conséquences avant de sélectionner une telle suppression.
 
 | Mapper abrégé | Mapper Keycloak |
 |---|---|
@@ -256,7 +260,7 @@ Validation : nom de rôle unique (toutes formes confondues), un agrégat du mêm
 
 ### 6.4 `representation` (échappatoire) et champs interdits
 
-Fusion profonde sur `ClientRepresentation`, avec une **liste blanche de champs** (urls, attributs OIDC, durées de jeton, `consentRequired`, `frontchannelLogout`, `attributes.*` de la liste blanche) et une **liste noire non contournable** : `secret`, `registrationAccessToken`, `serviceAccountsEnabled=true` sur un profil non `service`, `authorizationServicesEnabled`, `defaultClientScopes` qui ajoute un scope donnant des rôles d'administration, tout champ touchant `realm-management`.
+Fusion profonde sur `ClientRepresentation`, avec une **liste blanche de champs** (urls, attributs OIDC, durées de jeton, `consentRequired`, `frontchannelLogout`, `attributes.*` de la liste blanche) et une **liste noire non contournable** : `secret`, `registrationAccessToken`, `authorizationServicesEnabled`, `defaultClientScopes` qui ajoute un scope donnant des rôles d'administration, tout champ touchant `realm-management`. `serviceAccountsEnabled` est ignoré : son activation est manuelle quel que soit le profil.
 Un champ hors liste = erreur de validation avec le chemin fautif (jamais ignoré en silence).
 
 ### 6.5 Validation
@@ -623,7 +627,7 @@ Reste à faire : étape 3 (schéma JSON, `valider-keycloak`, plan sans écriture
 Fait : validation pure du dépôt (`deployer_domain::keycloak::valider_depot` : unicité des `id` et `(realm, client_id)`, realms couverts, clients système refusés, ressources du catalogue, informations d'injection connues, `secret` refusé sur un client public, doublons de variable par ressource, liste noire de `representation`, `mode: observe` qui ne gère rien) ; commande `deployer-web valider-keycloak [fichiers…] [--racine dir] [--central f]` (sans réseau ; vérifiée sur le vrai cloud-infra : 5 fichiers, 0 erreur) ; schéma JSON `docs/schemas/keycloak-stack.schema.json` ; plan **sans écriture** (`planifier`, pur : créer / mettre à jour / conforme / adoption requise / refusé, écarts de champs, empreinte sha-256 des lignes canoniques sans heure ni secret, validité 15 min) ; tâche `keycloak-plan` (opérateur Keycloak), `GET /api/keycloak/plan`, panneau « Plan » de la page.
 
 Décisions et limites :
-1. Le plan ne compare que les champs que la lecture observe (`publicClient`, `bearerOnly`, `serviceAccountsEnabled`, `redirectUris`) ; rôles, mappers et `representation` seront comparés avec l'écriture (étape 4), qui devra lire ces champs.
+1. Le plan compare `publicClient`, `bearerOnly`, `redirectUris` et les rôles de client déclarés. Il ne compare jamais `serviceAccountsEnabled`, dont la gestion est manuelle.
 2. Une ressource à trois composants (`project/headscale/headplane`) est admise ; le chargeur du clone parcourt `src/` récursivement (jusqu'à 4 niveaux sous `src/<serveur>`, dossiers cachés et fichier central exclus, liens symboliques non suivis) : `src/data2/backups/zerobyte/keycloak.yaml` est lu, et sa ressource est son dossier (`data2/backups/zerobyte`). Avant le 26/12 le chargeur ne lisait que `src/<serveur>/<stack>/` : ce fichier était ignoré sans erreur et le client Zerobyte apparaissait « non lié ». Un fichier illisible est toujours rapporté (« chemin : raison »), jamais ignoré. Les dossiers `config/` (fichier central, définitions de clusters) ne sont jamais des stacks. **Ressource Coolify d'une ressource `serveur/stack[/sous-stack]`** : le `.coolify.yaml` du dossier lui-même (clé `.`), sinon celui du dossier parent (clé = dernier segment : `project/headscale/headplane` → `src/project/headscale/.coolify.yaml`, clé `headplane` ; `data2/backups/zerobyte` → `src/data2/backups/.coolify.yaml`, clé `zerobyte`). Si un `.coolify.yaml` existe mais ne désigne pas la ressource, la raison « non vérifiable » dit « ressource Coolify ambiguë » avec les ressources du fichier et les chemins cherchés ; sans aucun fichier : « aucun .coolify.yaml » + les deux chemins cherchés.
 3. Le contrôle « nom de variable présent dans le compose / `stack.env` de la ressource » (§6.5) n'est pas encore fait.
 4. Le plan est gardé en mémoire (dernier seulement) ; il n'est pas encore persisté (`kc_plans`, étape 4).
@@ -685,7 +689,7 @@ Lier un client (assistant « Lier », tâche `keycloak-lien-brouillon`) ne produ
 
 **Ce qui est repris.** `nom` ; `profil` **déduit** (`bearerOnly` → `bearer` ; `publicClient` → `spa-public-pkce` ; compte de service sans flux standard → `service` ; sinon `web-confidentiel`) ; `urls.racine` déduite (rootUrl, sinon baseUrl, sinon origine de la première redirection), redirections en chemins relatifs quand elles dérivent de la racine, `deconnexion` (attribut `post.logout.redirect.uris`), `origines`, `hotes_supplementaires` pour les hôtes qui sortent de la racine ; `roles.client` ; `mappers` en **forme abrégée** quand toutes les clés de configuration se traduisent exactement (groupes, roles-realm, roles-client, attribut, audience ; chaque mapper garde son `name`), sinon en forme `complet` ; et dans `representation` : description, `enabled`, `consentRequired`, `frontchannelLogout`, `fullScopeAllowed`, `alwaysDisplayInConsole`, `clientAuthenticatorType`, scopes par défaut et optionnels, flux qui diffèrent du profil, `baseUrl` / `adminUrl` / `webOrigins` qui ne dérivent pas de la racine, et **tous les attributs non sensibles** (durées de jeton, etc.).
 
-**Jamais repris.** `secret`, `registrationAccessToken` (retirés dès la lecture par l'adaptateur, puis écartés une seconde fois par la reprise), identifiant interne, tout attribut dont le nom contient secret, private, password, keystore ou registration, `authorizationSettings`, services d'autorisation, compte de service d'un client qui n'est pas de profil `service`.
+**Jamais repris.** `secret`, `registrationAccessToken` (retirés dès la lecture par l'adaptateur, puis écartés une seconde fois par la reprise), identifiant interne, tout attribut dont le nom contient secret, private, password, keystore ou registration, `authorizationSettings`, services d'autorisation et activation du compte de service (gérée manuellement et conservée lors des mises à jour).
 
 **Rapport.** Chaque morceau est marqué **déduit**, **repris** ou **non repris** (avec le motif) ; les champs inconnus de Keycloak sont nommés (jamais leur valeur) dans « autres champs ». Non repris aujourd'hui, et dit comme tel : scope mappings et rôles du compte de service (non lus), composition des rôles composites, descriptions des rôles, PKCE absent alors que le profil l'exige, client non OpenID Connect (SAML : identité et nom seulement).
 

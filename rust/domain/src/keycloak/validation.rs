@@ -181,6 +181,20 @@ pub fn valider_depot(
                     ),
                 });
             }
+            if c.representation
+                .as_ref()
+                .and_then(serde_yaml::Value::as_mapping)
+                .is_some_and(|m| m.contains_key("serviceAccountsEnabled"))
+            {
+                avertissements.push(Probleme {
+                    niveau: Niveau::Avertissement,
+                    fichier: fichier.clone(),
+                    message: format!(
+                        "{} : `representation.serviceAccountsEnabled` est géré manuellement, ignoré par le deployer",
+                        c.id
+                    ),
+                });
+            }
         }
     }
     v.extend(avertissements);
@@ -305,16 +319,10 @@ fn controles_client(
         }
     }
     if let Some(serde_yaml::Value::Mapping(m)) = &c.representation {
-        for (k, val) in m {
+        for (k, _) in m {
             let Some(k) = k.as_str() else { continue };
             if INTERDITS.contains(&k) {
                 err(fichier, format!("{id} : representation.{k} interdit"));
-            }
-            if k == "serviceAccountsEnabled"
-                && val.as_bool() == Some(true)
-                && profil != Some(Profil::Service)
-            {
-                err(fichier, format!("{id} : representation.serviceAccountsEnabled=true réservé au profil service"));
             }
         }
     }
@@ -396,6 +404,22 @@ mod tests {
     }
 
     #[test]
+    fn activation_de_compte_de_service_dans_representation_est_ignoree_avec_avertissement() {
+        let c = CentralConfig::from_yaml(CENTRAL).unwrap();
+        for (profil, valeur) in [("web-confidentiel", "true"), ("service", "false")] {
+            let yaml = format!("version: 1\nclients:\n  - id: a\n    realm: Silvain.Eu\n    client_id: a\n    profil: {profil}\n    representation: {{ serviceAccountsEnabled: {valeur} }}\n");
+            let problemes = valider_depot(
+                &c,
+                &[("a.yaml".into(), StackFile::from_yaml(&yaml).unwrap())],
+                None,
+            );
+            assert_eq!(problemes.len(), 1);
+            assert_eq!(problemes[0].niveau, Niveau::Avertissement);
+            assert!(problemes[0].message.contains("ignoré"));
+        }
+    }
+
+    #[test]
     fn refuse_systeme_realm_inconnu_doublons_et_ressource_inconnue() {
         let ko = "version: 1\nclients:\n  - {id: a, realm: Silvain.Eu, client_id: account, mode: observe}\n  - {id: a, realm: Autre, client_id: x, mode: observe}\n  - {id: b, realm: Silvain.Eu, client_id: authentik-x, mode: observe}\n  - {id: c, realm: Silvain.Eu, client_id: c, mode: observe, ressource: data2/absente}\n";
         let m = pb(ko).join("\n");
@@ -417,7 +441,7 @@ mod tests {
             "client public",
             "déjà injectée",
             "representation.secret interdit",
-            "réservé au profil service",
+            "representation.serviceAccountsEnabled` est géré manuellement",
             "information \"truc\" inconnue",
             "mode observe ne gère rien",
         ] {

@@ -358,6 +358,40 @@ fn prepare(mode: Mode) -> Env {
 }
 
 #[tokio::test]
+async fn la_reconciliation_ignore_l_activation_manuelle_du_compte_de_service() {
+    let e = prepare(Mode::Ecriture);
+    {
+        let mut realms = e.kc.realms.lock().unwrap();
+        let clients = realms.get_mut("Silvain.Eu").unwrap().as_mut().unwrap();
+        clients
+            .iter_mut()
+            .find(|c| c.client_id == "dozzle")
+            .unwrap()
+            .compte_de_service = true;
+    }
+    let plan = e.service.planifier().await.unwrap();
+    let ligne = plan
+        .lignes
+        .iter()
+        .find(|l| l.client_id == "dozzle")
+        .unwrap();
+    assert_eq!(ligne.action, Action::MettreAJour);
+    assert!(ligne.ecarts.iter().any(|e| e.champ == "redirectUris"));
+    assert!(ligne
+        .ecarts
+        .iter()
+        .all(|e| e.champ != "serviceAccountsEnabled"));
+    e.service
+        .appliquer(&plan.empreinte, false, "x", "op")
+        .await
+        .unwrap();
+    assert!(e
+        .writer
+        .appels()
+        .contains(&"mettre_a_jour Silvain.Eu/dozzle".to_string()));
+}
+
+#[tokio::test]
 async fn l_application_est_refusee_hors_mode_ecriture() {
     let e = prepare(Mode::Lecture);
     let p = e.service.planifier().await.unwrap();

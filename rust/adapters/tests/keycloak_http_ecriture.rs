@@ -20,6 +20,8 @@ struct Etat {
     recu: Arc<Mutex<Vec<(String, Value)>>>,
     refuser: Arc<Mutex<bool>>,
     refuser_400: Arc<Mutex<bool>>,
+    compte_service: Arc<Mutex<Option<Value>>>,
+    roles_service: Arc<Mutex<Vec<String>>>,
 }
 
 async fn token(Form(_): Form<HashMap<String, String>>) -> Json<Value> {
@@ -32,15 +34,17 @@ async fn creer(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
     e.recu.lock().unwrap().push(("POST".into(), c));
     StatusCode::CREATED
 }
-async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
+async fn lire(State(e): State<Etat>, Path((_, id)): Path<(String, String)>) -> Json<Value> {
     let client_id = if id == "other-uuid" {
         "autre-client"
     } else {
         "dozzle"
     };
-    Json(
-        json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "webOrigins": ["https://ok.silvain.eu", " http://localhost:8080/*", "+"], "attributes": {"deployer.managed": "true"}}),
-    )
+    let mut client = json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "webOrigins": ["https://ok.silvain.eu", " http://localhost:8080/*", "+"], "attributes": {"deployer.managed": "true"}});
+    if let Some(v) = e.compte_service.lock().unwrap().clone() {
+        client["serviceAccountsEnabled"] = v;
+    }
+    Json(client)
 }
 async fn roles() -> Json<Value> {
     Json(
@@ -75,12 +79,19 @@ async fn mettre(State(e): State<Etat>, Json(c): Json<Value>) -> axum::response::
         )
             .into_response();
     }
+    if *e.compte_service.lock().unwrap() == Some(json!(true))
+        && c.get("serviceAccountsEnabled") != Some(&json!(true))
+    {
+        e.roles_service.lock().unwrap().clear();
+    }
     e.recu.lock().unwrap().push(("PUT".into(), c));
     StatusCode::NO_CONTENT.into_response()
 }
 
 async fn demarrer() -> (HttpKeycloak, Etat) {
     let etat = Etat::default();
+    *etat.compte_service.lock().unwrap() = Some(json!(true));
+    *etat.roles_service.lock().unwrap() = vec!["realm/lecteur".into(), "api/ecrire".into()];
     let app = Router::new()
         .route("/realms/{r}/protocol/openid-connect/token", post(token))
         .route("/admin/realms/{r}/clients", post(creer))
@@ -132,7 +143,23 @@ async fn creation_sans_secret_avec_marque_et_pkce() {
     assert_eq!(corps["attributes"]["pkce.code.challenge.method"], "S256");
     assert_eq!(corps["redirectUris"][0], "https://d.silvain.eu/cb");
     assert_eq!(corps["directAccessGrantsEnabled"], false);
+    assert!(corps.get("serviceAccountsEnabled").is_none());
     assert!(corps.get("secret").is_none());
+}
+
+#[tokio::test]
+async fn creation_service_ne_gere_pas_le_compte_de_service() {
+    let (kc, etat) = demarrer().await;
+    let d = StackFile::from_yaml(
+        "version: 1\nclients:\n  - {id: batch, realm: Silvain.Eu, client_id: batch, profil: service}\n",
+    ).unwrap().clients.remove(0);
+    let c = a_creer(&d, &[], &Protections::default()).unwrap();
+    kc.creer(&c, &souhaite(&d).unwrap()).await.unwrap();
+    let recu = etat.recu.lock().unwrap();
+    let corps = &recu[0].1;
+    assert!(corps.get("serviceAccountsEnabled").is_none());
+    assert_eq!(corps["standardFlowEnabled"], false);
+    assert_eq!(corps["redirectUris"], json!([]));
 }
 
 #[tokio::test]
@@ -161,9 +188,52 @@ async fn mise_a_jour_conserve_les_champs_et_ne_renvoie_jamais_le_secret() {
     let (m, corps) = &recu[0];
     assert_eq!(m, "PUT");
     assert_eq!(corps["description"], "garder");
+    assert_eq!(corps["serviceAccountsEnabled"], true);
     assert_eq!(corps["redirectUris"][0], "https://d.silvain.eu/cb");
     assert!(corps.get("secret").is_none(), "{corps}");
     assert!(!corps.to_string().contains(SECRET_KC));
+    assert_eq!(
+        *etat.roles_service.lock().unwrap(),
+        vec!["realm/lecteur", "api/ecrire"]
+    );
+}
+
+#[tokio::test]
+async fn mise_a_jour_preserve_un_compte_desactive_et_refuse_un_etat_illisible() {
+    let (kc, etat) = demarrer().await;
+    let d = decl();
+    let mut obs = ClientObserve {
+        realm: d.realm.clone(),
+        uuid: "u-1".into(),
+        client_id: d.client_id.clone(),
+        ..Default::default()
+    };
+    obs.attributs.insert(ATTR_GERE.into(), "true".into());
+    obs.attributs.insert(ATTR_ID.into(), d.id.clone());
+    let decls = Declarations::new(vec![Declare {
+        realm: d.realm.clone(),
+        id: d.id.clone(),
+        client_id: d.client_id.clone(),
+        ressource: None,
+    }]);
+    let Classe::Gere(g) = classify(&obs, &decls, &Protections::default()) else {
+        panic!("devrait être géré")
+    };
+    *etat.compte_service.lock().unwrap() = Some(json!(false));
+    kc.mettre_a_jour(&g, &souhaite(&d).unwrap()).await.unwrap();
+    assert_eq!(
+        etat.recu.lock().unwrap()[0].1["serviceAccountsEnabled"],
+        false
+    );
+    for valeur in [None, Some(json!("invalide"))] {
+        *etat.compte_service.lock().unwrap() = valeur;
+        let err = kc
+            .mettre_a_jour(&g, &souhaite(&d).unwrap())
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("compte de service illisible"));
+    }
+    assert_eq!(etat.recu.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -285,7 +355,29 @@ async fn l_adoption_ne_change_que_les_deux_marques_et_garde_le_reste() {
     // le client lu a redirectUris ["https://ancien"] et publicClient false : rien d'autre que les marques n'est modifié
     assert_eq!(corps["redirectUris"], json!(["https://ancien"]));
     assert_eq!(corps["description"], "garder");
+    assert_eq!(corps["serviceAccountsEnabled"], true);
     assert_eq!(corps["attributes"][ATTR_GERE], "true");
+    assert_eq!(
+        *etat.roles_service.lock().unwrap(),
+        vec!["realm/lecteur", "api/ecrire"]
+    );
+}
+
+#[tokio::test]
+async fn adoption_refuse_un_compte_de_service_illisible() {
+    let (kc, etat) = demarrer().await;
+    *etat.compte_service.lock().unwrap() = None;
+    let d = decl();
+    let vivant = ClientObserve {
+        realm: d.realm.clone(),
+        uuid: "u-9".into(),
+        client_id: d.client_id.clone(),
+        ..Default::default()
+    };
+    let c = a_adopter(&d, &vivant, &Protections::default()).unwrap();
+    let err = kc.adopter(&c, &souhaite(&d).unwrap()).await.unwrap_err();
+    assert!(err.to_string().contains("compte de service illisible"));
+    assert!(etat.recu.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

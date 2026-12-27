@@ -24,7 +24,9 @@ async fn token(Form(_): Form<HashMap<String, String>>) -> Json<Value> {
     Json(json!({"access_token": "jeton", "expires_in": 60}))
 }
 async fn client() -> Json<Value> {
-    Json(json!({"id": "u-1", "clientId": "dozzle", "publicClient": false}))
+    Json(
+        json!({"id": "u-1", "clientId": "dozzle", "publicClient": false, "serviceAccountsEnabled": true}),
+    )
 }
 async fn maj_client(State(e): State<Etat>) -> StatusCode {
     e.journal.lock().unwrap().push("PUT client".into());

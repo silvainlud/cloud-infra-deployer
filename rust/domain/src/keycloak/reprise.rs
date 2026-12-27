@@ -262,11 +262,11 @@ pub fn reprendre(id: &str, realm: &str, client_id: &str, d: &DetailClient) -> Re
         format!("{profil} ({pourquoi})"),
     ));
     vu.extend(["publicClient", "bearerOnly", "serviceAccountsEnabled"]);
-    if sa && profil != "service" {
+    if sa {
         rap.push(l(
             "serviceAccountsEnabled",
             Origine::NonRepris,
-            "compte de service actif en plus d'un autre profil : non exprimable (réservé au profil service)",
+            "activation conservée lors des mises à jour ; affectations de rôles gérées manuellement dans Keycloak",
         ));
     }
 
@@ -1068,6 +1068,12 @@ mod tests {
             ),
         );
         assert_eq!(valide(&s1).profil, Some(crate::keycloak::Profil::Service));
+        assert!(s1
+            .rapport
+            .iter()
+            .any(|l| l.section == "serviceAccountsEnabled"
+                && l.detail.contains("gérées manuellement")
+                && l.detail.contains("conservée")));
         let b = reprendre(
             "api",
             "Silvain.Eu",
@@ -1080,6 +1086,30 @@ mod tests {
         let d = valide(&b);
         assert_eq!(d.profil, Some(crate::keycloak::Profil::Bearer));
         assert!(b.entree.contains("redirectUris"), "{}", b.entree);
+    }
+
+    #[test]
+    fn reprise_client_web_avec_compte_de_service_manuel() {
+        let r = reprendre(
+            "web",
+            "Silvain.Eu",
+            "web",
+            &detail(
+                json!({"clientId": "web", "publicClient": false, "serviceAccountsEnabled": true, "standardFlowEnabled": true, "protocol": "openid-connect"}),
+                vec![],
+            ),
+        );
+        assert_eq!(
+            valide(&r).profil,
+            Some(crate::keycloak::Profil::WebConfidentiel)
+        );
+        assert!(!r.entree.contains("serviceAccountsEnabled"));
+        assert!(r
+            .rapport
+            .iter()
+            .any(|l| l.section == "serviceAccountsEnabled"
+                && l.detail.contains("gérées manuellement")
+                && l.detail.contains("conservée")));
     }
 
     #[test]

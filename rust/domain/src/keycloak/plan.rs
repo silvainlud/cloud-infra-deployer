@@ -19,7 +19,8 @@ pub const VALIDITE_PLAN_MINUTES: i64 = 15;
 pub struct Souhaite {
     pub public: bool,
     pub bearer_only: bool,
-    pub compte_de_service: bool,
+    /// Flux standard à utiliser uniquement lors de la création du client.
+    pub flux_standard: bool,
     pub redirections: Vec<String>,
     /// Rôles de client déclarés (jamais de rôle de realm ni d'un client intégré : voir `souhaite`).
     pub roles: Vec<RoleVoulu>,
@@ -103,7 +104,7 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
                 .is_some_and(|r| r.supprimer_orphelins.unwrap_or(true)),
         public: profil == Profil::SpaPublicPkce,
         bearer_only: profil == Profil::Bearer,
-        compte_de_service: profil == Profil::Service,
+        flux_standard: !matches!(profil, Profil::Service | Profil::Bearer),
         redirections,
     })
 }
@@ -206,13 +207,6 @@ fn comparer(c: &ClientObserve, s: &Souhaite) -> Vec<Ecart> {
     }
     if c.bearer_only != s.bearer_only {
         e.push(ecart("bearerOnly", c.bearer_only, s.bearer_only));
-    }
-    if c.compte_de_service != s.compte_de_service {
-        e.push(ecart(
-            "serviceAccountsEnabled",
-            c.compte_de_service,
-            s.compte_de_service,
-        ));
     }
     let mut actuel = c.redirections.clone();
     actuel.sort();
@@ -470,6 +464,32 @@ mod tests {
         let plan = planifier(&decl(Y), &obs(c), &p, now);
         assert_eq!(plan.lignes[0].action, Action::Conforme);
         assert_eq!(plan.changements(), 0);
+    }
+
+    #[test]
+    fn le_plan_ignore_l_activation_du_compte_de_service() {
+        let now = Utc::now();
+        let p = Protections::default();
+        for (yaml, redirections) in [
+            (Y, vec!["https://a.x/cb".to_string()]),
+            (
+                "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, profil: service}\n",
+                vec![],
+            ),
+        ] {
+            for actif in [false, true] {
+                let mut c = observe("a", true);
+                c.compte_de_service = actif;
+                c.redirections = redirections.clone();
+                let obs = BTreeMap::from([("R".to_string(), vec![c])]);
+                let plan = planifier(&decl(yaml), &obs, &p, now);
+                assert_eq!(plan.lignes[0].action, Action::Conforme);
+                assert!(plan.lignes[0]
+                    .ecarts
+                    .iter()
+                    .all(|e| e.champ != "serviceAccountsEnabled"));
+            }
+        }
     }
 
     #[test]

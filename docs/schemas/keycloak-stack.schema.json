@@ -89,7 +89,7 @@
         "mappers": { "type": "array", "items": { "type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": { "enum": ["groupes", "roles-realm", "roles-client", "attribut", "audience", "complet"] } } },
         "prerequis": { "type": "object", "additionalProperties": false, "properties": { "roles_realm": { "type": "array", "items": { "type": "string" } } } },
         "protection": { "type": "string" },
-        "representation": { "type": "object", "description": "Fragment de ClientRepresentation (liste blanche) ; secret, registrationAccessToken, authorizationServicesEnabled interdits." }
+        "representation": { "type": "object", "description": "Fragment de ClientRepresentation (liste blanche) ; secret, registrationAccessToken, authorizationServicesEnabled interdits ; serviceAccountsEnabled est ignoré et géré manuellement dans Keycloak." }
       },
       "if": { "not": { "required": ["mode"] } },
       "then": { "required": ["profil"] }
