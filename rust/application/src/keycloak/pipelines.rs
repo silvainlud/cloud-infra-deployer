@@ -612,6 +612,110 @@ impl Pipeline for KeycloakSuppressionPipeline {
     }
 }
 
+/// Supprime des rôles de client (ou retire des agrégats) d'un plan : administrateur Keycloak, connexion récente, confirmation dédiée.
+pub struct KeycloakSuppressionRolesPipeline {
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakSuppressionRolesPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: deployer_domain::keycloak::PIPELINE_SUPPRESSION_ROLES.into(),
+            title: "Supprimer des rôles de client Keycloak".into(),
+            description: "Applique les lignes de suppression de rôle (ou de retrait d'agrégat) d'un plan : destructif, retire aussi les affectations existantes. Administrateur Keycloak ; mode ecriture ; connexion récente ; les rôles à supprimer retapés ; jamais un rôle de realm ni d'un client intégré.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![
+                InputSpec::new("empreinte", "string", true, "Empreinte du plan."),
+                InputSpec::new("lignes", "array", true, "Clés realm/client#role:NOM[#agrege:ENFANT] des suppressions à appliquer."),
+                InputSpec::new("confirmation", "array", true, "Le nom de chaque rôle (ou rôle/agrégat) retapé à l'identique."),
+                InputSpec::new("confirmation_forte", "boolean", false, "Requise au-delà du seuil de validation supplémentaire."),
+            ],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
+        let mut problemes = vec![];
+        let e = v.get("empreinte").and_then(Value::as_str).unwrap_or("");
+        if !(e.len() == 64 && e.chars().all(|c| c.is_ascii_hexdigit())) {
+            problemes.push("empreinte : 64 caractères hexadécimaux attendus".to_string());
+        }
+        for k in ["lignes", "confirmation"] {
+            if !v
+                .get(k)
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().all(Value::is_string))
+            {
+                problemes.push(format!("{k} : liste de chaînes attendue"));
+            }
+        }
+        if problemes.is_empty() {
+            Ok(v)
+        } else {
+            Err(problemes)
+        }
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let p = ctx.params().clone();
+        let liste = |k: &str| -> Vec<String> {
+            p.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let empreinte = p
+            .get("empreinte")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let forte = p
+            .get("confirmation_forte")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let (lignes, confirmation) = (liste("lignes"), liste("confirmation"));
+        let par = ctx.actor();
+        let r: Result<Vec<String>, LienError> = ctx
+            .step_with("Supprimer des rôles de client", async {
+                match self
+                    .service
+                    .appliquer_suppressions_roles(
+                        &empreinte,
+                        &lignes,
+                        &confirmation,
+                        forte,
+                        &par,
+                        "administrateur-keycloak",
+                    )
+                    .await
+                {
+                    Ok(f) => {
+                        let d = format!("{} suppression(s)", f.len());
+                        Ok((Ok(f), StepOutcome::ok(d)))
+                    }
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(f) => Report {
+                summary: format!("{} suppression(s) de rôle", f.len()),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: json!({"appliques": f}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}
+
 /// Ouvre l'étape finale d'une suppression (administrateur Keycloak, connexion récente) : impact, sans aucune écriture dans Keycloak.
 pub struct KeycloakSuppressionPreparationPipeline {
     pub service: Arc<KeycloakService>,

@@ -2,7 +2,8 @@ use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
     CentralConfig, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere, ClientObserve,
-    DetailClient, EntreeAudit, NouvelleEntree, Secret, Souhaite, StackFile,
+    DetailClient, EntreeAudit, NouvelleEntree, RoleAgrege, RoleObserve, Secret, Souhaite,
+    StackFile,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -36,6 +37,40 @@ pub trait KeycloakReader: Send + Sync {
         _uuid: &str,
     ) -> Result<Option<DetailClient>, KeycloakError> {
         Ok(None)
+    }
+    /// Rôles du client pour le plan (description, attributs, agrégats du même client). `Ok(None)` : non lus, le plan ne les compare pas.
+    async fn roles(
+        &self,
+        realm: &str,
+        uuid: &str,
+    ) -> Result<Option<Vec<RoleObserve>>, KeycloakError> {
+        let Some(d) = self.detail(realm, uuid).await? else {
+            return Ok(None);
+        };
+        if d.non_lus
+            .iter()
+            .any(|n| n.starts_with("rôles du client non lus"))
+        {
+            return Ok(None);
+        }
+        Ok(Some(
+            d.roles
+                .into_iter()
+                .map(|r| RoleObserve {
+                    nom: r.nom,
+                    description: r.description,
+                    agreges_meme: r.composites.map(|c| {
+                        c.into_iter()
+                            .filter_map(|a| match a {
+                                RoleAgrege::Meme(n) => Some(n),
+                                _ => None,
+                            })
+                            .collect()
+                    }),
+                    attributs: r.attributs,
+                })
+                .collect(),
+        ))
     }
     /// `clientId` du client d'accès réellement utilisé pour ce realm (variable d'environnement) : il est protégé (système) même si le
     /// fichier central en nomme un autre.
@@ -99,6 +134,16 @@ pub trait KeycloakWriter: Send + Sync {
         -> Result<(), KeycloakError>;
     /// Supprime un client orphelin créé par le deployer.
     async fn supprimer(&self, client: &ClientASupprimer) -> Result<(), KeycloakError>;
+    /// Supprime un rôle de CLIENT d'un client géré (destructif : retire aussi ses affectations). Jamais un rôle de realm ni d'un client
+    /// intégré : le port ne reçoit qu'un `ClientGere` et un nom de rôle de ce client.
+    async fn supprimer_role(&self, client: &ClientGere, role: &str) -> Result<(), KeycloakError>;
+    /// Retire un agrégat (rôle du même client) d'un rôle composite d'un client géré ; le rôle et l'enfant restent.
+    async fn retirer_agregat(
+        &self,
+        client: &ClientGere,
+        role: &str,
+        enfant: &str,
+    ) -> Result<(), KeycloakError>;
 }
 
 /// Journal d'audit append-only chaîné par hachage (voir `deployer_domain::keycloak::audit`). Aucune méthode de modification.

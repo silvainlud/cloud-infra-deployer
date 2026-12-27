@@ -104,7 +104,14 @@ impl ConfigSource for FakeConfigSource {
 }
 
 /// Actions d'écriture comptées par le plafond journalier.
-pub const ACTIONS_ECRITURE: &[&str] = &["creer", "mettre_a_jour", "adopter", "supprimer"];
+pub const ACTIONS_ECRITURE: &[&str] = &[
+    "creer",
+    "mettre_a_jour",
+    "adopter",
+    "supprimer",
+    "supprimer_role",
+    "retirer_agregat",
+];
 
 /// Faux écrivain : enregistre les appels ; peut échouer sur un `client_id` donné.
 #[derive(Default)]
@@ -142,6 +149,21 @@ impl KeycloakWriter for FakeWriter {
     }
     async fn supprimer(&self, c: &ClientASupprimer) -> Result<(), KeycloakError> {
         self.enregistrer("supprimer", c.realm(), c.client_id())
+    }
+    async fn supprimer_role(&self, c: &ClientGere, role: &str) -> Result<(), KeycloakError> {
+        self.enregistrer(&format!("supprimer_role {role}"), c.realm(), c.client_id())
+    }
+    async fn retirer_agregat(
+        &self,
+        c: &ClientGere,
+        role: &str,
+        enfant: &str,
+    ) -> Result<(), KeycloakError> {
+        self.enregistrer(
+            &format!("retirer_agregat {role}/{enfant}"),
+            c.realm(),
+            c.client_id(),
+        )
     }
 }
 

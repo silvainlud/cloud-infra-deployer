@@ -15,9 +15,9 @@ use deployer_application::keycloak::{
     KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter,
 };
 use deployer_domain::keycloak::{
-    realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
-    ClientObserve, DetailClient, RoleAgrege, RoleClient, Secret, Souhaite,
-    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
+    client_integre, realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer,
+    ClientGere, ClientObserve, DetailClient, RoleAgrege, RoleClient, RoleVoulu, Secret, Souhaite,
+    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID, ROLES_RESERVES,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -131,6 +131,7 @@ fn observe(realm: &str, c: ClientJson) -> ClientObserve {
             .collect(),
         // Lire les rôles du compte de service demande des droits que `view-clients` seul ne donne peut-être pas : non vérifié.
         service_realm_management: None,
+        roles: None,
     }
 }
 
@@ -611,6 +612,197 @@ impl HttpKeycloak {
     }
 }
 
+/// Encodage d'un segment d'URL (nom de rôle) : tout ce qui n'est pas alphanumérique ou `-_.~` est encodé.
+fn enc(segment: &str) -> String {
+    segment
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn uuid_admis(uuid: &str) -> Result<(), KeycloakError> {
+    if uuid.is_empty()
+        || !uuid
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    {
+        return Err(KeycloakError::Autre(
+            "identifiant interne du client non admis".into(),
+        ));
+    }
+    Ok(())
+}
+
+impl HttpKeycloak {
+    async fn json_de(
+        &self,
+        realm: &str,
+        chemin: String,
+        quoi: &str,
+    ) -> Result<serde_json::Value, KeycloakError> {
+        let r = self
+            .envoyer(
+                realm,
+                |h, base, jeton| {
+                    h.get(format!("{base}/admin/realms/{realm}/{chemin}"))
+                        .bearer_auth(jeton)
+                },
+                &[200],
+                quoi,
+            )
+            .await?;
+        r.json()
+            .await
+            .map_err(|_| KeycloakError::Autre(format!("{quoi} : réponse illisible")))
+    }
+
+    /// Crée les rôles manquants, met à jour description et attributs déclarés, ajoute les agrégats déclarés manquants (rôles du MÊME
+    /// client). Idempotent, **jamais de suppression**, jamais un rôle de realm ni d'un client intégré.
+    async fn synchroniser_roles(
+        &self,
+        realm: &str,
+        uuid: &str,
+        client_id: &str,
+        voulus: &[RoleVoulu],
+    ) -> Result<(), KeycloakError> {
+        if voulus.is_empty() || client_integre(client_id) {
+            return Ok(());
+        }
+        uuid_admis(uuid)?;
+        let lister = || {
+            self.json_de(
+                realm,
+                format!("clients/{uuid}/roles?briefRepresentation=false&max=500"),
+                "lecture des rôles du client",
+            )
+        };
+        let existants = lister().await?;
+        let existants = existants.as_array().cloned().unwrap_or_default();
+        for v in voulus {
+            if v.nom.trim().is_empty() {
+                continue;
+            }
+            let trouve = existants
+                .iter()
+                .find(|e| e.get("name").and_then(|n| n.as_str()) == Some(&v.nom));
+            match trouve {
+                None => {
+                    let mut corps = serde_json::json!({"name": v.nom});
+                    if let Some(d) = &v.description {
+                        corps["description"] = d.clone().into();
+                    }
+                    if !v.attributs.is_empty() {
+                        corps["attributes"] = serde_json::json!(v.attributs);
+                    }
+                    self.envoyer(
+                        realm,
+                        |h, base, jeton| {
+                            h.post(format!("{base}/admin/realms/{realm}/clients/{uuid}/roles"))
+                                .bearer_auth(jeton)
+                                .json(&corps)
+                        },
+                        &[201],
+                        "création d'un rôle du client",
+                    )
+                    .await?;
+                }
+                Some(e) => {
+                    let mut corps = e.clone();
+                    let mut change = false;
+                    if let Some(d) = &v.description {
+                        if e.get("description").and_then(|x| x.as_str()) != Some(d.as_str()) {
+                            corps["description"] = d.clone().into();
+                            change = true;
+                        }
+                    }
+                    for (k, vals) in &v.attributs {
+                        if e.pointer(&format!("/attributes/{k}")) != Some(&serde_json::json!(vals))
+                        {
+                            if !corps.get("attributes").is_some_and(|a| a.is_object()) {
+                                corps["attributes"] = serde_json::json!({});
+                            }
+                            corps["attributes"][k] = serde_json::json!(vals);
+                            change = true;
+                        }
+                    }
+                    if change {
+                        self.envoyer(
+                            realm,
+                            |h, base, jeton| {
+                                h.put(format!(
+                                    "{base}/admin/realms/{realm}/clients/{uuid}/roles/{}",
+                                    enc(&v.nom)
+                                ))
+                                .bearer_auth(jeton)
+                                .json(&corps)
+                            },
+                            &[204],
+                            "mise à jour d'un rôle du client",
+                        )
+                        .await?;
+                    }
+                }
+            }
+        }
+        // agrégats : après toutes les créations, sur la liste fraîche
+        if voulus.iter().any(|v| !v.agreges.is_empty()) {
+            let frais = lister().await?;
+            let frais = frais.as_array().cloned().unwrap_or_default();
+            for v in voulus.iter().filter(|v| !v.agreges.is_empty()) {
+                let actuels = self
+                    .json_de(
+                        realm,
+                        format!("clients/{uuid}/roles/{}/composites", enc(&v.nom)),
+                        "lecture des agrégats",
+                    )
+                    .await?;
+                let deja: Vec<String> = actuels
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c.get("containerId").and_then(|i| i.as_str()) == Some(uuid))
+                    .filter_map(|c| c.get("name").and_then(|n| n.as_str()).map(String::from))
+                    .collect();
+                let mut a_ajouter = vec![];
+                for enfant in v.agreges.iter().filter(|a| !deja.contains(a)) {
+                    let rep = frais
+                        .iter()
+                        .find(|e| e.get("name").and_then(|n| n.as_str()) == Some(enfant))
+                        .ok_or_else(|| {
+                            KeycloakError::Autre(format!(
+                                "agrégat {enfant} du rôle {} : rôle introuvable dans le client",
+                                v.nom
+                            ))
+                        })?;
+                    a_ajouter.push(rep.clone());
+                }
+                if !a_ajouter.is_empty() {
+                    self.envoyer(
+                        realm,
+                        |h, base, jeton| {
+                            h.post(format!(
+                                "{base}/admin/realms/{realm}/clients/{uuid}/roles/{}/composites",
+                                enc(&v.nom)
+                            ))
+                            .bearer_auth(jeton)
+                            .json(&a_ajouter)
+                        },
+                        &[204],
+                        "ajout d'agrégats à un rôle",
+                    )
+                    .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl KeycloakWriter for HttpKeycloak {
     async fn creer(&self, c: &ClientACreer, v: &Souhaite) -> Result<(), KeycloakError> {
@@ -625,8 +817,31 @@ impl KeycloakWriter for HttpKeycloak {
             &[201],
             "création du client",
         )
-        .await
-        .map(|_| ())
+        .await?;
+        if !v.roles.is_empty() && !client_integre(c.client_id()) {
+            // identifiant interne du client tout juste créé
+            let liste = self
+                .json_de(
+                    c.realm(),
+                    format!("clients?clientId={}", enc(c.client_id())),
+                    "recherche du client créé",
+                )
+                .await?;
+            let uuid = liste
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .find(|x| x.get("clientId").and_then(|i| i.as_str()) == Some(c.client_id()))
+                })
+                .and_then(|x| x.get("id").and_then(|i| i.as_str()))
+                .ok_or_else(|| {
+                    KeycloakError::Autre("client créé introuvable pour ses rôles".into())
+                })?
+                .to_string();
+            self.synchroniser_roles(c.realm(), &uuid, c.client_id(), &v.roles)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Lit la représentation complète puis ne change que les champs voulus (un PUT Keycloak remplace tout) ; le `secret` lu n'est jamais
@@ -678,8 +893,9 @@ impl KeycloakWriter for HttpKeycloak {
             &[204],
             "mise à jour du client",
         )
-        .await
-        .map(|_| ())
+        .await?;
+        self.synchroniser_roles(&realm, &uuid, c.client_id(), &v.roles)
+            .await
     }
 
     /// Relit, ajoute les deux marques et aligne les champs voulus ; `secret` jamais renvoyé.
@@ -760,6 +976,68 @@ impl KeycloakWriter for HttpKeycloak {
             },
             &[204],
             "suppression du client",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE .../clients/{uuid}/roles/{nom}` : destructif (retire aussi les affectations). Refusé pour un client intégré.
+    async fn supprimer_role(&self, c: &ClientGere, role: &str) -> Result<(), KeycloakError> {
+        let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
+        uuid_admis(&uuid)?;
+        if client_integre(c.client_id()) || role.trim().is_empty() || ROLES_RESERVES.contains(&role)
+        {
+            return Err(KeycloakError::Autre(
+                "suppression de ce rôle non admise".into(),
+            ));
+        }
+        self.envoyer(
+            &realm,
+            |h, base, jeton| {
+                h.delete(format!(
+                    "{base}/admin/realms/{realm}/clients/{uuid}/roles/{}",
+                    enc(role)
+                ))
+                .bearer_auth(jeton)
+            },
+            &[204],
+            "suppression d'un rôle du client",
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `DELETE .../roles/{rôle}/composites` avec la représentation de l'enfant : le rôle et l'enfant restent.
+    async fn retirer_agregat(
+        &self,
+        c: &ClientGere,
+        role: &str,
+        enfant: &str,
+    ) -> Result<(), KeycloakError> {
+        let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
+        uuid_admis(&uuid)?;
+        if client_integre(c.client_id()) || role.trim().is_empty() || enfant.trim().is_empty() {
+            return Err(KeycloakError::Autre("retrait d'agrégat non admis".into()));
+        }
+        let rep = self
+            .json_de(
+                &realm,
+                format!("clients/{uuid}/roles/{}", enc(enfant)),
+                "lecture de l'agrégat",
+            )
+            .await?;
+        self.envoyer(
+            &realm,
+            |h, base, jeton| {
+                h.delete(format!(
+                    "{base}/admin/realms/{realm}/clients/{uuid}/roles/{}/composites",
+                    enc(role)
+                ))
+                .bearer_auth(jeton)
+                .json(&vec![rep.clone()])
+            },
+            &[204],
+            "retrait d'un agrégat",
         )
         .await
         .map(|_| ())

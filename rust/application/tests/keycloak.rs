@@ -1313,3 +1313,269 @@ async fn la_fiche_client_lit_la_configuration_sans_secret_y_compris_pour_un_clie
         Err(LienError::RealmNonCouvert(_))
     ));
 }
+
+// ── Synchronisation des rôles définis par le client ─────────────────────────────────────────────────────────────────────────────────
+
+const ROLES_YAML: &str = "version: 1\nclients:\n  - id: dozzle\n    realm: Silvain.Eu\n    client_id: dozzle\n    profil: web-confidentiel\n    urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}\n    roles:\n      supprimer_orphelins: true\n      client:\n        - viewer\n        - nom: admin\n          description: Administre\n          agrege: [viewer]\n";
+
+fn role_lu(
+    nom: &str,
+    description: Option<&str>,
+    composites: Option<Vec<RoleAgrege>>,
+) -> RoleClient {
+    RoleClient {
+        nom: nom.into(),
+        composite: composites.as_ref().is_some_and(|c| !c.is_empty()),
+        description: description.map(String::from),
+        composites,
+        ..Default::default()
+    }
+}
+
+/// Dozzle conforme (redirections alignées) avec les rôles vivants donnés.
+fn env_roles(mode: Mode, vivants: Vec<RoleClient>) -> Env {
+    let e = env(mode);
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(ROLES_YAML).unwrap();
+    {
+        let mut realms = e.kc.realms.lock().unwrap();
+        let clients = realms.get_mut("Silvain.Eu").unwrap().as_mut().unwrap();
+        clients
+            .iter_mut()
+            .find(|c| c.client_id == "dozzle")
+            .unwrap()
+            .redirections = vec!["https://d.silvain.eu/cb".into()];
+    }
+    e.kc.definir_detail(
+        "Silvain.Eu",
+        "u-dozzle",
+        Ok(DetailClient {
+            client: serde_json::json!({}),
+            roles: vivants,
+            non_lus: vec![],
+        }),
+    );
+    e
+}
+
+fn vivants_a_nettoyer() -> Vec<RoleClient> {
+    vec![
+        role_lu("viewer", None, None),
+        role_lu(
+            "admin",
+            Some("Administre"),
+            Some(vec![
+                RoleAgrege::Meme("viewer".into()),
+                RoleAgrege::Meme("extra".into()),
+            ]),
+        ),
+        role_lu("extra", None, None),
+        role_lu("ancien", Some("à retirer"), None),
+        role_lu("uma_protection", None, None),
+    ]
+}
+
+#[tokio::test]
+async fn le_plan_propose_creation_et_suppressions_de_roles_sans_les_appliquer_par_defaut() {
+    let e = env_roles(Mode::Ecriture, vec![role_lu("viewer", None, None)]);
+    let p = e.service.planifier().await.unwrap();
+    let l = p.lignes.iter().find(|l| l.client_id == "dozzle").unwrap();
+    assert_eq!(l.action, Action::MettreAJour);
+    assert!(l
+        .ecarts
+        .iter()
+        .any(|e| e.champ == "rôle admin" && e.voulu.contains("à créer")));
+    // l'application ordinaire écrit le client (et ses rôles à la création/mise à jour), jamais une suppression
+    let faits = e
+        .service
+        .appliquer(&p.empreinte, false, "ludwig", "op")
+        .await
+        .unwrap();
+    assert_eq!(faits, vec!["mettre_a_jour Silvain.Eu/dozzle"]);
+    assert!(e
+        .writer
+        .appels()
+        .iter()
+        .all(|a| !a.starts_with("supprimer_role") && !a.starts_with("retirer_agregat")));
+}
+
+#[tokio::test]
+async fn les_suppressions_de_roles_sont_proposees_jamais_appliquees_par_le_plan_ordinaire() {
+    let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
+    let p = e.service.planifier().await.unwrap();
+    let cles: Vec<String> = p
+        .lignes
+        .iter()
+        .filter(|l| l.action == Action::SupprimerRole)
+        .map(|l| l.cle())
+        .collect();
+    // `uma_protection` (rôle réservé) n'est jamais proposé ; l'agrégat en trop et les rôles non déclarés le sont
+    assert_eq!(
+        cles,
+        vec![
+            "Silvain.Eu/dozzle#role:admin#agrege:extra",
+            "Silvain.Eu/dozzle#role:ancien",
+            "Silvain.Eu/dozzle#role:extra",
+        ]
+    );
+    // plan ordinaire : aucune ligne applicable ici, et choisir une suppression est refusé avec l'explication
+    let err = e
+        .service
+        .appliquer_selection(
+            &p.empreinte,
+            Some(&["Silvain.Eu/dozzle#role:ancien".to_string()]),
+            false,
+            "x",
+            "op",
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, LienError::SelectionInvalide(m) if m.contains("pipeline administrateur")),
+        "{err}"
+    );
+    assert!(e.writer.appels().is_empty());
+}
+
+#[tokio::test]
+async fn la_suppression_de_roles_exige_la_confirmation_retapee_et_est_auditee() {
+    let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
+    let p = e.service.planifier().await.unwrap();
+    let lignes = vec![
+        "Silvain.Eu/dozzle#role:ancien".to_string(),
+        "Silvain.Eu/dozzle#role:admin#agrege:extra".to_string(),
+    ];
+    // confirmation absente ou incomplète : refus, rien d'écrit
+    for conf in [
+        vec![],
+        vec!["ancien".to_string()],
+        vec![
+            "ancien".to_string(),
+            "admin/extra".to_string(),
+            "extra".to_string(),
+        ],
+    ] {
+        let err = e
+            .service
+            .appliquer_suppressions_roles(&p.empreinte, &lignes, &conf, false, "ludwig", "admin")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, LienError::ConfirmationInsuffisante(_)),
+            "{err}"
+        );
+    }
+    assert!(e.writer.appels().is_empty());
+    // une clé qui n'est pas une suppression du plan : refus
+    let err = e
+        .service
+        .appliquer_suppressions_roles(
+            &p.empreinte,
+            &["Silvain.Eu/dozzle".to_string()],
+            &["x".to_string()],
+            false,
+            "x",
+            "admin",
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, LienError::SelectionInvalide(_)));
+    // confirmation exacte : seules les lignes choisies sont écrites ; « extra » (non choisi) reste
+    let faits = e
+        .service
+        .appliquer_suppressions_roles(
+            &p.empreinte,
+            &lignes,
+            &["admin/extra".to_string(), "ancien".to_string()],
+            false,
+            "ludwig",
+            "admin",
+        )
+        .await
+        .unwrap();
+    assert_eq!(faits.len(), 2);
+    let mut appels = e.writer.appels();
+    appels.sort();
+    assert_eq!(
+        appels,
+        vec![
+            "retirer_agregat admin/extra Silvain.Eu/dozzle",
+            "supprimer_role ancien Silvain.Eu/dozzle",
+        ]
+    );
+    let a = e.audit.dernieres(20).unwrap();
+    assert!(a
+        .iter()
+        .any(|x| x.entree.action == "supprimer_role" && x.entree.resultat == "ok"));
+    assert!(a
+        .iter()
+        .any(|x| x.entree.action == "retirer_agregat" && x.entree.resultat == "ok"));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+    // le plan est recalculé : ce plan-là n'est plus appliquable
+    assert_eq!(
+        e.service
+            .appliquer_suppressions_roles(
+                &p.empreinte,
+                &lignes,
+                &["admin/extra".to_string(), "ancien".to_string()],
+                false,
+                "x",
+                "admin"
+            )
+            .await
+            .unwrap_err(),
+        LienError::PlanDejaApplique
+    );
+}
+
+#[tokio::test]
+async fn la_suppression_de_roles_est_refusee_hors_mode_ecriture_et_compte_dans_les_seuils() {
+    let e = env_roles(Mode::Lecture, vivants_a_nettoyer());
+    let p = e.service.planifier().await.unwrap();
+    let l = vec!["Silvain.Eu/dozzle#role:ancien".to_string()];
+    assert_eq!(
+        e.service
+            .appliquer_suppressions_roles(
+                &p.empreinte,
+                &l,
+                &["ancien".to_string()],
+                false,
+                "x",
+                "admin"
+            )
+            .await
+            .unwrap_err(),
+        LienError::ModeNonEcriture
+    );
+    // seuil à 0 : une seule suppression exige déjà la confirmation forte
+    let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
+    e.config.0.lock().unwrap().central = Some(
+        CentralConfig::from_yaml(&CENTRAL.replace("systeme:", "validation_supplementaire: { clients_modifies_plus_de: 0, ecritures_par_jour: 100 }\nsysteme:")).unwrap(),
+    );
+    let p = e.service.planifier().await.unwrap();
+    assert!(matches!(
+        e.service
+            .appliquer_suppressions_roles(
+                &p.empreinte,
+                &l,
+                &["ancien".to_string()],
+                false,
+                "x",
+                "admin"
+            )
+            .await
+            .unwrap_err(),
+        LienError::ConfirmationRequise { .. }
+    ));
+    assert!(e
+        .service
+        .appliquer_suppressions_roles(
+            &p.empreinte,
+            &l,
+            &["ancien".to_string()],
+            true,
+            "x",
+            "admin"
+        )
+        .await
+        .is_ok());
+}
