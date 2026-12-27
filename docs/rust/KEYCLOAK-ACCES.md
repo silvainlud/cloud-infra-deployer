@@ -87,3 +87,7 @@ Keycloak avertit que « Full scope allowed » est déprécié. Pour le désactiv
 ## Rôles du compte de service
 
 L'affectation de rôles aux comptes de service (rôles de realm, `realm-management`, rôles de client) reste **manuelle**, dans Keycloak : le deployer ne la lit ni ne l'écrit, et n'a donc besoin d'aucun droit supplémentaire pour elle (ni `view-users`, ni `manage-users`).
+
+## Rôles de client : droit requis en écriture
+
+La création, la mise à jour et la suppression de rôles de client (`POST/PUT/DELETE .../clients/{uuid}/roles` et leurs `composites`) relèvent du rôle `manage-clients`, déjà demandé pour écrire les clients (P1) : rien de plus à accorder. En lecture seule (P0), `view-clients` suffit pour comparer. Ce document n'ajoute pas ce droit à votre place.

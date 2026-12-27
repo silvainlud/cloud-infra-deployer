@@ -109,7 +109,7 @@ Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, cré�
 
 ### 5.1 bis Règle absolue : les rôles de realm et des clients intégrés ne sont jamais gérés
 
-Le deployer **ne crée, ne modifie, ne supprime et n'affecte jamais** un rôle de **realm** ni un rôle d'un **client intégré** de Keycloak (`realm-management`, `broker`, `account`, `account-console`, `admin-cli`, `security-admin-console`). Il ne lit ni n'écrit non plus les rôles des **comptes de service** (une section `roles_compte_service` éventuelle est ignorée, avec un avertissement non bloquant) : l'attribution de droits (rôles de realm, `realm-management`, rôles de client affectés à un compte de service) reste **manuelle**, dans Keycloak. Un rôle d'agrégat (`agrege`) peut citer un rôle de realm ou d'un autre client à titre de déclaration, il n'est jamais écrit : la comparaison et l'écriture des rôles n'existent pas dans le plan. Les droits de `deployer-acces` (`view-clients`, `manage-clients`…) sont hors périmètre du deployer (§9).
+Le deployer **ne crée, ne modifie, ne supprime et n'affecte jamais** un rôle de **realm** ni un rôle d'un **client intégré** de Keycloak (`realm-management`, `broker`, `account`, `account-console`, `admin-cli`, `security-admin-console`). Il ne lit ni n'écrit non plus les rôles des **comptes de service** (une section `roles_compte_service` éventuelle est ignorée, avec un avertissement non bloquant) : l'attribution de droits (rôles de realm, `realm-management`, rôles de client affectés à un compte de service) reste **manuelle**, dans Keycloak. Un agrégat (`agrege`) vers un rôle de realm ou d'un autre client est **documentaire** : présent dans le fichier, capté, jamais comparé ni écrit (seuls les agrégats vers un autre rôle du **même** client sont synchronisés). `souhaite()` ne porte aucun rôle pour un client intégré, et le port d'écriture n'accepte que des `ClientGere` et des noms de rôles de ce client. Les droits de `deployer-acces` (`view-clients`, `manage-clients`…) sont hors périmètre du deployer (§9).
 
 ### 5.2 Ce qui est « système » (liste d'ensemble, non retirable)
 
@@ -230,7 +230,7 @@ roles:
         famille: [gestion]
 ```
 
-Validation : nom de rôle unique (toutes formes confondues), un agrégat du même client doit être déclaré, pas d'auto-agrégat ni de cycle. La comparaison des rôles de client n'est **pas** encore faite par le plan : ils sont déclarés, validés et captés, pas écrits. Schéma : `docs/schemas/keycloak-stack.schema.json`.
+Validation : nom de rôle unique (toutes formes confondues), un agrégat du même client doit être déclaré, pas d'auto-agrégat ni de cycle. Les rôles de client sont **synchronisés** (§8.5). Schéma : `docs/schemas/keycloak-stack.schema.json`.
 
 ### 6.3 Profils et mappers abrégés (liste fermée, extensible par le code)
 
@@ -327,6 +327,16 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 Étant dans la base sauvegardée par Databasus/Zerobyte, ces tables ne contiennent par conception rien de sensible (le diff est **rédigé** : valeurs de secret et jetons remplacés par `«masqué»`).
 
 ## 8. Flux et interface
+
+### 8.5 Synchronisation des rôles définis par le client
+
+Pour un client **géré** dont le `keycloak.yaml` déclare une section `roles` :
+
+- **Lecture** : le plan lit les rôles du client (description, attributs, agrégats du même client) ; illisibles, ils ne sont pas comparés et la ligne le dit (« rôles non lus : non comparés »).
+- **Plan** : écarts dans la ligne du client (`rôle X` à créer, `· description`, `· attribut k`, `· agrège Y` à ajouter), donc sélectionnables, comptés dans les seuils et le plafond journalier, couverts par l'empreinte, l'audit et la confirmation habituelle. Un rôle simple (`- viewer`) ne touche ni description ni attributs ; une forme détaillée ne fixe que ce qu'elle déclare.
+- **Écriture** (mode `ecriture`, opérateur) : création des rôles manquants, mise à jour de description/attributs déclarés, ajout des agrégats déclarés manquants, avec la création ou la mise à jour du client ; idempotent. Aucune suppression ici.
+- **Suppressions** : `roles.supprimer_orphelins: true` est le seul cas où le plan propose des lignes `supprimer_role` (rôle absent de la déclaration, ou agrégat du même client absent de la liste `agrege` d'un rôle qui en déclare) ; sans lui, jamais. Ces lignes sont **destructives** (retirent aussi les affectations existantes, dont le nombre n'est pas lisible, et cassent les composites qui incluent le rôle), **jamais cochées**, **jamais appliquées par `keycloak-application`**. Elles ne passent que par la pipeline `keycloak-suppression-roles` : administrateur Keycloak, connexion de moins de 10 minutes, mode `ecriture`, plan frais et inchangé, rôles retapés à l'identique (nom du rôle, ou `rôle/agrégat`), seuil (au-delà de 10 : confirmation forte) et plafond journalier comme les autres écritures, relecture et reclassement « géré » du client avant chaque écriture, audit chaîné (`supprimer_role`, `retirer_agregat`). Le rôle `uma_protection` n'est jamais proposé. Jamais de suppression pour un client système, non géré, intégré, ni pour un rôle de realm.
+- **Droits** : `manage-clients` (déjà requis pour écrire les clients, §9) ; rien de plus.
 
 > **Liaison et rôles** : « Lier » lit, en lecture seule, les rôles du client avec leur description et leurs composites (au plus 60 requêtes supplémentaires par client ; une composition illisible est marquée « non lue »). Forme détaillée générée seulement quand une description, un agrégat ou un attribut existe, forme simple sinon. Les attributs au nom sensible (secret, token, password…) ne sont jamais repris.
 
