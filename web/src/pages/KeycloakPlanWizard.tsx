@@ -34,10 +34,10 @@ function reste(expire: string, now: number) {
   return { s, texte: `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` };
 }
 
-interface Groupe { actionnable?: boolean; cle: string; realm: string; client_id: string; ligne?: LignePlan; vars: LigneVariable[] }
+interface Groupe { actionnable?: boolean; cle: string; realm: string; client_id: string; ligne?: LignePlan; suppr: LignePlan[]; vars: LigneVariable[] }
 type Sort = "ok" | "echec" | "ignore";
 
-export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer, onFait }: { mode: string; peut: boolean; admin?: boolean; onFermer: () => void; onFait: () => void }) {
+export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { mode: string; peut: boolean; onFermer: () => void; onFait: () => void }) {
   const [etape, setEtape] = useState(0);
   const [plan, setPlan] = useState<PlanKeycloak>();
   const [vars, setVars] = useState<LigneVariable[]>([]);
@@ -50,14 +50,10 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
   const [forte, setForte] = useState(false);
   const [besoinForte, setBesoinForte] = useState(false);
   const [encours, setEncours] = useState(false);
-  const [selSup, setSelSup] = useState<Set<string>>(new Set());
-  const [confSup, setConfSup] = useState("");
-  const [forteSup, setForteSup] = useState(false);
-  const [supResultat, setSupResultat] = useState<{ ok: boolean; texte: string; code?: string }>();
   const [resultat, setResultat] = useState<{ sorts: Map<string, { sort: Sort; texte: string }>; echec?: string }>();
 
   const charger = async () => {
-    setChargement(true); setErreur(undefined); setSel(new Set()); setSelSup(new Set()); setConfSup(""); setForteSup(false); setSupResultat(undefined); setEtape(0); setResultat(undefined); setSaisie(""); setForte(false);
+    setChargement(true); setErreur(undefined); setSel(new Set()); setEtape(0); setResultat(undefined); setSaisie(""); setForte(false);
     try {
       setPlan(await keycloakApi.planifier());
       setVars(await keycloakApi.variables().catch(() => []));
@@ -69,21 +65,22 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
 
   const groupes: Groupe[] = useMemo(() => {
     const m = new Map<string, Groupe>();
-    for (const l of (plan?.lignes ?? []).filter((x) => x.action !== "supprimer_role")) m.set(idLigne(l), { cle: idLigne(l), realm: l.realm, client_id: l.client_id, ligne: l, vars: [] });
+    for (const l of (plan?.lignes ?? []).filter((x) => x.action !== "supprimer_role")) m.set(idLigne(l), { cle: idLigne(l), realm: l.realm, client_id: l.client_id, ligne: l, suppr: [], vars: [] });
+    for (const l of (plan?.lignes ?? []).filter((x) => x.action === "supprimer_role")) { const g = m.get(idLigne(l)); if (g) g.suppr.push(l); }
     for (const v of vars) {
       const k = `${v.realm}/${v.client_id}`;
-      const g = m.get(k) ?? { cle: k, realm: v.realm, client_id: v.client_id, vars: [] };
+      const g = m.get(k) ?? { cle: k, realm: v.realm, client_id: v.client_id, suppr: [], vars: [] };
       g.vars.push(v); m.set(k, g);
     }
-    for (const g of m.values()) g.actionnable = (!!g.ligne && ecrivable(g.ligne)) || g.vars.some((v) => v.etat === "absent" || v.etat === "divergent");
-    return [...m.values()].filter((g) => !(g.ligne?.action === "conforme" && g.vars.every((v) => v.etat === "ok"))).sort((a, b) => Number(b.actionnable) - Number(a.actionnable) || a.cle.localeCompare(b.cle));
+    for (const g of m.values()) g.actionnable = (!!g.ligne && ecrivable(g.ligne)) || g.suppr.length > 0 || g.vars.some((v) => v.etat === "absent" || v.etat === "divergent");
+    return [...m.values()].filter((g) => !(g.ligne?.action === "conforme" && g.suppr.length === 0 && g.vars.every((v) => v.etat === "ok"))).sort((a, b) => Number(b.actionnable) - Number(a.actionnable) || a.cle.localeCompare(b.cle));
   }, [plan, vars]);
 
   // Une variable est cochable si elle est à écrire, ou si elle suit la création du client (secret lisible une fois le client créé).
   const dependDeCreation = (g: Groupe, v: LigneVariable) => g.ligne?.action === "creer" && v.etat === "non_verifiable";
   const varCochable = (g: Groupe, v: LigneVariable) => v.etat === "absent" || v.etat === "divergent" || dependDeCreation(g, v);
   const ligneCochable = (g: Groupe) => !!g.ligne && ecrivable(g.ligne);
-  const cochables = groupes.flatMap((g) => [...(ligneCochable(g) ? [idLigne(g.ligne!)] : []), ...g.vars.filter((v) => varCochable(g, v)).map(idVar)]);
+  const cochables = groupes.flatMap((g) => [...(ligneCochable(g) ? [idLigne(g.ligne!)] : []), ...g.suppr.map(cleSuppression), ...g.vars.filter((v) => varCochable(g, v)).map(idVar)]);
 
   const bascule = (g: Groupe, id: string, estVar: boolean, v?: LigneVariable) => {
     const n = new Set(sel);
@@ -97,8 +94,9 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
     setSel(n);
   };
 
-  const lignesSel = [...sel].filter((i) => !i.includes(":"));
-  const varsSel = [...sel].filter((i) => i.includes(":"));
+  const estVariable = (i: string) => i.includes(":") && !i.includes("#"); // les lignes de suppression de rôle portent « #role: »
+  const lignesSel = [...sel].filter((i) => !estVariable(i));
+  const varsSel = [...sel].filter(estVariable);
   const nbChangements = lignesSel.length;
   const exp = plan ? reste(plan.expire_a, now) : { s: 0, texte: "" };
   const expire = !!plan && exp.s === 0;
@@ -126,6 +124,12 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
         else if (appliques.some((a) => a.endsWith(` ${id}`))) sorts.set(id, { sort: "ok", texte: "appliquée" });
         else sorts.set(id, { sort: "echec", texte: echec ?? "non appliquée" });
       }
+      for (const l of g.suppr) {
+        const id = cleSuppression(l);
+        if (!sel.has(id)) sorts.set(id, { sort: "ignore", texte: "non cochée" });
+        else if (appliques.some((a) => a.endsWith(` ${id}`))) sorts.set(id, { sort: "ok", texte: "appliquée" });
+        else sorts.set(id, { sort: "echec", texte: echec ?? "non appliquée" });
+      }
       for (const v of g.vars.filter((x) => varCochable(g, x))) {
         const id = idVar(v);
         if (!sel.has(id)) sorts.set(id, { sort: "ignore", texte: "non cochée" });
@@ -135,47 +139,6 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
     }
     setResultat({ sorts, echec }); setEncours(false); setEtape(3); onFait();
   };
-
-  const suppressions = (plan?.lignes ?? []).filter((l) => l.action === "supprimer_role");
-  const supChoisies = suppressions.filter((l) => selSup.has(cleSuppression(l)));
-  const attendu = supChoisies.map(confirmationSuppression).sort().join("\n");
-  const saisieSup = confSup.split("\n").map((x) => x.trim()).filter(Boolean).sort().join("\n");
-  const supPret = admin && ecriture && !expire && supChoisies.length > 0 && attendu === saisieSup && (supChoisies.length <= SEUIL || forteSup);
-  const supprimerRoles = async () => {
-    if (!plan) return;
-    setEncours(true); setSupResultat(undefined);
-    try {
-      const r = await keycloakApi.supprimerRoles(plan.empreinte, supChoisies.map(cleSuppression), saisieSup.split("\n"), forteSup);
-      setSupResultat({ ok: true, texte: `${r.appliques.length} suppression(s) appliquée(s). Recalculez le plan.` }); onFait();
-    } catch (e) { setSupResultat({ ok: false, texte: e instanceof ApiError ? e.message : (e as Error).message, code: e instanceof ApiError ? e.code : undefined }); }
-    finally { setEncours(false); }
-  };
-  const sectionSuppressions = suppressions.length > 0 && (
-    <section className="rounded-box border border-error/40 p-3 space-y-3" aria-label="Suppressions de rôles" data-testid="suppressions-roles">
-      <h3 className="font-semibold flex items-center gap-2"><Trash2 size={16} className="text-error" />Suppressions de rôles <span className="badge badge-sm badge-error badge-soft">destructif</span></h3>
-      <p className="text-xs text-base-content/70">Rôles (ou agrégats) présents dans Keycloak mais plus déclarés. Jamais cochés par défaut, jamais appliqués par le plan ordinaire. Supprimer un rôle retire aussi ses affectations existantes (lecture des affectations non disponible : impossible de les compter) et les agrégats qui l'incluent. Jamais de rôle de realm ni d'un client intégré.</p>
-      <ul className="space-y-1.5">
-        {suppressions.map((l) => { const k = cleSuppression(l); return (
-          <li key={k} className="flex items-start gap-2 rounded-box px-2 py-1.5 hover:bg-base-200/60" data-testid="ligne-suppression-role">
-            <input type="checkbox" className="checkbox checkbox-sm checkbox-error mt-0.5" disabled={!admin} style={{ cursor: admin ? "pointer" : "not-allowed" }} checked={selSup.has(k)} aria-label={`Supprimer ${confirmationSuppression(l)} de ${l.client_id}`}
-              onChange={() => { const n = new Set(selSup); if (n.has(k)) n.delete(k); else n.add(k); setSelSup(n); }} data-testid={`coche-sup-${l.client_id}-${confirmationSuppression(l)}`} />
-            <span className="min-w-0 flex-1"><span className="badge badge-sm gap-1 badge-soft badge-error"><Trash2 size={11} />{l.agrege ? "retirer l'agrégat" : "supprimer le rôle"}</span> <span className="font-mono text-xs">{l.client_id} · {confirmationSuppression(l)}</span>
-              {l.raison && <span className="block text-xs text-base-content/60">{l.raison}</span>}</span>
-            <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Détail de la suppression" onClick={() => setDetail({ ligne: l, vars: [] })}><Info size={14} /></button>
-          </li>); })}
-      </ul>
-      {!admin && <p className="text-xs text-base-content/60">Droit administrateur Keycloak requis pour supprimer.</p>}
-      {admin && supChoisies.length > 0 && (
-        <div className="space-y-2">
-          <label className="block text-sm">Retapez les rôles à supprimer, un par ligne (<span className="font-mono text-xs">{attendu.split("\n").join(" · ")}</span>)
-            <textarea className="textarea textarea-bordered w-full mt-1 font-mono text-xs" rows={Math.min(6, supChoisies.length + 1)} value={confSup} onChange={(e) => setConfSup(e.target.value)} data-testid="confirmation-suppression-roles" /></label>
-          {supChoisies.length > SEUIL && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="checkbox checkbox-sm" checked={forteSup} onChange={(e) => setForteSup(e.target.checked)} />Je confirme plus de {SEUIL} suppressions</label>}
-          <button className="btn btn-error btn-sm gap-1.5" disabled={!supPret || encours} style={{ cursor: !supPret || encours ? "not-allowed" : "pointer" }} onClick={() => void supprimerRoles()} data-testid="supprimer-roles"><Trash2 size={14} />Supprimer {supChoisies.length} rôle(s)</button>
-        </div>
-      )}
-      {supResultat && <div role="alert" className={`alert ${supResultat.ok ? "alert-success" : "alert-error"} text-sm`} data-testid="supprimer-roles-resultat">{supResultat.ok ? <CircleCheck size={16} /> : <CircleX size={16} />}<span className="flex-1">{supResultat.texte}</span>{supResultat.code === "validation_supplementaire_requise" && <a className="btn btn-sm" href="/auth/login?reauth=1">Se reconnecter</a>}</div>}
-    </section>
-  );
 
   const cartes = groupes.map((g) => {
     const res = ressourceDe(g.ligne, g.vars);
@@ -202,6 +165,21 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
             </span>
           </label>
         )}
+        {g.suppr.length > 0 && (
+          <ul className="space-y-1" data-testid="suppressions-roles">
+            {g.suppr.map((l) => { const k = cleSuppression(l); return (
+              <li key={k}>
+                <label className="flex items-start gap-2 rounded-box px-2 py-1.5 cursor-pointer hover:bg-base-200/60" data-testid="ligne-suppression-role">
+                  <input type="checkbox" className="checkbox checkbox-sm checkbox-primary mt-0.5" checked={sel.has(k)} onChange={() => bascule(g, k, true)} aria-label={`${l.agrege ? "Retirer l'agrégat" : "Supprimer le rôle"} ${confirmationSuppression(l)} de ${g.client_id}`} data-testid={`coche-sup-${g.client_id}-${confirmationSuppression(l)}`} />
+                  <span className="min-w-0 flex-1">
+                    <span className="badge badge-sm gap-1 badge-soft badge-error"><Trash2 size={11} />{l.agrege ? "retirer l'agrégat" : "supprimer le rôle"}</span> <span className="font-mono text-xs">{confirmationSuppression(l)}</span>
+                    {l.raison && <span className="block text-xs text-base-content/60">{l.raison}</span>}
+                  </span>
+                  <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Détail de la suppression" onClick={(ev) => { ev.preventDefault(); setDetail({ ligne: l, vars: [] }); }}><Info size={14} /></button>
+                </label>
+              </li>); })}
+          </ul>
+        )}
         {g.vars.length > 0 && (
           <ul className="space-y-1">
             {g.vars.map((v) => {
@@ -226,7 +204,7 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
     );
   });
 
-  const fait = groupes.flatMap((g) => [...(g.ligne && sel.has(idLigne(g.ligne)) ? [{ id: idLigne(g.ligne), texte: `${ACTIONS[g.ligne.action].libelle} le client ${g.client_id} (${g.realm})` }] : []), ...g.vars.filter((v) => sel.has(idVar(v))).map((v) => ({ id: idVar(v), texte: `écrire ${v.variable} dans ${v.ressource}` }))]);
+  const fait = groupes.flatMap((g) => [...g.suppr.filter((l) => sel.has(cleSuppression(l))).map((l) => ({ id: cleSuppression(l), texte: `${l.agrege ? "retirer l'agrégat" : "supprimer le rôle"} ${confirmationSuppression(l)} du client ${g.client_id}` })), ...(g.ligne && sel.has(idLigne(g.ligne)) ? [{ id: idLigne(g.ligne), texte: `${ACTIONS[g.ligne.action].libelle} le client ${g.client_id} (${g.realm})` }] : []), ...g.vars.filter((v) => sel.has(idVar(v))).map((v) => ({ id: idVar(v), texte: `écrire ${v.variable} dans ${v.ressource}` }))]);
   const pasFait = groupes.flatMap((g) => [...(g.ligne && ecrivable(g.ligne) && !sel.has(idLigne(g.ligne)) ? [{ id: idLigne(g.ligne), texte: `${ACTIONS[g.ligne.action].libelle} ${g.client_id} (non coché)` }] : []), ...(g.ligne && !ecrivable(g.ligne) && g.ligne.action !== "conforme" ? [{ id: idLigne(g.ligne), texte: `${ACTIONS[g.ligne.action].libelle} ${g.client_id} : ${g.ligne.raison ?? "hors de ce plan"}` }] : []), ...g.vars.filter((v) => !sel.has(idVar(v)) && v.etat !== "ok").map((v) => ({ id: idVar(v), texte: `${v.variable} sur ${v.ressource} (non cochée ou non écrivable)` }))]);
   const parRessource = new Map<string, string[]>();
   for (const v of vars.filter((x) => sel.has(idVar(x)))) parRessource.set(v.ressource, [...(parRessource.get(v.ressource) ?? []), v.variable]);
@@ -249,7 +227,6 @@ export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer
             </div>
           </div>
           {groupes.length === 0 ? <p className="text-sm text-base-content/70 flex items-center gap-2" data-testid="plan-vide"><CircleCheck size={16} className="text-success" />Rien à faire : Keycloak et Coolify sont conformes au dépôt.</p> : <ul className="space-y-3">{cartes}</ul>}
-          {sectionSuppressions}
           <div className="flex gap-2 pt-1"><button className="btn btn-primary" disabled={sel.size === 0} onClick={() => setEtape(1)} data-testid="suivant">Vérifier<ArrowRight size={16} /></button><button className="btn btn-ghost" onClick={onFermer}>Annuler</button></div>
         </div>
       )}

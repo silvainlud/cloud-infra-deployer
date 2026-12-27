@@ -92,7 +92,6 @@ export const keycloakApi = {
   /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */
   planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
   /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */
-  supprimerRoles: (empreinte: string, lignes: string[], confirmation: string[], confirmation_forte: boolean) => runTask<{ appliques: string[] }>("keycloak-suppression-roles", { empreinte, lignes, confirmation, confirmation_forte }),
   appliquer: (empreinte: string, confirmation_forte: boolean, lignes?: string[]) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte, ...(lignes ? { lignes } : {}) }),
   /** État ok/divergent/absent des variables injectées (noms et états, jamais de valeur). */
   ficheClient: (realm: string, clientId: string) => request<FicheClient>(`/api/keycloak/clients/${encodeURIComponent(realm)}/${encodeURIComponent(clientId)}`),
