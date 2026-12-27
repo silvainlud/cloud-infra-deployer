@@ -107,14 +107,9 @@ La classification est une **fonction pure du domaine** (`classify(client, declar
 
 Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, créé uniquement par `classify`) : on ne peut pas écrire sur autre chose, le compilateur l'interdit.
 
-### 5.1 bis Règle absolue : jamais de rôle de realm ni de client intégré
+### 5.1 bis Règle absolue : les rôles de realm et des clients intégrés ne sont jamais gérés
 
-Le deployer **ne crée, ne modifie, ne supprime et n'affecte jamais** :
-
-- un rôle de **realm** (niveau realm, par opposition aux rôles de client) ;
-- un rôle d'un **client intégré** de Keycloak : `realm-management`, `broker`, `account`, `account-console`, `admin-cli`, `security-admin-console`.
-
-Ces rôles peuvent **figurer dans un `keycloak.yaml`** (section `roles_compte_service`) : ils sont alors **captés** par « Lier », **affichés** (« hors deployer, lecture seule ») et **présents à titre documentaire, jamais synchronisés**. La déclaration est valide, sans erreur ni avertissement, et n'a **aucun effet** sur le plan, l'application, les seuils, la dérive ou l'empreinte (test : plan identique avec et sans ces entrées). L'impossibilité d'écrire est portée par les types : `AffectationClient` est le seul type destiné à un port d'écriture ; il n'a pas de variante realm et son constructeur refuse les clients intégrés. Conséquence pour `deployer-acces` : ses rôles `view-clients`, `manage-clients`, etc. sont hors périmètre du deployer, jamais gérés (§9).
+Le deployer **ne crée, ne modifie, ne supprime et n'affecte jamais** un rôle de **realm** ni un rôle d'un **client intégré** de Keycloak (`realm-management`, `broker`, `account`, `account-console`, `admin-cli`, `security-admin-console`). Il ne lit ni n'écrit non plus les rôles des **comptes de service** (une section `roles_compte_service` éventuelle est ignorée, avec un avertissement non bloquant) : l'attribution de droits (rôles de realm, `realm-management`, rôles de client affectés à un compte de service) reste **manuelle**, dans Keycloak. Un rôle d'agrégat (`agrege`) peut citer un rôle de realm ou d'un autre client à titre de déclaration, il n'est jamais écrit : la comparaison et l'écriture des rôles n'existent pas dans le plan. Les droits de `deployer-acces` (`view-clients`, `manage-clients`…) sont hors périmètre du deployer (§9).
 
 ### 5.2 Ce qui est « système » (liste d'ensemble, non retirable)
 
@@ -233,14 +228,9 @@ roles:
         - { client: mon-api, role: lire }   # rôle d'un autre client
       attributs:
         famille: [gestion]
-roles_compte_service:                # profil service ou mode observe
-  - mon-api/lecteur                  # forme simple : client_id/rôle
-  - { client: mon-api, role: ecrivain }
-  - realm: default-roles-silvain     # documentaire, jamais synchronisé (§5.1 bis)
-  - realm-management/view-clients    # documentaire, jamais synchronisé (§5.1 bis)
 ```
 
-Validation : nom de rôle unique (toutes formes confondues), un agrégat du même client doit être déclaré, pas d'auto-agrégat ni de cycle, `roles_compte_service` seulement avec un compte de service. La comparaison des rôles de client n'est **pas** encore faite par le plan : ils sont déclarés, validés et captés, pas écrits. Schéma : `docs/schemas/keycloak-stack.schema.json`.
+Validation : nom de rôle unique (toutes formes confondues), un agrégat du même client doit être déclaré, pas d'auto-agrégat ni de cycle. La comparaison des rôles de client n'est **pas** encore faite par le plan : ils sont déclarés, validés et captés, pas écrits. Schéma : `docs/schemas/keycloak-stack.schema.json`.
 
 ### 6.3 Profils et mappers abrégés (liste fermée, extensible par le code)
 
@@ -338,7 +328,7 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 
 ## 8. Flux et interface
 
-> **Liaison et rôles** : « Lier » lit, en lecture seule, les rôles du client avec leur description et leurs composites (au plus 60 requêtes supplémentaires par client ; une composition illisible est marquée « non lue »), puis les rôles du compte de service (`service-account-user` puis role mappings). Forme détaillée générée seulement quand une description, un agrégat ou un attribut existe, forme simple sinon. Les attributs au nom sensible (secret, token, password…) ne sont jamais repris.
+> **Liaison et rôles** : « Lier » lit, en lecture seule, les rôles du client avec leur description et leurs composites (au plus 60 requêtes supplémentaires par client ; une composition illisible est marquée « non lue »). Forme détaillée générée seulement quand une description, un agrégat ou un attribut existe, forme simple sinon. Les attributs au nom sensible (secret, token, password…) ne sont jamais repris.
 
 
 ### 8.1 Pipelines (toutes de l'interface uniquement)

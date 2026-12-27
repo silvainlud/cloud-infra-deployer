@@ -39,6 +39,10 @@ pub struct ClientDecl {
     pub rotation: Option<String>,
     #[serde(default)]
     pub roles: Option<RolesDecl>,
+    /// Ancienne section, **ignorée** : l'affectation de rôles aux comptes de service reste manuelle (hors deployer). Acceptée pour ne pas
+    /// casser le chargement d'un fichier qui la contiendrait ; la validation le signale par un avertissement non bloquant.
+    #[serde(default)]
+    pub roles_compte_service: Option<serde_yaml::Value>,
     #[serde(default, with = "serde_yaml::with::singleton_map_recursive")]
     pub mappers: Vec<Mapper>,
     #[serde(default)]
@@ -397,5 +401,11 @@ clients:
         assert!(avec_roles("        - nom: a\n          couleur: bleu\n").is_err());
         // un rôle agrégé externe (realm, autre client) n'a pas à être déclaré ici
         assert!(avec_roles("        - nom: a\n          agrege: [{ realm: x }]\n").is_ok());
+    }
+
+    #[test]
+    fn roles_compte_service_est_ignore_sans_casser_le_chargement() {
+        let f = StackFile::from_yaml("version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    mode: observe\n    roles_compte_service:\n      - realm-management/view-clients\n").unwrap();
+        assert!(f.clients[0].roles_compte_service.is_some());
     }
 }

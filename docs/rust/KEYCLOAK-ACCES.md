@@ -83,3 +83,7 @@ L'audience dépend de l'URL frontend (`KC_HOSTNAME`) : le jeton et l'appel doive
 ## « Full scope allowed »
 
 Keycloak avertit que « Full scope allowed » est déprécié. Pour le désactiver sur `deployer-acces` : *Client scopes → deployer-acces-dedicated → Scope* → désactiver « Full scope allowed », puis y assigner explicitement les rôles `realm-management` utiles (`view-clients` en P0 ; `manage-clients` en P1). Sans cette assignation, le jeton perd ses rôles et l'API Admin répond 403. À faire seulement après avoir validé l'accès avec `kc-admin-api`.
+
+## Rôles du compte de service
+
+L'affectation de rôles aux comptes de service (rôles de realm, `realm-management`, rôles de client) reste **manuelle**, dans Keycloak : le deployer ne la lit ni ne l'écrit, et n'a donc besoin d'aucun droit supplémentaire pour elle (ni `view-users`, ni `manage-users`).

@@ -86,6 +86,7 @@
             "supprimer_orphelins": { "type": "boolean" }
           }
         },
+        "roles_compte_service": { "description": "Obsolète : ignoré. L'affectation de rôles aux comptes de service reste manuelle (hors deployer)." },
         "mappers": { "type": "array", "items": { "type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": { "enum": ["groupes", "roles-realm", "roles-client", "attribut", "audience", "complet"] } } },
         "prerequis": { "type": "object", "additionalProperties": false, "properties": { "roles_realm": { "type": "array", "items": { "type": "string" } } } },
         "protection": { "type": "string" },

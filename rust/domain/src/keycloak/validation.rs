@@ -63,6 +63,7 @@ pub fn valider_depot(
         BTreeMap::<(String, String), String>::new(),
     );
     let mut variables: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut avertissements: Vec<Probleme> = vec![];
     for (fichier, f) in stacks {
         for c in &f.clients {
             if let Some(autre) = ids.insert(c.id.clone(), fichier.clone()) {
@@ -105,8 +106,19 @@ pub fn valider_depot(
                 );
             }
             controles_client(fichier, c, ressources, &mut err, &mut variables);
+            if c.roles_compte_service.is_some() {
+                avertissements.push(Probleme {
+                    niveau: Niveau::Avertissement,
+                    fichier: fichier.clone(),
+                    message: format!(
+                        "{} : `roles_compte_service` est géré manuellement, ignoré par le deployer",
+                        c.id
+                    ),
+                });
+            }
         }
     }
+    v.extend(avertissements);
     v
 }
 
