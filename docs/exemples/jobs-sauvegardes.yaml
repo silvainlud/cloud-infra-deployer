@@ -1,0 +1,104 @@
+version: 2
+
+namespaces:
+  infra:
+    nom: "Infrastructure"
+    description: "Sauvegardes des services d'infrastructure"
+    healthchecks:
+      canaux:
+        - nom: Email
+  media:
+    nom: "Multimédia"
+
+databasus:
+  stack: data2/backups/databasus
+  service: databasus
+healthchecks:
+  stack: data2/healthcheck-io
+  service: app
+zerobyte:
+  stack: data2/backups/zerobyte
+  service: zerobyte
+
+agents:
+  project:
+    stack: project/backups-agent
+    service: agent
+
+passerelles:
+  tailscale-db-backup:
+    stack: project/headscale
+    service: tailscale-db-backup
+    serveur: project
+    ip_cle: git-db
+
+stockages:
+  s3-principal:
+    type: s3
+    endpoint: "https://s3.example.org"
+    region: eu-west-1
+    buckets:
+      database: databasus
+      files: zerobyte
+    prefix: ""
+    path_style: false
+    compression: max
+
+defauts:
+  stockage: s3-principal
+  fuseau: UTC
+  database:
+    mode: logique
+    compte_lecture_seule: creer
+    retention:
+      horaires: 24
+      quotidiennes: 7
+      hebdomadaires: 4
+      mensuelles: 3
+      annuelles: 1
+    check:
+      grace: 2h
+  files:
+    retention:
+      quotidiennes: 7
+      hebdomadaires: 4
+      mensuelles: 3
+    check:
+      grace: 3h
+
+jobs:
+  database:
+    keycloak-primary:
+      nom: "Keycloak : primaire"
+      namespace: infra
+      source: data2/keycloak/database#postgres
+      type: postgres
+      cron: "0 2 * * *"
+      retention:
+        horaires: 24
+        quotidiennes: 10
+      check:
+        slug: db-keycloak-primary
+        grace: 2h
+      base: keycloak
+
+    riftbound-mongodb:
+      nom: "Riftbound : MongoDB via VPN"
+      namespace: media
+      source: project/riftbound/mongodb#mongodb
+      type: mongodb
+      via: tailscale-db-backup
+      cron: "15 3 * * *"
+      check:
+        slug: db-riftbound
+      base: riftbound
+
+  files:
+    immich-fichiers:
+      nom: "Immich : photos"
+      namespace: media
+      sources:
+        - "data2/immich#immich-server:/usr/src/app/upload"
+      cron: "0 4 * * *"
+      check:
+        slug: files-immich

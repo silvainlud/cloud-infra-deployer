@@ -1,0 +1,25 @@
+# Exemple : application déployée depuis GitHub Actions
+version: 1
+
+serveurs:
+  project:
+    coolify: PROJECT
+
+ressources:
+  mon-api:
+    serveur: project
+    uuid: "xxxxxxxxxxxxxxxxxxxxxxxx"
+    depots:
+      - exemple/mon-api
+    refs:
+      - refs/heads/main
+      - refs/tags/v*
+    environnements:
+      - production
+    variable:
+      nom: TAG_VERSION_MON_API
+      valeur: "^[A-Za-z0-9._-]{1,128}$"
+      rollback: true
+    delai_deploiement: 1200
+    delai_sante: 600
+    url_sante: https://mon-api.example.org/version

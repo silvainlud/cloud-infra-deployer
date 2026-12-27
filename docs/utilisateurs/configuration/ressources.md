@@ -30,6 +30,10 @@ Le deployer vérifie que :
 
 ## Informations utiles
 
+Pour ajouter une application depuis GitHub et la configurer dans Coolify, suivez [Ajouter le déploiement d'une application](deploiement-application.md).
+
+Pour ajouter une sauvegarde de base ou de fichiers, consultez [Ajouter une sauvegarde](sauvegarde.md).
+
 Une ressource autorise généralement :
 
 - un serveur Coolify ;

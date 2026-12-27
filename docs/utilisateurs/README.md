@@ -7,6 +7,8 @@ Le deployer permet de déclencher des opérations d'infrastructure depuis GitHub
 - [Premiers pas](demarrage.md)
 - [Naviguer dans l'interface](interface.md)
 - [Comprendre les ressources configurées](configuration/ressources.md)
+- [Ajouter et paramétrer une application](configuration/deploiement-application.md)
+- [Ajouter une sauvegarde](configuration/sauvegarde.md)
 - [Diagnostiquer une opération](diagnostic.md)
 - [Mettre en place une GitHub Action](actions/installation.md)
 - [Déployer une application](actions/deployer.md)

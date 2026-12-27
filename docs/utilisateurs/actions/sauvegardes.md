@@ -1,5 +1,7 @@
 # Action `sauvegardes`
 
+Pour ajouter les bases et les fichiers concernés, consultez [Ajouter une sauvegarde](../configuration/sauvegarde.md).
+
 La [GitHub Action `sauvegardes`](../../../actions/sauvegardes/action.yml) vérifie puis synchronise la configuration des sauvegardes vers Databasus et Healthchecks.io.
 
 ## Utilisation normale
