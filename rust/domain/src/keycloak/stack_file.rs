@@ -106,10 +106,137 @@ pub struct Injection {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RolesDecl {
+    /// Rôles du client : forme simple (`- admin`) et forme détaillée (`- nom: admin`, description, rôles agrégés) coexistent dans la liste.
     #[serde(default)]
-    pub client: Vec<String>,
+    pub client: Vec<RoleDecl>,
     #[serde(default)]
     pub supprimer_orphelins: bool,
+}
+
+/// Un rôle de client : le nom seul (forme simple, historique) ou un mapping détaillé. Les deux formes se mélangent librement.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum RoleDecl {
+    Simple(String),
+    Detail(RoleDetail),
+}
+
+/// Forme détaillée d'un rôle de client. Tout est facultatif sauf `nom`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleDetail {
+    pub nom: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Rôles agrégés (rôle composite) : le rôle donne aussi tous ceux-là.
+    #[serde(default)]
+    pub agrege: Vec<RoleAgrege>,
+    /// Attributs non sensibles du rôle (clé → valeurs).
+    #[serde(default)]
+    pub attributs: BTreeMap<String, Vec<String>>,
+}
+
+/// Rôle agrégé : une chaîne = autre rôle du MÊME client ; `{ realm: nom }` = rôle de realm ; `{ client: client_id, role: nom }` = rôle d'un
+/// autre client (externe à ce client : seule sa forme est vérifiée).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(untagged)]
+pub enum RoleAgrege {
+    Meme(String),
+    Realm { realm: String },
+    Client { client: String, role: String },
+}
+
+impl RoleDecl {
+    pub fn nom(&self) -> &str {
+        match self {
+            RoleDecl::Simple(n) => n,
+            RoleDecl::Detail(d) => &d.nom,
+        }
+    }
+    pub fn agrege(&self) -> &[RoleAgrege] {
+        match self {
+            RoleDecl::Simple(_) => &[],
+            RoleDecl::Detail(d) => &d.agrege,
+        }
+    }
+}
+
+impl RolesDecl {
+    /// Noms des rôles de client, quelle que soit la forme.
+    pub fn noms(&self) -> Vec<&str> {
+        self.client.iter().map(RoleDecl::nom).collect()
+    }
+
+    /// Doublons de nom (toutes formes confondues), agrégats vers un rôle du même client inexistant ou vers soi-même, cycles.
+    pub fn valider(&self, client: &str) -> Result<(), String> {
+        let mut vus = std::collections::BTreeSet::new();
+        for n in self.noms() {
+            if n.trim().is_empty() {
+                return Err(format!("client {client} : un rôle a un nom vide"));
+            }
+            if !vus.insert(n) {
+                return Err(format!(
+                    "client {client} : rôle {n} déclaré deux fois (forme simple et/ou détaillée)"
+                ));
+            }
+        }
+        for r in &self.client {
+            for a in r.agrege() {
+                if let RoleAgrege::Meme(cible) = a {
+                    if cible == r.nom() {
+                        return Err(format!(
+                            "client {client} : le rôle {} ne peut pas s'agréger lui-même",
+                            r.nom()
+                        ));
+                    }
+                    if !vus.contains(cible.as_str()) {
+                        return Err(format!(
+                            "client {client} : le rôle {} agrège {cible}, qui n'est pas déclaré dans `roles.client` (pour un rôle de realm : `{{ realm: {cible} }}`, d'un autre client : `{{ client: <client_id>, role: {cible} }}`)",
+                            r.nom()
+                        ));
+                    }
+                }
+            }
+        }
+        // cycles entre rôles du même client (parcours en profondeur)
+        fn visite<'a>(
+            n: &'a str,
+            roles: &'a [RoleDecl],
+            pile: &mut Vec<&'a str>,
+            ok: &mut std::collections::BTreeSet<&'a str>,
+        ) -> Option<Vec<String>> {
+            if ok.contains(n) {
+                return None;
+            }
+            if let Some(i) = pile.iter().position(|x| *x == n) {
+                return Some(pile[i..].iter().map(|x| x.to_string()).collect());
+            }
+            pile.push(n);
+            if let Some(r) = roles.iter().find(|r| r.nom() == n) {
+                for a in r.agrege() {
+                    if let RoleAgrege::Meme(c) = a {
+                        if let Some(cycle) = visite(c, roles, pile, ok) {
+                            return Some(cycle);
+                        }
+                    }
+                }
+            }
+            pile.pop();
+            ok.insert(n);
+            None
+        }
+        let mut ok = std::collections::BTreeSet::new();
+        for n in self.noms() {
+            if let Some(cycle) = visite(n, &self.client, &mut Vec::new(), &mut ok) {
+                return Err(format!(
+                    "client {client} : cycle entre rôles agrégés ({} → {})",
+                    cycle.join(" → "),
+                    cycle[0]
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -142,6 +269,9 @@ impl StackFile {
             ));
         }
         for c in &f.clients {
+            if let Some(r) = &c.roles {
+                r.valider(&c.client_id)?;
+            }
             if c.profil.is_none() && !c.observe() {
                 return Err(format!(
                     "client {} : `profil` est obligatoire (sauf avec `mode: observe`)",
@@ -216,5 +346,56 @@ clients:
         assert!(StackFile::from_yaml(&mauvais).is_err());
         assert!(StackFile::from_yaml(&EXEMPLE.replacen("web-confidentiel", "autre", 1)).is_err());
         assert!(StackFile::from_yaml("version: 2\nclients: []\n").is_err());
+    }
+
+    fn avec_roles(roles: &str) -> Result<StackFile, String> {
+        StackFile::from_yaml(&format!(
+            "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    mode: observe\n    roles:\n      client:\n{roles}"
+        ))
+    }
+
+    #[test]
+    fn les_deux_formes_de_role_coexistent_dans_la_meme_liste() {
+        let f = avec_roles(
+            "        - viewer\n        - nom: admin\n          description: Administre tout\n          agrege:\n            - viewer\n            - realm: offline_access\n            - { client: account, role: manage-account }\n          attributs:\n            famille: [gestion]\n        - editeur\n",
+        )
+        .unwrap();
+        let r = f.clients[0].roles.as_ref().unwrap();
+        assert_eq!(r.noms(), vec!["viewer", "admin", "editeur"]);
+        assert!(matches!(r.client[0], RoleDecl::Simple(_)));
+        let RoleDecl::Detail(d) = &r.client[1] else {
+            panic!()
+        };
+        assert_eq!(d.description.as_deref(), Some("Administre tout"));
+        assert_eq!(
+            d.agrege,
+            vec![
+                RoleAgrege::Meme("viewer".into()),
+                RoleAgrege::Realm {
+                    realm: "offline_access".into()
+                },
+                RoleAgrege::Client {
+                    client: "account".into(),
+                    role: "manage-account".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn les_roles_invalides_sont_refuses_avec_un_message_clair() {
+        let e = avec_roles("        - admin\n        - nom: admin\n          description: x\n")
+            .unwrap_err();
+        assert!(e.contains("admin déclaré deux fois"), "{e}");
+        let e = avec_roles("        - nom: a\n          agrege: [inconnu]\n").unwrap_err();
+        assert!(e.contains("inconnu") && e.contains("realm:"), "{e}");
+        let e = avec_roles("        - nom: a\n          agrege: [a]\n").unwrap_err();
+        assert!(e.contains("s'agréger lui-même"), "{e}");
+        let e = avec_roles("        - nom: a\n          agrege: [b]\n        - nom: b\n          agrege: [c]\n        - nom: c\n          agrege: [a]\n").unwrap_err();
+        assert!(e.contains("cycle") && e.contains("a → b → c → a"), "{e}");
+        // champ inconnu refusé dans la forme détaillée
+        assert!(avec_roles("        - nom: a\n          couleur: bleu\n").is_err());
+        // un rôle agrégé externe (realm, autre client) n'a pas à être déclaré ici
+        assert!(avec_roles("        - nom: a\n          agrege: [{ realm: x }]\n").is_ok());
     }
 }

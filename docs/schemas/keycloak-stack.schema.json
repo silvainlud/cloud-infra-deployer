@@ -53,7 +53,36 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "client": { "type": "array", "items": { "type": "string" } },
+            "client": {
+              "type": "array",
+              "description": "Rôles du client : forme simple (nom) et forme détaillée (objet) peuvent se mélanger dans la même liste.",
+              "items": {
+                "oneOf": [
+                  { "type": "string", "minLength": 1 },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["nom"],
+                    "properties": {
+                      "nom": { "type": "string", "minLength": 1 },
+                      "description": { "type": "string" },
+                      "agrege": {
+                        "type": "array",
+                        "description": "Rôles agrégés : une chaîne = autre rôle du même client ; { realm } = rôle de realm ; { client, role } = rôle d'un autre client.",
+                        "items": {
+                          "oneOf": [
+                            { "type": "string", "minLength": 1 },
+                            { "type": "object", "additionalProperties": false, "required": ["realm"], "properties": { "realm": { "type": "string", "minLength": 1 } } },
+                            { "type": "object", "additionalProperties": false, "required": ["client", "role"], "properties": { "client": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 } } }
+                          ]
+                        }
+                      },
+                      "attributs": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+                    }
+                  }
+                ]
+              }
+            },
             "supprimer_orphelins": { "type": "boolean" }
           }
         },

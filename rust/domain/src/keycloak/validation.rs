@@ -180,7 +180,7 @@ fn controles_client(
         }
         if c.roles
             .as_ref()
-            .is_some_and(|r| r.client.iter().any(|x| x.starts_with("realm-management")))
+            .is_some_and(|r| r.noms().iter().any(|x| x.starts_with("realm-management")))
         {
             err(
                 fichier,
