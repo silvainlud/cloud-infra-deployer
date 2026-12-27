@@ -1399,7 +1399,7 @@ async fn le_plan_propose_creation_et_suppressions_de_roles_sans_les_appliquer_pa
 }
 
 #[tokio::test]
-async fn les_suppressions_de_roles_sont_proposees_jamais_appliquees_par_le_plan_ordinaire() {
+async fn les_suppressions_de_roles_sont_des_lignes_du_plan_ordinaire_appliquees_si_selectionnees() {
     let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
     let p = e.service.planifier().await.unwrap();
     let cles: Vec<String> = p
@@ -1417,79 +1417,26 @@ async fn les_suppressions_de_roles_sont_proposees_jamais_appliquees_par_le_plan_
             "Silvain.Eu/dozzle#role:extra",
         ]
     );
-    // plan ordinaire : aucune ligne applicable ici, et choisir une suppression est refusé avec l'explication
-    let err = e
-        .service
-        .appliquer_selection(
-            &p.empreinte,
-            Some(&["Silvain.Eu/dozzle#role:ancien".to_string()]),
-            false,
-            "x",
-            "op",
-        )
+    // « tout appliquer » (sans sélection) n'écrit pas les suppressions : elles se choisissent explicitement
+    let e2 = env_roles(Mode::Ecriture, vivants_a_nettoyer());
+    let p2 = e2.service.planifier().await.unwrap();
+    e2.service
+        .appliquer(&p2.empreinte, false, "x", "op")
         .await
-        .unwrap_err();
-    assert!(
-        matches!(&err, LienError::SelectionInvalide(m) if m.contains("pipeline administrateur")),
-        "{err}"
-    );
-    assert!(e.writer.appels().is_empty());
-}
-
-#[tokio::test]
-async fn la_suppression_de_roles_exige_la_confirmation_retapee_et_est_auditee() {
-    let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
-    let p = e.service.planifier().await.unwrap();
-    let lignes = vec![
+        .unwrap();
+    assert!(e2
+        .writer
+        .appels()
+        .iter()
+        .all(|a| !a.starts_with("supprimer_role") && !a.starts_with("retirer_agregat")));
+    // sélection : seules les lignes choisies sont écrites, comme les autres lignes du plan
+    let sel = vec![
         "Silvain.Eu/dozzle#role:ancien".to_string(),
         "Silvain.Eu/dozzle#role:admin#agrege:extra".to_string(),
     ];
-    // confirmation absente ou incomplète : refus, rien d'écrit
-    for conf in [
-        vec![],
-        vec!["ancien".to_string()],
-        vec![
-            "ancien".to_string(),
-            "admin/extra".to_string(),
-            "extra".to_string(),
-        ],
-    ] {
-        let err = e
-            .service
-            .appliquer_suppressions_roles(&p.empreinte, &lignes, &conf, false, "ludwig", "admin")
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, LienError::ConfirmationInsuffisante(_)),
-            "{err}"
-        );
-    }
-    assert!(e.writer.appels().is_empty());
-    // une clé qui n'est pas une suppression du plan : refus
-    let err = e
-        .service
-        .appliquer_suppressions_roles(
-            &p.empreinte,
-            &["Silvain.Eu/dozzle".to_string()],
-            &["x".to_string()],
-            false,
-            "x",
-            "admin",
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(err, LienError::SelectionInvalide(_)));
-    // confirmation exacte : seules les lignes choisies sont écrites ; « extra » (non choisi) reste
     let faits = e
         .service
-        .appliquer_suppressions_roles(
-            &p.empreinte,
-            &lignes,
-            &["admin/extra".to_string(), "ancien".to_string()],
-            false,
-            "ludwig",
-            "admin",
-        )
+        .appliquer_selection(&p.empreinte, Some(&sel), false, "ludwig", "op")
         .await
         .unwrap();
     assert_eq!(faits.len(), 2);
@@ -1499,54 +1446,51 @@ async fn la_suppression_de_roles_exige_la_confirmation_retapee_et_est_auditee() 
         appels,
         vec![
             "retirer_agregat admin/extra Silvain.Eu/dozzle",
-            "supprimer_role ancien Silvain.Eu/dozzle",
+            "supprimer_role ancien Silvain.Eu/dozzle"
         ]
     );
-    let a = e.audit.dernieres(20).unwrap();
+    // audit chaîné comme les autres écritures, et les lignes non choisies sont tracées
+    let a = e.audit.dernieres(30).unwrap();
     assert!(a
         .iter()
         .any(|x| x.entree.action == "supprimer_role" && x.entree.resultat == "ok"));
     assert!(a
         .iter()
         .any(|x| x.entree.action == "retirer_agregat" && x.entree.resultat == "ok"));
+    assert!(a
+        .iter()
+        .any(|x| x.entree.action == "application" && x.entree.diff_redige.contains("role:extra")));
     assert_eq!(e.audit.verifier().unwrap(), Ok(()));
-    // le plan est recalculé : ce plan-là n'est plus appliquable
+    // ce plan n'est appliquable qu'une fois ; le plan restant (rôle « extra ») est recalculé
     assert_eq!(
         e.service
-            .appliquer_suppressions_roles(
-                &p.empreinte,
-                &lignes,
-                &["admin/extra".to_string(), "ancien".to_string()],
-                false,
-                "x",
-                "admin"
-            )
+            .appliquer_selection(&p.empreinte, Some(&sel), false, "x", "op")
             .await
             .unwrap_err(),
         LienError::PlanDejaApplique
     );
+    assert!(e
+        .service
+        .dernier_plan()
+        .unwrap()
+        .lignes
+        .iter()
+        .any(|l| l.cle().ends_with("#role:extra")));
 }
 
 #[tokio::test]
-async fn la_suppression_de_roles_est_refusee_hors_mode_ecriture_et_compte_dans_les_seuils() {
+async fn les_suppressions_de_roles_suivent_le_mode_les_seuils_et_ne_visent_que_le_perimetre() {
     let e = env_roles(Mode::Lecture, vivants_a_nettoyer());
     let p = e.service.planifier().await.unwrap();
     let l = vec!["Silvain.Eu/dozzle#role:ancien".to_string()];
     assert_eq!(
         e.service
-            .appliquer_suppressions_roles(
-                &p.empreinte,
-                &l,
-                &["ancien".to_string()],
-                false,
-                "x",
-                "admin"
-            )
+            .appliquer_selection(&p.empreinte, Some(&l), false, "x", "op")
             .await
             .unwrap_err(),
         LienError::ModeNonEcriture
     );
-    // seuil à 0 : une seule suppression exige déjà la confirmation forte
+    // seuil à 0 : une seule ligne exige déjà la confirmation forte, comme n'importe quelle ligne
     let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
     e.config.0.lock().unwrap().central = Some(
         CentralConfig::from_yaml(&CENTRAL.replace("systeme:", "validation_supplementaire: { clients_modifies_plus_de: 0, ecritures_par_jour: 100 }\nsysteme:")).unwrap(),
@@ -1554,28 +1498,31 @@ async fn la_suppression_de_roles_est_refusee_hors_mode_ecriture_et_compte_dans_l
     let p = e.service.planifier().await.unwrap();
     assert!(matches!(
         e.service
-            .appliquer_suppressions_roles(
-                &p.empreinte,
-                &l,
-                &["ancien".to_string()],
-                false,
-                "x",
-                "admin"
-            )
+            .appliquer_selection(&p.empreinte, Some(&l), false, "x", "op")
             .await
             .unwrap_err(),
         LienError::ConfirmationRequise { .. }
     ));
     assert!(e
         .service
-        .appliquer_suppressions_roles(
-            &p.empreinte,
-            &l,
-            &["ancien".to_string()],
-            true,
-            "x",
-            "admin"
-        )
+        .appliquer_selection(&p.empreinte, Some(&l), true, "x", "op")
         .await
         .is_ok());
+    // une clé inconnue reste refusée
+    let e = env_roles(Mode::Ecriture, vivants_a_nettoyer());
+    let p = e.service.planifier().await.unwrap();
+    assert!(matches!(
+        e.service
+            .appliquer_selection(
+                &p.empreinte,
+                Some(&["Silvain.Eu/dozzle#role:inconnu".to_string()]),
+                false,
+                "x",
+                "op"
+            )
+            .await
+            .unwrap_err(),
+        LienError::SelectionInvalide(_)
+    ));
+    assert!(e.writer.appels().is_empty());
 }

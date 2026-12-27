@@ -116,7 +116,7 @@ pub enum Action {
     AdoptionRequise,
     /// Système ou à examiner : jamais écrit.
     Refuse,
-    /// Supprime un rôle de client (ou retire un agrégat) absent de la déclaration : destructif, jamais appliqué par le plan ordinaire.
+    /// Supprime un rôle de client (ou retire un agrégat) absent de la déclaration : destructif : appliqué seulement si sa ligne est sélectionnée.
     SupprimerRole,
 }
 

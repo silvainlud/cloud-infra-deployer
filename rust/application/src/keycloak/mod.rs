@@ -16,7 +16,6 @@ pub use pipelines::{
     KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
     KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
     KeycloakReadPipeline, KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
-    KeycloakSuppressionRolesPipeline,
 };
 pub use ports::{
     AuditStore, ConfigSource, Constat, CoolifyVariables, EtatVariable, KeycloakConfig,

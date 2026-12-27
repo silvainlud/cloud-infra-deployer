@@ -322,7 +322,6 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
         "keycloak-application",
         "keycloak-suppression",
         "keycloak-suppression-preparation",
-        "keycloak-suppression-roles",
     ] {
         let (s, v) = envoyer(
             &e.gw,
@@ -548,7 +547,6 @@ async fn l_application_exige_le_droit_keycloak_le_mode_ecriture_et_l_audit_est_r
         "keycloak-adoption",
         "keycloak-suppression",
         "keycloak-suppression-preparation",
-        "keycloak-suppression-roles",
     ] {
         let (s, _) = lancer(
             &e,
@@ -621,7 +619,6 @@ async fn adoption_et_suppression_exigent_une_connexion_recente() {
         "keycloak-adoption",
         "keycloak-suppression",
         "keycloak-suppression-preparation",
-        "keycloak-suppression-roles",
     ] {
         let (s, r) = lancer(
             &e,

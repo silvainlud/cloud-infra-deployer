@@ -574,22 +574,34 @@ impl KeycloakService {
             self.garder_plan(&frais.plan);
             return Err(LienError::PlanPerime);
         }
+        // lignes applicables : créations, mises à jour et suppressions de rôles (celles-ci seulement choisies explicitement)
+        let applicable = |l: &&LignePlan| {
+            matches!(
+                l.action,
+                Action::Creer | Action::MettreAJour | Action::SupprimerRole
+            )
+        };
         let ecrivables: Vec<String> = frais
             .plan
             .lignes
             .iter()
-            .filter(|l| matches!(l.action, Action::Creer | Action::MettreAJour))
-            .map(|l| format!("{}/{}", l.realm, l.client_id))
+            .filter(applicable)
+            .map(|l| l.cle())
             .collect();
         let choisies: Vec<String> = match selection {
-            None => ecrivables.clone(),
+            None => frais
+                .plan
+                .lignes
+                .iter()
+                .filter(|l| matches!(l.action, Action::Creer | Action::MettreAJour))
+                .map(|l| l.cle())
+                .collect(),
             Some(sel) => {
                 let mut v: Vec<String> = vec![];
                 for id in sel {
                     if !ecrivables.contains(id) {
                         let why = match frais.plan.lignes.iter().find(|l| &l.cle() == id) {
                             None => "ligne inconnue",
-                            Some(l) if l.action == Action::SupprimerRole => "suppression de rôle : action destructive réservée à la pipeline administrateur dédiée, jamais appliquée par le plan ordinaire",
                             Some(_) => "ligne non applicable (refusée, conforme ou adoption : utilisez l'assistant d'adoption)",
                         };
                         return Err(LienError::SelectionInvalide(format!("{id} : {why}")));
@@ -673,8 +685,8 @@ impl KeycloakService {
             .plan
             .lignes
             .iter()
-            .filter(|l| matches!(l.action, Action::Creer | Action::MettreAJour))
-            .filter(|l| choisies.contains(&format!("{}/{}", l.realm, l.client_id)))
+            .filter(applicable)
+            .filter(|l| choisies.contains(&l.cle()))
         {
             let diff = l
                 .ecarts
@@ -682,10 +694,11 @@ impl KeycloakService {
                 .map(|e| format!("{}: {} → {}", e.champ, e.actuel, e.voulu))
                 .collect::<Vec<_>>()
                 .join("; ");
-            let action = if l.action == Action::Creer {
-                "creer"
-            } else {
-                "mettre_a_jour"
+            let action = match (&l.action, &l.agrege) {
+                (Action::Creer, _) => "creer",
+                (Action::SupprimerRole, Some(_)) => "retirer_agregat",
+                (Action::SupprimerRole, None) => "supprimer_role",
+                _ => "mettre_a_jour",
             };
             let Some((_, decl)) = frais
                 .gerees
@@ -697,6 +710,7 @@ impl KeycloakService {
             let Some(voulu) = souhaite(decl) else {
                 continue;
             };
+            let diff = if diff.is_empty() { l.cle() } else { diff };
             audit
                 .ajouter(&note(
                     action,
@@ -716,6 +730,32 @@ impl KeycloakService {
                 if l.action == Action::Creer {
                     let c = a_creer(decl, &clients, &frais.prot)?;
                     writer.creer(&c, &voulu).await.map_err(|e| e.to_string())
+                } else if l.action == Action::SupprimerRole {
+                    let decls = Declarations::new(vec![deployer_domain::keycloak::Declare {
+                        realm: decl.realm.clone(),
+                        id: decl.id.clone(),
+                        client_id: decl.client_id.clone(),
+                        ressource: decl.ressource.clone(),
+                    }])
+                    .avec_observes(&clients);
+                    let vivant = clients
+                        .iter()
+                        .find(|c| c.client_id == l.client_id)
+                        .ok_or("client disparu")?;
+                    let role_nom = l.role.as_deref().ok_or("ligne sans rôle")?;
+                    match classify(vivant, &decls, &frais.prot) {
+                        Classe::Gere(g) => match &l.agrege {
+                            Some(enfant) => writer
+                                .retirer_agregat(&g, role_nom, enfant)
+                                .await
+                                .map_err(|e| e.to_string()),
+                            None => writer
+                                .supprimer_role(&g, role_nom)
+                                .await
+                                .map_err(|e| e.to_string()),
+                        },
+                        autre => Err(format!("classe devenue {} : écriture refusée", autre.nom())),
+                    }
                 } else {
                     let decls = Declarations::new(vec![deployer_domain::keycloak::Declare {
                         realm: decl.realm.clone(),
@@ -743,7 +783,7 @@ impl KeycloakService {
                     audit
                         .ajouter(&note(action, &l.realm, &l.client_id, diff, "ok".into()))
                         .map_err(interne)?;
-                    faits.push(format!("{action} {}/{}", l.realm, l.client_id));
+                    faits.push(format!("{action} {}", l.cle()));
                 }
                 Err(m) => {
                     audit
@@ -789,210 +829,6 @@ impl KeycloakService {
             if let Ok(c) = self.calculer().await {
                 self.garder_plan(&c.plan);
             }
-        }
-        Ok(faits)
-    }
-
-    /// Applique les **suppressions de rôles** (et retraits d'agrégats) choisies d'un plan : destructif, administrateur et validation
-    /// supplémentaire exigés par la pipeline. `lignes` : clés `realm/client#role:NOM[#agrege:ENFANT]` ; `confirmation` : le nom de chaque
-    /// rôle (ou `rôle/agrégat`) retapé à l'identique, ni plus ni moins. Seuils, plafond journalier, relecture du client (reclassé
-    /// « géré »), audit chaîné : comme pour les autres écritures. Jamais appelé pour un rôle de realm ni d'un client intégré : le plan n'en
-    /// produit pas et le port n'en reçoit pas.
-    pub async fn appliquer_suppressions_roles(
-        &self,
-        empreinte: &str,
-        lignes: &[String],
-        confirmation: &[String],
-        confirmation_forte: bool,
-        acteur: &str,
-        role: &str,
-    ) -> Result<Vec<String>, LienError> {
-        if self.mode != Mode::Ecriture {
-            return Err(LienError::ModeNonEcriture);
-        }
-        let Some((writer, audit)) = &self.ecriture else {
-            return Err(LienError::ModeNonEcriture);
-        };
-        if self.applique.lock().unwrap().as_deref() == Some(empreinte) {
-            return Err(LienError::PlanDejaApplique);
-        }
-        let connu = self
-            .dernier_plan()
-            .filter(|p| p.empreinte == empreinte)
-            .ok_or(LienError::PlanAbsent)?;
-        if connu.expire(self.clock.now()) {
-            return Err(LienError::PlanExpire);
-        }
-        let frais = self.calculer().await?;
-        if frais.plan.empreinte != empreinte {
-            self.garder_plan(&frais.plan);
-            return Err(LienError::PlanPerime);
-        }
-        if lignes.is_empty() {
-            return Err(LienError::SelectionInvalide(
-                "aucune suppression sélectionnée".into(),
-            ));
-        }
-        let mut choisies: Vec<&LignePlan> = vec![];
-        for id in lignes {
-            let Some(l) = frais
-                .plan
-                .lignes
-                .iter()
-                .find(|l| &l.cle() == id && l.action == Action::SupprimerRole)
-            else {
-                return Err(LienError::SelectionInvalide(format!(
-                    "{id} : pas une suppression de rôle de ce plan"
-                )));
-            };
-            if !choisies.iter().any(|c| c.cle() == l.cle()) {
-                choisies.push(l);
-            }
-        }
-        // confirmation dédiée : la liste des rôles à supprimer, retapée à l'identique
-        let mut attendu: Vec<String> = choisies.iter().filter_map(|l| l.confirmation()).collect();
-        let mut recu: Vec<String> = confirmation.iter().map(|c| c.trim().to_string()).collect();
-        attendu.sort();
-        recu.sort();
-        if attendu != recu {
-            return Err(LienError::ConfirmationInsuffisante(format!(
-                "retapez exactement, un par ligne, les rôles à supprimer : {}",
-                attendu.join(", ")
-            )));
-        }
-        let n = choisies.len();
-        if n > frais.seuil && !confirmation_forte {
-            return Err(LienError::ConfirmationRequise {
-                n,
-                seuil: frais.seuil,
-            });
-        }
-        if let Some((_, a)) = &self.ecriture {
-            let deja = a
-                .ecritures_depuis(self.clock.now() - chrono::Duration::hours(24))
-                .map_err(|e| LienError::Interne(e.to_string()))?;
-            if deja + n > frais.par_jour && !confirmation_forte {
-                return Err(LienError::PlafondJournalier {
-                    deja,
-                    n,
-                    plafond: frais.par_jour,
-                });
-            }
-        }
-        let interne = |e: crate::AppError| LienError::Interne(e.to_string());
-        let note =
-            |action: &str, l: Option<&LignePlan>, diff: String, resultat: String| NouvelleEntree {
-                at: self.clock.now(),
-                acteur: acteur.into(),
-                role: role.into(),
-                action: action.into(),
-                realm: l.map(|l| l.realm.clone()).unwrap_or_default(),
-                client_id: l.map(|l| l.client_id.clone()).unwrap_or_default(),
-                diff_redige: diff,
-                resultat,
-                plan: empreinte.into(),
-                ..Default::default()
-            };
-        audit
-            .ajouter(&note(
-                "application",
-                None,
-                format!(
-                    "{n} suppression(s) de rôle : {}",
-                    choisies
-                        .iter()
-                        .map(|l| l.cle())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                "tentative".into(),
-            ))
-            .map_err(interne)?;
-        let mut faits = vec![];
-        for l in choisies {
-            let action = if l.agrege.is_some() {
-                "retirer_agregat"
-            } else {
-                "supprimer_role"
-            };
-            let diff = l.cle();
-            let Some((_, decl)) = frais
-                .gerees
-                .iter()
-                .find(|(_, d)| d.realm == l.realm && d.client_id == l.client_id)
-            else {
-                continue;
-            };
-            audit
-                .ajouter(&note(action, Some(l), diff.clone(), "tentative".into()))
-                .map_err(interne)?;
-            let r: Result<(), String> = async {
-                let clients = self
-                    .reader
-                    .clients(&l.realm)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let decls = Declarations::new(vec![deployer_domain::keycloak::Declare {
-                    realm: decl.realm.clone(),
-                    id: decl.id.clone(),
-                    client_id: decl.client_id.clone(),
-                    ressource: decl.ressource.clone(),
-                }])
-                .avec_observes(&clients);
-                let vivant = clients
-                    .iter()
-                    .find(|c| c.client_id == l.client_id)
-                    .ok_or("client disparu")?;
-                let role_nom = l.role.as_deref().ok_or("ligne sans rôle")?;
-                match classify(vivant, &decls, &frais.prot) {
-                    Classe::Gere(g) => match &l.agrege {
-                        Some(enfant) => writer
-                            .retirer_agregat(&g, role_nom, enfant)
-                            .await
-                            .map_err(|e| e.to_string()),
-                        None => writer
-                            .supprimer_role(&g, role_nom)
-                            .await
-                            .map_err(|e| e.to_string()),
-                    },
-                    autre => Err(format!("classe devenue {} : écriture refusée", autre.nom())),
-                }
-            }
-            .await;
-            match r {
-                Ok(()) => {
-                    audit
-                        .ajouter(&note(action, Some(l), diff, "ok".into()))
-                        .map_err(interne)?;
-                    faits.push(format!("{action} {}", l.cle()));
-                }
-                Err(m) => {
-                    audit
-                        .ajouter(&note(action, Some(l), diff, format!("echec : {m}")))
-                        .map_err(interne)?;
-                    return Err(LienError::EcritureEchouee {
-                        fait: faits,
-                        echec: format!("{} : {m}", l.cle()),
-                    });
-                }
-            }
-        }
-        audit
-            .ajouter(&note(
-                "application",
-                None,
-                format!("{} suppression(s) de rôle", faits.len()),
-                "ok".into(),
-            ))
-            .map_err(interne)?;
-        *self.applique.lock().unwrap() = Some(empreinte.into());
-        if let Some(s) = &self.plans {
-            if let Err(e) = s.marquer_applique(empreinte) {
-                tracing::warn!(error = %e, "état « appliqué » non persisté");
-            }
-        }
-        if let Ok(c) = self.calculer().await {
-            self.garder_plan(&c.plan);
         }
         Ok(faits)
     }

@@ -21,7 +21,6 @@ use deployer_application::keycloak::{
     KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
     KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
     KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
-    KeycloakSuppressionRolesPipeline,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -151,9 +150,6 @@ pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistr
         .with(Arc::new(KeycloakSuppressionPipeline {
             service: kc.service.clone(),
         }))
-        .with(Arc::new(KeycloakSuppressionRolesPipeline {
-            service: kc.service.clone(),
-        }))
         .with(Arc::new(KeycloakSuppressionPreparationPipeline {
             service: kc.service.clone(),
         }))
@@ -196,12 +192,10 @@ pub(crate) fn exiger_reauth(
 ) -> Result<(), ApiError> {
     use deployer_domain::keycloak::{
         PIPELINE_ADOPTION, PIPELINE_SUPPRESSION, PIPELINE_SUPPRESSION_PREPARATION,
-        PIPELINE_SUPPRESSION_ROLES,
     };
     if pipeline != PIPELINE_ADOPTION
         && pipeline != PIPELINE_SUPPRESSION
         && pipeline != PIPELINE_SUPPRESSION_PREPARATION
-        && pipeline != PIPELINE_SUPPRESSION_ROLES
     {
         return Ok(());
     }

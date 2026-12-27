@@ -57,8 +57,6 @@ pub const PIPELINE_PLAN: &str = "keycloak-plan";
 pub const PIPELINE_ADOPTION: &str = "keycloak-adoption";
 /// Supprime un client orphelin créé par le deployer (administrateur Keycloak, confirmation tapée).
 pub const PIPELINE_SUPPRESSION: &str = "keycloak-suppression";
-/// Suppression de rôles de client (et retrait d'agrégats) d'un plan : administrateur, connexion récente, confirmation dédiée.
-pub const PIPELINE_SUPPRESSION_ROLES: &str = "keycloak-suppression-roles";
 /// Ouvre l'étape finale d'une suppression : revérifie l'éligibilité, calcule l'impact, démarre le délai minimal (administrateur Keycloak).
 pub const PIPELINE_SUPPRESSION_PREPARATION: &str = "keycloak-suppression-preparation";
 /// Écrit les variables Keycloak dans les ressources Coolify (mode écriture seulement).
