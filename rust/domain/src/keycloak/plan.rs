@@ -249,27 +249,6 @@ mod tests {
     const Y: &str = "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, profil: web-confidentiel, urls: {racine: 'https://a.x', redirections: [/cb]}}\n";
 
     #[test]
-    fn les_roles_documentaires_n_ont_aucun_effet_sur_le_plan() {
-        let avec = "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    profil: service\n    roles_compte_service:\n      - realm: default-roles-r\n      - realm-management/manage-users\n      - broker/read-token\n";
-        let sans = "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    profil: service\n";
-        let (p, now) = (Protections::default(), Utc::now());
-        let vide = BTreeMap::from([("R".to_string(), vec![])]);
-        let (da, ds) = (decl(avec), decl(sans));
-        assert_eq!(souhaite(&da[0].1), souhaite(&ds[0].1));
-        // plan identique avec ou sans ces entrées, créé comme existant
-        assert_eq!(
-            planifier(&da, &vide, &p, now),
-            planifier(&ds, &vide, &p, now)
-        );
-        let mut c = observe("a", true);
-        c.compte_de_service = true;
-        let obs = BTreeMap::from([("R".to_string(), vec![c])]);
-        assert_eq!(planifier(&da, &obs, &p, now), planifier(&ds, &obs, &p, now));
-        // aucune action supplémentaire : une seule ligne, l'écriture ne porte que le client
-        assert_eq!(planifier(&da, &vide, &p, now).lignes.len(), 1);
-    }
-
-    #[test]
     fn cree_met_a_jour_et_reconnait_le_conforme() {
         let now = Utc::now();
         let p = Protections::default();

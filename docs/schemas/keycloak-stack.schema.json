@@ -86,17 +86,6 @@
             "supprimer_orphelins": { "type": "boolean" }
           }
         },
-        "roles_compte_service": {
-          "type": "array",
-          "description": "Rôles du compte de service (profil service ou mode observe). Les rôles de realm et des clients intégrés (realm-management, broker, account…) sont documentaires : présents, captés, jamais synchronisés.",
-          "items": {
-            "oneOf": [
-              { "type": "string", "pattern": "^[^/]+/.+$", "description": "client_id/rôle" },
-              { "type": "object", "additionalProperties": false, "required": ["client", "role"], "properties": { "client": { "type": "string", "minLength": 1 }, "role": { "type": "string", "minLength": 1 } } },
-              { "type": "object", "additionalProperties": false, "required": ["realm"], "properties": { "realm": { "type": "string", "minLength": 1 } } }
-            ]
-          }
-        },
         "mappers": { "type": "array", "items": { "type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": { "enum": ["groupes", "roles-realm", "roles-client", "attribut", "audience", "complet"] } } },
         "prerequis": { "type": "object", "additionalProperties": false, "properties": { "roles_realm": { "type": "array", "items": { "type": "string" } } } },
         "protection": { "type": "string" },

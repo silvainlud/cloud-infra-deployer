@@ -16,8 +16,8 @@ use deployer_application::keycloak::{
 };
 use deployer_domain::keycloak::{
     realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
-    ClientObserve, DetailClient, RoleAgrege, RoleClient, RoleCompteClient, RoleCompteRealm,
-    RoleCompteService, Secret, Souhaite, ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
+    ClientObserve, DetailClient, RoleAgrege, RoleClient, Secret, Souhaite,
+    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -484,93 +484,10 @@ impl KeycloakReader for HttpKeycloak {
             }
             s => non_lus.push(format!("rôles du client non lus (statut {s}) : droit view-clients ou manage-clients à vérifier")),
         }
-        non_lus.push("scope mappings : non lus (lecture supplémentaire non effectuée)".into());
-        // rôles du compte de service (lecture seule : service-account-user puis role-mappings)
-        let mut roles_compte_service = None;
-        if client
-            .get("serviceAccountsEnabled")
-            .and_then(|b| b.as_bool())
-            == Some(true)
-        {
-            let lu = async {
-                let ru = get(format!(
-                    "{base}/admin/realms/{realm}/clients/{uuid}/service-account-user"
-                ))
-                .await
-                .ok()?;
-                if ru.status().as_u16() != 200 {
-                    return None;
-                }
-                let uid = ru
-                    .json::<serde_json::Value>()
-                    .await
-                    .ok()?
-                    .get("id")?
-                    .as_str()?
-                    .to_string();
-                if !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                    return None;
-                }
-                let rm = get(format!(
-                    "{base}/admin/realms/{realm}/users/{uid}/role-mappings"
-                ))
-                .await
-                .ok()?;
-                if rm.status().as_u16() != 200 {
-                    return None;
-                }
-                let m: serde_json::Value = rm.json().await.ok()?;
-                let mut out = vec![];
-                for r in m
-                    .get("realmMappings")
-                    .and_then(|r| r.as_array())
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(n) = r.get("name").and_then(|n| n.as_str()) {
-                        out.push(RoleCompteService::Realm(RoleCompteRealm {
-                            realm: n.to_string(),
-                        }));
-                    }
-                }
-                for (_, c) in m
-                    .get("clientMappings")
-                    .and_then(|c| c.as_object())
-                    .into_iter()
-                    .flatten()
-                {
-                    let Some(cid) = c.get("client").and_then(|n| n.as_str()) else {
-                        continue;
-                    };
-                    for r in c
-                        .get("mappings")
-                        .and_then(|r| r.as_array())
-                        .into_iter()
-                        .flatten()
-                    {
-                        if let Some(n) = r.get("name").and_then(|n| n.as_str()) {
-                            out.push(RoleCompteService::Client(RoleCompteClient {
-                                client: cid.to_string(),
-                                role: n.to_string(),
-                            }));
-                        }
-                    }
-                }
-                Some(out)
-            }
-            .await;
-            if lu.is_none() {
-                non_lus.push(
-                    "rôles du compte de service non lus (droit view-users / view-realm à vérifier)"
-                        .into(),
-                );
-            }
-            roles_compte_service = lu;
-        }
+        non_lus.push("scope mappings et rôles du compte de service : non lus (lecture supplémentaire non effectuée)".into());
         Ok(Some(DetailClient {
             client,
             roles,
-            roles_compte_service,
             non_lus,
         }))
     }
