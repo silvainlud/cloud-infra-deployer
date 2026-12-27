@@ -4,19 +4,19 @@
 
 Priorités restantes, dans un ordre indicatif selon le risque opérationnel, la sécurité et les blocages constatés. Les identifiants restent stables et ne sont pas renumérotés lorsqu'une priorité est terminée. Il reste à valider l'ordre avec les personnes concernées.
 
-1. **P2 — Fiabiliser le rafraîchissement des clusters — correction implémentée, validation réelle à faire** : déployer la correction et vérifier la collecte auprès de Coolify ainsi que les rafraîchissements au démarrage, toutes les 15 minutes et après modification.
-2. **P3 — Corriger l'injection des variables masquées Coolify** : permettre l'écriture d'une nouvelle valeur masquée sans devoir modifier la variable une première fois manuellement.
-3. **P4 — Limiter les informations exposées sur les clients systèmes Keycloak** : n'afficher que les informations infrastructurelles nécessaires, comme l'identifiant et le realm, sans révéler de secrets ni de configuration sensible.
-4. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
-5. **P6 — Inventorier et contrôler les images Docker et leurs vulnérabilités** : centraliser les images et leurs versions, détecter les CVE avec une technologie open source et empêcher en CI le déploiement d'images vulnérables selon une politique configurable.
-6. **P7 — Ajouter des droits par périmètre** : limiter la consultation et les actions d'un utilisateur aux stacks et ressources qui lui sont attribuées.
-7. **P8 — Mettre en place la rotation sécurisée des clés Keycloak** : sélectionner les clients concernés, maintenir une période de transition pendant laquelle les anciens tokens restent valides et vérifier la bonne prise en compte des nouvelles clés.
-8. **P9 — Rendre la gestion des orphelins précise et sélective** : indiquer où chaque orphelin a été trouvé et permettre de supprimer uniquement les éléments explicitement sélectionnés.
-9. **P10 — Compléter les synthèses de pipeline** : identifier les pipelines sans synthèse et fournir un résumé utile pour chacun.
+1. **P3 — Corriger l'injection des variables masquées Coolify** : permettre l'écriture d'une nouvelle valeur masquée sans devoir modifier la variable une première fois manuellement.
+2. **P4 — Limiter les informations exposées sur les clients systèmes Keycloak** : n'afficher que les informations infrastructurelles nécessaires, comme l'identifiant et le realm, sans révéler de secrets ni de configuration sensible.
+3. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
+4. **P6 — Inventorier et contrôler les images Docker et leurs vulnérabilités** : centraliser les images et leurs versions, détecter les CVE avec une technologie open source et empêcher en CI le déploiement d'images vulnérables selon une politique configurable.
+5. **P7 — Ajouter des droits par périmètre** : limiter la consultation et les actions d'un utilisateur aux stacks et ressources qui lui sont attribuées.
+6. **P8 — Mettre en place la rotation sécurisée des clés Keycloak** : sélectionner les clients concernés, maintenir une période de transition pendant laquelle les anciens tokens restent valides et vérifier la bonne prise en compte des nouvelles clés.
+7. **P9 — Rendre la gestion des orphelins précise et sélective** : indiquer où chaque orphelin a été trouvé et permettre de supprimer uniquement les éléments explicitement sélectionnés.
+8. **P10 — Compléter les synthèses de pipeline** : identifier les pipelines sans synthèse et fournir un résumé utile pour chacun.
 
 ## Priorités terminées
 
 - **P1 — Préserver les comptes de service Keycloak — terminé et validé** : l'activation et les affectations de rôles restent manuelles. Le plan ignore `serviceAccountsEnabled`, l'adoption et la réconciliation conservent l'état relu, et un nouveau client ne voit pas son compte de service activé automatiquement, même avec le profil `service` (commit `3e4c947`). Tests réussis sur doublure et fonctionnement confirmé par l'utilisateur. La suppression explicitement sélectionnée d'une définition de rôle client peut retirer ce rôle à tous ses détenteurs, notamment aux comptes de service.
+- **P2 — Fiabiliser le rafraîchissement des clusters — terminé et validé** : lecture au démarrage, toutes les 15 minutes et 5 secondes après une modification pertinente ; correction de l'alias Coolify `projet` / `PROJECT`, signalement des lectures périmées ou en échec et affichage de la date de mesure (commit `3cfd598`). Tests ciblés réussis et fonctionnement confirmé par l'utilisateur.
 
 ## Tâches candidates au traitement en parallèle
 
@@ -36,7 +36,6 @@ Travaux à faible dépendance avec les chantiers fonctionnels, pouvant avancer e
 
 ## Déploiements et exploitation
 
-- **P2 — Fiabiliser le rafraîchissement de l'état des clusters — correction implémentée, validation réelle à faire** : lecture au démarrage, toutes les 15 minutes et 5 secondes après une modification pertinente ; correction de l'alias Coolify `projet` / `PROJECT`, signalement des lectures périmées ou en échec et affichage de la date de mesure. Tests ciblés et typage réussis. Reste à déployer et à vérifier sur l'environnement réel, notamment les réponses Coolify et le rafraîchissement après une modification.
 - **P10 — Compléter les synthèses de pipeline** : revoir les pipelines qui ne disposent pas de synthèse et fournir pour chacun un résumé compréhensible de son résultat.
 - **P9 — Améliorer l'analyse et la suppression des orphelins** : préciser pour chaque orphelin l'outil concerné, le fichier ou l'emplacement, le contexte et la raison de la détection. Ajouter une suppression depuis l'interface, après sélection explicite de chaque élément ; ne pas supprimer tous les orphelins en une seule action implicite.
 - Voir l'historique de déploiement d'une application sur une page dédiée : versions et dates de déploiement, état actuel, erreurs rencontrées, ressources associées et possibilité de revenir à une version précédente lorsque cela est sûr. Afficher également une timeline des événements liés au déploiement.
