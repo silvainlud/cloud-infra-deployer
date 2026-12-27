@@ -41,7 +41,7 @@ github:                 # workflows GitHub autorisés à lancer le redémarrage 
   depots: [silvainlud/cloud-infra]
   refs: [refs/heads/main]
   environnements: [production]
-  workflows: [".github/workflows/redemarrer-cluster.yml@refs/heads/main"]
+  workflows: [".github/workflows/deploy-keycloak.yml@refs/heads/main"]
 ordre: [project, data2] # secondaire d'abord : le principal reste intact si le premier échoue
 groupe:
   # Nom de la métrique à relever sur Keycloak 26.8 (KC_METRICS_ENABLED=true) ; taille du groupe Infinispan.

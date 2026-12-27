@@ -6,7 +6,10 @@
 # Variables : CLUSTER (nom), GROUPES (groupes optionnels à inclure, séparés par des virgules, espaces ou retours à la ligne ; vide = aucun),
 # CONFIRMER (true requis sauf aperçu : redémarrer un cluster complet est volontaire), APERCU (true = plan et contrôles, aucune écriture),
 # URL_PROXY, AUDIENCE, DELAI (s, défaut 7200), DEP_URL_UI (lien vers la page du run), SUMMARY_DIR.
-# Résumé : cluster-resume.md et .json dans SUMMARY_DIR (écrits aussi en cas d'échec). Sorties : id, summary-dir. Code 1 si l'opération échoue.
+# Résumé : cluster-resume.md et .json dans SUMMARY_DIR (écrits à toute sortie, y compris en cas d'échec ou de refus), sans secret. Sorties : id,
+# summary-dir, issue. L'issue est l'un de : reussi, apercu, echec, refuse, mode_lecture, indetermine (délai dépassé : l'opération peut encore
+# tourner), non_lance (entrées invalides, jeton). « reussi » n'est écrit que si la tâche du deployer est terminée avec succès.
+# Code 1 pour toute issue autre que reussi et apercu.
 set -euo pipefail
 umask 077
 
@@ -21,28 +24,38 @@ id=""
 etape="préparation"
 message=""
 final=""
+issue="non_lance"
 
-echec() { message="$1"; echo "::error::❌ $1"; exit 1; }
+# echec <message> [issue] : l'issue par défaut est celle déjà posée (non_lance avant l'envoi, echec ensuite).
+echec() { message="$1"; [ -z "${2:-}" ] || issue="$2"; echo "::error::❌ $1"; exit 1; }
 
 ecrire_resume() {
-  local code=$1 etat base='{}' run_dep=""
-  [ "$code" = 0 ] && etat=reussi || etat=echec
+  local code=$1 base='{}' run_dep=""
   [ -z "$id" ] || run_dep="$DEP_URL_UI/runs/$id"
+  # Garde-fou : un code de sortie non nul n'est jamais présenté comme un succès.
+  if [ "$code" != 0 ] && { [ "$issue" = reussi ] || [ "$issue" = apercu ]; }; then issue=echec; fi
   if [ -n "$final" ] && [ -s "$final" ]; then base="$(cat "$final")"; fi
   jq -n --argjson r "$base" --arg id "$id" --arg c "$CLUSTER" --arg w "${GITHUB_WORKFLOW:-}" --arg u "$RUN_URL" --arg ru "$run_dep" \
-    --arg e "$etape" --arg m "$message" --arg s "$etat" --argjson d "$SECONDS" --argjson g "$groupes_json" --argjson a "$apercu" \
-    '{operation: (if $id == "" then null else $id end), cluster: $c, groupes_optionnels: $g, apercu: $a, workflow: $w, run_url: $u,
-      run_deployer_url: (if $ru == "" then null else $ru end), duree_s: $d, etat: $s, etape: $e, message: $m} + $r' >"$SUMMARY_DIR/cluster-resume.json"
+    --arg e "$etape" --arg m "$message" --arg i "$issue" --argjson d "$SECONDS" --argjson g "$groupes_json" --argjson a "$apercu" \
+    --arg ev "${GITHUB_EVENT_NAME:-}" --arg sha "${GITHUB_SHA:-}" --arg act "${GITHUB_ACTOR:-}" \
+    '{operation: (if $id == "" then null else $id end), cluster: $c, groupes_optionnels: $g, apercu: $a, workflow: $w, declencheur: $ev, acteur: $act,
+      commit: $sha, run_url: $u, run_deployer_url: (if $ru == "" then null else $ru end), duree_s: $d, issue: $i, etape: $e, message: $m} + $r' >"$SUMMARY_DIR/cluster-resume.json"
   jq -r '
-    "## Cluster " + .cluster + " · " + (if .apercu then "aperçu" else "redémarrage" end) + " · " + (if .etat == "reussi" then "✅ réussi" else "❌ échec" end),
+    def titre: {reussi: "✅ réussi", apercu: "🔎 aperçu réussi (rien redémarré)", echec: "❌ échec", refuse: "⛔ refusé par le deployer (rien redémarré)",
+      mode_lecture: "🔒 mode lecture du deployer : rien n'"'"'a été redémarré", indetermine: "⚠️ indéterminé : délai dépassé, l'"'"'opération peut encore tourner",
+      non_lance: "⛔ non lancé (rien redémarré)"}[.issue] // .issue;
+    "## Cluster " + .cluster + " · " + titre,
     "",
-    (if .operation then "- run deployer `\(.operation)`" + (if .run_deployer_url then " · [ouvrir la page du run](\(.run_deployer_url))" else "" end) + " · [exécution GitHub](\(.run_url))" else "- [exécution GitHub](\(.run_url))" end),
-    "- groupes optionnels : " + (if (.groupes_optionnels | length) == 0 then "aucun (ressources de base seulement)" else (.groupes_optionnels | join(", ")) end),
+    (if .operation then "- run deployer `\(.operation)`" + (if .run_deployer_url then " · [ouvrir la page du run](\(.run_deployer_url))" else "" end) else "- aucun run deployer créé" end) + " · [exécution GitHub](\(.run_url))",
+    "- déclencheur : `\(.declencheur)` par \(.acteur) · commit `\((.commit // "")[0:7])` · durée \(.duree_s) s",
+    "- groupes optionnels : " + (if (.groupes_optionnels | length) == 0 then "aucun (ressources de base seulement)" else "inclus : " + (.groupes_optionnels | join(", ")) end),
     (if (.message // "") != "" then "- \(.message)" else empty end),
-    (if (.resume // "") != "" then "- \(.resume)" else empty end),
-    "",
-    (.membres[]? | "- \(.id) : \(.etat // "?")")' "$SUMMARY_DIR/cluster-resume.json" >"$SUMMARY_DIR/cluster-resume.md"
+    (if (.resume // "") != "" then "- résultat du deployer : \(.resume)" else empty end),
+    (if .echec then "- ❌ étape en échec : \(.echec.etape) — \(.echec.cause)" else empty end),
+    (if ((.membres // []) | length) > 0 then "", "Membres, dans l'"'"'ordre :", (.membres | to_entries[] | "\(.key + 1). `\(.value.id)` : \(.value.statut // "?")" + (if (.value.avant // "") != "" or (.value.apres // "") != "" then " (\(.value.avant // "?") → \(.value.apres // "?"))" else "" end) + (if .value.duree_s then " · \(.value.duree_s) s" else "" end)) else empty end)' \
+    "$SUMMARY_DIR/cluster-resume.json" >"$SUMMARY_DIR/cluster-resume.md"
   cat "$SUMMARY_DIR/cluster-resume.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "issue=$issue" >>"${GITHUB_OUTPUT:-/dev/null}"
 }
 a_la_sortie() {
   local code=$?
@@ -97,12 +110,18 @@ while :; do
     409|429|502|503|000)
       echo "⚠️ gateway occupée ou indisponible (HTTP $code), nouvel essai dans 15 s"
       rm -f "$tmp"
-      [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer l'opération (HTTP $code) — voir les logs de la gateway"; }
+      [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé avant de pouvoir lancer l'opération (HTTP $code) — voir les logs de la gateway" non_lance; }
       sleep "${ATTENTE_REESSAI:-15}" ;;
-    *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"; echec "refus de la gateway (HTTP $code) : $m — voir les logs de la gateway" ;;
+    *) m="$(jq -r '.message // empty' "$tmp" 2>/dev/null || true)"; rm -f "$tmp"; echo "::endgroup::"
+       # Mode d'écriture du deployer (lecture ou off) : refus attendu, rien n'a été redémarré.
+       if [[ "$m" == *DEPLOYER_CLUSTER_MODE* ]]; then
+         echec "mode lecture du deployer : rien n'a été redémarré (DEPLOYER_CLUSTER_MODE=ecriture requis) — $m" mode_lecture
+       fi
+       echec "refus de la gateway (HTTP $code) : $m — rien n'a été redémarré ; voir les logs de la gateway" refuse ;;
   esac
 done
 echo "id=$id" >>"${GITHUB_OUTPUT:-/dev/null}"
+issue=echec   # tant que la tâche n'est pas terminée avec succès, jamais « réussi »
 echo "🆔 run deployer $id lancé : $DEP_URL_UI/runs/$id"
 echo "::endgroup::"
 
@@ -116,19 +135,22 @@ while :; do
     echo "::endgroup::"
     statut="$(jq -r '.statut' "$tmp")"
     final="$(mktemp)"
-    jq '{statut, resume, groupes_resultat: (.resultat.groupes_optionnels // []), membres: [(.resultat.membres // [])[] | {id, etat: (.etat // .resultat // null)}], echec: (.resultat.echec // null)}' "$tmp" >"$final"
+    jq '{statut, resume, membres: [(.resultat.membres // [])[] | {id, statut, avant, apres, duree_s}], echec: (.resultat.echec // null)}' "$tmp" >"$final"
     rm -f "$tmp"
     etape="résultat"
     jq -r '.resume // ""' "$final"
-    jq -r '.membres[]? | "  • \(.id) : \(.etat // "?")"' "$final"
-    if [ "$statut" = succeeded ]; then echo "✅ cluster $CLUSTER : opération réussie"; exit 0; fi
-    echec "opération en échec ($statut) : $(jq -r '.resume // ""' "$final") — détail dans la page du run : $DEP_URL_UI/runs/$id"
+    jq -r '.membres[]? | "  • \(.id) : \(.statut // "?") (\(.avant // "?") → \(.apres // "?"))"' "$final"
+    if [ "$statut" = succeeded ]; then
+      issue=reussi; [ "$apercu" = true ] && issue=apercu
+      echo "✅ cluster $CLUSTER : opération terminée avec succès ($issue)"; exit 0
+    fi
+    echec "opération terminée en $statut : $(jq -r '.resume // ""' "$final") — détail dans la page du run : $DEP_URL_UI/runs/$id"
   fi
   if [ "$code" = 200 ] || [ "$code" = 202 ]; then
     resume="$(jq -r '.resume // empty' "$tmp" 2>/dev/null || true)"
     if [ -n "$resume" ] && [ "$resume" != "$dernier" ]; then echo "… $resume"; dernier="$resume"; fi
   fi
   rm -f "$tmp"
-  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé (le run deployer $id peut encore être en cours) — $DEP_URL_UI/runs/$id"; }
+  [ "$SECONDS" -lt "$limite" ] || { echo "::endgroup::"; echec "délai dépassé : état final inconnu, le run deployer $id peut encore être en cours — $DEP_URL_UI/runs/$id" indetermine; }
   sleep "${ATTENTE_SONDAGE:-10}"
 done

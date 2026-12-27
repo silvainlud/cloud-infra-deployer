@@ -81,7 +81,7 @@ class H(BaseHTTPRequestHandler):
             code = int(lire("cluster_post_code", "202"))
             if code == 202:
                 return accepter("cluster", "tk-cl1")
-            return self.rep(code, {"code": "non_autorise", "message": "non autorisé"})
+            return self.rep(code, {"code": "non_autorise", "message": lire("cluster_post_message", "non autorisé").strip()})
         if pipeline in ("traefik-synchronisation", "traefik-proxy"):
             code = int(lire("traefik_post_code", "202"))
             if code == 202:
@@ -118,7 +118,7 @@ class H(BaseHTTPRequestHandler):
             st = lst[min(compteur("cluster_statuts.txt"), len(lst) - 1)]
             if st == "en_cours":
                 return self.rep(202, {"id": "tk-cl1", "statut": "running", "termine": False, "resume": None, "resultat": None})
-            return self.rep(200, brut=lire("cluster_reponse.json", '{"id":"tk-cl1","statut":"succeeded","termine":true,"resume":"redémarré project → data2","resultat":{"cluster":"keycloak","apercu":false,"groupes_optionnels":[],"membres":[{"id":"project","etat":"redémarré"},{"id":"data2","etat":"redémarré"}]}}').encode())
+            return self.rep(200, brut=lire("cluster_reponse.json", '{"id":"tk-cl1","statut":"succeeded","termine":true,"resume":"redémarré project → data2","resultat":{"cluster":"keycloak","apercu":false,"groupes_optionnels":[],"membres":[{"id":"project","statut":"redémarré","avant":"26.0.1","apres":"26.0.1","duree_s":40},{"id":"data2","statut":"redémarré","avant":"26.0.1","apres":"26.0.1","duree_s":55}]}}').encode())
         if p in ("/api/tasks/tk-tr1/result", "/api/tasks/tk-tp1/result"):
             return self.fini(lire("traefik_reponse.json", '{"id":"tr1","etat":"reussi","cibles":{}}'))
         if p.startswith("/repos/") and p.count("/") == 3:

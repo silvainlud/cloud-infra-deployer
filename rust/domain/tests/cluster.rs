@@ -309,7 +309,7 @@ fn bloc_github_liste_blanche_exacte() {
         git_ref: "refs/heads/main".into(),
         environment: "production".into(),
         job_workflow_ref:
-            "silvainlud/cloud-infra/.github/workflows/redemarrer-cluster.yml@refs/heads/main".into(),
+            "silvainlud/cloud-infra/.github/workflows/deploy-keycloak.yml@refs/heads/main".into(),
         ..Default::default()
     };
     assert!(g.autoriser(&cl).is_ok());
@@ -317,14 +317,14 @@ fn bloc_github_liste_blanche_exacte() {
         "silvainlud/cloud-infra/.github/workflows/autre.yml@refs/heads/main".into();
     assert!(g.autoriser(&cl).is_err());
     cl.job_workflow_ref =
-        "autre/depot/.github/workflows/redemarrer-cluster.yml@refs/heads/main".into();
+        "autre/depot/.github/workflows/deploy-keycloak.yml@refs/heads/main".into();
     assert!(g.autoriser(&cl).is_err());
     // Jokers, listes vides et chemins hors workflows refusés par la validation.
     for (de, vers) in [
         ("[silvainlud/cloud-infra]", "[silvainlud/*]"),
         ("[production]", "[]"),
         (
-            ".github/workflows/redemarrer-cluster.yml@refs/heads/main",
+            ".github/workflows/deploy-keycloak.yml@refs/heads/main",
             "scripts/x.sh",
         ),
     ] {

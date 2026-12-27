@@ -27,7 +27,7 @@ github:
   depots: [silvainlud/cloud-infra]
   refs: [refs/heads/main]
   environnements: [production]
-  workflows: [".github/workflows/redemarrer-cluster.yml@refs/heads/main"]
+  workflows: [".github/workflows/deploy-keycloak.yml@refs/heads/main"]
 groupes_optionnels:
   database: { titre: Base de données, description: La base du membre a }
   redis: { titre: Cache Redis }
@@ -1166,7 +1166,7 @@ fn claims_gh() -> deployer_domain::deploy::Claims {
         git_ref: "refs/heads/main".into(),
         environment: "production".into(),
         job_workflow_ref:
-            "silvainlud/cloud-infra/.github/workflows/redemarrer-cluster.yml@refs/heads/main".into(),
+            "silvainlud/cloud-infra/.github/workflows/deploy-keycloak.yml@refs/heads/main".into(),
         actor: "ludwig".into(),
         ..Default::default()
     }
@@ -1268,7 +1268,7 @@ async fn action_github_refusee_hors_mode_ecriture_sans_liste_blanche() {
         .await
         .is_ok());
     // Définition sans bloc github : refus.
-    let sans = TROIS.replace("github:\n  depots: [silvainlud/cloud-infra]\n  refs: [refs/heads/main]\n  environnements: [production]\n  workflows: [\".github/workflows/redemarrer-cluster.yml@refs/heads/main\"]\n", "");
+    let sans = TROIS.replace("github:\n  depots: [silvainlud/cloud-infra]\n  refs: [refs/heads/main]\n  environnements: [production]\n  workflows: [\".github/workflows/deploy-keycloak.yml@refs/heads/main\"]\n", "");
     assert!(!sans.contains("github:"));
     let e = env(vec![def("grappe", &sans)], ModeEcriture::Ecriture, vec![]);
     charger(&e).await;

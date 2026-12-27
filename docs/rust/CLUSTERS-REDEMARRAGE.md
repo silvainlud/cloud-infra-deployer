@@ -150,10 +150,18 @@ cours » de la page du cluster, et repris par « Reprendre ».
 
 ### 6.4 Action GitHub : redémarrer un cluster complet
 
-L'Action composite `actions/cluster` (workflow appelant `redemarrer-cluster.yml` dans cloud-infra, `workflow_dispatch`, runner `ubuntu-latest`, **sans runner
-dédié**) crée la tâche `cluster-redemarrage-github` sur la gateway, la suit jusqu'à sa fin, écrit dans le résumé le lien vers la page du run du deployer
-(identifiant du run en premier) et échoue si l'opération échoue. Entrées : `cluster`, `groupes_optionnels` (liste, vide = aucun), `confirmer`, `apercu`,
-`delai`. C'est le même service que l'interface : mêmes membres, même ordre, mêmes contrôles et mêmes conflits.
+L'Action composite `actions/cluster` (générique : paramètre `cluster`) est appelée par le workflow `deploy-keycloak.yml` de cloud-infra, **ciblé sur Keycloak**
+(cluster fixé dans le fichier, aucune entrée `cluster`), sur un runner GitHub standard (`ubuntu-latest`, **sans runner dédié**). Il remplace l'ancien
+`deploy-keycloak.yml` (déploiement par l'API Coolify sur runner auto-hébergé) : plus d'attente de « deux exécutions réelles », le retrait est acté.
+Déclencheurs : `push` sur `main` (dossiers Keycloak, définition du cluster, workflow) = cluster complet, **aucun groupe optionnel**, confirmation implicite,
+pas d'aperçu ; `workflow_dispatch` = groupe `database` au choix, aperçu, confirmation. L'Action crée la tâche `cluster-redemarrage-github` sur la gateway,
+la suit jusqu'à sa fin, écrit le résumé et échoue si l'opération n'est pas un succès. Entrées : `cluster`, `groupes_optionnels` (liste, vide = aucun),
+`confirmer`, `apercu`, `delai`. C'est le même service que l'interface : mêmes membres, même ordre, mêmes contrôles et mêmes conflits.
+
+**Résumé fiable** (job summary et artefact `cluster-resume`, écrits à toute sortie, sans secret) : issue réelle parmi `reussi`, `apercu`, `echec`, `refuse`,
+`mode_lecture` (« rien n'a été redémarré »), `indetermine` (délai dépassé : l'opération peut encore tourner, avertissement) et `non_lance` ; lien vers la
+page du run du deployer, cluster, groupes inclus ou exclus, déclencheur et commit, durée, membres dans l'ordre (statut, version avant → après, durée),
+étape en échec et cause. Jamais « réussi » sans une tâche terminée avec succès. En mode lecture, le push échoue (rouge) avec ce message.
 
 Authentification : **jeton OIDC GitHub** comme les autres actions (aucun secret). Le jeton est comparé à la liste blanche exacte du bloc `github` de la
 définition du cluster (`depots`, `refs`, `environnements`, `workflows` sous la forme `.github/workflows/x.yml@refs/heads/main`, sans joker) ; un cluster
@@ -386,15 +394,16 @@ Tout s'écrit sur doublures d'abord ; rien n'est vérifié contre le vrai Coolif
 
 ## 16. Migration depuis le workflow GitHub Keycloak
 
-1. Implémenter, valider sur doublures, puis un essai réel (§15).
-2. **Deux exécutions réelles réussies** (membre `project` seul, puis cluster complet).
-3. Retirer de cloud-infra : `.github/workflows/deploy-keycloak.yml`, les secrets `COOLIFY_KEYCLOAK_*_UUID` et les secrets Coolify devenus inutiles, le runner
-   auto-hébergé `keycloak` (PAT « Administration RW » à révoquer), le label dans `.github/actionlint.yaml`, `scripts/coolify-deploy.sh` s'il n'a plus
-   d'appelant, les mentions des README et de `MIGRATION.md` (« Déploiement séquentiel des deux Keycloak »). Ajouter à `MIGRATION-WORKFLOWS.md` du deployer
-   une ligne pour ce workflow (il n'y figure pas).
-4. **Conséquence à accepter** : plus de déploiement automatique par push. Le « Automatic Deploy » de Coolify reste désactivé ; les changements ne sont
-   appliqués que par un redéploiement Coolify manuel (hors deployer). Compensation : indicateur **« retard de déploiement »** par cluster (commit déployé ≠ dernier commit de `main` touchant
-   les dossiers des stacks du cluster et leurs dossiers communs), sans notification externe.
+Acté le 27/12 : le workflow `deploy-keycloak.yml` de cloud-infra **garde son nom** mais change de contenu (redémarrage du cluster par l'Action
+`actions/cluster`, §6.4) ; plus de runner auto-hébergé, plus de secrets Coolify dans le dépôt.
+
+1. Déployer le nouveau deployer (`DEPLOYER_CLUSTER_MODE=ecriture`), puis un aperçu (`workflow_dispatch`, « Aperçu ») et un premier redémarrage réel.
+2. Retiré de cloud-infra (fait) : script `coolify-deploy.sh`, label `keycloak` d'`actionlint.yaml`, mentions des README et de `MIGRATION.md`. À retirer par
+   l'opérateur : secrets `COOLIFY_KEYCLOAK_*_UUID` et secrets Coolify devenus inutiles du dépôt, runner auto-hébergé `keycloak` (PAT « Administration RW »
+   à révoquer).
+3. **Conséquence à accepter** : « Automatic Deploy » de Coolify reste désactivé ; un push redémarre le cluster (il ne redéploie pas une image ou un compose
+   que Coolify n'aurait pas relu : en cas de doute, redéploiement manuel dans Coolify, hors deployer). Indicateur **« retard de déploiement »** par
+   cluster (commit déployé ≠ dernier commit de `main` touchant les dossiers du cluster).
 
 ## 17. Questions ouvertes
 
@@ -402,8 +411,7 @@ Recommandation après chaque question ; rien n'est implémenté tant que les ré
 
 1. **Sens de « redémarrer »** : décidé le 27/12 — une seule action, le redémarrage des conteneurs (même opération côté Coolify que le redéploiement).
 2. **Ordre des membres** : un seul ordre par cluster dans la définition (Keycloak : `project` d'abord, le secondaire).
-3. **Ressources de données (bases) dans la première version** ? *Hors première version pour Keycloak : définition sans ressource optionnelle, ajoutée
-   ensuite (coupure d'écriture annoncée, validation supplémentaire).*
+3. **Ressources de données (bases) dans la première version** ? *Décidé : groupe optionnel `database` de Keycloak (primaire avec impact écriture, réplique sans), exclu par défaut.*
 4. **Joignabilité** : le conteneur du deployer (project) joint-il les membres sur le tailnet (Keycloak : `100.64.0.14` et `100.64.0.12`, ports 8080 et 9000) ?
    Sinon, ACL Headscale à ajouter ; à défaut, seulement Coolify et l'URL publique, **sans** preuve par membre ni convergence. *Ouvrir les ACL.*
 5. **Mesure de convergence pour Keycloak** : activer `KC_METRICS_ENABLED=true` dans les `stack.env` et lire la métrique Infinispan de taille de cluster
