@@ -1,30 +1,32 @@
 # Backlog
 
-## 10 premières priorités proposées
+## Priorités proposées
 
-Ordre indicatif proposé selon le risque opérationnel, la sécurité et les blocages constatés. Il reste à valider avec les personnes concernées.
+Priorités restantes, dans un ordre indicatif selon le risque opérationnel, la sécurité et les blocages constatés. Les identifiants restent stables et ne sont pas renumérotés lorsqu'une priorité est terminée. Il reste à valider l'ordre avec les personnes concernées.
 
-1. **P1 — Préserver les comptes de service Keycloak** : ne jamais modifier les comptes de service ni leurs rôles lorsqu'ils ne sont pas gérés par les fichiers YAML. Le plan ne doit notamment pas proposer de désactiver `serviceAccountsEnabled` si cet état est volontairement géré manuellement.
-2. **P2 — Fiabiliser le rafraîchissement des clusters** : corriger la récupération de l'état réel et la déclencher au démarrage, périodiquement et quelques secondes après toute modification susceptible d'affecter le cluster.
-3. **P3 — Corriger l'injection des variables masquées Coolify** : permettre l'écriture d'une nouvelle valeur masquée sans devoir modifier la variable une première fois manuellement.
-4. **P4 — Limiter les informations exposées sur les clients systèmes Keycloak** : n'afficher que les informations infrastructurelles nécessaires, comme l'identifiant et le realm, sans révéler de secrets ni de configuration sensible.
-5. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
-6. **P6 — Inventorier et contrôler les images Docker et leurs vulnérabilités** : centraliser les images et leurs versions, détecter les CVE avec une technologie open source et empêcher en CI le déploiement d'images vulnérables selon une politique configurable.
-7. **P7 — Ajouter des droits par périmètre** : limiter la consultation et les actions d'un utilisateur aux stacks et ressources qui lui sont attribuées.
-8. **P8 — Mettre en place la rotation sécurisée des clés Keycloak** : sélectionner les clients concernés, maintenir une période de transition pendant laquelle les anciens tokens restent valides et vérifier la bonne prise en compte des nouvelles clés.
-9. **P9 — Rendre la gestion des orphelins précise et sélective** : indiquer où chaque orphelin a été trouvé et permettre de supprimer uniquement les éléments explicitement sélectionnés.
-10. **P10 — Compléter les synthèses de pipeline** : identifier les pipelines sans synthèse et fournir un résumé utile pour chacun.
+1. **P2 — Fiabiliser le rafraîchissement des clusters** : corriger la récupération de l'état réel et la déclencher au démarrage, périodiquement et quelques secondes après toute modification susceptible d'affecter le cluster.
+2. **P3 — Corriger l'injection des variables masquées Coolify** : permettre l'écriture d'une nouvelle valeur masquée sans devoir modifier la variable une première fois manuellement.
+3. **P4 — Limiter les informations exposées sur les clients systèmes Keycloak** : n'afficher que les informations infrastructurelles nécessaires, comme l'identifiant et le realm, sans révéler de secrets ni de configuration sensible.
+4. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
+5. **P6 — Inventorier et contrôler les images Docker et leurs vulnérabilités** : centraliser les images et leurs versions, détecter les CVE avec une technologie open source et empêcher en CI le déploiement d'images vulnérables selon une politique configurable.
+6. **P7 — Ajouter des droits par périmètre** : limiter la consultation et les actions d'un utilisateur aux stacks et ressources qui lui sont attribuées.
+7. **P8 — Mettre en place la rotation sécurisée des clés Keycloak** : sélectionner les clients concernés, maintenir une période de transition pendant laquelle les anciens tokens restent valides et vérifier la bonne prise en compte des nouvelles clés.
+8. **P9 — Rendre la gestion des orphelins précise et sélective** : indiquer où chaque orphelin a été trouvé et permettre de supprimer uniquement les éléments explicitement sélectionnés.
+9. **P10 — Compléter les synthèses de pipeline** : identifier les pipelines sans synthèse et fournir un résumé utile pour chacun.
+
+## Priorités terminées
+
+- **P1 — Préserver les comptes de service Keycloak — terminé et validé** : l'activation et les affectations de rôles restent manuelles. Le plan ignore `serviceAccountsEnabled`, l'adoption et la réconciliation conservent l'état relu, et un nouveau client ne voit pas son compte de service activé automatiquement, même avec le profil `service` (commit `3e4c947`). Tests réussis sur doublure et fonctionnement confirmé par l'utilisateur. La suppression explicitement sélectionnée d'une définition de rôle client peut retirer ce rôle à tous ses détenteurs, notamment aux comptes de service.
 
 ## Tâches candidates au traitement en parallèle
 
 Travaux à faible dépendance avec les chantiers fonctionnels, pouvant avancer en parallèle lorsqu'ils sont isolés dans des fichiers ou périmètres distincts. Avant de les lancer, vérifier qu'ils ne modifient pas les mêmes fichiers, contrats ou comportements qu'un autre chantier actif ; sinon, les replanifier ou les découper.
 
-- **Restructuration de la documentation pour les utilisateurs** : à partir de la documentation existante, construire une documentation destinée aux utilisateurs externes du déployer plutôt qu'aux développeurs du projet. Organiser son contenu autour des parcours d'utilisation, des fonctionnalités, des configurations et des exemples utiles ; clarifier les explications et retirer de cette documentation les notes de développement, décisions internes et références à Claude. Conserver les fichiers de spécifications existants. Cette tâche reste limitée au contenu documentaire ; l'intégration dans le déployer et les changements de comportement sont exclus. La découper en sections indépendantes si nécessaire pour limiter le contexte et les conflits avec les autres travaux.
-- **Pages de documentation à partir de fichiers Markdown ou MDX** : créer dans le déployer des pages qui chargent et affichent les fichiers de documentation comme source unique de contenu. Réaliser cette intégration séparément de la rédaction, avec un périmètre et des fichiers distincts des autres chantiers ; coordonner les points partagés comme la navigation avant de commencer. Les composants interactifs restent optionnels.
+- **Documentation utilisateur — première version livrée** : les parcours, les six GitHub Actions et les guides de configuration, notamment déploiement, sauvegardes, crons et clients Keycloak, sont disponibles dans [docs/utilisateurs](docs/utilisateurs/) (commits `c9cc4ed`, `d58fd25` et `d63a422`). Reste à compléter et relire la couverture des fonctionnalités et des parcours externes, en conservant les spécifications existantes.
+- **Lecteur de documentation — première version livrée et validée** : les fichiers Markdown sont intégrés au déployer avec catalogue, recherche, logos, fil d'Ariane et sommaire hiérarchique suivant la section active, y compris sur mobile (commits `f434b3c` et `d63a422`). La documentation Markdown reste la source de contenu ; MDX et les composants interactifs restent optionnels.
 
 ## Identité, clients et autorisations
 
-- **P1 — Préserver les comptes de service Keycloak** : lors de l'onboarding ou de la réconciliation, respecter l'état configuré manuellement des comptes de service qui ne sont plus décrits dans les fichiers YAML. Ne pas supprimer leurs rôles ni modifier leur activation. En particulier, éviter les plans proposant une modification non souhaitée de `serviceAccountsEnabled`.
 - **P4 — Protéger les détails des clients systèmes** : dans l'interface des clients Keycloak, limiter les informations visibles pour les clients systèmes à leurs métadonnées infrastructurelles nécessaires (par exemple l'identifiant et le realm). Ne pas exposer les secrets ni les configurations sensibles.
 - **P5 — Renforcer l'authentification des actions critiques** : afficher les détails de l'action puis demander une authentification step-up auprès de Keycloak (OTP ou WebAuthn). Vérifier côté serveur que la validation est liée à l'utilisateur et à l'action précise, qu'elle est suffisamment récente et à usage unique. Refuser l'action si la validation est annulée, échoue ou ne satisfait pas le niveau requis ; une nouvelle action nécessite une nouvelle validation.
 - **P7 — Gérer les droits par périmètre** : attribuer des droits sur des stacks ou ressources précises. Un utilisateur autorisé sur la stack LOSC, par exemple, ne doit consulter que les informations et actions permises pour ce périmètre.
@@ -67,5 +69,5 @@ Travaux à faible dépendance avec les chantiers fonctionnels, pouvant avancer e
 
 ## Documentation
 
-- Centraliser les informations destinées aux utilisateurs dans une documentation Markdown ou MDX intégrée au déployer, en conservant les fichiers de spécifications existants et en évitant les sources de vérité dupliquées.
+- Compléter et relire la documentation utilisateur Markdown intégrée au déployer au fil des évolutions, en conservant les fichiers de spécifications existants et en évitant les sources de vérité dupliquées.
 - Envisager des composants interactifs ou des exemples dynamiques (MDX si nécessaire). Les outils d'aide à la création de fichiers YAML sont une amélioration ultérieure et optionnelle.
