@@ -327,7 +327,8 @@ mod tests {
                 urls.contains(&"https://deploy.project.silvain.eu"),
                 "{urls:?}"
             );
-            assert!(d.middlewares.is_empty(), "{:?}", d.middlewares);
+            // l'interface (service caddy) est en `private-app` (tailnet seulement) ; l'API GitHub reste publique
+            assert_eq!(d.middlewares, ["private-app@file"], "{:?}", d.middlewares);
         }
         if let Some(md) = real("project/riftbound/api") {
             let urls: Vec<_> = parse_endpoint_md(&md)
