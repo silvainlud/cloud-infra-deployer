@@ -88,7 +88,7 @@ function ImpactVue({ manuel, i, onSuite, onAnnuler }: { manuel: boolean; i: Impa
         {i.variables.length ? <ul className="flex flex-wrap gap-1.5">{i.variables.map((v) => <li key={v} className="keycloak-valeur">{v}</li>)}</ul> : <p className="text-xs text-base-content/60">Aucune variable liée connue (état lu dans Coolify, noms seulement).</p>}
         <p className="text-xs text-base-content/60">Elles ne sont pas effacées : elles deviennent des « secrets orphelins ».</p>
       </section>
-      {entree ? <FicheEntree e={entree} seulement={["roles", "compte", "mappers", "avance"]} /> : <p className="text-xs text-base-content/70 rounded-box border border-base-300 p-2">Rôles et mappers non lus{i.fiche.rapport[0] ? ` : ${i.fiche.rapport[0].detail}` : ""}.</p>}
+      {entree ? <FicheEntree e={entree} seulement={["roles", "mappers", "avance"]} /> : <p className="text-xs text-base-content/70 rounded-box border border-base-300 p-2">Rôles et mappers non lus{i.fiche.rapport[0] ? ` : ${i.fiche.rapport[0].detail}` : ""}.</p>}
       <p className="text-xs text-base-content/60 flex items-start gap-1.5"><CircleAlert size={13} className="mt-0.5 shrink-0" />État de liaison : {manuel ? "client non lié, non marqué deployer.managed" : "client marqué deployer.managed"}, absent de tout keycloak.yaml. Dernière activité : non disponible via l'API d'administration.</p>
       <div className="flex gap-2"><button className="btn btn-error" onClick={onSuite} data-testid="impact-continuer">Continuer vers la confirmation<ArrowRight size={16} /></button><button className="btn btn-ghost" onClick={onAnnuler}>Annuler</button></div>
     </div>
