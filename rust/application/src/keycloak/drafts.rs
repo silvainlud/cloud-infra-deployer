@@ -3,7 +3,7 @@
 //! hors pull request, ni dans Keycloak.
 
 use super::ports::ConfigSource;
-use super::service::{ajouter_entree, KeycloakService, LienError, LienPrepare};
+use super::service::{ajouter_entree, KeycloakService, LienError, LienPrepare, ResyncPrepare};
 use crate::compliance::{ChangeSource, LinkDraft, LinkDraftStore, Pending};
 use crate::confirmations::FileChange;
 use crate::{AppError, Clock};
@@ -98,6 +98,101 @@ impl KeycloakLinkDrafts {
             })
             .map_err(interne)?;
         prep.contenu = content;
+        Ok(prep)
+    }
+
+    /// Brouillon en attente du fichier (non encore proposé), s'il y en a un.
+    fn brouillon_du_fichier(&self, fichier: &str) -> Result<Option<LinkDraft>, LienError> {
+        Ok(self
+            .store
+            .list()
+            .map_err(|e| LienError::Interne(e.to_string()))?
+            .into_iter()
+            .find(|d| d.fichier == fichier && d.pr_url.is_none()))
+    }
+
+    /// Aperçu d'une resynchronisation (fichier ← Keycloak) : le diff du fichier avec les écarts choisis, **sans** rien mettre au brouillon.
+    pub async fn apercu_resync(
+        &self,
+        realm: &str,
+        client_id: &str,
+        cles: &[String],
+    ) -> Result<ResyncPrepare, LienError> {
+        let fichier = self.service.fichier_du_lien(realm, client_id).await?;
+        let d = self.brouillon_du_fichier(&fichier)?;
+        self.service
+            .preparer_resync(
+                realm,
+                client_id,
+                cles,
+                d.as_ref().map(|d| d.content.as_str()),
+            )
+            .await
+    }
+
+    /// Met la resynchronisation d'un client lié au brouillon du fichier (même brouillon, même pull request que « Lier »).
+    pub async fn ajouter_resync(
+        &self,
+        realm: &str,
+        client_id: &str,
+        cles: &[String],
+        par: &str,
+        role: &str,
+    ) -> Result<ResyncPrepare, LienError> {
+        let fichier = self.service.fichier_du_lien(realm, client_id).await?;
+        let etiquette = format!("{realm}/{client_id}");
+        let interne = |e: AppError| LienError::Interne(e.to_string());
+        let existant = self.brouillon_du_fichier(&fichier)?;
+        let mut stacks = vec![];
+        let mut explications = vec![];
+        let mut base_brouillon = None;
+        let courant = match &existant {
+            Some(d) => {
+                if d.stacks.contains(&etiquette) {
+                    return Err(LienError::DejaAuBrouillon {
+                        fichier: fichier.clone(),
+                        par: d.by.clone(),
+                        le: d.at.format("%d/%m/%Y %H:%M UTC").to_string(),
+                    });
+                }
+                stacks = d.stacks.clone();
+                explications = d.explications.clone();
+                base_brouillon = Some(d.base.clone());
+                Some(d.content.as_str())
+            }
+            None => None,
+        };
+        let prep = self
+            .service
+            .preparer_resync(realm, client_id, cles, courant)
+            .await?;
+        // Le brouillon doit encore partir du texte actuel du dépôt, sinon il est obsolète : à retirer d'abord.
+        if let Some(b) = base_brouillon {
+            if b != prep.base {
+                return Err(LienError::FichierNonModifiable(format!(
+                    "{fichier} a changé dans le dépôt depuis le brouillon : retirez le brouillon de ce fichier puis recommencez"
+                )));
+            }
+        }
+        self.service
+            .journaliser_resync(par, role, realm, client_id, cles)?;
+        stacks.push(etiquette.clone());
+        explications.push(format!(
+            "resynchronisation de `{etiquette}` d'après Keycloak ({} écart(s))",
+            cles.len()
+        ));
+        self.store
+            .put(&LinkDraft {
+                fichier: fichier.clone(),
+                stacks,
+                base: prep.base.clone(),
+                content: prep.contenu.clone(),
+                explications,
+                by: par.into(),
+                at: self.clock.now(),
+                pr_url: None,
+            })
+            .map_err(interne)?;
         Ok(prep)
     }
 

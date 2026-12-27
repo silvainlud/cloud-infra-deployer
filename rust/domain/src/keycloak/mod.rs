@@ -71,6 +71,9 @@ pub const PIPELINE_APPLICATION: &str = "keycloak-application";
 /// Retire le brouillon d'un fichier.
 pub const PIPELINE_LIEN_RETRAIT: &str = "keycloak-lien-retrait";
 /// Propose les liens du brouillon en une pull request cloud-infra (branche `liens-keycloak/…`).
+/// Resynchronisation d'un keycloak.yaml d'après l'instance (écarts, aperçu, brouillon).
+pub const PIPELINE_RESYNC: &str = "keycloak-resync";
+/// Pull request des liens du brouillon.
 pub const PIPELINE_LIEN_PR: &str = "keycloak-lien-pull-request";
 
 /// Mode d'écriture du service (`DEPLOYER_KEYCLOAK_MODE`, réglé dans Coolify, jamais dans le dépôt).

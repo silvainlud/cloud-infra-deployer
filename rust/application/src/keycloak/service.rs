@@ -13,6 +13,9 @@ use deployer_domain::keycloak::{
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+mod resync;
+pub use resync::{ResyncApercu, ResyncPrepare};
+
 /// Refus d'un lien, avec le code et le statut HTTP rendus à l'interface.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LienError {
@@ -38,6 +41,8 @@ pub enum LienError {
         par: String,
         le: String,
     },
+    #[error("client {0} non déclaré dans un keycloak.yaml : le lier d'abord (« Lier » depuis l'inventaire)")]
+    NonLie(String),
     #[error("{0}")]
     FichierNonModifiable(String),
     #[error("l'écriture exige DEPLOYER_KEYCLOAK_MODE=ecriture (mode lecture par défaut)")]
@@ -87,6 +92,7 @@ impl LienError {
             LienError::ClientIntrouvable(_) => "client_introuvable",
             LienError::Systeme(_) => "systeme_protege",
             LienError::DejaGere => "deja_gere",
+            LienError::NonLie(_) => "client_non_lie",
             LienError::AExaminer(_) => "a_examiner",
             LienError::DejaDeclare(_) => "deja_declare",
             LienError::DejaAuBrouillon { .. } => "deja_au_brouillon",
@@ -112,6 +118,7 @@ impl LienError {
         match self {
             LienError::ModeOff
             | LienError::DejaGere
+            | LienError::NonLie(_)
             | LienError::AExaminer(_)
             | LienError::DejaDeclare(_)
             | LienError::DejaAuBrouillon { .. }
@@ -1031,9 +1038,36 @@ impl KeycloakService {
         catalogue: &deployer_domain::Catalog,
     ) -> Result<(), String> {
         let contenu = ajouter_entree(fichier, ressource, avant, entree)?;
-        let nouveau = StackFile::from_yaml(&contenu).map_err(|e| e.to_string())?;
+        self.valider_contenu(fichier, &contenu, cfg, catalogue)
+    }
+
+    /// Le contenu complet d'un `keycloak.yaml` doit passer la validation du dépôt (celle du plan), parmi les autres fichiers.
+    fn valider_contenu(
+        &self,
+        fichier: &str,
+        contenu: &str,
+        cfg: &KeycloakConfig,
+        catalogue: &deployer_domain::Catalog,
+    ) -> Result<(), String> {
+        let pb = self.erreurs_contenu(fichier, contenu, cfg, catalogue)?;
+        if pb.is_empty() {
+            Ok(())
+        } else {
+            Err(pb.join(" ; "))
+        }
+    }
+
+    /// Erreurs de validation du dépôt propres à ce fichier (`Err` : le texte n'est même pas lisible).
+    fn erreurs_contenu(
+        &self,
+        fichier: &str,
+        contenu: &str,
+        cfg: &KeycloakConfig,
+        catalogue: &deployer_domain::Catalog,
+    ) -> Result<Vec<String>, String> {
+        let nouveau = StackFile::from_yaml(contenu).map_err(|e| e.to_string())?;
         let Some(central) = cfg.central.as_ref() else {
-            return Ok(());
+            return Ok(vec![]);
         };
         let mut stacks: Vec<(String, StackFile)> = cfg
             .stacks
@@ -1043,16 +1077,11 @@ impl KeycloakService {
             .collect();
         stacks.push((fichier.to_string(), nouveau));
         let res: BTreeSet<String> = catalogue.nodes.keys().cloned().collect();
-        let pb: Vec<String> = valider_depot(central, &stacks, Some(&res))
+        Ok(valider_depot(central, &stacks, Some(&res))
             .into_iter()
             .filter(|p| p.niveau == Niveau::Erreur && p.fichier == fichier)
             .map(|p| p.message)
-            .collect();
-        if pb.is_empty() {
-            Ok(())
-        } else {
-            Err(pb.join(" ; "))
-        }
+            .collect())
     }
 }
 

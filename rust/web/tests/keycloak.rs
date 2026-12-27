@@ -12,7 +12,8 @@ use deployer_application::keycloak::*;
 use deployer_application::{InfraRepo, PipelineRegistry, QueryService, RunService, SystemClock};
 use deployer_domain::deploy::{Claims, ResourcesConfig};
 use deployer_domain::keycloak::{
-    CentralConfig, ClientObserve, KeycloakPolicy, Mode, StackFile, ATTR_GERE, ATTR_ID,
+    CentralConfig, ClientObserve, DetailClient, KeycloakPolicy, Mode, RoleClient, StackFile,
+    ATTR_GERE, ATTR_ID,
 };
 use deployer_domain::{Identity, Policy, Role};
 use deployer_web::auth::Session;
@@ -100,14 +101,17 @@ fn env_avec(mode: Mode, reauth_s: u64) -> Env {
         "Silvain.Eu",
         vec![client("account"), client("bield"), dozzle],
     ));
-    let config = Arc::new(FakeConfigSource::new(KeycloakConfig {
-        central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
-        stacks: vec![StackDeclaration {
-            fichier: "src/data2/dozzle/keycloak.yaml".into(),
-            contenu: StackFile::from_yaml(STACK).unwrap(),
-        }],
-        problemes: vec![],
-    }));
+    let config = Arc::new(
+        FakeConfigSource::new(KeycloakConfig {
+            central: Some(CentralConfig::from_yaml(CENTRAL).unwrap()),
+            stacks: vec![StackDeclaration {
+                fichier: "src/data2/dozzle/keycloak.yaml".into(),
+                contenu: StackFile::from_yaml(STACK).unwrap(),
+            }],
+            problemes: vec![],
+        })
+        .avec_fichier("src/data2/dozzle/keycloak.yaml", STACK),
+    );
     let service = Arc::new(KeycloakService::new(
         mode,
         kc.clone(),
@@ -318,6 +322,7 @@ async fn l_ecoute_github_ne_connait_et_ne_lance_aucune_pipeline_keycloak() {
         "keycloak-lien-brouillon",
         "keycloak-lien-retrait",
         "keycloak-lien-pull-request",
+        "keycloak-resync",
         "keycloak-plan",
         "keycloak-application",
         "keycloak-suppression",
@@ -754,4 +759,106 @@ async fn la_fiche_d_un_client_est_en_lecture_seule_sans_secret_et_bornee_au_real
     )
     .await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
+}
+
+fn detail_dozzle(e: &Env) {
+    e.kc.definir_detail(
+        "Silvain.Eu",
+        "u-dozzle",
+        Ok(DetailClient {
+            client: json!({
+                "clientId": "dozzle", "publicClient": false, "standardFlowEnabled": true,
+                "rootUrl": "https://d.silvain.eu", "redirectUris": ["https://d.silvain.eu/cb"],
+                "secret": "SECRET-A-NE-JAMAIS-REPRENDRE"
+            }),
+            roles: vec![RoleClient {
+                nom: "viewer".into(),
+                ..Default::default()
+            }],
+            non_lus: vec![],
+        }),
+    );
+}
+
+#[tokio::test]
+async fn la_resynchronisation_propose_les_ecarts_sans_secret_et_sans_rien_ecrire() {
+    let e = env(Mode::Lecture);
+    detail_dozzle(&e);
+    let params = json!({"realm": "Silvain.Eu", "client_id": "dozzle"});
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", params.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let cles: Vec<&str> = r["ecarts"]["ecarts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["cle"].as_str().unwrap())
+        .collect();
+    assert!(
+        cles.contains(&"urls.racine|") && cles.contains(&"roles.client|viewer"),
+        "{r}"
+    );
+    assert_eq!(r["ecarts"]["fichier"], "src/data2/dozzle/keycloak.yaml");
+    assert!(!r.to_string().contains("SECRET-A-NE-JAMAIS-REPRENDRE"));
+    // le lecteur n'a pas le droit ; un client non lié est refusé
+    let (s, _) = lancer(&e, &e.lecteur, "keycloak-resync", params).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-resync",
+        json!({"realm": "Silvain.Eu", "client_id": "bield"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(r["erreur"]["code"], "client_non_lie");
+}
+
+#[tokio::test]
+async fn la_resynchronisation_selectionnee_ne_change_que_l_ecart_coche_au_brouillon() {
+    let e = env(Mode::Lecture);
+    detail_dozzle(&e);
+    let base =
+        json!({"realm": "Silvain.Eu", "client_id": "dozzle", "ecarts": ["roles.client|viewer"]});
+    // aperçu : rien au brouillon
+    let mut p = base.clone();
+    p["etape"] = json!("apercu");
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", p).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let c = r["resync"]["contenu"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{r}"));
+    assert!(c.contains("viewer") && !c.contains("racine"), "{c}");
+    assert!(r["resync"]["diff"].as_str().unwrap().contains("+"));
+    let brouillon = || async {
+        envoyer(
+            &e.ui,
+            "GET",
+            "/api/keycloak/brouillon",
+            (None, Some(&e.lecteur)),
+            None,
+        )
+        .await
+        .1
+    };
+    assert_eq!(brouillon().await["suivi"]["total"], 0);
+    // brouillon
+    let mut p = base.clone();
+    p["etape"] = json!("brouillon");
+    let (s, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", p.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(brouillon().await["suivi"]["total"], 1);
+    // le même client n'entre pas deux fois au brouillon
+    let (_, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", p).await;
+    assert_eq!(r["erreur"]["code"], "deja_au_brouillon", "{r}");
+    // sélection vide ou inconnue : refusées
+    let (s, _) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-resync",
+        json!({"realm": "Silvain.Eu", "client_id": "dozzle", "etape": "apercu", "ecarts": []}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", json!({"realm": "Silvain.Eu", "client_id": "dozzle", "etape": "apercu", "ecarts": ["roles.client|inconnu"]})).await;
+    assert_eq!(r["erreur"]["code"], "selection_invalide", "{r}");
 }

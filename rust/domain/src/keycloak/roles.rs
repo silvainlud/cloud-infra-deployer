@@ -54,6 +54,7 @@ pub fn requirement(pipeline: &str) -> Option<Requirement> {
         | super::PIPELINE_INJECTION
         | super::PIPELINE_LIEN
         | super::PIPELINE_LIEN_RETRAIT
+        | super::PIPELINE_RESYNC
         | super::PIPELINE_LIEN_PR => Requirement::Keycloak(KeycloakRole::Operator),
         _ => Requirement::Keycloak(KeycloakRole::Admin),
     })

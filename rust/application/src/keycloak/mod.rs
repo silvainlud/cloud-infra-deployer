@@ -15,7 +15,8 @@ pub use fake::{
 pub use pipelines::{
     KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
     KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline, KeycloakPlanPipeline,
-    KeycloakReadPipeline, KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
+    KeycloakReadPipeline, KeycloakResyncPipeline, KeycloakSuppressionPipeline,
+    KeycloakSuppressionPreparationPipeline,
 };
 pub use ports::{
     AuditStore, ConfigSource, Constat, CoolifyVariables, EtatVariable, KeycloakConfig,
@@ -24,5 +25,5 @@ pub use ports::{
 };
 pub use service::{
     ConfirmationSuppression, FicheClient, ImpactSuppression, KeycloakService, LienError,
-    LienPrepare, LigneVariable,
+    LienPrepare, LigneVariable, ResyncApercu, ResyncPrepare,
 };

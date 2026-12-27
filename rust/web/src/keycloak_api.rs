@@ -19,8 +19,8 @@ use deployer_application::compliance::{ChangeSource, ComplianceService, Portee};
 use deployer_application::keycloak::{
     AuditStore, KeycloakAdoptionPipeline, KeycloakApplyPipeline, KeycloakInjectionPipeline,
     KeycloakLinkDrafts, KeycloakLinkPipeline, KeycloakLinkPrPipeline, KeycloakLinkRemovePipeline,
-    KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakService,
-    KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
+    KeycloakPlanPipeline, KeycloakReadPipeline, KeycloakReader, KeycloakResyncPipeline,
+    KeycloakService, KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
@@ -164,6 +164,10 @@ pub fn register(registry: PipelineRegistry, kc: &KeycloakWeb) -> PipelineRegistr
         }))
         .with(Arc::new(KeycloakLinkPipeline {
             drafts: kc.brouillon.clone(),
+        }))
+        .with(Arc::new(KeycloakResyncPipeline {
+            drafts: kc.brouillon.clone(),
+            service: kc.service.clone(),
         }))
         .with(Arc::new(KeycloakLinkRemovePipeline {
             drafts: kc.brouillon.clone(),

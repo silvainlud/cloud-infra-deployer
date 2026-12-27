@@ -8,6 +8,7 @@ use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::keycloak::{
     realm_valide, PIPELINE_LECTURE, PIPELINE_LIEN, PIPELINE_LIEN_PR, PIPELINE_LIEN_RETRAIT,
+    PIPELINE_RESYNC,
 };
 use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Severity};
 use serde_json::{json, Value};
@@ -179,6 +180,140 @@ impl Pipeline for KeycloakLinkPipeline {
                 steps: ctx.steps.lock().unwrap().clone(),
                 findings: vec![],
                 result: json!({"lien": l}),
+            },
+            Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
+        })
+    }
+}
+
+/// Resynchronise le `keycloak.yaml` d'un client lié d'après l'instance Keycloak (sens inverse du plan). Trois étapes : `ecarts` (lecture
+/// seule), `apercu` (diff du fichier avec les écarts choisis, rien n'est mis au brouillon), `brouillon` (met le changement au brouillon
+/// du fichier ; seule la pull request modifie cloud-infra). N'écrit jamais dans Keycloak. Opérateur Keycloak.
+pub struct KeycloakResyncPipeline {
+    pub drafts: Arc<KeycloakLinkDrafts>,
+    pub service: Arc<KeycloakService>,
+}
+
+#[async_trait]
+impl Pipeline for KeycloakResyncPipeline {
+    fn spec(&self) -> PipelineSpec {
+        PipelineSpec {
+            id: PIPELINE_RESYNC.into(),
+            title: "Resynchroniser un keycloak.yaml d'après Keycloak".into(),
+            description: "Compare l'entrée d'un client lié avec le client réel et propose les écarts ; les écarts choisis modifient le bloc du client dans le brouillon (puis la pull request). Rien n'est écrit dans Keycloak ni directement dans le dépôt ; un client système est refusé.".into(),
+            launchable: true,
+            read_only: false,
+            inputs: vec![
+                InputSpec::new("realm", "string", true, "Realm du client."),
+                InputSpec::new("client_id", "string", true, "clientId Keycloak d'un client déjà lié."),
+                InputSpec::new("etape", "string", false, "ecarts (défaut), apercu ou brouillon."),
+                InputSpec::new("ecarts", "array", false, "Clés des écarts à appliquer (apercu, brouillon)."),
+            ],
+        }
+    }
+    fn concurrency_key(&self, _p: &Value) -> String {
+        "keycloak".into()
+    }
+    fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
+        let v = crate::pipelines::validate_inputs(&self.spec().inputs, params)?;
+        let mut pb = vec![];
+        let champ = |n: &str| v.get(n).and_then(Value::as_str).unwrap_or("");
+        if !realm_valide(champ("realm")) {
+            pb.push("realm : nom non admis".into());
+        }
+        let c = champ("client_id");
+        if c.is_empty() || c.len() > 200 || c.chars().any(|x| x.is_control()) {
+            pb.push("client_id : valeur non admise".into());
+        }
+        let etape = v.get("etape").and_then(Value::as_str).unwrap_or("ecarts");
+        if !["ecarts", "apercu", "brouillon"].contains(&etape) {
+            pb.push("etape : ecarts, apercu ou brouillon attendu".into());
+        }
+        let ecarts = v.get("ecarts").filter(|l| !l.is_null());
+        if let Some(l) = ecarts {
+            if !l.as_array().is_some_and(|a| {
+                a.len() <= 500 && a.iter().all(|x| x.as_str().is_some_and(|t| t.len() <= 400))
+            }) {
+                pb.push("ecarts : liste de chaînes attendue".into());
+            }
+        }
+        if etape != "ecarts"
+            && ecarts
+                .and_then(Value::as_array)
+                .is_none_or(|a| a.is_empty())
+        {
+            pb.push("ecarts : au moins un écart à appliquer".into());
+        }
+        if pb.is_empty() {
+            Ok(v)
+        } else {
+            Err(pb)
+        }
+    }
+    async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        let p = ctx.params().clone();
+        let champ = |n: &str| p.get(n).and_then(Value::as_str).unwrap_or("").to_string();
+        let (realm, client_id) = (champ("realm"), champ("client_id"));
+        let etape = p
+            .get("etape")
+            .and_then(Value::as_str)
+            .unwrap_or("ecarts")
+            .to_string();
+        let cles: Vec<String> = p
+            .get("ecarts")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let par = ctx.actor();
+        let titre = match etape.as_str() {
+            "apercu" => "Aperçu du fichier resynchronisé",
+            "brouillon" => "Ajout de la resynchronisation au brouillon",
+            _ => "Lecture des écarts avec Keycloak",
+        };
+        let r: Result<Value, LienError> = ctx
+            .step_with(titre, async {
+                let res: Result<(Value, String), LienError> = match etape.as_str() {
+                    "apercu" => self
+                        .drafts
+                        .apercu_resync(&realm, &client_id, &cles)
+                        .await
+                        .map(|r| {
+                            let d = format!("{} → {}", r.ecarts.len(), r.fichier);
+                            (json!({"resync": r}), d)
+                        }),
+                    "brouillon" => self
+                        .drafts
+                        .ajouter_resync(&realm, &client_id, &cles, &par, "operateur-keycloak")
+                        .await
+                        .map(|r| {
+                            let d = format!("{} → {}", r.ecarts.len(), r.fichier);
+                            (json!({"resync": r}), d)
+                        }),
+                    _ => self
+                        .service
+                        .resync_ecarts(&realm, &client_id)
+                        .await
+                        .map(|r| {
+                            let d = format!("{} écart(s) dans {}", r.ecarts.len(), r.fichier);
+                            (json!({"ecarts": r}), d)
+                        }),
+                };
+                match res {
+                    Ok((v, d)) => Ok((Ok(v), StepOutcome::ok(d))),
+                    Err(e) => Ok((Err(e.clone()), StepOutcome::failed(e.to_string()))),
+                }
+            })
+            .await?;
+        Ok(match r {
+            Ok(v) => Report {
+                summary: format!("{realm}/{client_id} : {etape} prêt"),
+                steps: ctx.steps.lock().unwrap().clone(),
+                findings: vec![],
+                result: v,
             },
             Err(e) => refusal(ctx, e.code(), e.status(), e.to_string()),
         })

@@ -1526,3 +1526,33 @@ async fn les_suppressions_de_roles_suivent_le_mode_les_seuils_et_ne_visent_que_l
     ));
     assert!(e.writer.appels().is_empty());
 }
+
+#[tokio::test]
+async fn la_resynchronisation_refuse_un_client_systeme_et_se_trace_dans_l_audit() {
+    let e = env(Mode::Ecriture);
+    e.service_config_stacks(vec![(
+        "src/project/bield/keycloak.yaml",
+        "version: 1\nclients:\n  - {id: auth, realm: Silvain.Eu, client_id: authentik-prod, mode: observe}\n",
+    )]);
+    let err = e
+        .service
+        .resync_ecarts("Silvain.Eu", "authentik-prod")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, LienError::Systeme(_)), "{err:?}");
+    e.service
+        .journaliser_resync(
+            "ludwig",
+            "operateur-keycloak",
+            "Silvain.Eu",
+            "dozzle",
+            &["roles.client|viewer".into()],
+        )
+        .unwrap();
+    let a = e.audit.dernieres(5).unwrap();
+    assert!(a.iter().any(|x| x.entree.action == "resync_brouillon"
+        && x.entree.diff_redige.contains("roles.client|viewer")));
+    assert_eq!(e.audit.verifier().unwrap(), Ok(()));
+    // rien n'a été écrit dans Keycloak
+    assert!(e.writer.appels().is_empty());
+}
