@@ -2,7 +2,7 @@
 // À examiner / Non liés / Liés / Système. Lecture seule côté Keycloak : « Lire Keycloak » lance la tâche `keycloak-lecture`,
 // « Lier » la tâche `keycloak-lien` (base du deployer seulement). Les cartes Système n'ont aucune action.
 // Aucun secret n'existe dans les données reçues.
-import { ArrowLeft, Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
+import { ArrowLeft, Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, RefreshCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -20,6 +20,7 @@ import KeycloakPlan from "./KeycloakPlan";
 import KeycloakPlanWizard from "./KeycloakPlanWizard";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 import KeycloakAdmin, { type CibleAdmin } from "./KeycloakAdmin";
+import KeycloakResync, { type CibleResync } from "./KeycloakResync";
 
 type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
 
@@ -90,7 +91,7 @@ function Derive() {
   );
 }
 
-function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, droit, geree, onAdmin }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; mode: string; estAdmin: boolean; droit: string; geree: (realm: string, client_id: string) => boolean; onAdmin: (c: CibleAdmin) => void }) {
+function Realm({ r, filtre, requete, peutLier, onLier, onResync, mode, estAdmin, droit, geree, onAdmin }: { r: InventaireRealm; filtre: Filtre; requete: string; peutLier: boolean; onLier: (c: CibleLien) => void; onResync: (cibles: CibleResync[], titre: string) => void; mode: string; estAdmin: boolean; droit: string; geree: (realm: string, client_id: string) => boolean; onAdmin: (c: CibleAdmin) => void }) {
   // État des variables injectées : indisponible (injection non configurée, mode off) = rien d'affiché, sans bruit.
   // Une réponse 4xx (non configurée, mode off) = rien d'affiché ; une panne (5xx, réseau) = erreur visible avec « Revérifier ».
   const vars = useAsync(() => keycloakApi.variables().catch((e) => { if (e instanceof ApiError && e.status < 500) return [] as LigneVariable[]; throw e; }), [r.realm]);
@@ -172,6 +173,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, droit, ge
             <Compteur icone={Unlink} n={tous("non_lie")} label="non liés" ton="text-info" />
             {tous("a_examiner") > 0 && <Compteur icone={ShieldAlert} n={tous("a_examiner")} label="à examiner" ton="text-ambre" />}
             <Compteur icone={Lock} n={tous("systeme")} label="système" ton="text-base-content/70" />
+            {peutLier && mode !== "off" && tous("gere") > 0 && <button type="button" className="btn btn-soft btn-sm" onClick={() => onResync(r.clients.filter((l) => famille(l) === "gere").map((l) => ({ realm: r.realm, client_id: l.client.client_id })), `${tous("gere")} client(s) lié(s) du realm ${r.realm}`)} data-testid="resync-realm"><RefreshCcw size={14} /> Resynchroniser</button>}
             <AccesKeycloak r={r} />
           </div>
         </div>
@@ -210,7 +212,7 @@ function Realm({ r, filtre, requete, peutLier, onLier, mode, estAdmin, droit, ge
             )}
           </div>
         ))}
-      {choisi && <DrawerClient key={choisi.client.uuid} item={{ l: choisi, famille: famille(choisi), variables: duRealm.filter((v) => v.client_id === choisi.client.client_id), admin: actionAdmin(choisi), peutLier, onLier: () => onLier({ realm: r.realm, client_id: choisi.client.client_id }) }} onFermer={fermer} />}
+      {choisi && <DrawerClient key={choisi.client.uuid} item={{ l: choisi, famille: famille(choisi), variables: duRealm.filter((v) => v.client_id === choisi.client.client_id), admin: actionAdmin(choisi), peutLier: peutLier, onLier: () => onLier({ realm: r.realm, client_id: choisi.client.client_id }), onResync: peutLier && mode !== "off" && famille(choisi) === "gere" ? (portee) => { const res = ressourceDe(choisi); const ls = portee === "ressource" && res ? r.clients.filter((l) => famille(l) === "gere" && ressourceDe(l) === res) : [choisi]; onResync(ls.map((l) => ({ realm: r.realm, client_id: l.client.client_id })), portee === "ressource" && res ? `ressource ${res}` : choisi.client.client_id); } : undefined, ressource: ressourceDe(choisi) }} onFermer={fermer} />}
     </section>
     </EtatVariablesCtx.Provider>
   );
@@ -237,6 +239,7 @@ export default function Keycloak() {
   const [lier, setLier] = useState<CibleLien | "choix" | null>(null);
   const [admin, setAdmin] = useState<CibleAdmin | null>(null);
   const [planOuvert, setPlanOuvert] = useState(false);
+  const [resync, setResync] = useState<{ cibles: CibleResync[]; titre: string } | null>(null);
   const declarations = useAsync(() => keycloakApi.liens().then((x) => x.declarations).catch(() => []), []);
   const geree = (re: string, id: string) => (declarations.data ?? []).some((d) => d.realm === re && d.client_id === id && d.mode === "gere");
   const ouvrir = (n: string) => { setRequete(""); setFiltre("tout"); if (n) memo.ecrire(n); nav(n ? `/keycloak/${encodeURIComponent(n)}` : "/keycloak"); };
@@ -261,6 +264,7 @@ export default function Keycloak() {
   ];
   const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={brouillon.data.suivi.total} vers="/keycloak/valider" />;
   if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
+  if (resync) return <><KeycloakResync cibles={resync.cibles} titre={resync.titre} peut={peutLier && s.mode !== "off"} onFermer={() => setResync(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;
   if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
   const precedent = memo.lire();
@@ -328,7 +332,7 @@ export default function Keycloak() {
               ))}
             </div>
           </div>
-          <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} mode={s.mode} estAdmin={s.role_keycloak === "admin"} droit={s.role_keycloak} geree={geree} onAdmin={setAdmin} />
+          <Realm key={courant.realm} r={courant} filtre={filtre} requete={requete} peutLier={peutLier} onLier={setLier} onResync={(cibles, titre) => setResync({ cibles, titre })} mode={s.mode} estAdmin={s.role_keycloak === "admin"} droit={s.role_keycloak} geree={geree} onAdmin={setAdmin} />
         </>
       )}
       {barre}

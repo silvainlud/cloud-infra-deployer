@@ -42,6 +42,11 @@ export interface ImpactSuppression { realm: string; client_id: string; nom: stri
 export interface ConfirmationSuppression { client_id: string; realm: string; comprend: boolean }
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string; rapport: LigneRapport[] }
 
+/** Écart entre le keycloak.yaml d'un client lié et le client réel : `ajoute` = dans Keycloak mais pas dans le fichier, `retire` = dans le fichier mais plus dans Keycloak. */
+export interface EcartFichier { cle: string; section: string; element: string; genre: "ajoute" | "modifie" | "retire"; avant: string | null; apres: string | null; documentaire: boolean }
+export interface ResyncEcarts { realm: string; client_id: string; fichier: string; observe: boolean; ecarts: EcartFichier[]; avertissements: string[]; rapport: LigneRapport[] }
+export interface ResyncPrepare { realm: string; client_id: string; fichier: string; ecarts: EcartFichier[]; entree: string; contenu: string; diff: string; avertissements: string[] }
+
 /** Libellé affiché pour la raison d'un client système (le serveur envoie la raison en clair dans `raison`). */
 export const RAISONS_SYSTEME: Record<string, string> = {
   integre: "client intégré de Keycloak", client_de_realm: "client de realm (…-realm)", bearer_only: "client bearer-only natif",
@@ -87,6 +92,10 @@ export const keycloakApi = {
   /** Tâche `keycloak-lien-brouillon` : ajoute au brouillon l'entrée `mode: observe` du client dans le keycloak.yaml de la stack ; n'écrit ni Keycloak ni le dépôt. */
   apercuLien: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource, apercu: true }).then((r) => r.lien),
   ajouterAuBrouillon: (realm: string, client_id: string, ressource: string) => runTask<{ lien: LienPrepare }>("keycloak-lien-brouillon", { realm, client_id, ressource }).then((r) => r.lien),
+  /** Tâche `keycloak-resync` (opérateur) : resynchronise le keycloak.yaml d'un client lié d'après Keycloak. Rien n'est écrit dans Keycloak ; le brouillon puis la pull request modifient cloud-infra. */
+  resyncEcarts: (realm: string, client_id: string) => runTask<{ ecarts: ResyncEcarts }>("keycloak-resync", { realm, client_id }).then((r) => r.ecarts),
+  resyncApercu: (realm: string, client_id: string, ecarts: string[]) => runTask<{ resync: ResyncPrepare }>("keycloak-resync", { realm, client_id, etape: "apercu", ecarts }).then((r) => r.resync),
+  resyncBrouillon: (realm: string, client_id: string, ecarts: string[]) => runTask<{ resync: ResyncPrepare }>("keycloak-resync", { realm, client_id, etape: "brouillon", ecarts }).then((r) => r.resync),
   /** Indicateur de dérive : écarts entre le dépôt et Keycloak (lecture seule, rien n'est mémorisé ni notifié). */
   derive: () => request<{ ecarts: number; lignes: LignePlan[] }>("/api/keycloak/derive"),
   /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */

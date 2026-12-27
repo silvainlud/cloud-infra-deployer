@@ -1,7 +1,7 @@
 // Panneau latéral (drawer) de consultation d'un client : fiche complète, état détaillé des variables, classification, actions.
 // <dialog> natif (focus piégé et rendu au déclencheur, Échap, aria-modal) ; clic hors panneau ou bouton pour fermer. Ce n'est PAS un wizard :
 // les assistants restent des pages pleines. L'inventaire ne lit pas rôles ni mappers : ils sont dans l'assistant « Lier » (lecture complète).
-import { Loader2, Fingerprint, Globe, KeyRound, Link2, Network, Settings2, ShieldAlert, ShieldCheck, Lock, Users, X, type LucideIcon } from "lucide-react";
+import { Loader2, Fingerprint, Globe, KeyRound, Link2, Network, RefreshCcw, Settings2, ShieldAlert, ShieldCheck, Lock, Users, X, type LucideIcon } from "lucide-react";
 import { useContext, useEffect, useRef } from "react";
 import { useAsync } from "../hooks";
 import { keycloakApi } from "../keycloakApi";
@@ -12,7 +12,7 @@ import StackIcon from "../components/StackIcon";
 import type { LigneClient, LigneVariable } from "../keycloakApi";
 import { EtatVariablesCtx, BoutonAdmin, IconeClient, LIBELLES_VARIABLE, PastillesClient, Pastille, Redirections, raisonDe, type ActionAdminCarte, type Famille } from "./KeycloakCartes";
 
-export interface ClientPanneau { l: LigneClient; famille: Famille; variables: LigneVariable[]; admin?: ActionAdminCarte; peutLier: boolean; onLier: () => void }
+export interface ClientPanneau { l: LigneClient; famille: Famille; variables: LigneVariable[]; admin?: ActionAdminCarte; peutLier: boolean; onLier: () => void; onResync?: (portee: "client" | "ressource") => void; ressource?: string | null }
 
 const FAMILLES: Record<Famille, { libelle: string; texte: string; Icone: LucideIcon }> = {
   gere: { libelle: "Géré", texte: "Déclaré dans un keycloak.yaml du dépôt.", Icone: ShieldCheck },
@@ -61,7 +61,7 @@ function FicheLue({ realm, clientId }: { realm: string; clientId: string }) {
 
 export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; onFermer: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { l, famille, variables, admin, peutLier, onLier } = item;
+  const { l, famille, variables, admin, peutLier, onLier, onResync } = item;
   const etatVars = useContext(EtatVariablesCtx);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   const ressource = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
@@ -124,8 +124,10 @@ export default function DrawerClient({ item, onFermer }: { item: ClientPanneau; 
             Suppression impossible depuis le deployer : {famille === "systeme" ? "client système protégé (jamais supprimable ici)." : "ce client est déclaré dans un keycloak.yaml. Retirez d'abord son entrée (assistant de liens puis pull request), attendez que le dépôt soit à jour, puis il pourra être supprimé."}
           </p>
         )}
-        {(admin || (famille === "non_lie" && !l.ressource)) && (
+        {(admin || onResync || (famille === "non_lie" && !l.ressource)) && (
           <footer className="keycloak-drawer-pied">
+            {onResync && <button className="btn btn-soft btn-sm" onClick={() => { ref.current?.close(); onResync("client"); }} data-testid={`resync-panneau-${l.client.client_id}`}><RefreshCcw size={14} />Resynchroniser</button>}
+            {onResync && item.ressource && <button className="btn btn-ghost btn-sm" onClick={() => { ref.current?.close(); onResync("ressource"); }} data-testid="resync-ressource" title="Tous les clients liés à cette ressource">Toute la ressource</button>}
             {admin && <BoutonAdmin l={l} admin={{ ...admin, onClick: () => { ref.current?.close(); admin.onClick(); } }} />}
             {famille === "non_lie" && !l.ressource && (peutLier
               ? <button className="btn btn-primary btn-soft btn-sm" onClick={() => { ref.current?.close(); onLier(); }} data-testid={`lier-panneau-${l.client.client_id}`}><Link2 size={14} />Lier</button>
