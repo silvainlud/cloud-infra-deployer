@@ -34,6 +34,9 @@ pub struct EcartFichier {
     pub apres: Option<String>,
     /// Hors synchronisation (rôles d'un client intégré) : documentaire, proposé mais décoché par défaut.
     pub documentaire: bool,
+    /// Déjà couvert par le brouillon en cours du fichier : affiché, non sélectionnable.
+    #[serde(default)]
+    pub au_brouillon: bool,
 }
 
 struct Unite {
@@ -208,6 +211,7 @@ pub fn comparer(
                 avant: avant.map(|x| texte(&x.valeur)),
                 apres: apres.map(|x| texte(&x.valeur)),
                 documentaire: integre && u.section.starts_with("roles."),
+                au_brouillon: false,
             });
         };
     for (cle, ur) in &r {
@@ -399,11 +403,74 @@ pub fn entree_existante(
         .ok_or_else(|| format!("{realm}/{client_id} absent du fichier"))
 }
 
-/// Remplace le **seul bloc** du `n`-ième client de `clients:` par `nouvelle` ; le reste du fichier est conservé octet pour octet. Les
-/// commentaires placés à l'intérieur de ce bloc sont perdus (retournés pour avertir).
+/// Clés d'une entrée que Keycloak ne dit jamais : conservées **à l'identique** (texte d'origine, commentaires compris), jamais régénérées.
+const CLES_CONSERVEES: [&str; 8] = [
+    "id",
+    "realm",
+    "client_id",
+    "mode",
+    "ressource",
+    "injection",
+    "rotation",
+    "prerequis",
+];
+
+fn cle_de_ligne(l: &str, premiere: bool) -> Option<String> {
+    let t = if premiere { l.strip_prefix("  - ")? } else { l };
+    let ind = l.len() - l.trim_start().len();
+    if !premiere && ind != 4 {
+        return None;
+    }
+    if t.trim_start().starts_with('#') || t.trim_start().starts_with("- ") {
+        return None;
+    }
+    let (k, _) = t.trim_start().split_once(':')?;
+    Some(k.trim().trim_matches(|c| c == '\'' || c == '"').to_string())
+}
+
+/// Découpe un bloc d'entrée en segments `(clé, lignes)` : une clé de premier niveau et tout ce qui la suit, avec les commentaires qui la
+/// précèdent immédiatement. `None` : forme non découpable (entrée en style flux sur une ligne).
+fn segments<'a>(lignes: &[&'a str]) -> Option<Vec<(String, Vec<&'a str>)>> {
+    let cles: Vec<(usize, String)> = lignes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| cle_de_ligne(l, i == 0).map(|k| (i, k)))
+        .collect();
+    if cles.is_empty() || cles[0].0 != 0 {
+        return None;
+    }
+    let mut debuts: Vec<usize> = cles.iter().map(|(i, _)| *i).collect();
+    for n in 1..debuts.len() {
+        let mut d = debuts[n];
+        while d > debuts[n - 1] + 1 {
+            let t = lignes[d - 1].trim_start();
+            if t.starts_with('#') && lignes[d - 1].len() - t.len() <= 4 {
+                d -= 1;
+            } else {
+                break;
+            }
+        }
+        debuts[n] = d;
+    }
+    Some(
+        cles.iter()
+            .enumerate()
+            .map(|(n, (_, k))| {
+                let fin = debuts.get(n + 1).copied().unwrap_or(lignes.len());
+                (k.clone(), lignes[debuts[n]..fin].to_vec())
+            })
+            .collect(),
+    )
+}
+
+/// Remplace le **seul bloc** du `n`-ième client de `clients:` ; le reste du fichier est conservé octet pour octet. Dans le bloc, les clés
+/// que Keycloak ne dit pas (`injection`, `rotation`, `prerequis`, `mode`, `ressource`, `id`…) et toute section dont la valeur n'a pas
+/// changé gardent leur texte d'origine (formes, ordre, commentaires) ; seules les sections modifiées sont régénérées. Retourne aussi
+/// `true` si des commentaires du bloc ont été perdus (sections régénérées).
 pub fn remplacer_entree(
     texte_fichier: &str,
     index: usize,
+    existant: &Mapping,
     nouvelle: &Mapping,
 ) -> Result<(String, bool), String> {
     let lignes: Vec<&str> = texte_fichier.lines().collect();
@@ -447,12 +514,40 @@ pub fn remplacer_entree(
             break;
         }
     }
-    let commentaires = lignes[debut..fin]
-        .iter()
-        .any(|l| l.trim_start().starts_with('#'));
-    let genere = entree_en_liste(nouvelle.clone());
+    let original: Vec<&str> = lignes[debut..fin].to_vec();
+    let genere_txt = entree_en_liste(nouvelle.clone());
+    let genere: Vec<&str> = genere_txt.lines().collect();
+    let bloc: Vec<String> = match (segments(&original), segments(&genere)) {
+        (Some(so), Some(sg)) => {
+            let mut v = vec![];
+            for (k, lg) in &sg {
+                let cle = Y::String(k.clone());
+                let identique =
+                    existant.get(&cle).is_some() && existant.get(&cle) == nouvelle.get(&cle);
+                let origine = so.iter().find(|(ko, _)| ko == k);
+                match origine {
+                    Some((_, lo)) if CLES_CONSERVEES.contains(&k.as_str()) || identique => {
+                        v.extend(lo.iter().map(|l| l.to_string()))
+                    }
+                    _ => v.extend(lg.iter().map(|l| l.to_string())),
+                }
+            }
+            // une clé conservée présente à l'origine mais absente du texte généré ne peut pas arriver (l'entrée est clonée) ; par sûreté
+            // elle est réinsérée plutôt que perdue
+            for (k, lo) in &so {
+                if CLES_CONSERVEES.contains(&k.as_str()) && !sg.iter().any(|(kg, _)| kg == k) {
+                    v.extend(lo.iter().map(|l| l.to_string()));
+                }
+            }
+            v
+        }
+        _ => genere.iter().map(|l| l.to_string()).collect(),
+    };
+    let nb_comm = |l: &[&str]| l.iter().filter(|x| x.trim_start().starts_with('#')).count();
+    let garde: Vec<&str> = bloc.iter().map(String::as_str).collect();
+    let commentaires = nb_comm(&garde) < nb_comm(&original);
     let mut sortie: Vec<String> = lignes[..debut].iter().map(|l| l.to_string()).collect();
-    sortie.extend(genere.lines().map(String::from));
+    sortie.extend(bloc.iter().cloned());
     sortie.extend(lignes[fin..].iter().map(|l| l.to_string()));
     let mut t = sortie.join("\n");
     if texte_fichier.ends_with('\n') {
@@ -518,7 +613,7 @@ mod tests {
         let r = reprise();
         let ecarts = comparer(&e, &r, "a", &BTreeSet::new());
         let n = appliquer(&e, &r, &["roles.client|ancien".to_string()], &ecarts).unwrap();
-        let (t, comm) = remplacer_entree(FICHIER, i, &n).unwrap();
+        let (t, comm) = remplacer_entree(FICHIER, i, &e, &n).unwrap();
         assert!(!comm);
         assert!(
             !t.contains("ancien")
@@ -547,7 +642,7 @@ mod tests {
         let ecarts = comparer(&e, &r, "a", &BTreeSet::new());
         let cles: Vec<String> = ecarts.iter().map(|x| x.cle.clone()).collect();
         let n = appliquer(&e, &r, &cles, &ecarts).unwrap();
-        let (t, _) = remplacer_entree(FICHIER, i, &n).unwrap();
+        let (t, _) = remplacer_entree(FICHIER, i, &e, &n).unwrap();
         let (_, e2) = entree_existante(&t, "R", "a").unwrap();
         assert!(comparer(&e2, &r, "a", &BTreeSet::new()).is_empty(), "{t}");
         assert!(crate::keycloak::violations_yamllint(&t).is_empty());
@@ -566,6 +661,51 @@ mod tests {
             .iter()
             .filter(|x| x.section != "roles.client")
             .all(|x| !x.documentaire));
+    }
+
+    #[test]
+    fn la_section_injection_et_les_autres_cles_du_deployer_ne_sont_jamais_touchees() {
+        let fichier = "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    profil: web-confidentiel\n    ressource: data2/a\n    rotation: 90j\n    injection:\n      - ressource: data2/a\n        variables: { A_SECRET: secret }\n    roles:\n      client:\n        - ancien\n";
+        let (i, e) = entree_existante(fichier, "R", "a").unwrap();
+        // Keycloak ne dit rien de ces clés (la reprise n'en produit jamais) : ni écart, ni modification, même en appliquant tout
+        let r = y("id: a\nrealm: R\nclient_id: a\nprofil: web-confidentiel\nroles:\n  client:\n    - nouveau\n");
+        let ecarts = comparer(&e, &r, "a", &BTreeSet::new());
+        assert!(ecarts.iter().all(|x| x.section.starts_with("roles.")));
+        let cles: Vec<String> = ecarts.iter().map(|x| x.cle.clone()).collect();
+        let n = appliquer(&e, &r, &cles, &ecarts).unwrap();
+        let (t, _) = remplacer_entree(fichier, i, &e, &n).unwrap();
+        for garde in [
+            "ressource: data2/a",
+            "rotation: 90j",
+            "injection:",
+            "A_SECRET: secret",
+        ] {
+            assert!(t.contains(garde), "{garde} perdu :\n{t}");
+        }
+        assert!(t.contains("nouveau") && !t.contains("ancien"));
+    }
+
+    #[test]
+    fn injection_avec_commentaires_et_formes_particulieres_reste_identique_octet_pour_octet() {
+        let injection = "    # variables du client (ne pas toucher)\n    injection:\n      # une seule ressource\n      - ressource: data2/a\n        variables: { A_SECRET: secret, A_ID: client_id }  # flux\n      - ressources: [data2/b, data2/c]\n        variables:\n          # commentaire profond\n          B_SECRET: secret\n";
+        let fichier = format!("version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    mode: observe\n    # rotation manuelle\n    rotation: 90j\n{injection}    roles:\n      client:\n        - ancien\n  - id: b\n    realm: R\n    client_id: b\n    profil: service\n");
+        let (i, e) = entree_existante(&fichier, "R", "a").unwrap();
+        let r = y("id: a\nrealm: R\nclient_id: a\nmode: observe\nroles:\n  client:\n    - nouveau\nrepresentation:\n  enabled: true\n");
+        let ecarts = comparer(&e, &r, "a", &BTreeSet::new());
+        assert!(ecarts.iter().all(|x| !x.section.contains("injection")));
+        let cles: Vec<String> = ecarts.iter().map(|x| x.cle.clone()).collect();
+        let n = appliquer(&e, &r, &cles, &ecarts).unwrap();
+        let (t, _) = remplacer_entree(&fichier, i, &e, &n).unwrap();
+        assert!(t.contains(injection), "injection modifiée :\n{t}");
+        assert!(t.contains("    # rotation manuelle\n    rotation: 90j\n"));
+        assert!(t.contains("nouveau") && !t.contains("ancien") && t.contains("enabled: true"));
+        assert!(t.ends_with("  - id: b\n    realm: R\n    client_id: b\n    profil: service\n"));
+        assert!(crate::keycloak::StackFile::from_yaml(&t).is_ok());
+        assert!(
+            crate::keycloak::violations_yamllint(&t).is_empty(),
+            "{:?}",
+            crate::keycloak::violations_yamllint(&t)
+        );
     }
 
     #[test]

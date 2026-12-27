@@ -293,3 +293,109 @@ mod roles_retrocompat {
         println!("RÔLES lus dans le dépôt réel : {n}");
     }
 }
+
+#[cfg(test)]
+mod resync_depot_reel {
+    use super::*;
+    use deployer_domain::keycloak::{
+        appliquer_ecarts, comparer_fichier, entree_existante, remplacer_entree, violations_yamllint,
+    };
+    use serde_yaml::Value as Y;
+    use std::collections::BTreeSet;
+
+    /// Lignes de la section `injection` du premier niveau de chaque entrée (de `    injection:` à la clé suivante), commentaires compris.
+    fn injections(texte: &str) -> Vec<String> {
+        let mut out = vec![];
+        let mut cur: Option<Vec<&str>> = None;
+        for l in texte.lines() {
+            let cle4 = l.starts_with("    ")
+                && !l.starts_with("     ")
+                && !l.trim_start().starts_with('#');
+            if l.trim_end() == "    injection:" {
+                cur = Some(vec![l]);
+            } else if cle4 || l.starts_with("  - ") || !l.starts_with(' ') {
+                if let Some(c) = cur.take() {
+                    out.push(c.join("\n"));
+                }
+            } else if let Some(c) = cur.as_mut() {
+                c.push(l);
+            }
+        }
+        if let Some(c) = cur {
+            out.push(c.join("\n"));
+        }
+        out
+    }
+
+    /// Sur la copie du vrai dépôt (ignoré s'il est absent) : une resynchronisation qui change autre chose (un rôle ajouté) laisse la
+    /// section `injection` de chaque client **identique, octet pour octet**, et la sortie reste conforme à `.yamllint`.
+    #[test]
+    fn la_resynchronisation_ne_touche_pas_a_injection_dans_les_fichiers_reels() {
+        let racine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra/src");
+        if !racine.is_dir() {
+            return;
+        }
+        let mut fichiers = vec![];
+        let mut pile = vec![racine];
+        while let Some(d) = pile.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    pile.push(p);
+                } else if p.file_name().is_some_and(|n| n == "keycloak.yaml") {
+                    fichiers.push(p);
+                }
+            }
+        }
+        let mut avec_injection = 0;
+        for f in fichiers {
+            let texte = std::fs::read_to_string(&f).unwrap();
+            let v: Y = serde_yaml::from_str(&texte).unwrap();
+            for c in v["clients"]
+                .as_sequence()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+            {
+                let (realm, id) = (
+                    c["realm"].as_str().unwrap(),
+                    c["client_id"].as_str().unwrap(),
+                );
+                let (i, existant) = entree_existante(&texte, realm, id).unwrap();
+                // Keycloak « a » un rôle de plus
+                let mut reprise = existant.clone();
+                let mut roles = serde_yaml::Mapping::new();
+                let mut liste = existant
+                    .get("roles")
+                    .and_then(|r| r.get("client"))
+                    .and_then(Y::as_sequence)
+                    .cloned()
+                    .unwrap_or_default();
+                liste.push(Y::String("zz-resync".into()));
+                roles.insert("client".into(), Y::Sequence(liste));
+                reprise.insert("roles".into(), Y::Mapping(roles));
+                let ecarts = comparer_fichier(&existant, &reprise, id, &BTreeSet::new());
+                assert!(
+                    ecarts.iter().all(|e| e.section == "roles.client"),
+                    "{f:?} {id} : {ecarts:?}"
+                );
+                let cles: Vec<String> = ecarts.iter().map(|e| e.cle.clone()).collect();
+                let n = appliquer_ecarts(&existant, &reprise, &cles, &ecarts).unwrap();
+                let (apres, _) = remplacer_entree(&texte, i, &existant, &n).unwrap();
+                assert_eq!(injections(&texte), injections(&apres), "{f:?} {id}");
+                assert!(apres.contains("zz-resync"));
+                let avant: BTreeSet<String> = violations_yamllint(&texte).into_iter().collect();
+                assert!(
+                    violations_yamllint(&apres)
+                        .iter()
+                        .all(|x| avant.contains(x)),
+                    "{f:?}"
+                );
+                if existant.get("injection").is_some() {
+                    avec_injection += 1;
+                }
+            }
+        }
+        println!("clients réels avec injection vérifiés : {avec_injection}");
+    }
+}
