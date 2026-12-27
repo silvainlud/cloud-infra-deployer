@@ -294,8 +294,8 @@ impl Pipeline for KeycloakResyncPipeline {
                             (json!({"resync": r}), d)
                         }),
                     _ => self
-                        .service
-                        .resync_ecarts(&realm, &client_id)
+                        .drafts
+                        .ecarts_resync(&realm, &client_id)
                         .await
                         .map(|r| {
                             let d = format!("{} écart(s) dans {}", r.ecarts.len(), r.fichier);

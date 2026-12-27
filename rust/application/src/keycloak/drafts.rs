@@ -111,6 +111,19 @@ impl KeycloakLinkDrafts {
             .find(|d| d.fichier == fichier && d.pr_url.is_none()))
     }
 
+    /// Écarts d'un client lié avec Keycloak, calculés sur le fichier incluant le brouillon en cours (comme l'aperçu et l'enregistrement).
+    pub async fn ecarts_resync(
+        &self,
+        realm: &str,
+        client_id: &str,
+    ) -> Result<super::service::ResyncApercu, LienError> {
+        let fichier = self.service.fichier_du_lien(realm, client_id).await?;
+        let d = self.brouillon_du_fichier(&fichier)?;
+        self.service
+            .resync_ecarts(realm, client_id, d.as_ref().map(|d| d.content.as_str()))
+            .await
+    }
+
     /// Aperçu d'une resynchronisation (fichier ← Keycloak) : le diff du fichier avec les écarts choisis, **sans** rien mettre au brouillon.
     pub async fn apercu_resync(
         &self,
@@ -173,6 +186,10 @@ impl KeycloakLinkDrafts {
                     "{fichier} a changé dans le dépôt depuis le brouillon : retirez le brouillon de ce fichier puis recommencez"
                 )));
             }
+        }
+        if prep.ecarts.is_empty() {
+            // tout était déjà couvert par le brouillon : rien à enregistrer
+            return Ok(prep);
         }
         self.service
             .journaliser_resync(par, role, realm, client_id, cles)?;

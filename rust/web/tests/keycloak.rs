@@ -862,3 +862,78 @@ async fn la_resynchronisation_selectionnee_ne_change_que_l_ecart_coche_au_brouil
     let (_, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", json!({"realm": "Silvain.Eu", "client_id": "dozzle", "etape": "apercu", "ecarts": ["roles.client|inconnu"]})).await;
     assert_eq!(r["erreur"]["code"], "selection_invalide", "{r}");
 }
+
+#[tokio::test]
+async fn avec_un_brouillon_en_cours_les_ecarts_se_calculent_sur_le_fichier_qui_l_inclut() {
+    let e = env(Mode::Lecture);
+    detail_dozzle(&e);
+    let base = json!({"realm": "Silvain.Eu", "client_id": "dozzle"});
+    let avec = |etape: &str, ecarts: Value| {
+        let mut p = base.clone();
+        p["etape"] = json!(etape);
+        p["ecarts"] = ecarts;
+        p
+    };
+    // un brouillon existe déjà sur ce fichier (le rôle viewer y est déjà repris)
+    let (_, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-resync",
+        avec("brouillon", json!(["roles.client|viewer"])),
+    )
+    .await;
+    assert!(r["resync"]["contenu"].as_str().is_some(), "{r}");
+    // 1. les écarts : celui que le brouillon couvre est listé « au_brouillon », l'autre reste sélectionnable
+    let (_, r) = lancer(&e, &e.op_keycloak, "keycloak-resync", base.clone()).await;
+    let ecarts = r["ecarts"]["ecarts"].as_array().unwrap();
+    let marque = |c: &str| {
+        ecarts
+            .iter()
+            .find(|x| x["cle"] == c)
+            .map(|x| x["au_brouillon"].as_bool().unwrap())
+    };
+    assert_eq!(marque("roles.client|viewer"), Some(true), "{r}");
+    assert_eq!(marque("urls.racine|"), Some(false), "{r}");
+    // 2. sélection d'un écart déjà couvert + d'un non couvert : pas d'erreur, seul le second est appliqué, le brouillon est conservé
+    let (_, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-resync",
+        avec("apercu", json!(["roles.client|viewer", "urls.racine|"])),
+    )
+    .await;
+    let c = r["resync"]["contenu"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{r}"));
+    assert!(c.contains("viewer") && c.contains("racine"), "{c}");
+    assert_eq!(r["resync"]["ecarts"].as_array().unwrap().len(), 1);
+    assert!(r["resync"]["avertissements"]
+        .to_string()
+        .contains("Déjà résolu par le brouillon"));
+    // 3. un écart seulement couvert : aucun changement, aucune erreur
+    let (s, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-resync",
+        avec("apercu", json!(["roles.client|viewer"])),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(r["resync"]["ecarts"].as_array().unwrap().is_empty(), "{r}");
+    // 4. un identifiant réellement inconnu échoue, en disant la base utilisée
+    let (_, r) = lancer(
+        &e,
+        &e.op_keycloak,
+        "keycloak-resync",
+        avec("apercu", json!(["roles.client|inconnu"])),
+    )
+    .await;
+    assert_eq!(r["erreur"]["code"], "selection_invalide");
+    assert!(
+        r["erreur"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("incluant le brouillon en cours"),
+        "{r}"
+    );
+}

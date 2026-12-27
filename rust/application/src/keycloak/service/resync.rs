@@ -188,13 +188,29 @@ impl KeycloakService {
         })
     }
 
-    /// Écarts du fichier avec Keycloak pour un client lié. Ne modifie rien.
+    /// Écarts du fichier avec Keycloak pour un client lié. Ne modifie rien. `brouillon` : contenu du brouillon en cours du même fichier ;
+    /// les écarts sont alors calculés sur le fichier **incluant** ce brouillon (le contenu qui sera proposé en pull request), et ceux que le
+    /// brouillon couvre déjà restent listés, marqués `au_brouillon` (non sélectionnables).
     pub async fn resync_ecarts(
         &self,
         realm: &str,
         client_id: &str,
+        brouillon: Option<&str>,
     ) -> Result<ResyncApercu, LienError> {
-        let c = self.calcul_resync(realm, client_id, None).await?;
+        let mut c = self.calcul_resync(realm, client_id, brouillon).await?;
+        if brouillon.is_some() {
+            let repo = self.calcul_resync(realm, client_id, None).await?;
+            let presents: BTreeSet<String> = c.ecarts.iter().map(|e| e.cle.clone()).collect();
+            for mut e in repo.ecarts {
+                if !presents.contains(&e.cle) {
+                    e.au_brouillon = true;
+                    c.ecarts.push(e);
+                }
+            }
+            c.ecarts
+                .sort_by(|a, b| (&a.section, &a.element).cmp(&(&b.section, &b.element)));
+            c.avertissements.push("Un brouillon est en cours pour ce fichier : les écarts sont calculés sur le fichier incluant ce brouillon (le contenu qui sera proposé en pull request).".into());
+        }
         Ok(ResyncApercu {
             realm: realm.into(),
             client_id: client_id.into(),
@@ -221,23 +237,66 @@ impl KeycloakService {
             ));
         }
         let c = self.calcul_resync(realm, client_id, texte_courant).await?;
-        let choisis: Vec<EcartFichier> = {
-            let mut v = vec![];
-            for k in cles {
-                match c.ecarts.iter().find(|e| &e.cle == k) {
-                    Some(e) => v.push(e.clone()),
-                    None => {
-                        return Err(LienError::SelectionInvalide(format!(
-                            "écart inconnu ou déjà résolu : {k}"
-                        )))
-                    }
+        // Base : le fichier incluant le brouillon en cours (sinon le dépôt). Un écart déjà couvert par le brouillon est ignoré avec un
+        // avertissement ; seul un identifiant réellement inconnu fait échouer la sélection.
+        let deja: BTreeSet<String> = match texte_courant {
+            Some(_) => self
+                .calcul_resync(realm, client_id, None)
+                .await?
+                .ecarts
+                .into_iter()
+                .map(|e| e.cle)
+                .collect(),
+            None => BTreeSet::new(),
+        };
+        let mut c = c;
+        let mut choisis: Vec<EcartFichier> = vec![];
+        let mut cles_ok: Vec<String> = vec![];
+        let mut resolus: Vec<String> = vec![];
+        for k in cles {
+            match c.ecarts.iter().find(|e| &e.cle == k) {
+                Some(e) => {
+                    choisis.push(e.clone());
+                    cles_ok.push(k.clone());
+                }
+                None if deja.contains(k) => resolus.push(k.clone()),
+                None => {
+                    return Err(LienError::SelectionInvalide(format!(
+                        "écart inconnu : {k} (comparé au fichier {})",
+                        if texte_courant.is_some() {
+                            "incluant le brouillon en cours"
+                        } else {
+                            "du dépôt"
+                        }
+                    )))
                 }
             }
-            v
-        };
+        }
+        if !resolus.is_empty() {
+            c.avertissements.push(format!(
+                "Déjà résolu par le brouillon, ignoré : {}.",
+                resolus.join(", ")
+            ));
+        }
+        if cles_ok.is_empty() {
+            // rien à appliquer : le contenu reste celui du brouillon
+            let diff = unified_diff(&c.fichier, c.base.as_deref().unwrap_or(""), &c.texte);
+            return Ok(ResyncPrepare {
+                realm: realm.into(),
+                client_id: client_id.into(),
+                fichier: c.fichier,
+                ecarts: vec![],
+                entree: String::new(),
+                contenu: c.texte,
+                diff,
+                avertissements: c.avertissements,
+                base: c.base,
+            });
+        }
+        let cles = &cles_ok[..];
         let nouvelle = appliquer_ecarts(&c.existant, &c.reprise, cles, &c.ecarts)
             .map_err(LienError::SelectionInvalide)?;
-        let (contenu, commentaires) = remplacer_entree(&c.texte, c.index, &nouvelle)
+        let (contenu, commentaires) = remplacer_entree(&c.texte, c.index, &c.existant, &nouvelle)
             .map_err(LienError::FichierNonModifiable)?;
         StackFile::from_yaml(&contenu)
             .map_err(|e| LienError::FichierNonModifiable(format!("{} : {e}", c.fichier)))?;
@@ -279,11 +338,11 @@ impl KeycloakService {
         }
         let mut avertissements = c.avertissements;
         avertissements.push(
-            "Seul le bloc de ce client est régénéré ; le reste du fichier est conservé tel quel."
+            "Seul le bloc de ce client est modifié, et seules ses sections changées sont régénérées (injection, rotation, prérequis, mode, ressource et id restent identiques) ; le reste du fichier est conservé tel quel."
                 .into(),
         );
         if commentaires {
-            avertissements.push("Le bloc de ce client contenait des commentaires : ils sont perdus (serde_yaml ne les conserve pas).".into());
+            avertissements.push("Des commentaires du bloc de ce client, dans une section modifiée, sont perdus (serde_yaml ne les conserve pas).".into());
         }
         let diff = unified_diff(&c.fichier, c.base.as_deref().unwrap_or(""), &contenu);
         let entree = deployer_domain::keycloak::entree_existante(&contenu, realm, client_id)

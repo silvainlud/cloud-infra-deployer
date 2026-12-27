@@ -1536,7 +1536,7 @@ async fn la_resynchronisation_refuse_un_client_systeme_et_se_trace_dans_l_audit(
     )]);
     let err = e
         .service
-        .resync_ecarts("Silvain.Eu", "authentik-prod")
+        .resync_ecarts("Silvain.Eu", "authentik-prod", None)
         .await
         .unwrap_err();
     assert!(matches!(err, LienError::Systeme(_)), "{err:?}");
