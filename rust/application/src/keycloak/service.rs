@@ -1834,4 +1834,28 @@ mod tests_ressource {
         );
         assert!(!m.contains("DÉPÔT"));
     }
+
+    #[test]
+    fn l_ajout_d_un_second_client_et_le_fichier_neuf_respectent_l_indentation_de_yamllint() {
+        use deployer_domain::keycloak::{entree_minimale, violations_yamllint};
+        let premier = ajouter_entree(
+            "src/data2/pelican/keycloak.yaml",
+            "data2/pelican",
+            None,
+            &entree_minimale("a", "R", "a"),
+        )
+        .unwrap();
+        assert!(violations_yamllint(&premier).is_empty(), "{premier}");
+        // un premier client déjà indenté (convention du dépôt) puis un second ajouté par le deployer
+        let existant = "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    mode: observe\n    roles:\n      client:\n        - uma_protection\n";
+        let second = ajouter_entree(
+            "f",
+            "data2/pelican",
+            Some(existant),
+            &entree_minimale("b", "S", "b"),
+        )
+        .unwrap();
+        assert!(violations_yamllint(&second).is_empty(), "{second}");
+        assert!(StackFile::from_yaml(&second).unwrap().clients.len() == 2);
+    }
 }

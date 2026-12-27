@@ -35,7 +35,8 @@ pub use plan::{
     planifier, souhaite, Action, Ecart, LignePlan, Plan, Souhaite, VALIDITE_PLAN_MINUTES,
 };
 pub use reprise::{
-    entree_minimale, reprendre, DetailClient, LigneRapport, Origine, Reprise, RoleClient,
+    entree_minimale, reprendre, violations_yamllint, DetailClient, LigneRapport, Origine, Reprise,
+    RoleClient,
 };
 pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
 pub use secret::Secret;

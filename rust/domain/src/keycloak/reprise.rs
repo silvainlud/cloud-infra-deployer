@@ -71,7 +71,39 @@ pub fn entree_minimale(id: &str, realm: &str, client_id: &str) -> String {
 /// `- clé: valeur` indenté de deux espaces, comme le reste du fichier.
 fn en_liste(m: Mapping) -> String {
     let t = serde_yaml::to_string(&vec![Y::Mapping(m)]).unwrap_or_default();
-    t.lines().map(|x| format!("  {x}\n")).collect::<String>()
+    indenter_sequences(&t)
+        .lines()
+        .map(|x| format!("  {x}\n"))
+        .collect::<String>()
+}
+
+/// serde_yaml écrit les listes au même niveau que leur clé (`clé:\n- a`) ; la convention du dépôt (`.yamllint`, `indent-sequences`) est la
+/// liste indentée sous sa clé (`clé:\n  - a`), comme dans les autres keycloak.yaml : un fichier ne doit pas mélanger les deux.
+pub(crate) fn indenter_sequences(texte: &str) -> String {
+    let lignes: Vec<&str> = texte.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut extra = vec![0usize; lignes.len()];
+    for i in 0..lignes.len().saturating_sub(1) {
+        let (l, suivante) = (lignes[i], lignes[i + 1]);
+        let cle = l.trim_end().ends_with(':') && !l.trim_start().starts_with("- ");
+        if !(cle && suivante.trim_start().starts_with("- ") && indent(suivante) == indent(l)) {
+            continue;
+        }
+        let n = indent(suivante);
+        for k in (i + 1)..lignes.len() {
+            let (ik, lk) = (indent(lignes[k]), lignes[k].trim_start());
+            if lk.is_empty() || ik > n || (ik == n && lk.starts_with("- ")) {
+                extra[k] += 2;
+            } else {
+                break;
+            }
+        }
+    }
+    lignes
+        .iter()
+        .zip(extra)
+        .map(|(l, e)| format!("{}{l}\n", " ".repeat(e)))
+        .collect()
 }
 
 /// Noms d'attributs jamais repris (secrets, clés privées, mots de passe).
@@ -698,6 +730,26 @@ fn convertir_mapper(m: &J) -> (Option<Y>, bool) {
     (Some(Y::Mapping(w)), true)
 }
 
+/// Vérificateur minimal de la règle `indent-sequences` du `.yamllint` du dépôt (`consistent`, premier client indenté) : une liste doit être
+/// indentée sous sa clé. Ne remplace pas yamllint (non installé ici) : il ne vérifie QUE cette règle et l'indentation de 2 espaces.
+pub fn violations_yamllint(texte: &str) -> Vec<String> {
+    let lignes: Vec<&str> = texte.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut v = vec![];
+    for (i, l) in lignes.iter().enumerate() {
+        if !l.trim().is_empty() && !l.trim_start().starts_with('#') && indent(l) % 2 != 0 {
+            v.push(format!("{}: indentation impaire", i + 1));
+        }
+        if let Some(n) = lignes.get(i + 1) {
+            let cle = l.trim_end().ends_with(':') && !l.trim_start().starts_with("- ");
+            if cle && n.trim_start().starts_with("- ") && indent(n) == indent(l) {
+                v.push(format!("{}: liste non indentée sous sa clé", i + 2));
+            }
+        }
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +767,53 @@ mod tests {
         let f = StackFile::from_yaml(&format!("version: 1\nclients:\n{}", r.entree))
             .unwrap_or_else(|e| panic!("{e}\n{}", r.entree));
         f.clients[0].clone()
+    }
+
+    #[test]
+    fn les_listes_sont_indentees_sous_leur_cle_comme_l_exige_yamllint() {
+        let r = reprendre(
+            "pelican",
+            "headScale.silvain.eu",
+            "pelican",
+            &detail(
+                json!({
+                    "id": "u", "clientId": "pelican", "name": "Pelican", "enabled": true, "protocol": "openid-connect",
+                    "publicClient": false, "standardFlowEnabled": true, "rootUrl": "https://pelican.example.test",
+                    "redirectUris": ["https://pelican.example.test/a", "https://pelican.example.test/b"], "webOrigins": ["+"],
+                    "attributes": {"access.token.lifespan": "600"},
+                    "defaultClientScopes": ["profile", "email"], "optionalClientScopes": ["address", "phone"], "fullScopeAllowed": true
+                }),
+                vec![RoleClient {
+                    nom: "uma_protection".into(),
+                    ..Default::default()
+                }],
+            ),
+        );
+        assert!(
+            violations_yamllint(&r.entree).is_empty(),
+            "{:?}\n{}",
+            violations_yamllint(&r.entree),
+            r.entree
+        );
+        assert!(
+            r.entree
+                .contains("      defaultClientScopes:\n        - profile"),
+            "{}",
+            r.entree
+        );
+        valide(&r);
+    }
+
+    #[test]
+    fn indenter_les_sequences_ne_touche_pas_ce_qui_l_est_deja_ni_les_listes_de_mappings() {
+        let deja = "a:\n  - x\n  - y\nb: 1\n";
+        assert_eq!(indenter_sequences(deja), deja);
+        let brut =
+            "- id: a\n  roles:\n  - r1\n  - r2\n  mappers:\n  - name: m\n    type: t\n  z: 1\n";
+        assert_eq!(
+            indenter_sequences(brut),
+            "- id: a\n  roles:\n    - r1\n    - r2\n  mappers:\n    - name: m\n      type: t\n  z: 1\n"
+        );
     }
 
     #[test]
