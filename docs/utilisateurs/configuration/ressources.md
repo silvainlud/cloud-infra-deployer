@@ -1,0 +1,62 @@
+# Comprendre la configuration des ressources
+
+Les workflows GitHub ne fournissent pas directement les identifiants Coolify ni les noms de variables sensibles. Ils utilisent un alias de ressource déclaré dans la configuration du deployer.
+
+## Principe
+
+```yaml
+ressources:
+  mon-application:
+    # informations techniques configurées par l'administrateur
+```
+
+Dans un workflow :
+
+```yaml
+- uses: silvainlud/cloud-infra-deployer/actions/deployer@v2
+  with:
+    ressource: mon-application
+    valeur: 1.2.3
+    environnement: production
+```
+
+Le deployer vérifie que :
+
+- la ressource existe ;
+- le dépôt est autorisé à l'utiliser ;
+- la branche ou la référence est autorisée ;
+- l'environnement correspond à celui du claim OIDC ;
+- la valeur respecte la règle définie pour la variable.
+
+## Informations utiles
+
+Une ressource autorise généralement :
+
+- un serveur Coolify ;
+- une application ou un service ;
+- une variable à mettre à jour ;
+- les dépôts autorisés ;
+- les références autorisées ;
+- les environnements autorisés ;
+- les workflows autorisés pour certaines opérations.
+
+L'appelant ne doit jamais fournir directement :
+
+- l'UUID Coolify ;
+- le nom de variable sensible ;
+- le jeton Coolify ;
+- une URL interne d'administration ;
+- un secret Databasus, Zerobyte ou Healthchecks.
+
+## Vérifier une erreur de ressource
+
+Les erreurs fréquentes sont :
+
+- alias inexistant ;
+- environnement différent de celui déclaré dans le workflow ;
+- branche ou pull request non autorisée ;
+- workflow non autorisé ;
+- valeur qui ne correspond pas à la règle prévue ;
+- ressource hors du périmètre du dépôt appelant.
+
+La liste exacte des alias est administrée dans `ressources.yaml`. Les utiliser dans un workflow après validation évite les erreurs silencieuses.

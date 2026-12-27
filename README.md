@@ -1,5 +1,13 @@
 # cloud-infra-deployer
 
+Documentation destinée aux utilisateurs :
+
+- [Guide utilisateur](docs/utilisateurs/README.md)
+- [Mettre en place les GitHub Actions](docs/utilisateurs/actions/installation.md)
+- [Liste des actions disponibles](docs/utilisateurs/actions/README.md)
+
+Documentation technique et historique : [docs/rust/](docs/rust/)
+
 Déploiement de projets GitHub vers Coolify **sans exposer l'API Coolify** :
 
 - une **gateway** (service Rust `deployer-web`, historiquement le proxy Go `deploy-gateway`) dont l'écoute GitHub n'expose que l'API de tâches : `POST /api/tasks` (`{"pipeline": "deploiement", "params": …}`), `GET /api/tasks/{id}` et `GET /api/tasks/{id}/result` ; chaque action (déploiement, retour arrière, sauvegardes, Traefik, crons) est une pipeline (voir `docs/rust/CONCEPTION.md` et `/api/docs`),
