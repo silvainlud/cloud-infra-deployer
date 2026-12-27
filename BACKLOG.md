@@ -4,7 +4,7 @@
 
 Priorités restantes, dans un ordre indicatif selon le risque opérationnel, la sécurité et les blocages constatés. Les identifiants restent stables et ne sont pas renumérotés lorsqu'une priorité est terminée. Il reste à valider l'ordre avec les personnes concernées.
 
-1. **P2 — Fiabiliser le rafraîchissement des clusters** : corriger la récupération de l'état réel et la déclencher au démarrage, périodiquement et quelques secondes après toute modification susceptible d'affecter le cluster.
+1. **P2 — Fiabiliser le rafraîchissement des clusters — correction implémentée, validation réelle à faire** : déployer la correction et vérifier la collecte auprès de Coolify ainsi que les rafraîchissements au démarrage, toutes les 15 minutes et après modification.
 2. **P3 — Corriger l'injection des variables masquées Coolify** : permettre l'écriture d'une nouvelle valeur masquée sans devoir modifier la variable une première fois manuellement.
 3. **P4 — Limiter les informations exposées sur les clients systèmes Keycloak** : n'afficher que les informations infrastructurelles nécessaires, comme l'identifiant et le realm, sans révéler de secrets ni de configuration sensible.
 4. **P5 — Renforcer l'authentification des actions critiques** : exiger une validation step-up via Keycloak (OTP ou WebAuthn), liée à l'utilisateur et à l'action, à usage unique et limitée dans le temps.
@@ -36,7 +36,7 @@ Travaux à faible dépendance avec les chantiers fonctionnels, pouvant avancer e
 
 ## Déploiements et exploitation
 
-- **P2 — Fiabiliser le rafraîchissement de l'état des clusters** : investiguer pourquoi l'état affiché ne correspond pas à celui du cluster et corriger la collecte. Mettre à jour l'état automatiquement au démarrage du déployer, à intervalle régulier et quelques secondes après toute modification susceptible d'affecter le cluster. Le mécanisme doit tolérer les erreurs temporaires et rendre visible la date du dernier rafraîchissement réussi.
+- **P2 — Fiabiliser le rafraîchissement de l'état des clusters — correction implémentée, validation réelle à faire** : lecture au démarrage, toutes les 15 minutes et 5 secondes après une modification pertinente ; correction de l'alias Coolify `projet` / `PROJECT`, signalement des lectures périmées ou en échec et affichage de la date de mesure. Tests ciblés et typage réussis. Reste à déployer et à vérifier sur l'environnement réel, notamment les réponses Coolify et le rafraîchissement après une modification.
 - **P10 — Compléter les synthèses de pipeline** : revoir les pipelines qui ne disposent pas de synthèse et fournir pour chacun un résumé compréhensible de son résultat.
 - **P9 — Améliorer l'analyse et la suppression des orphelins** : préciser pour chaque orphelin l'outil concerné, le fichier ou l'emplacement, le contexte et la raison de la détection. Ajouter une suppression depuis l'interface, après sélection explicite de chaque élément ; ne pas supprimer tous les orphelins en une seule action implicite.
 - Voir l'historique de déploiement d'une application sur une page dédiée : versions et dates de déploiement, état actuel, erreurs rencontrées, ressources associées et possibilité de revenir à une version précédente lorsque cela est sûr. Afficher également une timeline des événements liés au déploiement.

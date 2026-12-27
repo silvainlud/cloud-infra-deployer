@@ -195,7 +195,7 @@ function Audit({ nom }: { nom: string }) {
 
 export default function ClusterPage() {
   const { nom = "" } = useParams();
-  const detail = useAsync(() => clustersApi.detail(nom), [nom], (v) => (v?.en_operation ? 4000 : v?.surveillance?.active ? 60000 : null));
+  const detail = useAsync(() => clustersApi.detail(nom), [nom], (v) => (v?.en_operation ? 4000 : 15000));
   const d = detail.data;
   useFilAriane(d?.definition.titre);
   const [lecture, setLecture] = useState<"idle" | "en_cours" | string>("idle");
@@ -206,7 +206,7 @@ export default function ClusterPage() {
   if (detail.error && !d) return <div role="alert" className="alert alert-error">{detail.error.message}</div>;
   if (!d) return <div className="grid place-items-center py-10"><span className="loading loading-spinner loading-lg" /></div>;
   const e = d.etat;
-  const etat = ETAT_GLOBAL[d.en_operation ? "enoperation" : e?.etat ?? "inconnu"];
+  const etat = ETAT_GLOBAL[d.en_operation ? "enoperation" : !e || e.perime ? "inconnu" : e.etat];
   const raison = indisponible(d);
   const base = `/clusters/${encodeURIComponent(nom)}/redemarrage`;
   const action = raison
@@ -222,6 +222,9 @@ export default function ClusterPage() {
         </>} />
       {raison && <p className="text-sm text-base-content/70" data-testid="raison-indisponible">{raison}</p>}
       {lecture !== "idle" && lecture !== "en_cours" && <div role="alert" className="alert alert-error text-sm">{lecture}</div>}
+      {detail.error && <div role="alert" className="alert alert-warning text-sm">Actualisation de la page impossible : {detail.error.message}</div>}
+      {d.lecture_en_echec && <div role="alert" className="alert alert-warning text-sm">La dernière lecture automatique a échoué. Consultez les journaux du service ou relancez « Lire l'état ».</div>}
+      {e?.perime && <div role="alert" className="alert alert-warning text-sm">La dernière mesure est périmée ; une nouvelle lecture est nécessaire.</div>}
       {d.en_operation && (
         <div role="alert" className="alert alert-info text-sm">
           <Loader2 size={16} className="animate-spin" />
@@ -230,7 +233,7 @@ export default function ClusterPage() {
       )}
       {d.surveillance?.alerte && <div role="alert" className="alert alert-error text-sm"><AlertTriangle size={16} /><span>Surveillance : un contrôle échoue depuis la dernière relecture ({fmtTime(d.surveillance.historique[0]?.at ?? d.surveillance.debut)}).</span></div>}
       {e?.alerte && <div role="alert" className="alert alert-warning text-sm"><AlertTriangle size={16} /><span>{e.alerte}</span></div>}
-      {!e && <EtatVide icon={RotateCw} titre="État non lu">Aucune lecture depuis le démarrage du service : « Lire l'état » interroge Coolify et les contrôles du cluster (lecture seule).</EtatVide>}
+      {!e && <EtatVide icon={RotateCw} titre="État non lu">La première lecture automatique n'est pas encore disponible. « Lire l'état » interroge Coolify et les contrôles du cluster (lecture seule).</EtatVide>}
       {e && (
         <section className="space-y-3" aria-label="Membres">
           <h2 className="text-lg font-semibold">Membres{e.taille_groupe !== null && <span className="text-sm font-normal text-base-content/60"> · groupe : {e.taille_groupe} nœud{e.taille_groupe > 1 ? "s" : ""}</span>}</h2>

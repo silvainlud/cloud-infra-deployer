@@ -155,6 +155,7 @@ pub struct RunService {
     /// Exécutions en cours : la ligne et sa clé d'exclusion (voir `Pipeline::concurrency_key`).
     live: Mutex<HashMap<String, LiveRun>>,
     seq: AtomicU64,
+    finished_observer: Mutex<Option<Arc<dyn Fn(&Run, bool) + Send + Sync>>>,
 }
 
 impl RunService {
@@ -169,7 +170,13 @@ impl RunService {
             clock,
             live: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(0),
+            finished_observer: Mutex::new(None),
         })
+    }
+
+    /// Observe les fins de tâches, y compris les échecs et interruptions.
+    pub fn observe_finished(&self, observer: Arc<dyn Fn(&Run, bool) + Send + Sync>) {
+        *self.finished_observer.lock().unwrap() = Some(observer);
     }
 
     /// Pipelines que l'interface peut lancer, avec leurs entrées.
@@ -398,6 +405,10 @@ impl RunService {
         if run.status != RunStatus::Running {
             if let Some(p) = self.pipelines.get(&run.pipeline) {
                 p.on_finished(run);
+                let observer = self.finished_observer.lock().unwrap().clone();
+                if let Some(observer) = observer {
+                    observer(run, p.spec().read_only);
+                }
             }
         }
     }

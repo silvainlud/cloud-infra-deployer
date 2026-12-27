@@ -2148,7 +2148,7 @@
         ],
         "operationId": "listerClusters",
         "summary": "Clusters redémarrables",
-        "description": "Définitions de clusters lues dans le dépôt (une par fichier `config/clusters/<nom>.yaml`), problèmes de définition, dernier état gardé, opération en cours et droit de lancer de l'utilisateur. Lecture seule ; l'état à jour se lit par la tâche `cluster-lecture`.",
+        "description": "Définitions de clusters, problèmes de définition, dernier état mesuré, opération en cours et droit de lancer. L'état est lu au démarrage, toutes les 15 minutes et après une modification ; `perime` signale une mesure à actualiser. La tâche `cluster-lecture` permet aussi une lecture immédiate.",
         "responses": {
           "200": {
             "description": "Clusters",

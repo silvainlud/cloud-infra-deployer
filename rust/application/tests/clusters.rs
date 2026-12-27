@@ -12,6 +12,7 @@ use deployer_application::{
 use deployer_domain::cluster::{Cluster, ModeEcriture};
 use deployer_domain::{Report, Run, RunStatus, Severity, Trigger};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,6 +59,71 @@ struct Env {
     svc: Arc<ClusterService>,
 }
 
+struct CoolifyRetarde {
+    inner: FakeCoolifyCluster,
+    bloquer: AtomicBool,
+    debut: tokio::sync::Notify,
+    suite: tokio::sync::Notify,
+}
+
+struct HistoriqueVariable {
+    inner: Arc<MemRuns>,
+    indisponible: AtomicBool,
+}
+
+#[async_trait]
+impl deployer_application::RunStore for HistoriqueVariable {
+    async fn save(&self, run: &Run) -> Result<(), AppError> {
+        self.inner.save(run).await
+    }
+    async fn get(&self, id: &str) -> Result<Option<Run>, AppError> {
+        self.inner.get(id).await
+    }
+    async fn list(&self, limit: usize) -> Result<Vec<Run>, AppError> {
+        if self.indisponible.load(Ordering::SeqCst) {
+            Err(AppError::Other("historique indisponible".into()))
+        } else {
+            self.inner.list(limit).await
+        }
+    }
+}
+
+#[async_trait]
+impl CoolifyCluster for CoolifyRetarde {
+    async fn redemarrer(
+        &self,
+        l: &Liaison,
+    ) -> Result<Option<String>, deployer_application::deploy::CoolifyError> {
+        self.inner.redemarrer(l).await
+    }
+    async fn statut_deploiement(
+        &self,
+        l: &Liaison,
+        id: &str,
+    ) -> Result<
+        deployer_application::deploy::CoolifyDeployment,
+        deployer_application::deploy::CoolifyError,
+    > {
+        self.inner.statut_deploiement(l, id).await
+    }
+    async fn statut_ressource(
+        &self,
+        l: &Liaison,
+    ) -> Result<StatutRessource, deployer_application::deploy::CoolifyError> {
+        if self.bloquer.swap(false, Ordering::SeqCst) {
+            self.debut.notify_one();
+            self.suite.notified().await;
+        }
+        self.inner.statut_ressource(l).await
+    }
+    async fn deploiements_en_cours(
+        &self,
+        l: &Liaison,
+    ) -> Result<usize, deployer_application::deploy::CoolifyError> {
+        self.inner.deploiements_en_cours(l).await
+    }
+}
+
 /// Dummy bloquant : une pipeline d'un identifiant donné, qui attend d'être libérée, pour éprouver les conflits.
 struct Bloquante {
     id: &'static str,
@@ -86,6 +152,27 @@ impl Pipeline for Bloquante {
             steps: vec![],
             findings: vec![],
             result: Value::Null,
+        })
+    }
+}
+
+struct LectureInstantanee(&'static str, Option<bool>);
+#[async_trait]
+impl Pipeline for LectureInstantanee {
+    fn spec(&self) -> deployer_domain::PipelineSpec {
+        deployer_domain::PipelineSpec {
+            id: self.0.into(),
+            title: self.0.into(),
+            description: String::new(),
+            launchable: true,
+            read_only: true,
+            inputs: vec![],
+        }
+    }
+    async fn execute(&self, _ctx: &RunContext) -> Result<Report, AppError> {
+        Ok(Report {
+            result: json!({"modifie": self.1}),
+            ..Report::default()
         })
     }
 }
@@ -815,6 +902,397 @@ async fn lecture_d_etat_cartes_et_alerte_apres_echec() {
         .findings
         .iter()
         .any(|f| f.code == "cluster-membre-malade"));
+}
+
+async fn laisser_tourner() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn lecture_automatique_initiale_periodique_et_apres_modification() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    e.monde.groupe_apres("u-srv/b/web", Duration::ZERO);
+    let tache = e.svc.demarrer_lectures();
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().complet);
+
+    e.monde.panne("u-srv/b/web");
+    tokio::time::advance(INTERVALLE_LECTURE - Duration::from_secs(1)).await;
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().complet);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().complet);
+
+    e.monde.reparer("u-srv/b/web");
+    e.svc.programmer_lecture();
+    assert!(e.svc.dernier("grappe").unwrap().perime);
+    laisser_tourner().await;
+    tokio::time::advance(DELAI_APRES_MODIFICATION - Duration::from_secs(1)).await;
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().complet);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    laisser_tourner().await;
+    let mesure = e.svc.dernier("grappe").unwrap();
+    assert!(mesure.complet);
+    assert!(!mesure.perime);
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn fin_et_interruption_des_ecritures_programment_une_lecture() {
+    let porte = Arc::new(tokio::sync::Notify::new());
+    let e = env(
+        vec![def("grappe", TROIS)],
+        ModeEcriture::Lecture,
+        vec![Arc::new(Bloquante {
+            id: "modification",
+            conflits: vec![],
+            porte: porte.clone(),
+        })],
+    );
+    e.monde.groupe_apres("u-srv/b/web", Duration::ZERO);
+    e.svc.observer_taches(&e.runs);
+    let tache = e.svc.demarrer_lectures();
+    laisser_tourner().await;
+    e.monde.panne("u-srv/b/web");
+    let trigger = Trigger {
+        kind: "manual".into(),
+        actor: "test".into(),
+    };
+    e.runs
+        .submit("modification", trigger.clone(), json!({}))
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    porte.notify_one();
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().perime);
+    tokio::time::advance(DELAI_APRES_MODIFICATION).await;
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().complet);
+
+    e.monde.reparer("u-srv/b/web");
+    e.runs
+        .submit("modification", trigger, json!({}))
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert_eq!(e.runs.interrupt_running("test").await, 1);
+    assert!(e.svc.dernier("grappe").unwrap().perime);
+    laisser_tourner().await;
+    tokio::time::advance(DELAI_APRES_MODIFICATION).await;
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().complet);
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn lecture_simple_ignoree_mais_synchronisation_du_depot_declenche_une_lecture() {
+    let e = env(
+        vec![def("grappe", TROIS)],
+        ModeEcriture::Lecture,
+        vec![
+            Arc::new(LectureInstantanee("lecture-test", None)),
+            Arc::new(LectureInstantanee("depot-synchronisation", None)),
+        ],
+    );
+    e.svc.observer_taches(&e.runs);
+    let tache = e.svc.demarrer_lectures();
+    laisser_tourner().await;
+    let trigger = Trigger {
+        kind: "manual".into(),
+        actor: "test".into(),
+    };
+    e.runs
+        .submit("lecture-test", trigger.clone(), Value::Null)
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().perime);
+    e.monde.panne("u-srv/b/web");
+    e.runs
+        .submit("depot-synchronisation", trigger, Value::Null)
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().perime);
+    tokio::time::advance(DELAI_APRES_MODIFICATION).await;
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().complet);
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn synchronisation_sans_changement_ne_rend_pas_la_mesure_perimee() {
+    let e = env(
+        vec![def("grappe", TROIS)],
+        ModeEcriture::Lecture,
+        vec![Arc::new(LectureInstantanee(
+            "depot-synchronisation",
+            Some(false),
+        ))],
+    );
+    e.svc.observer_taches(&e.runs);
+    e.svc.lire("grappe").await.unwrap();
+    e.runs
+        .submit(
+            "depot-synchronisation",
+            Trigger {
+                kind: "manual".into(),
+                actor: "test".into(),
+            },
+            Value::Null,
+        )
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().perime);
+}
+
+#[tokio::test(start_paused = true)]
+async fn une_lecture_periodique_ne_supprime_pas_la_lecture_differee() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    let tache = e.svc.demarrer_lectures();
+    laisser_tourner().await;
+    tokio::time::advance(INTERVALLE_LECTURE - Duration::from_secs(2)).await;
+    laisser_tourner().await;
+    e.svc.programmer_lecture();
+    laisser_tourner().await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().complet);
+    e.monde.panne("u-srv/b/web");
+    tokio::time::advance(Duration::from_secs(3)).await;
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().complet);
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn demandes_rapprochees_attendent_la_derniere_modification() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    let tache = e.svc.demarrer_lectures();
+    laisser_tourner().await;
+    e.monde.panne("u-srv/b/web");
+    e.svc.programmer_lecture();
+    laisser_tourner().await;
+    tokio::time::advance(Duration::from_secs(4)).await;
+    e.svc.programmer_lecture();
+    laisser_tourner().await;
+    tokio::time::advance(Duration::from_secs(4)).await;
+    laisser_tourner().await;
+    assert!(e.svc.dernier("grappe").unwrap().complet);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    laisser_tourner().await;
+    assert!(!e.svc.dernier("grappe").unwrap().complet);
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn echec_de_lecture_signale_puis_efface_apres_retablissement() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    let store = Arc::new(HistoriqueVariable {
+        inner: e.store.clone(),
+        indisponible: AtomicBool::new(false),
+    });
+    let service = ClusterService::new(
+        e.depot.clone(),
+        Arc::new(FakeCoolifyCluster(e.monde.clone())),
+        Arc::new(FakeControles(e.monde.clone())),
+        e.audit.clone(),
+        store.clone(),
+        Arc::new(SystemClock),
+        ConfigCluster::default(),
+    );
+    let tache = service.demarrer_lectures();
+    laisser_tourner().await;
+    assert!(!service.dernier("grappe").unwrap().perime);
+    store.indisponible.store(true, Ordering::SeqCst);
+    tokio::time::advance(INTERVALLE_LECTURE).await;
+    laisser_tourner().await;
+    assert!(service.lecture_en_echec("grappe"));
+    assert!(service.dernier("grappe").unwrap().perime);
+    store.indisponible.store(false, Ordering::SeqCst);
+    service.programmer_lecture();
+    laisser_tourner().await;
+    tokio::time::advance(DELAI_APRES_MODIFICATION).await;
+    laisser_tourner().await;
+    assert!(!service.lecture_en_echec("grappe"));
+    assert!(!service.dernier("grappe").unwrap().perime);
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn echec_d_une_ecriture_invalide_et_actualise_la_mesure() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.svc.observer_taches(&e.runs);
+    let tache = e.svc.demarrer_lectures();
+    laisser_tourner().await;
+    e.monde
+        .comportement("u-srv/c/web", ComportementMonde::RefusRestart);
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(e.svc.dernier("grappe").unwrap().perime);
+    laisser_tourner().await;
+    tokio::time::advance(DELAI_APRES_MODIFICATION).await;
+    laisser_tourner().await;
+    let vue = e.svc.dernier("grappe").unwrap();
+    assert!(!vue.perime);
+    assert!(vue.alerte.is_some());
+    tache.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn interruption_du_redemarrage_libere_l_etat_en_operation() {
+    use deployer_application::pipelines::RunControl;
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.svc.observer_taches(&e.runs);
+    e.svc.lire("grappe").await.unwrap();
+    let id = e
+        .runs
+        .submit(
+            "cluster-redemarrage",
+            Trigger {
+                kind: "manual".into(),
+                actor: "test".into(),
+            },
+            params("grappe", json!({})),
+        )
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert!(e.svc.en_operation("grappe").is_some());
+    assert_eq!(
+        e.svc.dernier("grappe").unwrap().etat,
+        deployer_domain::cluster::EtatGlobal::EnOperation
+    );
+    assert!(e.runs.interrupt_run(&id, "test").await);
+    assert!(e.svc.en_operation("grappe").is_none());
+    let etat = e.svc.dernier("grappe").unwrap();
+    assert_ne!(etat.etat, deployer_domain::cluster::EtatGlobal::EnOperation);
+    assert!(etat.perime);
+}
+
+#[tokio::test(start_paused = true)]
+async fn un_apercu_ne_libere_pas_le_redemarrage_en_cours() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    e.svc.observer_taches(&e.runs);
+    e.svc.rafraichir().await;
+    let trigger = Trigger {
+        kind: "manual".into(),
+        actor: "test".into(),
+    };
+    let id = e
+        .runs
+        .submit(
+            "cluster-redemarrage",
+            trigger.clone(),
+            params("grappe", json!({})),
+        )
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert_eq!(e.svc.en_operation("grappe").unwrap().run_id, id);
+    e.runs
+        .submit(
+            "cluster-redemarrage",
+            trigger,
+            params("grappe", json!({"apercu": true})),
+        )
+        .await
+        .unwrap();
+    laisser_tourner().await;
+    assert_eq!(e.svc.en_operation("grappe").unwrap().run_id, id);
+}
+
+#[tokio::test]
+async fn changement_de_definition_invalide_la_mesure_precedente() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    e.svc.lire("grappe").await.unwrap();
+    e.depot
+        .lus
+        .lock()
+        .unwrap()
+        .clusters
+        .get_mut("grappe")
+        .unwrap()
+        .titre = "Nouveau titre".into();
+    e.svc.rafraichir().await;
+    assert!(e.svc.dernier("grappe").is_none());
+    assert_eq!(e.svc.lire("grappe").await.unwrap().titre, "Nouveau titre");
+    e.depot.lus.lock().unwrap().clusters.remove("grappe");
+    e.svc.rafraichir().await;
+    assert!(e.svc.dernier("grappe").is_none());
+}
+
+#[tokio::test]
+async fn une_modification_pendant_la_lecture_ne_produit_pas_un_etat_frais() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    let coolify = Arc::new(CoolifyRetarde {
+        inner: FakeCoolifyCluster(e.monde.clone()),
+        bloquer: AtomicBool::new(true),
+        debut: tokio::sync::Notify::new(),
+        suite: tokio::sync::Notify::new(),
+    });
+    let service = ClusterService::new(
+        e.depot.clone(),
+        coolify.clone(),
+        Arc::new(FakeControles(e.monde.clone())),
+        e.audit.clone(),
+        e.store.clone(),
+        Arc::new(SystemClock),
+        ConfigCluster::default(),
+    );
+    let lecture = {
+        let service = service.clone();
+        tokio::spawn(async move { service.lire("grappe").await })
+    };
+    coolify.debut.notified().await;
+    service.programmer_lecture();
+    coolify.suite.notify_one();
+    lecture.await.unwrap().unwrap();
+    assert!(service.dernier("grappe").unwrap().perime);
+}
+
+#[tokio::test]
+async fn une_liaison_modifiee_pendant_la_lecture_invalide_son_resultat() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Lecture, vec![]);
+    let coolify = Arc::new(CoolifyRetarde {
+        inner: FakeCoolifyCluster(e.monde.clone()),
+        bloquer: AtomicBool::new(true),
+        debut: tokio::sync::Notify::new(),
+        suite: tokio::sync::Notify::new(),
+    });
+    let service = ClusterService::new(
+        e.depot.clone(),
+        coolify.clone(),
+        Arc::new(FakeControles(e.monde.clone())),
+        e.audit.clone(),
+        e.store.clone(),
+        Arc::new(SystemClock),
+        ConfigCluster::default(),
+    );
+    let lecture = {
+        let service = service.clone();
+        tokio::spawn(async move { service.lire("grappe").await })
+    };
+    coolify.debut.notified().await;
+    e.depot
+        .sans_liaison
+        .lock()
+        .unwrap()
+        .push("srv/a/web".into());
+    coolify.suite.notify_one();
+    assert!(lecture
+        .await
+        .unwrap()
+        .unwrap_err()
+        .to_string()
+        .contains("liaisons modifiées"));
+    assert!(service.dernier("grappe").is_none());
 }
 
 #[tokio::test(start_paused = true)]

@@ -20,6 +20,7 @@ use deployer_application::keycloak::AuditStore;
 use deployer_application::{PipelineRegistry, SystemClock};
 use deployer_domain::cluster::{
     cle_env, Cluster, Exigence, ModeEcriture, PIPELINE_CLUSTER_REDEMARRAGE,
+    PIPELINE_CLUSTER_REDEMARRAGE_GITHUB,
 };
 use deployer_domain::keycloak::DOMAINE_CLUSTER;
 use deployer_domain::{Action, RunStatus};
@@ -356,6 +357,7 @@ async fn liste_clusters(
                 "mode_ecriture": cw.service.config().mode_de(&c.cluster),
                 "peut_lancer": cw.peut_lancer(&st, &s, c),
                 "en_operation": cw.service.en_operation(&c.cluster),
+                "lecture_en_echec": cw.service.lecture_en_echec(&c.cluster),
                 "etat": d,
             })
         })
@@ -385,7 +387,7 @@ async fn un_cluster(
     let derniers: Vec<Value> = runs
         .iter()
         .filter(|r| {
-            r.pipeline == PIPELINE_CLUSTER_REDEMARRAGE
+            matches!(r.pipeline.as_str(), PIPELINE_CLUSTER_REDEMARRAGE | PIPELINE_CLUSTER_REDEMARRAGE_GITHUB)
                 && r.params.get("cluster").and_then(Value::as_str) == Some(nom.as_str())
         })
         .take(10)
@@ -468,6 +470,7 @@ async fn un_cluster(
         "mode_ecriture": cw.service.config().mode_de(&nom),
         "peut_lancer": cw.peut_lancer(&st, &s, def),
         "en_operation": cw.service.en_operation(&nom),
+        "lecture_en_echec": cw.service.lecture_en_echec(&nom),
         "surveillance": cw.service.surveillance(&nom),
         "derniers": derniers,
         "liens_coolify": liens,

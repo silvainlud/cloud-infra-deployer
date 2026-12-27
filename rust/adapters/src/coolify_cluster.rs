@@ -35,12 +35,19 @@ impl HttpCoolifyCluster {
     }
 
     fn client(&self, l: &Liaison) -> Result<&Arc<HttpCoolifyDeployer>, CoolifyError> {
-        self.equipes.get(&l.equipe).ok_or_else(|| {
-            CoolifyError::Other(format!(
-                "équipe Coolify {} non configurée (COOLIFY_{}_URL / _TOKEN)",
-                l.equipe, l.equipe
-            ))
-        })
+        crate::coolify_http::team_env_keys(&l.equipe)
+            .iter()
+            .find_map(|equipe| {
+                self.equipes
+                    .get(equipe)
+                    .or_else(|| self.equipes.get(&equipe.to_lowercase()))
+            })
+            .ok_or_else(|| {
+                CoolifyError::Other(format!(
+                    "équipe Coolify {} non configurée (COOLIFY_{}_URL / _TOKEN)",
+                    l.equipe, l.equipe
+                ))
+            })
     }
 
     /// Route de la ressource selon son type : seuls `application`, `service` et `database` sont admis.
@@ -135,9 +142,16 @@ impl CoolifyCluster for HttpCoolifyCluster {
         let v: serde_json::Value = serde_json::from_slice(&data)
             .map_err(|_| CoolifyError::Other("état de la ressource: réponse illisible".into()))?;
         let texte = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let statut = texte("status")
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| {
+                CoolifyError::Other(format!(
+                    "état de la ressource : champ status absent ou invalide dans GET {chemin}"
+                ))
+            })?;
         let (auto, cause) = deploiement_auto(&v, &chemin);
         Ok(StatutRessource {
-            statut: texte("status").unwrap_or_default(),
+            statut,
             commit: texte("git_commit_sha").filter(|s| !s.is_empty() && s != "HEAD"),
             deploiement_auto: auto,
             deploiement_auto_cause: cause,

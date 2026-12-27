@@ -77,6 +77,7 @@ struct Env {
     ui: axum::Router,
     monde: Monde,
     audit: Arc<MemAudit>,
+    service: Arc<ClusterService>,
     lecteur: String,
     operateur: String,
     admin_kc: String,
@@ -125,7 +126,7 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
     );
     service.rafraichir().await;
     let cw = Arc::new(ClusterWeb::new(
-        service,
+        service.clone(),
         audit.clone(),
         // Le deployer reconnaît l'administrateur Keycloak, pas le groupe « pirate ».
         vec!["deployer-keycloak-admin".into()],
@@ -226,10 +227,38 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
         ui: router(state),
         monde,
         audit,
+        service,
         lecteur,
         operateur,
         admin_kc,
         inconnu,
+    }
+}
+
+#[tokio::test]
+async fn api_expose_fraicheur_et_invalidation_de_la_mesure() {
+    let e = env(ModeEcriture::Lecture, LONG, KEYCLOAK).await;
+    e.service.lire("keycloak").await.unwrap();
+    for chemin in ["/api/clusters", "/api/clusters/keycloak"] {
+        let (s, v) = envoyer(&e.ui, "GET", chemin, (None, Some(&e.lecteur)), None).await;
+        assert_eq!(s, StatusCode::OK);
+        let cluster = if chemin == "/api/clusters" {
+            &v["clusters"][0]
+        } else {
+            &v
+        };
+        assert_eq!(cluster["etat"]["perime"], false);
+        assert_eq!(cluster["lecture_en_echec"], false);
+    }
+    e.service.programmer_lecture();
+    for chemin in ["/api/clusters", "/api/clusters/keycloak"] {
+        let (_, v) = envoyer(&e.ui, "GET", chemin, (None, Some(&e.lecteur)), None).await;
+        let cluster = if chemin == "/api/clusters" {
+            &v["clusters"][0]
+        } else {
+            &v
+        };
+        assert_eq!(cluster["etat"]["perime"], true);
     }
 }
 

@@ -14,7 +14,7 @@ export interface EnOperationCluster { run_id: string; depuis: string; groupes_op
 export interface GroupeOptionnelCluster { id: string; titre: string; description: string | null; ressources: Record<string, string[]>; impact: boolean }
 export interface DerniereOperationCluster { run_id: string; statut: string; acteur: string; debut: string; resume: string }
 export interface VueCluster {
-  cluster: string; titre: string; mode_ecriture: ModeEcritureCluster; etat: EtatGlobalCluster; complet: boolean; lu_a: string;
+  cluster: string; titre: string; mode_ecriture: ModeEcritureCluster; etat: EtatGlobalCluster; complet: boolean; lu_a: string; perime: boolean;
   taille_groupe: number | null; groupe_mesure: boolean; membres: MembreCluster[]; ordre: string[];
   dependance_du_deployer: boolean; groupes_optionnels: GroupeOptionnelCluster[]; impact: boolean; seuil_par_jour: number; operations_24h: number;
   en_operation: EnOperationCluster | null; derniere_operation: DerniereOperationCluster | null; alerte: string | null;
@@ -22,7 +22,7 @@ export interface VueCluster {
 }
 export interface ResumeCluster {
   cluster: string; titre: string; membres: { id: string; titre: string }[]; dependance_du_deployer: boolean;
-  mode_ecriture: ModeEcritureCluster; peut_lancer: boolean; en_operation: EnOperationCluster | null; etat: VueCluster | null;
+  mode_ecriture: ModeEcritureCluster; peut_lancer: boolean; en_operation: EnOperationCluster | null; etat: VueCluster | null; lecture_en_echec: boolean;
 }
 export interface ListeClusters { mode: ModeEcritureCluster; problemes: string[]; clusters: ResumeCluster[] }
 export interface OperationCluster { id: string; statut: string; apercu: boolean; debut: string; fin: string | null; acteur: string; resume: string | null; reprenable: boolean }
@@ -39,7 +39,7 @@ export interface SurveillanceCluster {
 }
 export interface DetailCluster {
   definition: DefinitionCluster; etat: VueCluster | null; mode_ecriture: ModeEcritureCluster; peut_lancer: boolean;
-  en_operation: EnOperationCluster | null; surveillance: SurveillanceCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>; ressources: Record<string, RessourceLiee>;
+  en_operation: EnOperationCluster | null; lecture_en_echec: boolean; surveillance: SurveillanceCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>; ressources: Record<string, RessourceLiee>;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

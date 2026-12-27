@@ -64,6 +64,7 @@ async fn ressource(
         Json(b).into_response()
     };
     match uuid.as_str() {
+        "sans-statut" => Json(json!({"uuid": uuid})).into_response(),
         "auto-vrai" => avec("is_auto_deploy_enabled", json!(true)),
         "auto-nul" => avec("is_auto_deploy_enabled", Value::Null),
         "auto-texte" => avec("is_auto_deploy_enabled", json!("oui")),
@@ -110,9 +111,31 @@ async fn demarrer_coolify() -> (HttpCoolifyCluster, Etat) {
         "/api/v1/applications/{uuid}/envs",
     ));
     (
-        HttpCoolifyCluster::new(BTreeMap::from([("infra".to_string(), c)])),
+        HttpCoolifyCluster::new(BTreeMap::from([
+            ("infra".to_string(), c.clone()),
+            ("PROJECT".to_string(), c),
+        ])),
         etat,
     )
+}
+
+#[tokio::test]
+async fn equipe_projet_utilise_la_configuration_project_et_statut_absent_est_illisible() {
+    let (c, e) = demarrer_coolify().await;
+    let mut liaison = l("res-1", "application");
+    liaison.equipe = "projet".into();
+    assert_eq!(
+        c.statut_ressource(&liaison).await.unwrap().statut,
+        "running:healthy"
+    );
+    liaison.uuid = "sans-statut".into();
+    let err = c.statut_ressource(&liaison).await.unwrap_err();
+    assert!(err.to_string().contains("status absent ou invalide"));
+    assert!(e
+        .appels
+        .lock()
+        .unwrap()
+        .contains(&"GET /api/v1/applications/res-1".to_string()));
 }
 
 fn l(uuid: &str, kind: &str) -> Liaison {

@@ -11,16 +11,20 @@ use crate::AppError;
 use deployer_domain::cluster::{
     avec_hote, cle_exclusion, planifier, ActionMembre, Cluster, Controle, ControleEvalue,
     EtatCluster, EtatControle, EtatGlobal, EtatMembre, ModeEcriture, RefusPlan,
-    PIPELINE_CLUSTER_REDEMARRAGE,
+    PIPELINE_CLUSTER_REDEMARRAGE, PIPELINE_CLUSTER_REDEMARRAGE_GITHUB,
 };
 use deployer_domain::keycloak::{NouvelleEntree, DOMAINE_CLUSTER};
 use deployer_domain::{Finding, Report, Run, RunStatus, Severity, StepElement, StepStatus};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
+
+pub const INTERVALLE_LECTURE: Duration = Duration::from_secs(15 * 60);
+pub const DELAI_APRES_MODIFICATION: Duration = Duration::from_secs(5);
 
 /// Intervalle d'un tour d'attente.
 pub const TOUR: Duration = Duration::from_secs(5);
@@ -136,6 +140,9 @@ pub struct VueCluster {
     pub etat: EtatGlobal,
     pub complet: bool,
     pub lu_a: chrono::DateTime<chrono::Utc>,
+    pub perime: bool,
+    #[serde(skip)]
+    generation: u64,
     pub taille_groupe: Option<usize>,
     pub groupe_mesure: bool,
     pub membres: Vec<VueMembre>,
@@ -195,6 +202,10 @@ pub struct ClusterService {
     defs: Mutex<ClustersLus>,
     etats: Mutex<BTreeMap<String, VueCluster>>,
     en_cours: Mutex<BTreeMap<String, EnOperation>>,
+    lecture_verrou: tokio::sync::Mutex<()>,
+    demande_lecture: tokio::sync::Notify,
+    generation: AtomicU64,
+    erreurs_lecture: Mutex<BTreeMap<String, String>>,
     /// Surveillance après opération : (génération, état), voir `surveillance.rs`.
     pub(super) surveillances: Mutex<BTreeMap<String, (u64, super::surveillance::VueSurveillance)>>,
 }
@@ -230,6 +241,10 @@ impl ClusterService {
             defs: Mutex::new(ClustersLus::default()),
             etats: Mutex::new(BTreeMap::new()),
             en_cours: Mutex::new(BTreeMap::new()),
+            lecture_verrou: tokio::sync::Mutex::new(()),
+            demande_lecture: tokio::sync::Notify::new(),
+            generation: AtomicU64::new(0),
+            erreurs_lecture: Mutex::new(BTreeMap::new()),
             surveillances: Mutex::new(BTreeMap::new()),
         })
     }
@@ -241,8 +256,104 @@ impl ClusterService {
     /// Relit les définitions du dépôt (le clone est mis à jour par `depot-synchronisation`).
     pub async fn rafraichir(&self) -> ClustersLus {
         let l = self.depot.lire().await;
-        *self.defs.lock().unwrap() = l.clone();
+        let mut defs = self.defs.lock().unwrap();
+        let mut etats = self.etats.lock().unwrap();
+        etats.retain(|nom, _| {
+            defs.clusters.get(nom) == l.clusters.get(nom) && l.clusters.contains_key(nom)
+        });
+        *defs = l.clone();
         l
+    }
+
+    /// Lance les mesures initiales, périodiques et différées après une modification.
+    pub fn demarrer_lectures(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let service = self.clone();
+        tokio::spawn(async move {
+            let debut = Instant::now();
+            service.lire_tous_clusters().await;
+            let mut prochaine = debut + INTERVALLE_LECTURE;
+            if prochaine <= Instant::now() {
+                prochaine = Instant::now() + INTERVALLE_LECTURE;
+            }
+            let mut differee: Option<Instant> = None;
+            loop {
+                let echeance = differee.map_or(prochaine, |d| d.min(prochaine));
+                tokio::select! {
+                    _ = service.demande_lecture.notified() => {
+                        differee = Some(Instant::now() + DELAI_APRES_MODIFICATION);
+                    }
+                    _ = tokio::time::sleep_until(echeance) => {
+                        let maintenant = Instant::now();
+                        let periodique = maintenant >= prochaine;
+                        if differee.is_some_and(|d| d <= maintenant) {
+                            differee = None;
+                        }
+                        service.lire_tous_clusters().await;
+                        if periodique {
+                            prochaine = maintenant + INTERVALLE_LECTURE;
+                            if prochaine <= Instant::now() {
+                                prochaine = Instant::now() + INTERVALLE_LECTURE;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    pub fn programmer_lecture(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.demande_lecture.notify_one();
+    }
+
+    pub fn observer_taches(self: &Arc<Self>, runs: &crate::RunService) {
+        let service = self.clone();
+        runs.observe_finished(Arc::new(move |run, lecture_seule| {
+            service.terminer_operation(run);
+            let depot_modifie = run.pipeline == crate::task_pipelines::DEPOT_SYNC
+                && (run.status != RunStatus::Succeeded
+                    || run
+                        .report
+                        .as_ref()
+                        .and_then(|r| r.result.get("modifie"))
+                        .and_then(Value::as_bool)
+                        != Some(false));
+            if (!lecture_seule && run.params.get("apercu").and_then(Value::as_bool) != Some(true))
+                || depot_modifie
+            {
+                service.programmer_lecture();
+            }
+        }));
+    }
+
+    async fn lire_tous_clusters(&self) {
+        let lus = self.rafraichir().await;
+        for probleme in &lus.problemes {
+            tracing::warn!(%probleme, "définition de cluster invalide");
+        }
+        for nom in lus.clusters.keys() {
+            if let Err(e) = self.lire(nom).await {
+                tracing::warn!(cluster = %nom, erreur = %e, "lecture automatique du cluster impossible");
+                self.erreurs_lecture
+                    .lock()
+                    .unwrap()
+                    .insert(nom.clone(), e.to_string());
+            }
+        }
+    }
+
+    /// Une interruption peut annuler le futur avant son nettoyage normal.
+    pub fn terminer_operation(&self, run: &Run) {
+        if let Some(nom) = run.params.get("cluster").and_then(Value::as_str) {
+            self.retirer_operation(nom, &run.id);
+        }
+    }
+
+    fn retirer_operation(&self, nom: &str, run_id: &str) {
+        let mut en_cours = self.en_cours.lock().unwrap();
+        if en_cours.get(nom).is_some_and(|op| op.run_id == run_id) {
+            en_cours.remove(nom);
+        }
     }
 
     /// Dernière lecture des définitions (synchrone : validation des entrées, conflits déclarés).
@@ -258,12 +369,25 @@ impl ClusterService {
         self.en_cours.lock().unwrap().get(cluster).cloned()
     }
 
+    pub fn lecture_en_echec(&self, cluster: &str) -> bool {
+        self.erreurs_lecture.lock().unwrap().contains_key(cluster)
+    }
+
     pub fn dernier(&self, cluster: &str) -> Option<VueCluster> {
-        self.etats.lock().unwrap().get(cluster).cloned()
+        let mut vue = self.etats.lock().unwrap().get(cluster).cloned()?;
+        vue.en_operation = self.en_operation(cluster);
+        if vue.en_operation.is_some() {
+            vue.etat = EtatGlobal::EnOperation;
+        }
+        vue.perime = vue.generation != self.generation.load(Ordering::SeqCst)
+            || self.clock.now() - vue.lu_a > chrono::Duration::minutes(30)
+            || self.lecture_en_echec(cluster);
+        Some(vue)
     }
 
     pub fn derniers(&self) -> Vec<VueCluster> {
-        self.etats.lock().unwrap().values().cloned().collect()
+        let noms: Vec<String> = self.etats.lock().unwrap().keys().cloned().collect();
+        noms.iter().filter_map(|nom| self.dernier(nom)).collect()
     }
 
     // ------------------------------------------------------------------ lecture
@@ -399,7 +523,12 @@ impl ClusterService {
             .await
             .unwrap_or_default()
             .iter()
-            .filter(|r| r.pipeline == PIPELINE_CLUSTER_REDEMARRAGE && r.started_at >= depuis)
+            .filter(|r| {
+                matches!(
+                    r.pipeline.as_str(),
+                    PIPELINE_CLUSTER_REDEMARRAGE | PIPELINE_CLUSTER_REDEMARRAGE_GITHUB
+                ) && r.started_at >= depuis
+            })
             .filter(|r| r.params.get("cluster").and_then(Value::as_str) == Some(cluster))
             .filter(|r| r.params.get("apercu").and_then(Value::as_bool) != Some(true))
             .count()
@@ -430,6 +559,8 @@ impl ClusterService {
 
     /// Lit l'état d'un cluster (lecture seule) et le garde pour les pages.
     pub async fn lire(&self, nom: &str) -> Result<VueCluster, AppError> {
+        let _lecture = self.lecture_verrou.lock().await;
+        let generation = self.generation.load(Ordering::SeqCst);
         let lus = self.rafraichir().await;
         let Some(def) = lus.clusters.get(nom).cloned() else {
             return Err(AppError::NotFound(format!("cluster {nom} inconnu")));
@@ -437,10 +568,15 @@ impl ClusterService {
         let liaisons = self.depot.liaisons(&def).await;
         let (etat, vues) = self.lire_tous(&def, &liaisons).await;
         let mut avert = vec![];
-        let runs = self.store.list(500).await.unwrap_or_default();
+        let runs = self.store.list(500).await?;
         let mine: Vec<&Run> = runs
             .iter()
-            .filter(|r| r.pipeline == PIPELINE_CLUSTER_REDEMARRAGE)
+            .filter(|r| {
+                matches!(
+                    r.pipeline.as_str(),
+                    PIPELINE_CLUSTER_REDEMARRAGE | PIPELINE_CLUSTER_REDEMARRAGE_GITHUB
+                )
+            })
             .filter(|r| r.params.get("cluster").and_then(Value::as_str) == Some(nom))
             .filter(|r| r.params.get("apercu").and_then(Value::as_bool) != Some(true))
             .collect();
@@ -469,9 +605,7 @@ impl ClusterService {
             .count();
         let en_op = self.en_operation(nom);
         let complet = etat.complet();
-        let global = if en_op.is_some() {
-            EtatGlobal::EnOperation
-        } else if etat.membres.values().all(|m| m.injoignable()) {
+        let global = if etat.membres.values().all(|m| m.injoignable()) {
             EtatGlobal::Inconnu
         } else if complet {
             EtatGlobal::Complet
@@ -502,6 +636,8 @@ impl ClusterService {
             etat: global,
             complet,
             lu_a: self.clock.now(),
+            perime: generation != self.generation.load(Ordering::SeqCst),
+            generation,
             taille_groupe: None,
             groupe_mesure: etat.groupe_mesure(),
             membres: def
@@ -558,10 +694,26 @@ impl ClusterService {
             versions,
             avertissements: avert,
         };
+        let liaisons_actuelles = self.depot.liaisons(&def).await;
+        let lus_actuels = self.rafraichir().await;
+        if liaisons_actuelles != liaisons || lus_actuels.clusters.get(nom) != Some(&def) {
+            self.programmer_lecture();
+            return Err(AppError::Other(format!(
+                "cluster {nom} : définition ou liaisons modifiées pendant la lecture"
+            )));
+        }
+        let defs = self.defs.lock().unwrap();
+        if defs.clusters.get(nom) != Some(&def) {
+            self.programmer_lecture();
+            return Err(AppError::Other(format!(
+                "cluster {nom} : définition modifiée pendant la lecture"
+            )));
+        }
         self.etats
             .lock()
             .unwrap()
             .insert(nom.to_string(), vue.clone());
+        self.erreurs_lecture.lock().unwrap().remove(nom);
         Ok(vue)
     }
 
@@ -693,7 +845,7 @@ impl ClusterService {
         let debut = Instant::now();
         let mut resultats: Vec<ResultatMembre> = vec![];
         let r = self.derouler(ctx, &d, &mut resultats).await;
-        self.en_cours.lock().unwrap().remove(&d.cluster);
+        self.retirer_operation(&d.cluster, &ctx.run_id());
         let steps = ctx.steps.lock().unwrap().clone();
         let duree = (Instant::now() - debut).as_secs();
         let membres_json = json!(resultats);

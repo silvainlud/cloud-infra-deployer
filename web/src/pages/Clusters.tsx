@@ -8,7 +8,7 @@ import { EtatVide, PageHero, PastilleUi } from "../components/PageHero";
 
 function CarteCluster({ c }: { c: ResumeCluster }) {
   const nav = useNavigate();
-  const etat = c.etat ? ETAT_GLOBAL[c.en_operation ? "enoperation" : c.etat.etat] : ETAT_GLOBAL.inconnu;
+  const etat = ETAT_GLOBAL[c.en_operation ? "enoperation" : !c.etat || c.etat.perime ? "inconnu" : c.etat.etat];
   const ouvrir = () => nav(`/clusters/${encodeURIComponent(c.cluster)}`);
   return (
     <article role="button" tabIndex={0} aria-label={`Cluster ${c.titre}`} data-cluster={c.cluster}
@@ -25,6 +25,8 @@ function CarteCluster({ c }: { c: ResumeCluster }) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/60">
           <span>{MODE_ECRITURE[c.mode_ecriture]}</span>
           {c.etat && <span>lu à {fmtTime(c.etat.lu_a)}</span>}
+          {c.etat?.perime && <span className="text-warning">État à actualiser</span>}
+          {c.lecture_en_echec && <span className="text-warning">Lecture automatique en échec</span>}
           {c.en_operation && <span className="inline-flex items-center gap-1 text-info"><Loader2 size={12} className="animate-spin" />depuis {fmtTime(c.en_operation.depuis)}</span>}
           {c.etat?.alerte && <span className="inline-flex items-center gap-1 text-warning"><ShieldAlert size={12} />{c.etat.alerte}</span>}
           <ChevronRight size={14} className="ml-auto" aria-hidden />
@@ -35,7 +37,7 @@ function CarteCluster({ c }: { c: ResumeCluster }) {
 }
 
 export default function Clusters() {
-  const liste = useAsync(clustersApi.liste, [], (v) => (v?.clusters.some((c) => c.en_operation) ? 5000 : null));
+  const liste = useAsync(clustersApi.liste, [], (v) => (v?.clusters.some((c) => c.en_operation) ? 5000 : 15000));
   const d = liste.data;
   return (
     <div className="space-y-6">

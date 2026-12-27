@@ -488,6 +488,8 @@ async fn serve() {
         }
     }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
+    clusters.service.observer_taches(&runs);
+    clusters.service.demarrer_lectures();
     let gateway_runs = runs.clone();
     let shutdown_runs = runs.clone();
     // Reprise au démarrage : un redéploiement du deployer par lui-même a laissé un point de reprise ; les verrous de déploiement dont la

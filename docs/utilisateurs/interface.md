@@ -62,6 +62,14 @@ Les secrets ne sont pas affichés. Les clients système restent en lecture seule
 
 Pour déclarer ou lier un client, consultez [Configurer un client Keycloak](configuration/client-keycloak.md).
 
+### Clusters
+
+L'état des clusters est mesuré au démarrage, puis toutes les 15 minutes. Une nouvelle lecture est également programmée quelques secondes après
+une opération susceptible de modifier l'infrastructure ou après une synchronisation du dépôt ayant modifié le clone (ou dont l'issue est incertaine).
+Le bouton « Lire l'état » permet une lecture immédiate.
+L'heure affichée correspond à la dernière mesure ; un état périmé est signalé et ne doit pas être interprété comme un état actuel. Les modifications
+effectuées directement dans Coolify sont détectées lors de la prochaine lecture périodique ou manuelle.
+
 ## Droits
 
 Les droits dépendent des groupes Keycloak attribués au compte.
