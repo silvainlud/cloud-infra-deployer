@@ -324,10 +324,12 @@ async fn fichier_central_absent_ne_couvre_aucun_realm() {
 #[tokio::test]
 async fn le_plan_ne_calcule_que_sans_ecrire_et_refuse_un_depot_invalide() {
     let e = env(Mode::Lecture);
-    // le dépôt simulé : dozzle (géré, URLs absentes -> invalide pour un profil web)
+    // le dépôt simulé : dozzle (géré, sans URL : valide) ; une origine invalide, elle, refuse le plan
+    let invalide = "version: 1\nclients:\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, urls: {racine: 'https://d.silvain.eu', origines: ['https://d.silvain.eu/x']}}\n";
+    e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(invalide).unwrap();
     let err = e.service.planifier().await.unwrap_err();
     assert_eq!(err.code(), "configuration_invalide");
-    assert!(err.to_string().contains("urls"), "{err}");
+    assert!(err.to_string().contains("origines"), "{err}");
     // un dépôt valide : un client géré existant (attribut présent) à mettre à jour
     let propre = "version: 1\nclients:\n  - {id: dozzle, realm: Silvain.Eu, client_id: dozzle, profil: web-confidentiel, urls: {racine: 'https://d.silvain.eu', redirections: [/cb]}}\n";
     e.config.0.lock().unwrap().stacks[0].contenu = StackFile::from_yaml(propre).unwrap();

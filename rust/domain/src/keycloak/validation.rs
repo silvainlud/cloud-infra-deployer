@@ -75,6 +75,17 @@ fn controler_urls(c: &ClientDecl, fichier: &str, err: &mut impl FnMut(&str, Stri
                 err(fichier, format!("{id} : urls.origines : {o:?} n'est pas une origine valide (schéma://hôte[:port] sans chemin ni espace, ou + ou *)"));
             }
         }
+        if u.racine.is_empty() {
+            for x in u
+                .redirections
+                .iter()
+                .chain(u.redirection.iter())
+                .chain(u.deconnexion.iter())
+                .filter(|x| x.starts_with('/'))
+            {
+                err(fichier, format!("{id} : urls : {x:?} est relative mais `racine` n'est pas renseignée (écrivez l'URL complète)"));
+            }
+        }
         for (cle, l) in [
             ("redirections", u.redirections.iter().collect::<Vec<_>>()),
             ("deconnexion", u.deconnexion.iter().collect()),
@@ -254,12 +265,8 @@ fn controles_client(
                 format!("{id} : rôle realm-management interdit sur un compte de service"),
             );
         }
-    } else if c.urls.is_none() && profil != Some(Profil::Bearer) {
-        err(
-            fichier,
-            format!("{id} : `urls` (racine) obligatoire pour ce profil"),
-        );
     }
+    // `urls` est facultatif quel que soit le profil (client machine à machine, sans interface) : rien n'est exigé ici.
     for inj in &c.injection {
         let cibles: Vec<&String> = inj.ressource.iter().chain(inj.ressources.iter()).collect();
         if cibles.is_empty() {
@@ -315,6 +322,23 @@ fn controles_client(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn racine_facultative_mais_une_url_relative_en_exige_une() {
+        let ok = "version: 1\nclients:\n  - {id: m, realm: Silvain.Eu, client_id: m, profil: web-confidentiel, urls: {redirections: ['https://a.x/cb']}}\n";
+        assert!(pb(ok).is_empty(), "{:?}", pb(ok));
+        let ko = "version: 1\nclients:\n  - {id: m, realm: Silvain.Eu, client_id: m, profil: web-confidentiel, urls: {redirections: [/cb]}}\n";
+        assert!(pb(ko).iter().any(|m| m.contains("racine")), "{:?}", pb(ko));
+    }
+
+    #[test]
+    fn urls_est_facultatif_pour_tous_les_profils() {
+        for profil in ["web-confidentiel", "spa-public-pkce", "service", "bearer"] {
+            let y = format!("version: 1\nclients:\n  - id: m\n    realm: Silvain.Eu\n    client_id: m\n    profil: {profil}\n");
+            let p = pb(&y);
+            assert!(p.is_empty(), "{profil} : {p:?}");
+        }
+    }
+
     #[test]
     fn origines_et_uris_invalides_refusees_en_amont() {
         use super::{origine_valide, uri_de_redirection_valide};

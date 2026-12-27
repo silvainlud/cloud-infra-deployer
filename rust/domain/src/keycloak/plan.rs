@@ -68,7 +68,8 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     let racine = c
         .urls
         .as_ref()
-        .map(|u| u.racine.trim_end_matches('/').to_string());
+        .map(|u| u.racine.trim_end_matches('/').to_string())
+        .filter(|r| !r.is_empty());
     let mut redirections: Vec<String> = c
         .urls
         .iter()

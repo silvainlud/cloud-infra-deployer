@@ -59,7 +59,7 @@ export function rolesVue(texte: string): RoleVue[] {
 const BLOCS: { id: string; titre: string; Icone: LucideIcon; ton: string; cles: string[]; vide: string }[] = [
   { id: "identite", titre: "Identité", Icone: Fingerprint, ton: "primary", cles: [], vide: "" },
   { id: "acces", titre: "Accès et flux", Icone: KeyRound, ton: "info", cles: ["profil"], vide: "Profil non déduit" },
-  { id: "urls", titre: "Redirections", Icone: Globe, ton: "secondary", cles: ["urls"], vide: "Aucune URL reprise" },
+  { id: "urls", titre: "Redirections", Icone: Globe, ton: "secondary", cles: ["urls"], vide: "Aucune URL" },
   { id: "roles", titre: "Rôles", Icone: Users, ton: "neutre", cles: ["roles"], vide: "Aucun rôle repris" },
   { id: "mappers", titre: "Mappers", Icone: Shapes, ton: "info", cles: ["mappers"], vide: "Aucun mapper repris" },
   { id: "avance", titre: "Configuration avancée", Icone: Settings2, ton: "neutre", cles: ["representation", "nom"], vide: "Rien de plus à reprendre" },
@@ -99,7 +99,7 @@ export default function FicheEntree({ e, seulement }: { e: EntreeFiche; seulemen
             {b.id === "roles" && valeurs.length > 0
               ? <RolesListe texte={e.sections.find((x) => x.cle === "roles")?.texte ?? ""} />
               : valeurs.length === 0
-              ? <p className="text-xs text-base-content/60">{b.vide}</p>
+              ? <p className="text-xs text-base-content/60">{b.id === "urls" ? (e.profil === "service" ? "Machine à machine : aucune URL, c’est normal" : "Aucune URL : connexion par navigateur impossible") : b.vide}</p>
               : <ul className="flex flex-wrap gap-1.5">
                   {visibles.map((v, i) => <li key={i} className="keycloak-valeur">{v.cle && <span className="text-base-content/60">{v.cle}</span>}<span className="font-mono">{v.valeur}</span></li>)}
                   {reste > 0 && <li className="keycloak-valeur" title="Voir « Diff brut » pour la liste complète">+{reste} autres</li>}

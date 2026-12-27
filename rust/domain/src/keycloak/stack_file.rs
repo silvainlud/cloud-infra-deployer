@@ -82,6 +82,8 @@ pub enum Profil {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Urls {
+    /// Facultative (aucune URL n'est obligatoire) : vide = pas de racine, les redirections doivent alors être absolues.
+    #[serde(default)]
     pub racine: String,
     #[serde(default)]
     pub redirections: Vec<String>,

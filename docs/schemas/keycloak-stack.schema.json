@@ -26,7 +26,6 @@
         "urls": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["racine"],
           "properties": {
             "racine": { "type": "string", "format": "uri" },
             "redirections": { "type": "array", "items": { "type": "string" } },

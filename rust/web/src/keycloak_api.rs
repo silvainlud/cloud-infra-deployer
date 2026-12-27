@@ -317,7 +317,7 @@ async fn liens(State(st): State<Shared>, Authed(_): Authed) -> Result<Json<Value
                     "nom": c.nom, "mode": if c.observe() { "observe" } else { "gere" },
                     "profil": c.profil.map(|p| format!("{p:?}")),
                     "ressource": c.ressource,
-                    "racine": c.urls.as_ref().map(|u| u.racine.clone()),
+                    "racine": c.urls.as_ref().map(|u| u.racine.clone()).filter(|r| !r.is_empty()),
                 })
             })
         })
