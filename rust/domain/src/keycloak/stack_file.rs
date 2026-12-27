@@ -39,6 +39,10 @@ pub struct ClientDecl {
     pub rotation: Option<String>,
     #[serde(default)]
     pub roles: Option<RolesDecl>,
+    /// Rôles affectés au COMPTE DE SERVICE du client (profil `service`, ou simple observation). Les rôles de REALM n'y figurent qu'en
+    /// observation (`mode: observe`) : le deployer n'affecte, ne modifie ni ne retire jamais un rôle de realm.
+    #[serde(default)]
+    pub roles_compte_service: Vec<RoleCompteService>,
     #[serde(default, with = "serde_yaml::with::singleton_map_recursive")]
     pub mappers: Vec<Mapper>,
     #[serde(default)]
@@ -56,7 +60,155 @@ pub enum ModeLien {
     Observe,
 }
 
+/// Rôle d'un compte de service. Les rôles de realm et des clients intégrés (realm-management…) sont **documentaires** : présents dans le
+/// fichier, captés et affichés, jamais synchronisés. Forme simple : `"client_id/rôle"` (rôle de CLIENT). Détaillée : `{ client, role, justification }` ;
+/// `{ realm: nom }` = rôle de REALM, **lecture seule** (hors deployer).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum RoleCompteService {
+    Simple(String),
+    Client(RoleCompteClient),
+    Realm(RoleCompteRealm),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleCompteClient {
+    pub client: String,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleCompteRealm {
+    pub realm: String,
+}
+
+/// Clients INTÉGRÉS de Keycloak : leurs rôles (realm-management, broker, account…) sont gérés hors du deployer, comme les rôles de realm.
+/// Ils peuvent être lus et affichés (lecture seule), jamais créés, modifiés, supprimés ni affectés.
+pub const CLIENTS_HORS_DEPLOYER: [&str; 6] = [
+    "realm-management",
+    "broker",
+    "account",
+    "account-console",
+    "admin-cli",
+    "security-admin-console",
+];
+
+pub fn hors_deployer(client: &str) -> bool {
+    CLIENTS_HORS_DEPLOYER.contains(&client)
+}
+
+/// Affectation de rôle de client applicatif à un compte de service : **seul** type qu'un port d'écriture peut recevoir. Il n'existe aucune
+/// variante de rôle de realm, et le constructeur refuse les clients intégrés (realm-management…) : émettre l'écriture d'un tel rôle est
+/// impossible par construction.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AffectationClient {
+    client: String,
+    role: String,
+}
+
+impl AffectationClient {
+    pub fn nouvelle(client: &str, role: &str) -> Option<Self> {
+        (!client.trim().is_empty() && !role.trim().is_empty() && !hors_deployer(client)).then(
+            || Self {
+                client: client.to_string(),
+                role: role.to_string(),
+            },
+        )
+    }
+    pub fn client(&self) -> &str {
+        &self.client
+    }
+    pub fn role(&self) -> &str {
+        &self.role
+    }
+}
+
+impl RoleCompteService {
+    /// `(client, rôle)` pour un rôle de client, sous les deux formes.
+    pub fn client_role(&self) -> Option<(String, String)> {
+        match self {
+            RoleCompteService::Simple(t) => t
+                .split_once('/')
+                .map(|(c, r)| (c.to_string(), r.to_string())),
+            RoleCompteService::Client(c) => Some((c.client.clone(), c.role.clone())),
+            RoleCompteService::Realm(_) => None,
+        }
+    }
+    pub fn est_realm(&self) -> bool {
+        matches!(self, RoleCompteService::Realm(_))
+    }
+}
+
 impl ClientDecl {
+    /// Affectations de rôles de client applicatif à écrire. Jamais de rôle de realm ni de client intégré (realm-management…) : filtrés ici,
+    /// et le type de retour ne peut pas les porter.
+    pub fn affectations_compte_service(&self) -> Vec<AffectationClient> {
+        self.roles_compte_service
+            .iter()
+            .filter_map(|r| {
+                let (client, role) = r.client_role()?;
+                AffectationClient::nouvelle(&client, &role)
+            })
+            .collect()
+    }
+
+    /// Rôles déclarés qui relèvent du realm ou d'un client intégré (hors deployer : lecture seule).
+    pub fn roles_hors_deployer(&self) -> Vec<String> {
+        self.roles_compte_service
+            .iter()
+            .filter_map(|r| match r {
+                RoleCompteService::Realm(x) => Some(format!("realm : {}", x.realm)),
+                other => other
+                    .client_role()
+                    .filter(|(c, _)| hors_deployer(c))
+                    .map(|(c, ro)| format!("{c} / {ro}")),
+            })
+            .collect()
+    }
+
+    /// Règles des rôles du compte de service : seulement avec un compte de service (profil `service` ou observation). Les rôles de realm et
+    /// des clients intégrés sont acceptés à titre documentaire (jamais synchronisés). Forme simple `client_id/rôle`, pas de doublon.
+    pub fn valider_roles_compte_service(&self) -> Result<(), String> {
+        if self.roles_compte_service.is_empty() {
+            return Ok(());
+        }
+        let id = &self.client_id;
+        if !self.observe() && self.profil != Some(Profil::Service) {
+            return Err(format!(
+                "client {id} : `roles_compte_service` n'est admis que si le compte de service est activé (profil `service`) ou en `mode: observe`"
+            ));
+        }
+        let mut vus = std::collections::BTreeSet::new();
+        for r in &self.roles_compte_service {
+            if let RoleCompteService::Realm(x) = r {
+                // rôle de realm : documentaire, accepté partout, jamais synchronisé
+                if x.realm.trim().is_empty() {
+                    return Err(format!("client {id} : rôle de realm sans nom"));
+                }
+                if !vus.insert(format!("realm:{}", x.realm)) {
+                    return Err(format!("client {id} : rôle de realm {} répété", x.realm));
+                }
+                continue;
+            }
+            let Some((c, ro)) = r
+                .client_role()
+                .filter(|(c, ro)| !c.trim().is_empty() && !ro.trim().is_empty())
+            else {
+                return Err(format!(
+                    "client {id} : rôle de compte de service illisible (forme simple : `client_id/rôle`, ex. `mon-client/lecteur`)"
+                ));
+            };
+            if !vus.insert(format!("{c}/{ro}")) {
+                return Err(format!(
+                    "client {id} : rôle {c}/{ro} répété (formes simple et détaillée confondues)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Déclaration de simple lien (client non géré par le deployer).
     pub fn observe(&self) -> bool {
         self.mode == Some(ModeLien::Observe)
@@ -272,6 +424,7 @@ impl StackFile {
             if let Some(r) = &c.roles {
                 r.valider(&c.client_id)?;
             }
+            c.valider_roles_compte_service()?;
             if c.profil.is_none() && !c.observe() {
                 return Err(format!(
                     "client {} : `profil` est obligatoire (sauf avec `mode: observe`)",
@@ -397,5 +550,78 @@ clients:
         assert!(avec_roles("        - nom: a\n          couleur: bleu\n").is_err());
         // un rôle agrégé externe (realm, autre client) n'a pas à être déclaré ici
         assert!(avec_roles("        - nom: a\n          agrege: [{ realm: x }]\n").is_ok());
+    }
+
+    fn avec_sa(entete: &str, roles: &str) -> Result<StackFile, String> {
+        StackFile::from_yaml(&format!(
+            "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n{entete}    roles_compte_service:\n{roles}"
+        ))
+    }
+
+    #[test]
+    fn un_role_de_realm_est_documentaire_accepte_partout_jamais_ecrivable() {
+        let f = avec_sa(
+            "    profil: service\n",
+            "      - realm: admin\n      - mon-api/lecteur\n",
+        )
+        .unwrap();
+        let c = &f.clients[0];
+        assert_eq!(c.roles_compte_service.len(), 2);
+        assert!(c.roles_compte_service[0].est_realm());
+        let w = c.affectations_compte_service();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].role(), "lecteur");
+    }
+
+    #[test]
+    fn les_roles_du_compte_de_service_exigent_un_compte_de_service() {
+        let e = avec_sa(
+            "    profil: web-confidentiel\n    urls: { racine: https://a }\n",
+            "      - realm-management/view-clients\n",
+        )
+        .unwrap_err();
+        assert!(e.contains("compte de service est activé"), "{e}");
+        assert!(avec_sa(
+            "    profil: service\n",
+            "      - realm-management/view-clients\n"
+        )
+        .is_ok());
+        // formes simple et détaillée coexistent ; doublon entre les deux refusé
+        assert!(avec_sa(
+            "    profil: service\n",
+            "      - mon-api/lecteur\n      - { client: autre-api, role: view-profile }\n"
+        )
+        .is_ok());
+        let e = avec_sa(
+            "    profil: service\n",
+            "      - mon-api/lecteur\n      - { client: mon-api, role: lecteur }\n",
+        )
+        .unwrap_err();
+        assert!(e.contains("répété"), "{e}");
+        let e = avec_sa("    profil: service\n", "      - vue-clients\n").unwrap_err();
+        assert!(e.contains("illisible"), "{e}");
+    }
+
+    #[test]
+    fn les_roles_realm_management_et_des_clients_integres_sont_documentaires() {
+        // acceptés sans erreur, y compris en profil service géré : documentaires, jamais synchronisés
+        for r in [
+            "realm-management/manage-users",
+            "broker/read-token",
+            "account/view-profile",
+            "admin-cli/x",
+        ] {
+            let f = avec_sa("    profil: service\n", &format!("      - {r}\n")).unwrap();
+            assert_eq!(f.clients[0].roles_hors_deployer().len(), 1, "{r}");
+            assert!(f.clients[0].affectations_compte_service().is_empty(), "{r}");
+        }
+        let f = avec_sa("    profil: service\n", "      - { client: realm-management, role: view-clients }\n      - realm: x\n      - mon-api/lecteur\n").unwrap();
+        let c = &f.clients[0];
+        assert_eq!(c.roles_hors_deployer().len(), 2);
+        // seul le rôle d'un client applicatif est écrivable
+        assert_eq!(c.affectations_compte_service().len(), 1);
+        // impossible par type : le constructeur refuse les clients intégrés
+        assert!(AffectationClient::nouvelle("realm-management", "view-clients").is_none());
+        assert!(AffectationClient::nouvelle("mon-api", "lecteur").is_some());
     }
 }

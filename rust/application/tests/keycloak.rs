@@ -1177,6 +1177,7 @@ async fn le_lien_reprend_toute_la_configuration_du_client_sans_aucun_secret() {
                     "config": {"claim.name": "roles", "multivalued": "true", "id.token.claim": "true"}}]
             }),
             roles: vec![RoleClient { nom: "admin".into(), ..Default::default() }],
+            roles_compte_service: None,
             non_lus: vec!["scope mappings non lus".into()],
         }),
     );
@@ -1282,6 +1283,7 @@ async fn la_fiche_client_lit_la_configuration_sans_secret_y_compris_pour_un_clie
                 "attributes": {"client.secret.creation.time": "1", "pkce.code.challenge.method": "S256"}
             }),
             roles: vec![RoleClient { nom: "admin".into(), ..Default::default() }],
+            roles_compte_service: None,
             non_lus: vec![],
         }),
     );

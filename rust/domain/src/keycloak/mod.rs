@@ -41,8 +41,9 @@ pub use reprise::{
 pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
 pub use secret::Secret;
 pub use stack_file::{
-    ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil, RoleAgrege, RoleDecl, RoleDetail,
-    RolesDecl, StackFile, Urls,
+    hors_deployer, AffectationClient, ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil,
+    RoleAgrege, RoleCompteClient, RoleCompteRealm, RoleCompteService, RoleDecl, RoleDetail,
+    RolesDecl, StackFile, Urls, CLIENTS_HORS_DEPLOYER,
 };
 pub use validation::{valider_depot, Niveau, Probleme, INFORMATIONS};
 

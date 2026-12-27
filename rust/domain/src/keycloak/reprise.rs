@@ -3,7 +3,7 @@
 //! s'il est **déduit** (profil, racine, formes abrégées), **repris** tel quel, ou **non repris** (jamais ignoré en silence).
 //! Jamais repris : `secret`, `registrationAccessToken`, identifiants internes, clés et certificats privés, autorisations.
 
-use super::stack_file::RoleAgrege;
+use super::stack_file::{hors_deployer, RoleAgrege, RoleCompteService};
 use serde::Serialize;
 use serde_json::Value as J;
 use serde_yaml::{Mapping, Value as Y};
@@ -15,6 +15,8 @@ pub struct DetailClient {
     /// `ClientRepresentation` complète.
     pub client: J,
     pub roles: Vec<RoleClient>,
+    /// Rôles du compte de service (role mappings de `service-account-user`) : `None` = non lus (ou pas de compte de service).
+    pub roles_compte_service: Option<Vec<RoleCompteService>>,
     /// Ce qui n'a pas pu être lu (droits, indisponibilité) : listé « non repris ».
     pub non_lus: Vec<String>,
 }
@@ -650,6 +652,54 @@ pub fn reprendre(id: &str, realm: &str, client_id: &str, d: &DetailClient) -> Re
         e.insert(s("roles"), Y::Mapping(r));
         rap.push(l("roles.client", Origine::Repris, noms.join(", ")));
     }
+    // rôles du compte de service : rôles de client repris ; rôles de REALM repris en observation seulement (hors deployer, lecture seule)
+    if sa {
+        match &d.roles_compte_service {
+            Some(liste) if !liste.is_empty() => {
+                let mut out = vec![];
+                for r in liste {
+                    match r {
+                        RoleCompteService::Realm(x) => {
+                            let mut m = Mapping::new();
+                            m.insert(s("realm"), s(&x.realm));
+                            out.push(Y::Mapping(m));
+                            rap.push(l(
+                                &format!("roles_compte_service.realm.{}", x.realm),
+                                Origine::Repris,
+                                "rôle de realm : hors deployer, lecture seule (jamais écrit)",
+                            ));
+                        }
+                        other => {
+                            let Some((client, role)) = other.client_role() else {
+                                continue;
+                            };
+                            let mut m = Mapping::new();
+                            m.insert(s("client"), s(&client));
+                            m.insert(s("role"), s(&role));
+                            out.push(Y::Mapping(m));
+                            let detail = if hors_deployer(&client) {
+                                "rôle d'un client intégré (realm-management…) : hors deployer, lecture seule (jamais écrit)"
+                            } else {
+                                "rôle de client du compte de service"
+                            };
+                            rap.push(l(
+                                &format!("roles_compte_service.{client}/{role}"),
+                                Origine::Repris,
+                                detail,
+                            ));
+                        }
+                    }
+                }
+                e.insert(s("roles_compte_service"), Y::Sequence(out));
+            }
+            Some(_) => {}
+            None => rap.push(l(
+                "roles_compte_service",
+                Origine::NonRepris,
+                "rôles du compte de service non lus",
+            )),
+        }
+    }
     for n in &d.non_lus {
         rap.push(l("lecture", Origine::NonRepris, n.clone()));
     }
@@ -820,6 +870,7 @@ mod tests {
         DetailClient {
             client: c,
             roles,
+            roles_compte_service: None,
             non_lus: vec![],
         }
     }
@@ -1032,6 +1083,44 @@ mod tests {
             r.entree.contains("directAccessGrantsEnabled"),
             "écart au profil conservé"
         );
+    }
+
+    #[test]
+    fn les_roles_du_compte_de_service_sont_repris_les_roles_de_realm_en_lecture_seule() {
+        let mut d = detail(
+            json!({"clientId": "backend", "publicClient": false, "serviceAccountsEnabled": true, "standardFlowEnabled": false, "protocol": "openid-connect"}),
+            vec![],
+        );
+        d.roles_compte_service = Some(vec![
+            RoleCompteService::Realm(super::super::stack_file::RoleCompteRealm {
+                realm: "default-roles-silvain".into(),
+            }),
+            RoleCompteService::Client(super::super::stack_file::RoleCompteClient {
+                client: "realm-management".into(),
+                role: "view-clients".into(),
+            }),
+            RoleCompteService::Client(super::super::stack_file::RoleCompteClient {
+                client: "realm-management".into(),
+                role: "manage-users".into(),
+            }),
+        ]);
+        let r = reprendre("backend", "Silvain.Eu", "backend", &d);
+        let decl = valide(&r);
+        assert_eq!(decl.roles_compte_service.len(), 3);
+        assert!(decl.roles_compte_service[0].est_realm());
+        assert!(violations_yamllint(&r.entree).is_empty(), "{}", r.entree);
+        let txt = serde_json::to_string(&r.rapport).unwrap();
+        assert!(
+            txt.contains("lecture seule") && txt.contains("client intégré"),
+            "{txt}"
+        );
+        // non lus : signalé, jamais ignoré en silence
+        d.roles_compte_service = None;
+        let r = reprendre("backend", "Silvain.Eu", "backend", &d);
+        assert!(r
+            .rapport
+            .iter()
+            .any(|l| l.section == "roles_compte_service" && l.origine == Origine::NonRepris));
     }
 
     #[test]

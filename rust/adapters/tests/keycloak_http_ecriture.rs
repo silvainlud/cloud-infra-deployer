@@ -38,7 +38,7 @@ async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
         "dozzle"
     };
     Json(
-        json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
+        json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "serviceAccountsEnabled": true, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
     )
 }
 async fn roles() -> Json<Value> {
@@ -57,6 +57,15 @@ async fn composites(Path((_, id)): Path<(String, String)>) -> axum::response::Re
         {"name": "manage-account", "clientRole": true, "containerId": "other-uuid"}
     ]))
     .into_response()
+}
+async fn compte_service() -> Json<Value> {
+    Json(json!({"id": "sa-user-1", "username": "service-account-dozzle"}))
+}
+async fn mappings() -> Json<Value> {
+    Json(json!({
+        "realmMappings": [{"name": "default-roles-silvain"}],
+        "clientMappings": {"realm-management": {"client": "realm-management", "mappings": [{"name": "view-clients"}]}, "mon-api": {"client": "mon-api", "mappings": [{"name": "lecteur"}]}}
+    }))
 }
 async fn secret() -> Json<Value> {
     Json(json!({"type": "secret", "value": SECRET_KC}))
@@ -81,6 +90,11 @@ async fn demarrer() -> (HttpKeycloak, Etat) {
         )
         .route("/admin/realms/{r}/clients/{id}/client-secret", get(secret))
         .route("/admin/realms/{r}/clients/{id}/roles", get(roles))
+        .route(
+            "/admin/realms/{r}/clients/{id}/service-account-user",
+            get(compte_service),
+        )
+        .route("/admin/realms/{r}/users/{id}/role-mappings", get(mappings))
         .route(
             "/admin/realms/{r}/roles-by-id/{id}/composites",
             get(composites),
@@ -256,5 +270,12 @@ async fn le_detail_lit_le_client_et_ses_roles_sans_jamais_garder_le_secret() {
     // lecture refusée pour un rôle : marqué « non lue », le reste est lu
     assert!(d.roles[2].composite && d.roles[2].composites.is_none());
     assert_eq!(d.roles[0].composites, Some(vec![]));
+    // rôles du compte de service : realm et clients lus (lecture seule)
+    let sa = d.roles_compte_service.clone().unwrap();
+    assert_eq!(sa.len(), 3);
+    assert!(sa.iter().any(|r| r.est_realm()));
+    assert!(sa
+        .iter()
+        .any(|r| r.client_role() == Some(("mon-api".into(), "lecteur".into()))));
     assert!(kc.detail("Silvain.Eu", "../x").await.is_err());
 }
