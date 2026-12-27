@@ -260,7 +260,7 @@ export default function Keycloak() {
     ["geres", "Liés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
   ];
   const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={brouillon.data.suivi.total} vers="/keycloak/valider" />;
-  if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
+  if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} admin={s.mode !== "off" && s.role_keycloak === "admin"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;
   if (lier && inventaire) return <><KeycloakLier inventaire={inventaire} ressources={ressources} realm={realm || undefined} initial={lier === "choix" ? undefined : lier} peutLier={peutLier} mode={s.mode} onFermer={() => setLier(null)} onAjoute={() => void brouillon.reload()} />{barre}</>;
   const precedent = memo.lire();

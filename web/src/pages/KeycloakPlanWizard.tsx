@@ -3,12 +3,12 @@
 // plan complet et la liste des lignes cochées : le serveur recalcule, compare l'empreinte et n'écrit QUE ces lignes. Jamais de valeur de
 // variable ni de secret à l'écran.
 import KeycloakEtapes from "./KeycloakEtapes";
-import { ClipboardCheck, ListChecks, PartyPopper, ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleSlash, CircleX, Clock, Hammer, Info, Link2, Lock, PlusCircle, RotateCcw, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ClipboardCheck, ListChecks, PartyPopper, ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleSlash, CircleX, Clock, Hammer, Info, Trash2, Link2, Lock, PlusCircle, RotateCcw, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
 import StackIcon from "../components/StackIcon";
-import { keycloakApi, type ActionPlan, type LignePlan, type LigneVariable, type PlanKeycloak } from "../keycloakApi";
+import { cleSuppression, confirmationSuppression, keycloakApi, type ActionPlan, type LignePlan, type LigneVariable, type PlanKeycloak } from "../keycloakApi";
 import KeycloakDetailLigne from "./KeycloakDetailLigne";
 
 const ETAPES = [{ label: "Choisir", icone: ListChecks }, { label: "Vérifications", icone: ShieldCheck }, { label: "Récapitulatif", icone: ClipboardCheck }, { label: "Résultat", icone: PartyPopper }] as const;
@@ -19,6 +19,7 @@ const ACTIONS: Record<ActionPlan, { libelle: string; ton: string; Icone: typeof 
   conforme: { libelle: "conforme", ton: "badge-ghost", Icone: CircleCheck },
   adoption_requise: { libelle: "adopter", ton: "badge-warning", Icone: ShieldAlert },
   refuse: { libelle: "refusé", ton: "badge-error", Icone: Lock },
+  supprimer_role: { libelle: "supprimer le rôle", ton: "badge-error", Icone: Trash2 },
 };
 
 const idLigne = (l: { realm: string; client_id: string }) => `${l.realm}/${l.client_id}`;
@@ -36,7 +37,7 @@ function reste(expire: string, now: number) {
 interface Groupe { actionnable?: boolean; cle: string; realm: string; client_id: string; ligne?: LignePlan; vars: LigneVariable[] }
 type Sort = "ok" | "echec" | "ignore";
 
-export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { mode: string; peut: boolean; onFermer: () => void; onFait: () => void }) {
+export default function KeycloakPlanWizard({ mode, peut, admin = false, onFermer, onFait }: { mode: string; peut: boolean; admin?: boolean; onFermer: () => void; onFait: () => void }) {
   const [etape, setEtape] = useState(0);
   const [plan, setPlan] = useState<PlanKeycloak>();
   const [vars, setVars] = useState<LigneVariable[]>([]);
@@ -49,10 +50,14 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
   const [forte, setForte] = useState(false);
   const [besoinForte, setBesoinForte] = useState(false);
   const [encours, setEncours] = useState(false);
+  const [selSup, setSelSup] = useState<Set<string>>(new Set());
+  const [confSup, setConfSup] = useState("");
+  const [forteSup, setForteSup] = useState(false);
+  const [supResultat, setSupResultat] = useState<{ ok: boolean; texte: string; code?: string }>();
   const [resultat, setResultat] = useState<{ sorts: Map<string, { sort: Sort; texte: string }>; echec?: string }>();
 
   const charger = async () => {
-    setChargement(true); setErreur(undefined); setSel(new Set()); setEtape(0); setResultat(undefined); setSaisie(""); setForte(false);
+    setChargement(true); setErreur(undefined); setSel(new Set()); setSelSup(new Set()); setConfSup(""); setForteSup(false); setSupResultat(undefined); setEtape(0); setResultat(undefined); setSaisie(""); setForte(false);
     try {
       setPlan(await keycloakApi.planifier());
       setVars(await keycloakApi.variables().catch(() => []));
@@ -64,7 +69,7 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
 
   const groupes: Groupe[] = useMemo(() => {
     const m = new Map<string, Groupe>();
-    for (const l of plan?.lignes ?? []) m.set(idLigne(l), { cle: idLigne(l), realm: l.realm, client_id: l.client_id, ligne: l, vars: [] });
+    for (const l of (plan?.lignes ?? []).filter((x) => x.action !== "supprimer_role")) m.set(idLigne(l), { cle: idLigne(l), realm: l.realm, client_id: l.client_id, ligne: l, vars: [] });
     for (const v of vars) {
       const k = `${v.realm}/${v.client_id}`;
       const g = m.get(k) ?? { cle: k, realm: v.realm, client_id: v.client_id, vars: [] };
@@ -130,6 +135,47 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
     }
     setResultat({ sorts, echec }); setEncours(false); setEtape(3); onFait();
   };
+
+  const suppressions = (plan?.lignes ?? []).filter((l) => l.action === "supprimer_role");
+  const supChoisies = suppressions.filter((l) => selSup.has(cleSuppression(l)));
+  const attendu = supChoisies.map(confirmationSuppression).sort().join("\n");
+  const saisieSup = confSup.split("\n").map((x) => x.trim()).filter(Boolean).sort().join("\n");
+  const supPret = admin && ecriture && !expire && supChoisies.length > 0 && attendu === saisieSup && (supChoisies.length <= SEUIL || forteSup);
+  const supprimerRoles = async () => {
+    if (!plan) return;
+    setEncours(true); setSupResultat(undefined);
+    try {
+      const r = await keycloakApi.supprimerRoles(plan.empreinte, supChoisies.map(cleSuppression), saisieSup.split("\n"), forteSup);
+      setSupResultat({ ok: true, texte: `${r.appliques.length} suppression(s) appliquée(s). Recalculez le plan.` }); onFait();
+    } catch (e) { setSupResultat({ ok: false, texte: e instanceof ApiError ? e.message : (e as Error).message, code: e instanceof ApiError ? e.code : undefined }); }
+    finally { setEncours(false); }
+  };
+  const sectionSuppressions = suppressions.length > 0 && (
+    <section className="rounded-box border border-error/40 p-3 space-y-3" aria-label="Suppressions de rôles" data-testid="suppressions-roles">
+      <h3 className="font-semibold flex items-center gap-2"><Trash2 size={16} className="text-error" />Suppressions de rôles <span className="badge badge-sm badge-error badge-soft">destructif</span></h3>
+      <p className="text-xs text-base-content/70">Rôles (ou agrégats) présents dans Keycloak mais plus déclarés. Jamais cochés par défaut, jamais appliqués par le plan ordinaire. Supprimer un rôle retire aussi ses affectations existantes (lecture des affectations non disponible : impossible de les compter) et les agrégats qui l'incluent. Jamais de rôle de realm ni d'un client intégré.</p>
+      <ul className="space-y-1.5">
+        {suppressions.map((l) => { const k = cleSuppression(l); return (
+          <li key={k} className="flex items-start gap-2 rounded-box px-2 py-1.5 hover:bg-base-200/60" data-testid="ligne-suppression-role">
+            <input type="checkbox" className="checkbox checkbox-sm checkbox-error mt-0.5" disabled={!admin} style={{ cursor: admin ? "pointer" : "not-allowed" }} checked={selSup.has(k)} aria-label={`Supprimer ${confirmationSuppression(l)} de ${l.client_id}`}
+              onChange={() => { const n = new Set(selSup); if (n.has(k)) n.delete(k); else n.add(k); setSelSup(n); }} data-testid={`coche-sup-${l.client_id}-${confirmationSuppression(l)}`} />
+            <span className="min-w-0 flex-1"><span className="badge badge-sm gap-1 badge-soft badge-error"><Trash2 size={11} />{l.agrege ? "retirer l'agrégat" : "supprimer le rôle"}</span> <span className="font-mono text-xs">{l.client_id} · {confirmationSuppression(l)}</span>
+              {l.raison && <span className="block text-xs text-base-content/60">{l.raison}</span>}</span>
+            <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Détail de la suppression" onClick={() => setDetail({ ligne: l, vars: [] })}><Info size={14} /></button>
+          </li>); })}
+      </ul>
+      {!admin && <p className="text-xs text-base-content/60">Droit administrateur Keycloak requis pour supprimer.</p>}
+      {admin && supChoisies.length > 0 && (
+        <div className="space-y-2">
+          <label className="block text-sm">Retapez les rôles à supprimer, un par ligne (<span className="font-mono text-xs">{attendu.split("\n").join(" · ")}</span>)
+            <textarea className="textarea textarea-bordered w-full mt-1 font-mono text-xs" rows={Math.min(6, supChoisies.length + 1)} value={confSup} onChange={(e) => setConfSup(e.target.value)} data-testid="confirmation-suppression-roles" /></label>
+          {supChoisies.length > SEUIL && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="checkbox checkbox-sm" checked={forteSup} onChange={(e) => setForteSup(e.target.checked)} />Je confirme plus de {SEUIL} suppressions</label>}
+          <button className="btn btn-error btn-sm gap-1.5" disabled={!supPret || encours} style={{ cursor: !supPret || encours ? "not-allowed" : "pointer" }} onClick={() => void supprimerRoles()} data-testid="supprimer-roles"><Trash2 size={14} />Supprimer {supChoisies.length} rôle(s)</button>
+        </div>
+      )}
+      {supResultat && <div role="alert" className={`alert ${supResultat.ok ? "alert-success" : "alert-error"} text-sm`} data-testid="supprimer-roles-resultat">{supResultat.ok ? <CircleCheck size={16} /> : <CircleX size={16} />}<span className="flex-1">{supResultat.texte}</span>{supResultat.code === "validation_supplementaire_requise" && <a className="btn btn-sm" href="/auth/login?reauth=1">Se reconnecter</a>}</div>}
+    </section>
+  );
 
   const cartes = groupes.map((g) => {
     const res = ressourceDe(g.ligne, g.vars);
@@ -203,6 +249,7 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
             </div>
           </div>
           {groupes.length === 0 ? <p className="text-sm text-base-content/70 flex items-center gap-2" data-testid="plan-vide"><CircleCheck size={16} className="text-success" />Rien à faire : Keycloak et Coolify sont conformes au dépôt.</p> : <ul className="space-y-3">{cartes}</ul>}
+          {sectionSuppressions}
           <div className="flex gap-2 pt-1"><button className="btn btn-primary" disabled={sel.size === 0} onClick={() => setEtape(1)} data-testid="suivant">Vérifier<ArrowRight size={16} /></button><button className="btn btn-ghost" onClick={onFermer}>Annuler</button></div>
         </div>
       )}

@@ -25,8 +25,12 @@ export interface StatutKeycloak { actif: boolean; mode: ModeKeycloak; role_keycl
 export interface LienKeycloak { realm: string; client_id: string; ressource: string | null; fichier: string; observe: boolean }
 export interface DeclarationKeycloak { fichier: string; id: string; realm: string; client_id: string; nom: string | null; mode: "observe" | "gere"; profil: string | null; ressource: string | null; racine: string | null }
 /** Changement du dépôt préparé par la tâche `keycloak-lien-brouillon` (rien n'est écrit). */
-export type ActionPlan = "creer" | "mettre_a_jour" | "conforme" | "adoption_requise" | "refuse";
-export interface LignePlan { realm: string; client_id: string; id: string; fichier: string; action: ActionPlan; raison: string | null; ecarts: { champ: string; actuel: string; voulu: string }[] }
+export type ActionPlan = "creer" | "mettre_a_jour" | "conforme" | "adoption_requise" | "refuse" | "supprimer_role";
+export interface LignePlan { realm: string; client_id: string; id: string; fichier: string; action: ActionPlan; raison: string | null; ecarts: { champ: string; actuel: string; voulu: string }[]; role?: string; agrege?: string }
+/** Clé de sélection d'une ligne de suppression de rôle (identique à celle du serveur). */
+export const cleSuppression = (l: LignePlan) => `${l.realm}/${l.client_id}#role:${l.role}${l.agrege ? `#agrege:${l.agrege}` : ""}`;
+/** Ce qu'il faut retaper pour confirmer : le rôle, ou rôle/agrégat. */
+export const confirmationSuppression = (l: LignePlan) => (l.agrege ? `${l.role}/${l.agrege}` : `${l.role}`);
 export interface PlanKeycloak { lignes: LignePlan[]; empreinte: string; cree_a: string; expire_a: string }
 export type EtatVariable = "ok" | "divergent" | "absent" | "illisible" | "non_verifiable";
 export interface RessourceCoolify { equipe: string; uuid: string; type: string; nom: string }
@@ -88,6 +92,7 @@ export const keycloakApi = {
   /** Tâche `keycloak-plan` : valide le dépôt, lit Keycloak et calcule le plan ; n'écrit rien. */
   planifier: () => runTask<{ plan: PlanKeycloak }>("keycloak-plan").then((r) => r.plan),
   /** Tâche `keycloak-application` : applique UN plan précis (mode écriture, plan non expiré, jamais appliqué, inchangé). */
+  supprimerRoles: (empreinte: string, lignes: string[], confirmation: string[], confirmation_forte: boolean) => runTask<{ appliques: string[] }>("keycloak-suppression-roles", { empreinte, lignes, confirmation, confirmation_forte }),
   appliquer: (empreinte: string, confirmation_forte: boolean, lignes?: string[]) => runTask<{ appliques: string[] }>("keycloak-application", { empreinte, confirmation_forte, ...(lignes ? { lignes } : {}) }),
   /** État ok/divergent/absent des variables injectées (noms et états, jamais de valeur). */
   ficheClient: (realm: string, clientId: string) => request<FicheClient>(`/api/keycloak/clients/${encodeURIComponent(realm)}/${encodeURIComponent(clientId)}`),
