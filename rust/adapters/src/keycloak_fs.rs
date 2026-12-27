@@ -268,3 +268,28 @@ mod depot_reel {
         );
     }
 }
+
+#[cfg(test)]
+mod roles_retrocompat {
+    use super::*;
+
+    /// Rétrocompatibilité sur la copie du vrai dépôt (ignoré s'il est absent) : tous les keycloak.yaml existants (rôles en forme simple)
+    /// se lisent toujours, sans changement.
+    #[tokio::test]
+    async fn les_roles_en_forme_simple_du_depot_reel_se_lisent_toujours() {
+        let racine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra");
+        if !racine.join("src").is_dir() {
+            return;
+        }
+        let cfg = FsKeycloakConfig::new(&racine).load().await;
+        assert!(cfg.problemes.is_empty(), "{:?}", cfg.problemes);
+        let n: usize = cfg
+            .stacks
+            .iter()
+            .flat_map(|s| s.contenu.clients.iter())
+            .filter_map(|c| c.roles.as_ref())
+            .map(|r| r.noms().len())
+            .sum();
+        println!("RÔLES lus dans le dépôt réel : {n}");
+    }
+}

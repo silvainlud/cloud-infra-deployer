@@ -1176,7 +1176,7 @@ async fn le_lien_reprend_toute_la_configuration_du_client_sans_aucun_secret() {
                 "protocolMappers": [{"name": "roles", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-realm-role-mapper",
                     "config": {"claim.name": "roles", "multivalued": "true", "id.token.claim": "true"}}]
             }),
-            roles: vec![RoleClient { nom: "admin".into(), composite: false, description: false }],
+            roles: vec![RoleClient { nom: "admin".into(), ..Default::default() }],
             non_lus: vec!["scope mappings non lus".into()],
         }),
     );
@@ -1190,7 +1190,7 @@ async fn le_lien_reprend_toute_la_configuration_du_client_sans_aucun_secret() {
     assert!(c.observe() && c.profil == Some(Profil::WebConfidentiel));
     assert_eq!(c.urls.as_ref().unwrap().racine, "https://bield.silvain.eu");
     assert!(matches!(c.mappers[0], Mapper::RolesRealm(_)));
-    assert_eq!(c.roles.as_ref().unwrap().client, vec!["admin"]);
+    assert_eq!(c.roles.as_ref().unwrap().noms(), vec!["admin"]);
     for interdit in ["TRES-SECRET", "JETON-RAT"] {
         assert!(
             !p.contenu.contains(interdit) && !serde_json::to_string(&p).unwrap().contains(interdit)
@@ -1281,7 +1281,7 @@ async fn la_fiche_client_lit_la_configuration_sans_secret_y_compris_pour_un_clie
                 "rootUrl": "https://bield.silvain.eu", "redirectUris": ["https://bield.silvain.eu/cb"],
                 "attributes": {"client.secret.creation.time": "1", "pkce.code.challenge.method": "S256"}
             }),
-            roles: vec![RoleClient { nom: "admin".into(), composite: false, description: false }],
+            roles: vec![RoleClient { nom: "admin".into(), ..Default::default() }],
             non_lus: vec![],
         }),
     );

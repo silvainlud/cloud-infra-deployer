@@ -16,8 +16,8 @@ use deployer_application::keycloak::{
 };
 use deployer_domain::keycloak::{
     realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer, ClientGere,
-    ClientObserve, DetailClient, RoleClient, Secret, Souhaite, ACCES_CLIENT_ID_PAR_DEFAUT,
-    ATTR_GERE, ATTR_ID,
+    ClientObserve, DetailClient, RoleAgrege, RoleClient, Secret, Souhaite,
+    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -151,6 +151,9 @@ fn base_valide(brut: &str) -> Result<String, String> {
     }
     Ok(u.as_str().trim_end_matches('/').to_string())
 }
+
+/// Borne des requêtes supplémentaires (composites des rôles, client_id des autres clients) par lecture d'un client.
+const MAX_REQUETES_COMPOSITES: usize = 60;
 
 impl HttpKeycloak {
     pub fn new(env: EnvFn) -> Self {
@@ -398,16 +401,86 @@ impl KeycloakReader for HttpKeycloak {
         match r.status().as_u16() {
             200 => {
                 let v: Vec<serde_json::Value> = r.json().await.unwrap_or_default();
-                roles = v
-                    .iter()
-                    .filter_map(|x| {
-                        Some(RoleClient {
-                            nom: x.get("name")?.as_str()?.to_string(),
-                            composite: x.get("composite").and_then(|c| c.as_bool()).unwrap_or(false),
-                            description: x.get("description").and_then(|d| d.as_str()).is_some_and(|d| !d.is_empty()),
+                // client_id des autres clients (rôles agrégés d'un autre client) : un appel par client distinct, borné
+                let mut autres: std::collections::BTreeMap<String, Option<String>> = Default::default();
+                let mut requetes = 0usize;
+                for x in &v {
+                    let Some(nom) = x.get("name").and_then(|n| n.as_str()) else { continue };
+                    let composite = x.get("composite").and_then(|c| c.as_bool()).unwrap_or(false);
+                    let description = x
+                        .get("description")
+                        .and_then(|d| d.as_str())
+                        .filter(|d| !d.is_empty())
+                        .map(String::from);
+                    let attributs = x
+                        .get("attributes")
+                        .and_then(|a| a.as_object())
+                        .map(|o| {
+                            o.iter()
+                                .map(|(k, v)| {
+                                    let vals = v
+                                        .as_array()
+                                        .map(|a| a.iter().filter_map(|e| e.as_str().map(String::from)).collect())
+                                        .unwrap_or_default();
+                                    (k.clone(), vals)
+                                })
+                                .collect()
                         })
-                    })
-                    .collect();
+                        .unwrap_or_default();
+                    let mut composites = if composite { None } else { Some(vec![]) };
+                    if composite && requetes < MAX_REQUETES_COMPOSITES {
+                        if let Some(id) = x.get("id").and_then(|i| i.as_str()) {
+                            requetes += 1;
+                            let rc = get(format!("{base}/admin/realms/{realm}/roles-by-id/{id}/composites")).await?;
+                            if rc.status().as_u16() == 200 {
+                                let liste: Vec<serde_json::Value> = rc.json().await.unwrap_or_default();
+                                let mut agreges = vec![];
+                                let mut complet = true;
+                                for c in &liste {
+                                    let Some(n) = c.get("name").and_then(|n| n.as_str()) else { continue };
+                                    if c.get("clientRole").and_then(|b| b.as_bool()) != Some(true) {
+                                        agreges.push(RoleAgrege::Realm { realm: n.to_string() });
+                                        continue;
+                                    }
+                                    let Some(conteneur) = c.get("containerId").and_then(|i| i.as_str()) else {
+                                        complet = false;
+                                        continue;
+                                    };
+                                    if conteneur == uuid {
+                                        agreges.push(RoleAgrege::Meme(n.to_string()));
+                                        continue;
+                                    }
+                                    if !autres.contains_key(conteneur) && requetes < MAX_REQUETES_COMPOSITES {
+                                        requetes += 1;
+                                        let cid = match get(format!("{base}/admin/realms/{realm}/clients/{conteneur}")).await {
+                                            Ok(rr) if rr.status().as_u16() == 200 => rr
+                                                .json::<serde_json::Value>()
+                                                .await
+                                                .ok()
+                                                .and_then(|j| j.get("clientId").and_then(|c| c.as_str()).map(String::from)),
+                                            _ => None,
+                                        };
+                                        autres.insert(conteneur.to_string(), cid);
+                                    }
+                                    match autres.get(conteneur).cloned().flatten() {
+                                        Some(client) => agreges.push(RoleAgrege::Client { client, role: n.to_string() }),
+                                        None => complet = false,
+                                    }
+                                }
+                                if complet {
+                                    composites = Some(agreges);
+                                }
+                            }
+                        }
+                    }
+                    roles.push(RoleClient {
+                        nom: nom.to_string(),
+                        composite,
+                        description,
+                        composites,
+                        attributs,
+                    });
+                }
             }
             s => non_lus.push(format!("rôles du client non lus (statut {s}) : droit view-clients ou manage-clients à vérifier")),
         }

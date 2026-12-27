@@ -32,14 +32,31 @@ async fn creer(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
     StatusCode::CREATED
 }
 async fn lire(Path((_, id)): Path<(String, String)>) -> Json<Value> {
+    let client_id = if id == "other-uuid" {
+        "autre-client"
+    } else {
+        "dozzle"
+    };
     Json(
-        json!({"id": id, "clientId": "dozzle", "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
+        json!({"id": id, "clientId": client_id, "secret": SECRET_KC, "description": "garder", "publicClient": false, "redirectUris": ["https://ancien"], "attributes": {"deployer.managed": "true"}}),
     )
 }
 async fn roles() -> Json<Value> {
     Json(
-        json!([{"name": "viewer", "composite": false}, {"name": "all", "composite": true, "description": "tout"}]),
+        json!([{"id": "r-viewer", "name": "viewer", "composite": false, "attributes": {"famille": ["lecture"]}}, {"id": "r-all", "name": "all", "composite": true, "description": "tout"}, {"id": "r-casse", "name": "casse", "composite": true}]),
     )
+}
+async fn composites(Path((_, id)): Path<(String, String)>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if id == "r-casse" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    Json(json!([
+        {"name": "viewer", "clientRole": true, "containerId": "abc-123"},
+        {"name": "offline_access", "clientRole": false, "containerId": "Silvain.Eu"},
+        {"name": "manage-account", "clientRole": true, "containerId": "other-uuid"}
+    ]))
+    .into_response()
 }
 async fn secret() -> Json<Value> {
     Json(json!({"type": "secret", "value": SECRET_KC}))
@@ -64,6 +81,10 @@ async fn demarrer() -> (HttpKeycloak, Etat) {
         )
         .route("/admin/realms/{r}/clients/{id}/client-secret", get(secret))
         .route("/admin/realms/{r}/clients/{id}/roles", get(roles))
+        .route(
+            "/admin/realms/{r}/roles-by-id/{id}/composites",
+            get(composites),
+        )
         .with_state(etat.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -215,7 +236,25 @@ async fn le_detail_lit_le_client_et_ses_roles_sans_jamais_garder_le_secret() {
     assert_eq!(d.client["description"], "garder");
     assert!(d.client.get("secret").is_none());
     assert!(!format!("{d:?}").contains(SECRET_KC));
-    assert_eq!(d.roles.len(), 2);
-    assert!(d.roles[1].composite && d.roles[1].description);
+    assert_eq!(d.roles.len(), 3);
+    assert!(d.roles[1].composite && d.roles[1].description.as_deref() == Some("tout"));
+    assert_eq!(d.roles[0].attributs["famille"], vec!["lecture"]);
+    // composition lue : même client, rôle de realm, rôle d'un autre client (client_id retrouvé)
+    assert_eq!(
+        d.roles[1].composites,
+        Some(vec![
+            deployer_domain::keycloak::RoleAgrege::Meme("viewer".into()),
+            deployer_domain::keycloak::RoleAgrege::Realm {
+                realm: "offline_access".into()
+            },
+            deployer_domain::keycloak::RoleAgrege::Client {
+                client: "autre-client".into(),
+                role: "manage-account".into()
+            },
+        ])
+    );
+    // lecture refusée pour un rôle : marqué « non lue », le reste est lu
+    assert!(d.roles[2].composite && d.roles[2].composites.is_none());
+    assert_eq!(d.roles[0].composites, Some(vec![]));
     assert!(kc.detail("Silvain.Eu", "../x").await.is_err());
 }

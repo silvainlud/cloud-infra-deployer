@@ -3,6 +3,7 @@
 //! s'il est **déduit** (profil, racine, formes abrégées), **repris** tel quel, ou **non repris** (jamais ignoré en silence).
 //! Jamais repris : `secret`, `registrationAccessToken`, identifiants internes, clés et certificats privés, autorisations.
 
+use super::stack_file::RoleAgrege;
 use serde::Serialize;
 use serde_json::Value as J;
 use serde_yaml::{Mapping, Value as Y};
@@ -22,7 +23,11 @@ pub struct DetailClient {
 pub struct RoleClient {
     pub nom: String,
     pub composite: bool,
-    pub description: bool,
+    pub description: Option<String>,
+    /// Rôles agrégés lus (`None` : le rôle est composite mais sa composition n'a pas pu être lue).
+    pub composites: Option<Vec<RoleAgrege>>,
+    /// Attributs du rôle (les noms sensibles sont écartés à la reprise).
+    pub attributs: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -148,6 +153,23 @@ fn liste_chaines(v: Option<&J>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+fn agrege_yaml(a: &RoleAgrege) -> Y {
+    match a {
+        RoleAgrege::Meme(n) => s(n),
+        RoleAgrege::Realm { realm } => {
+            let mut m = Mapping::new();
+            m.insert(s("realm"), s(realm));
+            Y::Mapping(m)
+        }
+        RoleAgrege::Client { client, role } => {
+            let mut m = Mapping::new();
+            m.insert(s("client"), s(client));
+            m.insert(s("role"), s(role));
+            Y::Mapping(m)
+        }
+    }
 }
 
 fn seq(v: &[String]) -> Y {
@@ -568,27 +590,65 @@ pub fn reprendre(id: &str, realm: &str, client_id: &str, d: &DetailClient) -> Re
         e.insert(s("mappers"), Y::Sequence(mappers));
     }
 
-    // rôles du client
+    // rôles du client : forme simple par défaut, forme détaillée dès qu'il y a une description, des rôles agrégés ou des attributs
     if !d.roles.is_empty() {
+        let mut liste = vec![];
         let noms: Vec<String> = d.roles.iter().map(|r| r.nom.clone()).collect();
+        for r in &d.roles {
+            let description = r.description.as_deref().filter(|x| !x.trim().is_empty());
+            let agreges = r.composites.clone().unwrap_or_default();
+            let attributs: BTreeMap<&String, &Vec<String>> = r
+                .attributs
+                .iter()
+                .filter(|(k, v)| !attribut_sensible(k) && !v.is_empty())
+                .collect();
+            if description.is_none() && agreges.is_empty() && attributs.is_empty() {
+                liste.push(s(&r.nom));
+            } else {
+                let mut m = Mapping::new();
+                m.insert(s("nom"), s(&r.nom));
+                if let Some(dsc) = description {
+                    m.insert(s("description"), s(dsc));
+                }
+                if !agreges.is_empty() {
+                    m.insert(
+                        s("agrege"),
+                        Y::Sequence(agreges.iter().map(agrege_yaml).collect()),
+                    );
+                }
+                if !attributs.is_empty() {
+                    let mut a = Mapping::new();
+                    for (k, v) in attributs {
+                        a.insert(s(k), seq(v));
+                    }
+                    m.insert(s("attributs"), Y::Mapping(a));
+                }
+                liste.push(Y::Mapping(m));
+                let mut morceaux = vec![];
+                if description.is_some() {
+                    morceaux.push("description".to_string());
+                }
+                if !agreges.is_empty() {
+                    morceaux.push(format!("agrège {}", agreges.len()));
+                }
+                rap.push(l(
+                    &format!("roles.{}", r.nom),
+                    Origine::Repris,
+                    morceaux.join(", "),
+                ));
+            }
+            if r.composite && r.composites.is_none() {
+                rap.push(l(
+                    &format!("roles.{}", r.nom),
+                    Origine::NonRepris,
+                    "rôle composite : sa composition n'a pas pu être lue",
+                ));
+            }
+        }
         let mut r = Mapping::new();
-        r.insert(s("client"), seq(&noms));
+        r.insert(s("client"), Y::Sequence(liste));
         e.insert(s("roles"), Y::Mapping(r));
         rap.push(l("roles.client", Origine::Repris, noms.join(", ")));
-        if d.roles.iter().any(|r| r.composite) {
-            rap.push(l(
-                "roles",
-                Origine::NonRepris,
-                "rôles composites : leur composition n'est pas reprise",
-            ));
-        }
-        if d.roles.iter().any(|r| r.description) {
-            rap.push(l(
-                "roles",
-                Origine::NonRepris,
-                "descriptions des rôles non reprises",
-            ));
-        }
     }
     for n in &d.non_lus {
         rap.push(l("lecture", Origine::NonRepris, n.clone()));
@@ -753,7 +813,7 @@ pub fn violations_yamllint(texte: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keycloak::StackFile;
+    use crate::keycloak::{RoleDecl, StackFile};
     use serde_json::json;
 
     fn detail(c: J, roles: Vec<RoleClient>) -> DetailClient {
@@ -801,6 +861,44 @@ mod tests {
             "{}",
             r.entree
         );
+        valide(&r);
+    }
+
+    #[test]
+    fn un_role_composite_non_lu_est_signale_et_les_attributs_sensibles_sont_ecartes() {
+        let r = reprendre(
+            "a",
+            "R",
+            "a",
+            &detail(
+                json!({"clientId": "a", "enabled": true, "protocol": "openid-connect", "publicClient": false, "rootUrl": "https://a.example.test"}),
+                vec![
+                    RoleClient {
+                        nom: "casse".into(),
+                        composite: true,
+                        composites: None,
+                        ..Default::default()
+                    },
+                    RoleClient {
+                        nom: "doc".into(),
+                        description: Some("Documente".into()),
+                        attributs: [
+                            ("famille".to_string(), vec!["x".to_string()]),
+                            ("api.secret".to_string(), vec!["JAMAIS".to_string()]),
+                        ]
+                        .into(),
+                        composites: Some(vec![]),
+                        ..Default::default()
+                    },
+                ],
+            ),
+        );
+        assert!(!r.entree.contains("JAMAIS"), "{}", r.entree);
+        assert!(r.entree.contains("famille") && r.entree.contains("Documente"));
+        assert!(r.rapport.iter().any(|l| l.section == "roles.casse"
+            && l.origine == Origine::NonRepris
+            && l.detail.contains("composition")));
+        assert!(violations_yamllint(&r.entree).is_empty(), "{}", r.entree);
         valide(&r);
     }
 
@@ -870,13 +968,14 @@ mod tests {
                 vec![
                     RoleClient {
                         nom: "viewer".into(),
-                        composite: false,
-                        description: false,
+                        ..Default::default()
                     },
                     RoleClient {
                         nom: "all".into(),
                         composite: true,
-                        description: true,
+                        description: Some("Tout".into()),
+                        composites: Some(vec![RoleAgrege::Meme("viewer".into())]),
+                        ..Default::default()
                     },
                 ],
             ),
@@ -893,7 +992,18 @@ mod tests {
             matches!(d.mappers[2], crate::keycloak::Mapper::Complet(_)),
             "option inconnue : forme complète"
         );
-        assert_eq!(d.roles.unwrap().client, vec!["viewer", "all"]);
+        let roles = d.roles.unwrap();
+        assert_eq!(roles.noms(), vec!["viewer", "all"]);
+        // « all » porte une description et un rôle agrégé : forme détaillée ; « viewer » reste en forme simple
+        assert!(matches!(&roles.client[0], RoleDecl::Simple(_)));
+        match &roles.client[1] {
+            RoleDecl::Detail(x) => {
+                assert_eq!(x.description.as_deref(), Some("Tout"));
+                assert_eq!(x.agrege, vec![RoleAgrege::Meme("viewer".into())]);
+            }
+            autre => panic!("{autre:?}"),
+        }
+        assert!(violations_yamllint(&r.entree).is_empty(), "{}", r.entree);
         assert_eq!(
             d.urls.unwrap().hotes_supplementaires,
             vec!["alt.silvain.eu"]
@@ -916,7 +1026,7 @@ mod tests {
         assert!(
             txt.contains("authenticationFlowBindingOverrides")
                 && txt.contains("sensible")
-                && txt.contains("composites")
+                && txt.contains("agrège")
         );
         assert!(
             r.entree.contains("directAccessGrantsEnabled"),
