@@ -482,6 +482,7 @@ async fn reauthentification_confirmation_et_entrees() {
         json!({"cluster": "keycloak", "confirmation": "oui"}),
         json!({"cluster": "keycloak"}),
         json!({"cluster": "keycloak", "confirmation": "redemarrer", "uuid": "x"}),
+        json!({"cluster": "keycloak", "confirmation": "redemarrer", "groupes_optionnels": ["base"]}),
         json!({"cluster": "inconnu", "confirmation": "redemarrer"}),
     ] {
         let (s, v) = soumettre(&e, &e.admin_kc, "cluster-redemarrage", p).await;
@@ -678,4 +679,57 @@ async fn conflit_avec_traefik_en_409_en_conflit() {
     assert_eq!(s, StatusCode::ACCEPTED);
     e.traefik.notify_waiters();
     assert!(e.monde.commandes().is_empty());
+}
+
+#[tokio::test]
+async fn groupes_optionnels_exposes_par_l_api_et_valides_a_l_admission() {
+    // La définition déclare un groupe « base » (une base par membre) ; Keycloak seul n'en déclare aucun.
+    let d = KEYCLOAK
+        .replace(
+            "ressources:\n      - { stack: data2/keycloak/keycloak, role: service }",
+            "ressources:\n      - { stack: data2/keycloak/keycloak, role: service }\n      - { stack: data2/keycloak/database, role: donnees, groupe: base, impact: ecriture }",
+        )
+        .replace(
+            "ressources:\n      - { stack: project/keycloak/keycloak, role: service }",
+            "ressources:\n      - { stack: project/keycloak/keycloak, role: service }\n      - { stack: project/keycloak/database, role: donnees, groupe: base, impact: ecriture }",
+        )
+        .replace(
+            "membres:\n",
+            "groupes_optionnels:\n  base: { titre: Bases de données }\nmembres:\n",
+        );
+    let e = env(ModeEcriture::Ecriture, LONG, &d).await;
+    let (s, v) = envoyer(
+        &e.ui,
+        "GET",
+        "/api/clusters/keycloak",
+        (None, Some(&e.admin_kc)),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        v["definition"]["groupes_optionnels"]["base"]["titre"],
+        "Bases de données"
+    );
+    assert_eq!(
+        v["definition"]["membres"]["data2"]["ressources"][1]["groupe"],
+        "base"
+    );
+    // Un groupe inconnu est refusé avant la ligne d'exécution (422) ; un groupe déclaré est admis.
+    let (s, v) = soumettre(
+        &e,
+        &e.admin_kc,
+        "cluster-redemarrage",
+        redemarrer(json!({"groupes_optionnels": ["redis"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    let (s, v) = soumettre(
+        &e,
+        &e.admin_kc,
+        "cluster-redemarrage",
+        redemarrer(json!({"groupes_optionnels": ["base"], "apercu": true})),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {v}");
 }

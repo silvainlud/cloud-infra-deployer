@@ -50,7 +50,8 @@ impl ConfigCluster {
 pub struct Demande {
     pub cluster: String,
     pub membres: Vec<String>,
-    pub avec_optionnelles: bool,
+    /// Groupes optionnels inclus (clés de `groupes_optionnels`) ; vide : ressources de base seulement.
+    pub groupes_optionnels: Vec<String>,
     pub reprise_de: Option<String>,
     pub apercu: bool,
 }
@@ -70,10 +71,15 @@ impl Demande {
                         .collect()
                 })
                 .unwrap_or_default(),
-            avec_optionnelles: p
-                .get("avec_optionnelles")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            groupes_optionnels: p
+                .get("groupes_optionnels")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
             reprise_de: s("reprise_de"),
             apercu: p.get("apercu").and_then(Value::as_bool).unwrap_or(false),
         })
@@ -84,10 +90,22 @@ impl Demande {
 pub struct VueRessource {
     pub stack: String,
     pub role: String,
-    pub optionnelle: bool,
+    pub groupe: Option<String>,
     pub uuid: Option<String>,
     pub equipe: Option<String>,
     pub statut: String,
+}
+
+/// Groupe optionnel d'un cluster, pour l'étape de sélection de l'assistant.
+#[derive(Debug, Clone, Serialize)]
+pub struct VueGroupeOptionnel {
+    pub id: String,
+    pub titre: String,
+    pub description: Option<String>,
+    /// Stacks du groupe, par membre (`membre` → stacks).
+    pub ressources: BTreeMap<String, Vec<String>>,
+    /// Une ressource du groupe porte un impact : validation supplémentaire.
+    pub impact: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -123,7 +141,7 @@ pub struct VueCluster {
     pub membres: Vec<VueMembre>,
     pub ordre: Vec<String>,
     pub dependance_du_deployer: bool,
-    pub optionnelles: bool,
+    pub groupes_optionnels: Vec<VueGroupeOptionnel>,
     pub impact: bool,
     pub seuil_par_jour: u32,
     pub operations_24h: usize,
@@ -140,6 +158,8 @@ pub struct VueCluster {
 pub struct EnOperation {
     pub run_id: String,
     pub depuis: chrono::DateTime<chrono::Utc>,
+    /// Groupes optionnels inclus dans l'opération en cours.
+    pub groupes_optionnels: Vec<String>,
 }
 
 /// Échec du déroulement : étape, cause lisible, et ce qui a déjà été fait (pour le rapport).
@@ -273,7 +293,7 @@ impl ClusterService {
             vues.push(VueRessource {
                 stack: r.stack.clone(),
                 role: format!("{:?}", r.role).to_lowercase(),
-                optionnelle: r.optionnelle,
+                groupe: r.groupe.clone(),
                 uuid,
                 equipe,
                 statut: match &statut {
@@ -292,7 +312,7 @@ impl ClusterService {
                         .iter()
                         .filter(|r| match ressource {
                             Some(x) => &r.stack == x,
-                            None => !r.optionnelle,
+                            None => r.groupe.is_none(),
                         })
                         .map(|r| r.stack.as_str())
                         .collect();
@@ -390,12 +410,7 @@ impl ClusterService {
         let Some(def) = self.definition(&demande.cluster) else {
             return true;
         };
-        let impact = demande.avec_optionnelles
-            && def
-                .membres
-                .values()
-                .flat_map(|m| &m.ressources)
-                .any(|r| r.optionnelle && r.impact.is_some());
+        let impact = def.groupes_a_impact(&demande.groupes_optionnels);
         let n = self
             .operations_depuis(
                 &demande.cluster,
@@ -498,10 +513,29 @@ impl ClusterService {
                 .collect(),
             ordre: def.ordre.clone(),
             dependance_du_deployer: def.dependance_du_deployer,
-            optionnelles: def
-                .membres
-                .values()
-                .any(|m| m.ressources.iter().any(|r| r.optionnelle)),
+            groupes_optionnels: def
+                .groupes_optionnels
+                .iter()
+                .map(|(id, g)| VueGroupeOptionnel {
+                    id: id.clone(),
+                    titre: g.titre.clone(),
+                    description: g.description.clone(),
+                    ressources: def
+                        .membres
+                        .iter()
+                        .filter_map(|(m, x)| {
+                            let v: Vec<String> = x
+                                .ressources
+                                .iter()
+                                .filter(|r| r.groupe.as_deref() == Some(id.as_str()))
+                                .map(|r| r.stack.clone())
+                                .collect();
+                            (!v.is_empty()).then(|| (m.clone(), v))
+                        })
+                        .collect(),
+                    impact: def.groupes_a_impact(std::slice::from_ref(id)),
+                })
+                .collect(),
             impact: def
                 .membres
                 .values()
@@ -675,7 +709,7 @@ impl ClusterService {
                         })
                         .collect(),
                     result: json!({
-                        "cluster": d.cluster, "apercu": d.apercu,
+                        "cluster": d.cluster, "apercu": d.apercu, "groupes_optionnels": d.groupes_optionnels,
                         "membres": membres_json, "commit": commit, "duree_s": duree,
                     }),
                 }
@@ -702,7 +736,7 @@ impl ClusterService {
                         format!("{} : {} — {etat}", e.etape, e.cause),
                     )],
                     result: json!({
-                        "cluster": d.cluster, "apercu": d.apercu,
+                        "cluster": d.cluster, "apercu": d.apercu, "groupes_optionnels": d.groupes_optionnels,
                         "membres": membres_json, "duree_s": duree, "echec": {"etape": e.etape, "cause": e.cause},
                     }),
                 }
@@ -822,6 +856,7 @@ impl ClusterService {
                 EnOperation {
                     run_id: ctx.run_id(),
                     depuis: self.clock.now(),
+                    groupes_optionnels: d.groupes_optionnels.clone(),
                 },
             );
         }
@@ -917,7 +952,7 @@ impl ClusterService {
                     .iter()
                     .map(|(k, v)| (k.clone(), v.uuid.clone()))
                     .collect();
-                let plan = planifier(&def, &selection_pour_plan(&def, &selection), d.avec_optionnelles, &avant, &uuids)
+                let plan = planifier(&def, &selection_pour_plan(&def, &selection), &d.groupes_optionnels, &avant, &uuids)
                     .map_err(|r| AppError::Other(r.to_string()))?;
                 if !avant.groupe_mesure() {
                     avert.push("convergence non mesurée : la définition n'a pas de contrôle de groupe".into());
@@ -948,8 +983,13 @@ impl ClusterService {
                     }
                 }
                 let detail = format!(
-                    "plan : {}{}",
+                    "plan : {}{}{}",
                     plan.membres().join(" → "),
+                    if plan.groupes().is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ; groupes optionnels : {}", plan.groupes().join(", "))
+                    },
                     if plan.reparation() { " (réparation)" } else { "" }
                 );
                 let mut o = StepOutcome::ok(detail);
@@ -992,10 +1032,10 @@ impl ClusterService {
             format!(
                 "redemarrer {}{}{}",
                 plan.membres().join(", "),
-                if d.avec_optionnelles {
-                    ", avec optionnelles"
+                if d.groupes_optionnels.is_empty() {
+                    String::new()
                 } else {
-                    ""
+                    format!(", groupes optionnels : {}", d.groupes_optionnels.join(", "))
                 },
                 d.reprise_de
                     .as_deref()

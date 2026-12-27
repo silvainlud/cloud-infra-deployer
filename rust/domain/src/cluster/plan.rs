@@ -123,7 +123,10 @@ pub enum RefusPlan {
     TropIndisponibles {
         max: usize,
     },
-    OptionnellesSansRessource,
+    /// Un groupe optionnel demandé n'est pas déclaré par la définition.
+    GroupeInconnu(String),
+    /// Un groupe optionnel demandé n'a aucune ressource chez les membres sélectionnés.
+    GroupeSansRessource(String),
 }
 
 impl std::fmt::Display for RefusPlan {
@@ -144,7 +147,8 @@ impl std::fmt::Display for RefusPlan {
             ),
             Self::DernierMembreSain(m) => write!(f, "le membre {m} est le dernier membre sain : il n'est jamais touché pour en réparer un autre"),
             Self::TropIndisponibles { max } => write!(f, "plus de {max} membre(s) hors service en même temps : refusé"),
-            Self::OptionnellesSansRessource => write!(f, "aucune ressource optionnelle dans ce cluster"),
+            Self::GroupeInconnu(g) => write!(f, "groupe optionnel inconnu : {g}"),
+            Self::GroupeSansRessource(g) => write!(f, "le groupe optionnel {g} n'a aucune ressource chez les membres sélectionnés"),
         }
     }
 }
@@ -155,7 +159,8 @@ pub struct RessourcePlanifiee {
     /// Uuid Coolify résolu par la liaison `.coolify.yaml` (jamais saisi).
     pub uuid: String,
     pub role: Role,
-    pub optionnelle: bool,
+    /// Groupe optionnel d'où vient la ressource (`None` : ressource de base).
+    pub groupe: Option<String>,
     pub impact: Option<Impact>,
 }
 
@@ -172,6 +177,7 @@ pub struct ActionMembre {
 pub struct PlanRedemarrage {
     cluster: String,
     actions: Vec<ActionMembre>,
+    groupes: Vec<String>,
     reparation: bool,
     impact: bool,
 }
@@ -182,6 +188,10 @@ impl PlanRedemarrage {
     }
     pub fn actions(&self) -> &[ActionMembre] {
         &self.actions
+    }
+    /// Groupes optionnels inclus dans l'opération (vide : ressources de base seulement).
+    pub fn groupes(&self) -> &[String] {
+        &self.groupes
     }
     pub fn reparation(&self) -> bool {
         self.reparation
@@ -205,7 +215,7 @@ impl PlanRedemarrage {
 pub fn planifier(
     def: &Cluster,
     selection: &[String],
-    avec_optionnelles: bool,
+    groupes: &[String],
     etat: &EtatCluster,
     uuids: &BTreeMap<String, String>,
 ) -> Result<PlanRedemarrage, RefusPlan> {
@@ -214,13 +224,10 @@ pub fn planifier(
             return Err(RefusPlan::MembreInconnu(s.clone()));
         }
     }
-    if avec_optionnelles
-        && !def
-            .membres
-            .values()
-            .any(|m| m.ressources.iter().any(|r| r.optionnelle))
-    {
-        return Err(RefusPlan::OptionnellesSansRessource);
+    for g in groupes {
+        if !def.groupes_optionnels.contains_key(g) {
+            return Err(RefusPlan::GroupeInconnu(g.clone()));
+        }
     }
     let ordre: Vec<&String> = def
         .ordre()
@@ -279,12 +286,12 @@ pub fn planifier(
     for id in ordre {
         let m = &def.membres[id];
         // Ressources de service d'abord, puis les optionnelles retenues, chacune dans l'ordre du fichier.
-        let (opt, svc): (Vec<_>, Vec<_>) = m.ressources.iter().partition(|r| r.optionnelle);
+        let (opt, svc): (Vec<_>, Vec<_>) = m.ressources.iter().partition(|r| r.groupe.is_some());
         let mut res = vec![];
-        for r in svc
-            .into_iter()
-            .chain(opt.into_iter().filter(|_| avec_optionnelles))
-        {
+        for r in svc.into_iter().chain(
+            opt.into_iter()
+                .filter(|r| r.groupe.as_ref().is_some_and(|g| groupes.contains(g))),
+        ) {
             let uuid = uuids
                 .get(&r.stack)
                 .cloned()
@@ -296,7 +303,7 @@ pub fn planifier(
                 stack: r.stack.clone(),
                 uuid,
                 role: r.role,
-                optionnelle: r.optionnelle,
+                groupe: r.groupe.clone(),
                 impact: r.impact,
             });
         }
@@ -306,9 +313,19 @@ pub fn planifier(
             ressources: res,
         });
     }
+    for g in groupes {
+        if !actions
+            .iter()
+            .flat_map(|a| &a.ressources)
+            .any(|r| r.groupe.as_ref() == Some(g))
+        {
+            return Err(RefusPlan::GroupeSansRessource(g.clone()));
+        }
+    }
     Ok(PlanRedemarrage {
         cluster: def.cluster.clone(),
         actions,
+        groupes: groupes.to_vec(),
         reparation,
         impact,
     })

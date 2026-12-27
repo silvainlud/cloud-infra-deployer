@@ -6,14 +6,15 @@ export type EtatGlobalCluster = "complet" | "degrade" | "enoperation" | "inconnu
 export type EtatControle = { etat: "ok" } | { etat: "ko" | "inconnu"; cause: string };
 export type ControleEvalue = { libelle: string } & EtatControle;
 export interface EtatMembreCluster { controles: ControleEvalue[]; groupe: ControleEvalue | null; version: string | null; commit: string | null }
-export interface RessourceMembre { stack: string; role: string; optionnelle: boolean; uuid: string | null; equipe: string | null; statut: string }
+export interface RessourceMembre { stack: string; role: string; groupe: string | null; uuid: string | null; equipe: string | null; statut: string }
 export interface MembreCluster { id: string; titre: string; sain: boolean; injoignable: boolean; etat: EtatMembreCluster; ressources: RessourceMembre[] }
-export interface EnOperationCluster { run_id: string; depuis: string }
+export interface EnOperationCluster { run_id: string; depuis: string; groupes_optionnels: string[] }
+export interface GroupeOptionnelCluster { id: string; titre: string; description: string | null; ressources: Record<string, string[]>; impact: boolean }
 export interface DerniereOperationCluster { run_id: string; statut: string; acteur: string; debut: string; resume: string }
 export interface VueCluster {
   cluster: string; titre: string; mode_ecriture: ModeEcritureCluster; etat: EtatGlobalCluster; complet: boolean; lu_a: string;
   taille_groupe: number | null; groupe_mesure: boolean; membres: MembreCluster[]; ordre: string[];
-  dependance_du_deployer: boolean; optionnelles: boolean; impact: boolean; seuil_par_jour: number; operations_24h: number;
+  dependance_du_deployer: boolean; groupes_optionnels: GroupeOptionnelCluster[]; impact: boolean; seuil_par_jour: number; operations_24h: number;
   en_operation: EnOperationCluster | null; derniere_operation: DerniereOperationCluster | null; alerte: string | null;
   retard_deploiement: boolean | null; versions: string[];
 }
@@ -26,7 +27,8 @@ export interface OperationCluster { id: string; statut: string; apercu: boolean;
 export interface DefinitionCluster {
   cluster: string; titre: string; strategie: string; max_indisponibles: number; dependance_du_deployer: boolean;
   droits: { lancer: string[] }; exclusions: unknown[]; ordre: string[];
-  membres: Record<string, { titre: string; hote?: string | null; ressources: unknown; controles: string[] }>; groupe: string | null;
+  groupes_optionnels: Record<string, { titre: string; description?: string | null }>;
+  membres: Record<string, { titre: string; hote?: string | null; ressources: { stack: string; role: string; groupe?: string | null; impact?: string | null }[]; controles: string[] }>; groupe: string | null;
 }
 export interface VerificationSurveillance { at: string; ok: boolean; etat: EtatGlobalCluster; resume: string; causes: string[]; ignoree: boolean }
 export interface SurveillanceCluster {

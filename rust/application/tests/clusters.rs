@@ -23,9 +23,12 @@ titre: Grappe de test
 max_indisponibles: 1
 droits: { lancer: [deployer-admins] }
 exclusions: [grappe]
+groupes_optionnels:
+  database: { titre: Base de données, description: La base du membre a }
+  redis: { titre: Cache Redis }
 membres:
-  a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/a/web, role: service }, { stack: srv/a/db, role: donnees, optionnelle: true, impact: ecriture } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.1:80/" } ] }
-  b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/b/web, role: service } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.2:80/" } ] }
+  a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/a/web, role: service }, { stack: srv/a/db, role: donnees, groupe: database, impact: ecriture } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.1:80/" } ] }
+  b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/b/web, role: service }, { stack: srv/b/redis, role: donnees, groupe: redis } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.2:80/" } ] }
   c: { titre: C, hote: 100.64.0.3, ressources: [ { stack: srv/c/web, role: service } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.3:80/" } ] }
 ordre: [c, b, a]
 groupe: { controle: { type: metrique, url: "http://{hote}:9/metrics", nom: taille, valeur: taille_groupe } }
@@ -87,6 +90,7 @@ fn env(defs: Vec<Cluster>, mode: ModeEcriture, extra: Vec<Arc<dyn Pipeline>>) ->
         (KC_PROJECT, "100.64.0.12"),
         ("u-srv/a/web", "100.64.0.1"),
         ("u-srv/a/db", "100.64.0.11"),
+        ("u-srv/b/redis", "100.64.0.21"),
         ("u-srv/b/web", "100.64.0.2"),
         ("u-srv/c/web", "100.64.0.3"),
     ] {
@@ -98,7 +102,7 @@ fn env(defs: Vec<Cluster>, mode: ModeEcriture, extra: Vec<Arc<dyn Pipeline>>) ->
             } else {
                 "grappe"
             },
-            u != "u-srv/a/db",
+            u != "u-srv/a/db" && u != "u-srv/b/redis",
         );
     }
     let depot = Arc::new(FakeDepotClusters::new(defs));
@@ -264,11 +268,25 @@ async fn redemarrage_trois_membres_dans_l_ordre_unique_de_la_definition() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn optionnelles_apres_les_ressources_de_service() {
+async fn groupes_optionnels_exclus_par_defaut_et_inclus_a_la_demande() {
+    // Par défaut : aucune ressource de groupe n'est touchée.
     let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
-    let r = lancer(&e, params("grappe", json!({"avec_optionnelles": true}))).await;
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    assert!(!actions(&e)
+        .iter()
+        .any(|x| x.contains("/db") || x.contains("redis")));
+    assert_eq!(r.report.unwrap().result["groupes_optionnels"], json!([]));
+    // Un groupe : ses ressources seulement, après les ressources de service du même membre.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let r = lancer(
+        &e,
+        params("grappe", json!({"groupes_optionnels": ["database"]})),
+    )
+    .await;
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
     let a = actions(&e);
+    assert!(!a.iter().any(|x| x.contains("redis")), "{a:?}");
     let (web, db) = (
         a.iter()
             .position(|x| x == "u-srv/a/web:redemarrer")
@@ -276,10 +294,67 @@ async fn optionnelles_apres_les_ressources_de_service() {
         a.iter().position(|x| x == "u-srv/a/db:redemarrer").unwrap(),
     );
     assert!(web < db);
-    // Sans l'option, la base n'est jamais touchée.
-    let e2 = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
-    lancer(&e2, params("grappe", json!({}))).await;
-    assert!(!actions(&e2).iter().any(|x| x.contains("/db")));
+    assert_eq!(
+        r.report.unwrap().result["groupes_optionnels"],
+        json!(["database"])
+    );
+    // L'audit consigne les groupes inclus.
+    let audit: Vec<String> = e
+        .audit
+        .dernieres(50)
+        .unwrap()
+        .iter()
+        .map(|x| x.entree.diff_redige.clone())
+        .collect();
+    assert!(
+        audit
+            .iter()
+            .any(|d| d.contains("groupes optionnels : database")),
+        "{audit:?}"
+    );
+    // Les deux groupes.
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let r = lancer(
+        &e,
+        params(
+            "grappe",
+            json!({"groupes_optionnels": ["database", "redis"]}),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    let a = actions(&e);
+    assert!(a.contains(&"u-srv/a/db:redemarrer".to_string()));
+    assert!(a.contains(&"u-srv/b/redis:redemarrer".to_string()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn apercu_avec_groupe_liste_ses_ressources_sans_ecrire() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let r = lancer(
+        &e,
+        params(
+            "grappe",
+            json!({"apercu": true, "groupes_optionnels": ["redis"]}),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    let res = r.report.unwrap().result;
+    let b = res["membres"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "b")
+        .unwrap()
+        .clone();
+    assert_eq!(b["stacks"], json!(["srv/b/web", "srv/b/redis"]));
+    assert!(res["membres"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["impact"].is_null()));
+    assert!(actions(&e).is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -620,8 +695,16 @@ async fn entrees_validees_avant_la_ligne_d_execution() {
             "membres",
         ),
         (
+            json!({"cluster": "keycloak", "groupes_optionnels": ["base"], "confirmation": "redemarrer"}),
+            "groupe base inconnu",
+        ),
+        (
+            json!({"cluster": "keycloak", "groupes_optionnels": "base", "confirmation": "redemarrer"}),
+            "groupes_optionnels",
+        ),
+        (
             json!({"cluster": "keycloak", "avec_optionnelles": true, "confirmation": "redemarrer"}),
-            "optionnelle",
+            "entrée inconnue",
         ),
         (
             json!({"cluster": "keycloak", "confirmation": "redemarrer", "uuid": "x"}),
@@ -740,8 +823,13 @@ async fn seuil_quotidien_et_confirmation_forte() {
     // Une ressource à impact incluse l'exige toujours.
     let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
     charger(&e).await;
-    let d = Demande::depuis(&json!({"cluster": "grappe", "avec_optionnelles": true})).unwrap();
+    let d =
+        Demande::depuis(&json!({"cluster": "grappe", "groupes_optionnels": ["database"]})).unwrap();
     assert!(e.svc.confirmation_forte_requise(&d).await);
+    // Un groupe sans impact (cache) ou aucun groupe ne l'exige pas.
+    let d =
+        Demande::depuis(&json!({"cluster": "grappe", "groupes_optionnels": ["redis"]})).unwrap();
+    assert!(!e.svc.confirmation_forte_requise(&d).await);
     assert_eq!(e.store.0.lock().unwrap().len(), 0);
 }
 

@@ -329,6 +329,7 @@ fn resume_definition(c: &Cluster) -> Value {
             "ressources": m.ressources,
             "controles": m.controles.iter().map(|x| x.libelle()).collect::<Vec<_>>(),
         }))).collect::<BTreeMap<_, _>>(),
+        "groupes_optionnels": c.groupes_optionnels,
         "groupe": c.groupe.as_ref().map(|g| g.controle.libelle()),
         "delais": c.delais, "seuils": c.seuils,
         "compatibilite": c.compatibilite,

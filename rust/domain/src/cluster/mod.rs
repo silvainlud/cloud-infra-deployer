@@ -5,8 +5,8 @@ mod plan;
 
 pub use definition::{
     avec_hote, hote_sonde_admis, nom_valide, url_sonde_valide, Cluster, Compatibilite, Controle,
-    Delais, Droits, Groupe, Impact, JsonAttendu, Membre, Ressource, Role, Seuils, Surveillance,
-    OPERATIONS_PAR_JOUR_MAX,
+    Delais, Droits, Groupe, GroupeOptionnel, Impact, JsonAttendu, Membre, Ressource, Role, Seuils,
+    Surveillance, OPERATIONS_PAR_JOUR_MAX,
 };
 pub use plan::{
     cle_exclusion, conflits_du_cluster, en_conflit, familles_de, planifier, ActionMembre,

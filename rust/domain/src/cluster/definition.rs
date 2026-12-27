@@ -28,10 +28,20 @@ pub struct Ressource {
     /// `serveur/stack[/sous-stack]`, résolue en uuid par les `.coolify.yaml` ; jamais d'uuid dans la définition.
     pub stack: String,
     pub role: Role,
+    /// Groupe optionnel (clé de `groupes_optionnels`) : la ressource n'est touchée que si l'opérateur inclut ce groupe. Absent : toujours touchée.
     #[serde(default)]
-    pub optionnelle: bool,
+    pub groupe: Option<String>,
     #[serde(default)]
     pub impact: Option<Impact>,
+}
+
+/// Groupe de ressources optionnelles (une base de données, un cache…) : exclu par défaut, inclus explicitement depuis l'interface du deployer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupeOptionnel {
+    pub titre: String,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 /// Contrôle typé (liste fermée, §7) ; GET seulement.
@@ -228,6 +238,9 @@ pub struct Cluster {
     #[serde(default)]
     pub exclusions: Vec<String>,
     pub membres: BTreeMap<String, Membre>,
+    /// Groupes optionnels nommés : leurs ressources (champ `groupe` des ressources) sont exclues par défaut.
+    #[serde(default)]
+    pub groupes_optionnels: BTreeMap<String, GroupeOptionnel>,
     /// Ordre unique des membres : une seule action (redémarrer), donc un seul ordre.
     pub ordre: Vec<String>,
     #[serde(default)]
@@ -433,6 +446,37 @@ impl Cluster {
                 p.push(format!("exclusions : famille non admise ({e})"));
             }
         }
+        for (g, d) in &self.groupes_optionnels {
+            if !identifiant_valide(g) {
+                p.push(format!("groupes_optionnels.{g} : identifiant non admis"));
+            }
+            if d.titre.trim().is_empty()
+                || d.titre.chars().count() > 80
+                || d.titre.chars().any(|c| c.is_control())
+            {
+                p.push(format!(
+                    "groupes_optionnels.{g}.titre : libellé requis (80 caractères au plus, sans caractère de contrôle)"
+                ));
+            }
+            if d.description
+                .as_deref()
+                .is_some_and(|t| t.chars().count() > 300 || t.chars().any(|c| c.is_control()))
+            {
+                p.push(format!(
+                    "groupes_optionnels.{g}.description : 300 caractères au plus, sans caractère de contrôle"
+                ));
+            }
+            if !self
+                .membres
+                .values()
+                .flat_map(|m| &m.ressources)
+                .any(|r| r.groupe.as_deref() == Some(g.as_str()))
+            {
+                p.push(format!(
+                    "groupes_optionnels.{g} : aucune ressource n'y appartient (groupe vide)"
+                ));
+            }
+        }
         let mut stacks = BTreeSet::new();
         for (id, m) in &self.membres {
             if !identifiant_valide(id) {
@@ -443,9 +487,9 @@ impl Cluster {
             }
             if m.ressources.is_empty() {
                 p.push(format!("membres.{id} : au moins une ressource"));
-            } else if m.ressources.iter().all(|r| r.optionnelle) {
+            } else if m.ressources.iter().all(|r| r.groupe.is_some()) {
                 p.push(format!(
-                    "membres.{id} : au moins une ressource non optionnelle"
+                    "membres.{id} : au moins une ressource hors groupe optionnel"
                 ));
             }
             if let Some(h) = &m.hote {
@@ -465,11 +509,16 @@ impl Cluster {
                         r.stack
                     ));
                 }
-                if r.impact.is_some() && !r.optionnelle {
-                    p.push(format!(
-                        "membres.{id} : {} déclare un impact sans être optionnelle (une ressource à impact ne se touche jamais par défaut)",
+                match &r.groupe {
+                    None if r.impact.is_some() => p.push(format!(
+                        "membres.{id} : {} déclare un impact sans groupe optionnel (une ressource à impact ne se touche jamais par défaut)",
                         r.stack
-                    ));
+                    )),
+                    Some(g) if !self.groupes_optionnels.contains_key(g) => p.push(format!(
+                        "membres.{id} : {} : groupe optionnel inconnu ({g}) ; à déclarer dans `groupes_optionnels`",
+                        r.stack
+                    )),
+                    _ => {}
                 }
             }
             for c in &m.controles {
@@ -575,6 +624,16 @@ impl Cluster {
                 }
             }
         }
+    }
+
+    /// Une ressource d'un groupe optionnel porte-t-elle un impact (écriture ou service coupé) ?
+    pub fn groupes_a_impact(&self, groupes: &[String]) -> bool {
+        self.membres.values().flat_map(|m| &m.ressources).any(|r| {
+            r.impact.is_some()
+                && r.groupe
+                    .as_deref()
+                    .is_some_and(|g| groupes.iter().any(|x| x == g))
+        })
     }
 
     pub fn ordre(&self) -> &[String] {

@@ -123,10 +123,10 @@ impl ClusterRestartPipeline {
                 "Restreint à certains membres (réparation) ; tous par défaut.",
             ),
             InputSpec::new(
-                "avec_optionnelles",
-                "boolean",
+                "groupes_optionnels",
+                "array",
                 false,
-                "Inclut les ressources optionnelles (peut couper une fonction du cluster).",
+                "Groupes de ressources optionnels à inclure (clés de `groupes_optionnels` de la définition) ; aucun par défaut.",
             ),
             InputSpec::new(
                 "reprise_de",
@@ -183,13 +183,10 @@ impl Pipeline for ClusterRestartPipeline {
         let nom = p.get("cluster").and_then(Value::as_str).unwrap_or_default();
         match self.service.definition(nom) {
             Some(def) => {
-                let impact = p.get("avec_optionnelles").and_then(Value::as_bool) == Some(true)
-                    && def
-                        .membres
-                        .values()
-                        .flat_map(|m| &m.ressources)
-                        .any(|r| r.optionnelle && r.impact.is_some());
-                conflits_du_cluster(&def, impact)
+                let groupes = Demande::depuis(p)
+                    .map(|d| d.groupes_optionnels)
+                    .unwrap_or_default();
+                conflits_du_cluster(&def, def.groupes_a_impact(&groupes))
             }
             // Définition inconnue (la validation la refuse avant) : conflits les plus larges.
             None => vec!["traefik-*".into(), "sauvegardes-sync".into()],
@@ -213,15 +210,10 @@ impl Pipeline for ClusterRestartPipeline {
                         pb.push(format!("membres : {m} inconnu"));
                     }
                 }
-                if d.avec_optionnelles
-                    && !def
-                        .membres
-                        .values()
-                        .any(|m| m.ressources.iter().any(|r| r.optionnelle))
-                {
-                    pb.push(
-                        "avec_optionnelles : ce cluster n'a aucune ressource optionnelle".into(),
-                    );
+                for g in &d.groupes_optionnels {
+                    if !def.groupes_optionnels.contains_key(g) {
+                        pb.push(format!("groupes_optionnels : groupe {g} inconnu"));
+                    }
                 }
             }
         }
@@ -270,19 +262,27 @@ impl Pipeline for ClusterRestartPipeline {
     }
 }
 
+/// Entrées de type liste de noms, validées à part (le contrôle générique ne connaît que les scalaires).
+const LISTES: [(&str, &str); 2] = [
+    ("membres", "liste de noms de membres attendue"),
+    (
+        "groupes_optionnels",
+        "liste de noms de groupes optionnels attendue",
+    ),
+];
+
 fn validate_inputs_cluster(p: &Value) -> Result<Value, Vec<String>> {
-    // `membres` est un tableau : le contrôle générique ne connaît que les scalaires, on le valide à part.
     let mut copie = p.clone();
-    let mut membres: Option<Value> = None;
+    let mut listes: Vec<(&str, &str, Value)> = vec![];
     if let Some(o) = copie.as_object_mut() {
-        if let Some(m) = o.remove("membres") {
-            if !m.is_null() {
-                membres = Some(m);
+        for (nom, msg) in LISTES {
+            if let Some(m) = o.remove(nom) {
+                if !m.is_null() {
+                    listes.push((nom, msg, m));
+                }
             }
         }
-    }
-    // Compatibilité : l'ancien champ `mode` (redemarrer ou redeployer) est ignoré, il n'y a plus qu'une action.
-    if let Some(o) = copie.as_object_mut() {
+        // Compatibilité : l'ancien champ `mode` (redemarrer ou redeployer) est ignoré, il n'y a plus qu'une action.
         if matches!(
             o.get("mode").and_then(Value::as_str),
             Some("redemarrer" | "redeployer")
@@ -291,19 +291,19 @@ fn validate_inputs_cluster(p: &Value) -> Result<Value, Vec<String>> {
         }
     }
     let mut spec = ClusterRestartPipeline::inputs();
-    spec.retain(|i| i.name != "membres");
+    spec.retain(|i| !LISTES.iter().any(|(n, _)| *n == i.name));
     let mut v = validate_inputs(&spec, &copie)?;
-    if let Some(m) = membres {
+    for (nom, msg, m) in listes {
         let ok = m
             .as_array()
             .is_some_and(|a| a.len() <= 20 && a.iter().all(|x| x.as_str().is_some_and(nom_valide)));
         if !ok {
-            return Err(vec!["membres : liste de noms de membres attendue".into()]);
+            return Err(vec![format!("{nom} : {msg}")]);
         }
         if v.is_null() {
             v = json!({});
         }
-        v["membres"] = m;
+        v[nom] = m;
     }
     Ok(v)
 }

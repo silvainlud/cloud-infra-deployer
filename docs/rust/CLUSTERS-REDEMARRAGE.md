@@ -78,7 +78,7 @@ Plancher du deployer (non modifiable par une définition) :
 |---|---|---|---|
 | `cluster` | string | oui | nom d'une définition connue (sinon 422) |
 | `membres` | array de string | non (tous) | restreint à certains membres (réparation, §7.4) |
-| `avec_optionnelles` | boolean | non (`false`) | inclut les ressources marquées optionnelles (§6.3) |
+| `groupes_optionnels` | array | non (`[]`) | clés des groupes optionnels à inclure (§6.3) ; aucun par défaut |
 | `reprise_de` | string | non | tâche `interrupted`/`failed` dont on saute les membres terminés (§8.3) |
 | `confirmation` | string | oui | mot à retaper |
 | `confirmation_forte` | boolean | non | exigée au-delà des seuils |
@@ -113,9 +113,11 @@ membres:                               # l'ordre n'est PAS ici : il vient de `or
     titre: <libellé>
     ressources:                        # ressources Coolify du membre, dans l'ordre d'action
       - { stack: <serveur/stack>, role: service }
-      - { stack: <serveur/stack>, role: donnees, optionnelle: true, impact: ecriture }
+      - { stack: <serveur/stack>, role: donnees, groupe: <groupe optionnel>, impact: ecriture }
     controles: [<contrôle>, …]         # états à obtenir, par type (§7)
 ordre: [<id>, …]                       # ordre unique des membres, complet
+groupes_optionnels:                    # facultatif : groupes de ressources exclus par défaut (§6.3)
+  <groupe>: { titre: <libellé>, description: <texte court> }
 
 groupe:                                # convergence du cluster (quorum, §7.3)
   controle: <contrôle>                 # évalué sur CHAQUE membre
@@ -125,11 +127,24 @@ surveillance: { intervalle_min: 15, duree_min: 120 } # facultatif : valeurs par 
 compatibilite: { type: version, source: …, regle: meme_mineure }   # facultatif (§7.5)
 ```
 
-### 6.3 Ressources optionnelles et « impact »
+### 6.3 Groupes optionnels et « impact »
 
-Une ressource `optionnelle` n'est touchée que si `avec_optionnelles: true`. `impact: ecriture` (ou `service`) déclare qu'agir dessus **coupe une
-fonction du cluster** (ex. la base primaire coupe les écritures) : l'assistant l'affiche, et la validation supplémentaire (§4) devient obligatoire. Les
-ressources `optionnelle` sont traitées **après** les ressources `service` d'un même membre, dans l'ordre du fichier.
+Une définition peut déclarer des **groupes optionnels** nommés (`groupes_optionnels`), par exemple `database` (les bases de données des membres) ou
+`redis`. Une ressource qui porte `groupe: <nom>` appartient à ce groupe (un seul groupe par ressource). **Par défaut, aucune ressource de groupe n'est
+touchée** : l'opérateur choisit, à chaque opération manuelle, les groupes à inclure (entrée `groupes_optionnels`, étape « Groupes optionnels » de
+l'assistant, §13). Les ressources des groupes inclus sont traitées **après** les ressources de base d'un même membre, dans l'ordre du fichier.
+
+Validation de la définition : clé de groupe admise et titre requis ; chaque `groupe` d'une ressource est déclaré ; un groupe déclaré a au moins une
+ressource ; chaque membre garde au moins une ressource hors groupe ; une stack n'apparaît qu'une fois (donc dans au plus un groupe). Le plan refuse un groupe
+inconnu, ou sans ressource chez les membres sélectionnés (réparation d'un seul membre). Les groupes n'agissent pas sur les familles d'exclusion ni sur
+`ordre` : les ressources restent celles du même membre, au même moment.
+
+`impact: ecriture` (ou `service`), permis seulement sur une ressource de groupe, déclare qu'agir dessus **coupe une fonction du cluster** (ex. la base
+primaire coupe les écritures) : l'assistant l'affiche, et la validation supplémentaire (§4) devient obligatoire dès qu'un groupe à impact est inclus.
+
+Seule l'interface du deployer les propose : la pipeline n'est pas exposée à GitHub, et aucune GitHub Action ne passe de groupes (elles les excluraient
+toujours). Le groupe est consigné dans l'audit (« groupes optionnels : … »), le résultat de la tâche (`groupes_optionnels`), le bandeau « opération en
+cours » de la page du cluster, et repris par « Reprendre ».
 
 ## 7. Contrôles : types prédéfinis
 
@@ -229,7 +244,7 @@ Mécanismes existants : `Pipeline::concurrency_key` (409 `deja_en_cours`), verro
   **ou** si la nouvelle est dans la liste d'une tâche en cours (lecture des deux sens, pour ne pas modifier les pipelines Traefik et sauvegardes). Le message
   nomme la tâche en cause (lien `/runs/<id>`, ancienneté), comme le 409 des déploiements.
 - Conflits **par défaut** de `cluster-redemarrage` : `traefik-*` (le répartiteur peut envoyer du trafic vers un membre en redémarrage) ; et
-  `sauvegardes-synchronisation` **seulement** si des ressources optionnelles « à impact » sont incluses.
+  `sauvegardes-synchronisation` **seulement** si un groupe optionnel « à impact » est inclus.
 - **Autorisées** : `depot-synchronisation`, `crons-synchronisation`, `verification-coherence`, `deploiement*` (sans lien : les ressources de cluster ne sont
   pas dans `ressources.yaml`), toutes les lectures.
 - **Interruption manuelle** d'une tâche bloquée : bouton existant de la page d'une exécution ; `Pipeline::on_finished` libère clé et familles.
@@ -307,12 +322,12 @@ icônes des ressources, `PageHero`, classes `ui-*`, thème sombre.
 - **Page « Clusters »** (`/clusters`, section de la navbar) : **une carte par cluster** (nom, état global complet/dégradé/en opération, taille du groupe,
   dernière opération et son résultat avec lien, bandeau d'opération en cours).
 - **Page d'un cluster** (`/clusters/<nom>`, fil d'Ariane Accueil > Clusters > <titre>) : carte du cluster (convergence, versions, commits déployés, liens
-  Coolify), **une carte par membre** (icône de ressource, état de chaque contrôle, liens Coolify), boutons « Redémarrer » / « Redéployer » désactivés avec
+  Coolify), **une carte par membre** (icône de ressource, état de chaque contrôle, liens Coolify), bouton « Redémarrer » désactivé avec
   explication (mode `lecture`, cluster incomplet → « Réparer le membre <x> », conflit en cours). Pour Keycloak, la page est aussi accessible depuis la
   section Keycloak de la navbar.
-- **Assistant** (`/clusters/<nom>/redemarrage`, pleine page) : 1. *Choix* (membres, ressources optionnelles avec leur avertissement d'impact) ;
-  2. *Vérifications préalables* (aperçu en cartes vert/orange/rouge) ; 3. *Récapitulatif* (ordre, durée estimée, impact attendu, second écran de validation
-  supplémentaire si requis) ; 4. *Confirmation* (mot à retaper, « Se reconnecter » si la session n'est plus récente). Le lancement ouvre la page de la tâche.
+- **Assistant** (`/clusters/<nom>/redemarrage`, pleine page) : 1. *Choix* (membres) ; 2. *Groupes optionnels* (étape pleine page, seulement si la définition en déclare : une carte par groupe avec ses ressources et son
+  avertissement d'impact, tout exclu par défaut) ; 3. *Vérifications préalables* (aperçu en cartes vert/orange/rouge) ; 4. *Récapitulatif* (groupes inclus, ordre, durée estimée, impact attendu, second écran de validation
+  supplémentaire si requis) ; 5. *Confirmation* (mot à retaper, « Se reconnecter » si la session n'est plus récente). Le lancement ouvre la page de la tâche.
 - **Page de la tâche** : onglets existants **Synthèse** (carte par membre et par phase), **Flow** (React Flow : membres dans l'ordre, état en direct) et
   **Logs** ; bouton « Reprendre » sur une tâche `failed`/`interrupted`.
 - **Tableau de bord** : carte « Clusters » (un état par cluster) et alerte C4.
@@ -336,22 +351,22 @@ icônes des ressources, `PageHero`, classes `ui-*`, thème sombre.
 Tout s'écrit sur doublures d'abord ; rien n'est vérifié contre le vrai Coolify ni les vrais membres avant le mode `ecriture`.
 
 - **Domaine** : validation de la définition (champs inconnus, membre sans ressource, `ordre` incomplet ou avec un membre inconnu, `max_indisponibles` hors
-  bornes, URL de sonde hors plage, durcissement/assouplissement des droits) ; `plan()` (cluster incomplet refusé, réparation, ressources optionnelles à la
+  bornes, URL de sonde hors plage, durcissement/assouplissement des droits) ; `plan()` (cluster incomplet refusé, réparation, groupes optionnels à la
   fin du membre, compatibilité de version) ; définitions **de deux clusters différents** (Keycloak et un faux cluster à trois membres) validées par la même
   suite, pour **prouver la généricité**.
 - **Application** (`FakeCoolifyCluster` scriptée, `FakeControles` à scénarios horodatés, horloge simulée) : déroulement nominal dans les deux modes, avec et
-  sans optionnelles, avec **2 et 3 membres** ; **invariant : jamais plus de `max_indisponibles` membres non sains à un instant** (intervalles enregistrés,
+  sans groupe optionnel, avec **2 et 3 membres** ; **invariant : jamais plus de `max_indisponibles` membres non sains à un instant** (intervalles enregistrés,
   test de propriété sur latences aléatoires) ; échecs à chaque phase (restart refusé, déploiement `failed`, jamais sain, contrôle qui oscille, groupe qui ne
   converge pas, sonde injoignable distinguée de membre malade) ; une relance puis arrêt, **membre suivant jamais appelé après un échec** ; délai total ;
   interruption à chaque point puis reprise ; commits différents entre membres ; file Coolify non vide ; « Automatic Deploy » actif ; convergence non mesurée ;
-  conflits dans les deux sens (famille `keycloak`, `traefik-*`, `sauvegardes-synchronisation` avec et sans optionnelles).
+  conflits dans les deux sens (famille `keycloak`, `traefik-*`, `sauvegardes-synchronisation` avec et sans groupe à impact).
 - **Adaptateurs** : `HttpCoolifyCluster` et `HttpControles` contre un faux serveur HTTP (méthode des tests `keycloak_http*.rs`) : chemins, méthodes, formes de
   réponse de Coolify 4.7.13 (une fois relevées), délais, redirections non suivies, **non-fuite du jeton**.
 - **Web** : admission (lecteur et opérateur refusés pour le redémarrage, administrateur accepté ; lecteur accepté en lecture ; groupe d'une définition non
   reconnu côté Coolify refusé), modes `off`/`lecture`, ré-authentification périmée, confirmation fausse, seuil quotidien, pipelines **absentes** de l'écoute
   GitHub, `409 en_conflit`, chaîne d'audit vérifiée après une exécution complète et après un échec.
 - **À jouer à la main** : premier redémarrage réel en `ecriture`, limité au membre **secondaire** du cluster Keycloak (`membres: [project]`,
-  `redemarrer`, sans optionnelles) pendant que l'autre porte le service ; puis un cycle complet. Les tests Playwright ne sont pas relancés par cette spec
+  `redemarrer`, sans groupe optionnel) pendant que l'autre porte le service ; puis un cycle complet. Les tests Playwright ne sont pas relancés par cette spec
   (consigne de l'utilisateur).
 
 ## 16. Migration depuis le workflow GitHub Keycloak

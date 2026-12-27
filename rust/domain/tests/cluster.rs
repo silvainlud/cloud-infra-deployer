@@ -12,9 +12,12 @@ titre: Grappe de test
 max_indisponibles: 1
 droits: { lancer: [deployer-admins] }
 exclusions: [grappe]
+groupes_optionnels:
+  donnees: { titre: Base de données, description: Bases de la grappe }
+  cache: { titre: Cache }
 membres:
-  a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/app/web, role: service }, { stack: srv/app/db, role: donnees, optionnelle: true, impact: ecriture } ], controles: [ { type: coolify_sante } ] }
-  b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/app2/web, role: service } ], controles: [ { type: coolify_sante } ] }
+  a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/app/web, role: service }, { stack: srv/app/db, role: donnees, groupe: donnees, impact: ecriture } ], controles: [ { type: coolify_sante } ] }
+  b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/app2/web, role: service }, { stack: srv/app2/cache, role: donnees, groupe: cache } ], controles: [ { type: coolify_sante } ] }
   c: { titre: C, hote: 100.64.0.3, ressources: [ { stack: srv/app3/web, role: service } ], controles: [ { type: coolify_sante } ] }
 ordre: [c, b, a]
 groupe: { controle: { type: metrique, url: "http://{hote}:9/metrics", nom: taille, valeur: taille_groupe } }
@@ -44,7 +47,7 @@ fn refus(t: &str) -> Vec<String> {
 
 #[test]
 fn schema_strict_et_bornes() {
-    let cas: [(&str, &str, &str); 12] = [
+    let cas: [(&str, &str, &str); 15] = [
         (
             "max_indisponibles: 1",
             "max_indisponibles: 3",
@@ -64,6 +67,17 @@ fn schema_strict_et_bornes() {
         ("ordre: [c, b, a]", "ordre: [c, b]", "manque"),
         ("ordre: [c, b, a]", "ordre: [c, b, z]", "inconnu"),
         ("ordre: [c, b, a]", "ordre: [c, b, b, a]", "deux fois"),
+        (
+            "groupe: cache }",
+            "groupe: autre }",
+            "groupe optionnel inconnu",
+        ),
+        (
+            "  cache: { titre: Cache }\n",
+            "  cache: { titre: Cache }\n  vide: { titre: Vide }\n",
+            "groupe vide",
+        ),
+        ("titre: Cache", "titre: \"\"", "titre"),
         ("srv/app/web", "srv/app/UUID web", "non admise"),
         (
             "droits: { lancer: [deployer-admins] }",
@@ -77,9 +91,9 @@ fn schema_strict_et_bornes() {
         ),
         ("version: 1", "version: 2", "version"),
         (
-            "optionnelle: true, impact: ecriture",
+            "groupe: donnees, impact: ecriture",
             "impact: ecriture",
-            "impact",
+            "sans groupe optionnel",
         ),
     ];
     for (de, a, attendu) in cas {
@@ -150,7 +164,7 @@ fn uuids(d: &Cluster) -> BTreeMap<String, String> {
 fn plan_nominal_ordre_et_optionnelles_a_la_fin() {
     let d = def("grappe", TROIS);
     let e = etat(&[("a", sain()), ("b", sain()), ("c", sain())]);
-    let p = planifier(&d, &[], false, &e, &uuids(&d)).unwrap();
+    let p = planifier(&d, &[], &[], &e, &uuids(&d)).unwrap();
     assert_eq!(p.membres(), ["c", "b", "a"]);
     assert_eq!(
         p.actions()[2].ressources.len(),
@@ -158,7 +172,7 @@ fn plan_nominal_ordre_et_optionnelles_a_la_fin() {
         "optionnelle exclue par défaut"
     );
     assert!(!p.impact());
-    let p = planifier(&d, &[], true, &e, &uuids(&d)).unwrap();
+    let p = planifier(&d, &[], &["donnees".to_string()], &e, &uuids(&d)).unwrap();
     assert_eq!(p.membres(), ["c", "b", "a"]);
     let r: Vec<&str> = p.actions()[2]
         .ressources
@@ -174,14 +188,14 @@ fn plan_refuse_cluster_incomplet_et_liaison_manquante() {
     let d = def("grappe", TROIS);
     let e = etat(&[("a", sain()), ("b", malade()), ("c", sain())]);
     assert!(matches!(
-        planifier(&d, &[], false, &e, &uuids(&d)),
+        planifier(&d, &[], &[], &e, &uuids(&d)),
         Err(RefusPlan::ClusterIncomplet(_))
     ));
     let e = etat(&[("a", sain()), ("b", sain()), ("c", sain())]);
     let mut u = uuids(&d);
     u.remove("srv/app2/web");
     assert_eq!(
-        planifier(&d, &[], false, &e, &u),
+        planifier(&d, &[], &[], &e, &u),
         Err(RefusPlan::LiaisonManquante("srv/app2/web".into()))
     );
     // groupe non convergent = incomplet
@@ -191,7 +205,7 @@ fn plan_refuse_cluster_incomplet_et_liaison_manquante() {
         etat: EtatControle::Ko("2 sur 3".into()),
     });
     let e = etat(&[("a", sain()), ("b", b), ("c", sain())]);
-    assert!(planifier(&d, &[], false, &e, &uuids(&d)).is_err());
+    assert!(planifier(&d, &[], &[], &e, &uuids(&d)).is_err());
 }
 
 #[test]
@@ -199,27 +213,27 @@ fn reparation_et_dernier_membre_sain() {
     let d = def("grappe", TROIS);
     let u = uuids(&d);
     let e = etat(&[("a", sain()), ("b", malade()), ("c", sain())]);
-    let p = planifier(&d, &["b".into()], false, &e, &u).unwrap();
+    let p = planifier(&d, &["b".into()], &[], &e, &u).unwrap();
     assert!(p.reparation());
     assert_eq!(p.membres(), ["b"]);
     // Réparer un membre quand un autre est aussi malade : refusé (les autres doivent être sains).
     let e = etat(&[("a", malade()), ("b", malade()), ("c", sain())]);
     assert!(matches!(
-        planifier(&d, &["b".into()], false, &e, &u),
+        planifier(&d, &["b".into()], &[], &e, &u),
         Err(RefusPlan::AutresMembresMalades(_))
     ));
     // max_indisponibles=1 : redémarrer un membre sain alors qu'un autre est déjà hors service est refusé.
     let e = etat(&[("a", sain()), ("b", malade()), ("c", sain())]);
     assert!(matches!(
-        planifier(&d, &["a".into()], false, &e, &u),
+        planifier(&d, &["a".into()], &[], &e, &u),
         Err(RefusPlan::AutresMembresMalades(_) | RefusPlan::TropIndisponibles { .. })
     ));
     // Deux membres : on ne touche jamais le dernier sain pour réparer l'autre.
     let k = def("keycloak", KEYCLOAK);
     let e = etat(&[("data2", malade()), ("project", sain())]);
-    let r = planifier(&k, &["project".into()], false, &e, &uuids(&k));
+    let r = planifier(&k, &["project".into()], &[], &e, &uuids(&k));
     assert!(r.is_err(), "{r:?}");
-    assert!(planifier(&k, &["data2".into()], false, &e, &uuids(&k)).is_ok());
+    assert!(planifier(&k, &["data2".into()], &[], &e, &uuids(&k)).is_ok());
 }
 
 #[test]
@@ -238,4 +252,50 @@ fn conflits_du_cluster_et_familles() {
     assert_eq!(familles_de("keycloak-application"), ["keycloak"]);
     assert!(familles_de("keycloak-lecture").is_empty());
     assert!(familles_de("deploiement").is_empty());
+}
+
+#[test]
+fn groupes_optionnels_exclus_par_defaut_inclus_a_la_demande() {
+    let d = def("grappe", TROIS);
+    let e = etat(&[("a", sain()), ("b", sain()), ("c", sain())]);
+    let piles = |p: &PlanRedemarrage| -> Vec<String> {
+        p.actions()
+            .iter()
+            .flat_map(|a| a.ressources.iter().map(|r| r.stack.clone()))
+            .collect()
+    };
+    // Par défaut : aucune ressource de groupe.
+    let p = planifier(&d, &[], &[], &e, &uuids(&d)).unwrap();
+    assert_eq!(piles(&p), ["srv/app3/web", "srv/app2/web", "srv/app/web"]);
+    assert!(p.groupes().is_empty() && !p.impact());
+    // Un groupe : seules ses ressources s'ajoutent, après celles de service du même membre.
+    let p = planifier(&d, &[], &["cache".to_string()], &e, &uuids(&d)).unwrap();
+    assert_eq!(
+        piles(&p),
+        [
+            "srv/app3/web",
+            "srv/app2/web",
+            "srv/app2/cache",
+            "srv/app/web"
+        ]
+    );
+    assert_eq!(p.groupes(), ["cache"]);
+    assert!(!p.impact(), "le cache n'a pas d'impact déclaré");
+    // Les deux groupes ; la base porte l'impact.
+    let deux = ["cache".to_string(), "donnees".to_string()];
+    let p = planifier(&d, &[], &deux, &e, &uuids(&d)).unwrap();
+    assert_eq!(piles(&p).len(), 5);
+    assert!(p.impact());
+    assert!(
+        d.groupes_a_impact(&["donnees".to_string()]) && !d.groupes_a_impact(&["cache".to_string()])
+    );
+    // Refus : groupe inconnu ; groupe sans ressource chez les membres sélectionnés (réparation de c seul).
+    assert_eq!(
+        planifier(&d, &[], &["x".to_string()], &e, &uuids(&d)),
+        Err(RefusPlan::GroupeInconnu("x".into()))
+    );
+    assert_eq!(
+        planifier(&d, &["c".into()], &["cache".to_string()], &e, &uuids(&d)),
+        Err(RefusPlan::GroupeSansRessource("cache".into()))
+    );
 }

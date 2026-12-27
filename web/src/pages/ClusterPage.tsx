@@ -41,7 +41,7 @@ function CarteMembre({ m, liens }: { m: MembreCluster; liens: Record<string, str
           <div className="flex flex-wrap gap-1.5">
             {m.ressources.map((r) => {
               const url = r.uuid ? liens[r.uuid] : undefined;
-              const contenu = <>{r.stack}{r.optionnelle ? " (optionnelle)" : ""} · {r.statut}</>;
+              const contenu = <>{r.stack}{r.groupe ? ` (groupe ${r.groupe})` : ""} · {r.statut}</>;
               return url
                 ? <a key={r.stack} className="ui-pastille cursor-pointer" data-ton="neutre" href={url} target="_blank" rel="noreferrer">{contenu}</a>
                 : <span key={r.stack} className="ui-pastille" data-ton="neutre">{contenu}</span>;
@@ -152,7 +152,7 @@ export default function ClusterPage() {
       {d.en_operation && (
         <div role="alert" className="alert alert-info text-sm">
           <Loader2 size={16} className="animate-spin" />
-          <span>Redémarrage en cours depuis {fmtTime(d.en_operation.depuis)}. <Link className="link" to={`/runs/${d.en_operation.run_id}`}>Suivre la tâche</Link></span>
+          <span>Redémarrage en cours depuis {fmtTime(d.en_operation.depuis)}{d.en_operation.groupes_optionnels?.length > 0 ? ` (groupes optionnels : ${d.en_operation.groupes_optionnels.join(", ")})` : ""}. <Link className="link" to={`/runs/${d.en_operation.run_id}`}>Suivre la tâche</Link></span>
         </div>
       )}
       {d.surveillance?.alerte && <div role="alert" className="alert alert-error text-sm"><AlertTriangle size={16} /><span>Surveillance : un contrôle échoue depuis la dernière relecture ({fmtTime(d.surveillance.historique[0]?.at ?? d.surveillance.debut)}).</span></div>}
