@@ -25,7 +25,7 @@ pub struct Souhaite {
     pub roles: Vec<RoleVoulu>,
     /// La déclaration porte une section `roles` (sinon les rôles du client ne sont pas gérés).
     pub roles_geres: bool,
-    /// `roles.supprimer_orphelins` : seul cas où le plan propose de supprimer un rôle ou un agrégat non déclaré.
+    /// Le plan propose de supprimer un rôle ou un agrégat non déclaré (`roles` explicite, sauf `supprimer_orphelins: false`).
     pub supprimer_roles_orphelins: bool,
 }
 
@@ -97,7 +97,9 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
         roles,
         roles_geres,
         supprimer_roles_orphelins: roles_geres
-            && c.roles.as_ref().is_some_and(|r| r.supprimer_orphelins),
+            && c.roles
+                .as_ref()
+                .is_some_and(|r| r.supprimer_orphelins.unwrap_or(true)),
         public: profil == Profil::SpaPublicPkce,
         bearer_only: profil == Profil::Bearer,
         compte_de_service: profil == Profil::Service,
@@ -225,7 +227,7 @@ fn comparer(c: &ClientObserve, s: &Souhaite) -> Vec<Ecart> {
 }
 
 /// Écarts de rôles (création, description, attributs, agrégats ajoutés) et suppressions proposées (rôles et agrégats non déclarés).
-/// `observes` à `None` : rôles non lus, rien n'est comparé. Les suppressions ne sont proposées qu'avec `supprimer_orphelins`.
+/// `observes` à `None` : rôles non lus, rien n'est comparé. Les suppressions ne sont proposées que pour un `roles:` explicite (sauf `supprimer_orphelins: false`).
 fn comparer_roles(
     observes: Option<&[RoleObserve]>,
     s: &Souhaite,
@@ -533,8 +535,16 @@ mod tests {
         let (p, now) = (Protections::default(), Utc::now());
         let mut obs = obs_roles(vec![ro("autre", None, Some(vec![]))]);
         obs.get_mut("R").unwrap()[0] = conforme_hors_roles(obs["R"][0].clone());
-        let plan = planifier(&decl(R), &obs, &p, now);
-        // sans `supprimer_orphelins` : jamais de ligne de suppression, même pour un rôle non déclaré
+        let plan = planifier(
+            &decl(&R.replace(
+                "    roles:\n",
+                "    roles:\n      supprimer_orphelins: false\n",
+            )),
+            &obs,
+            &p,
+            now,
+        );
+        // `supprimer_orphelins: false` : jamais de ligne de suppression, même pour un rôle non déclaré
         assert_eq!(plan.lignes.len(), 1);
         let l = &plan.lignes[0];
         assert_eq!(l.action, Action::MettreAJour);
@@ -605,6 +615,17 @@ mod tests {
         // le client lui-même n'a aucun écart : sa ligne reste conforme (les suppressions sont à part)
         assert_eq!(plan.lignes[0].action, Action::Conforme);
         assert_eq!(plan.changements(), 0);
+    }
+
+    #[test]
+    fn sans_roles_declare_rien_n_est_compare_ni_supprime() {
+        let sans = "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    profil: web-confidentiel\n    urls: {racine: 'https://a.x', redirections: [/cb]}\n";
+        let (p, now) = (Protections::default(), Utc::now());
+        let mut o = obs_roles(vec![ro("quelconque", None, Some(vec![]))]);
+        o.get_mut("R").unwrap()[0] = conforme_hors_roles(o["R"][0].clone());
+        let plan = planifier(&decl(sans), &o, &p, now);
+        assert_eq!(plan.lignes.len(), 1);
+        assert_eq!(plan.lignes[0].action, Action::Conforme);
     }
 
     #[test]

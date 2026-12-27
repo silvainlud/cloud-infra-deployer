@@ -83,7 +83,7 @@
                 ]
               }
             },
-            "supprimer_orphelins": { "type": "boolean" }
+            "supprimer_orphelins": { "type": "boolean", "default": true, "description": "Défaut true : avec un `roles` explicite, les rôles et agrégats non déclarés sont proposés à la suppression (lignes du plan à cocher). false : ils sont conservés." }
           }
         },
         "roles_compte_service": { "description": "Obsolète : ignoré. L'affectation de rôles aux comptes de service reste manuelle (hors deployer)." },

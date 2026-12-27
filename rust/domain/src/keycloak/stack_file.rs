@@ -113,8 +113,10 @@ pub struct RolesDecl {
     /// Rôles du client : forme simple (`- admin`) et forme détaillée (`- nom: admin`, description, rôles agrégés) coexistent dans la liste.
     #[serde(default)]
     pub client: Vec<RoleDecl>,
+    /// Absent : un `roles:` explicite est la source de vérité (les rôles et agrégats non déclarés sont proposés à la suppression, ligne à
+    /// cocher du plan). `false` : ils sont conservés.
     #[serde(default)]
-    pub supprimer_orphelins: bool,
+    pub supprimer_orphelins: Option<bool>,
 }
 
 /// Un rôle de client : le nom seul (forme simple, historique) ou un mapping détaillé. Les deux formes se mélangent librement.
