@@ -11,6 +11,7 @@ mod injection;
 mod observed;
 mod plan;
 mod reprise;
+mod resync;
 mod roles;
 mod secret;
 mod stack_file;
@@ -38,6 +39,10 @@ pub use plan::{
 pub use reprise::{
     entree_minimale, reprendre, violations_yamllint, DetailClient, LigneRapport, Origine, Reprise,
     RoleClient,
+};
+pub use resync::{
+    appliquer as appliquer_ecarts, comparer as comparer_fichier, entree_existante,
+    remplacer_entree, EcartFichier, GenreEcart,
 };
 pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
 pub use secret::Secret;

@@ -74,6 +74,11 @@ pub fn entree_minimale(id: &str, realm: &str, client_id: &str) -> String {
 }
 
 /// `- clé: valeur` indenté de deux espaces, comme le reste du fichier.
+/// Texte d'une entrée de `clients:` (liste indentée de 2 espaces, conforme à `.yamllint`).
+pub(crate) fn entree_en_liste(m: Mapping) -> String {
+    en_liste(m)
+}
+
 fn en_liste(m: Mapping) -> String {
     let t = serde_yaml::to_string(&vec![Y::Mapping(m)]).unwrap_or_default();
     indenter_sequences(&t)
