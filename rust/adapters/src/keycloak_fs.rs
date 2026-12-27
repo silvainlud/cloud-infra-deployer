@@ -263,8 +263,8 @@ mod depot_reel {
         }
         assert_eq!(
             cfg.stacks.len(),
-            12,
-            "12 keycloak.yaml de stack attendus dans le dépôt"
+            16,
+            "16 keycloak.yaml de stack attendus dans le dépôt"
         );
     }
 }
