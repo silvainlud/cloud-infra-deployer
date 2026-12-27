@@ -9,9 +9,9 @@ use crate::pipelines::{RunContext, StepOutcome};
 use crate::ports::{Clock, RunStore};
 use crate::AppError;
 use deployer_domain::cluster::{
-    avec_hote, cle_exclusion, meme_mineure, planifier, ActionMembre, Cluster, Controle,
-    ControleEvalue, EtatCluster, EtatControle, EtatGlobal, EtatMembre, Mode, ModeEcriture,
-    RefusPlan, PIPELINE_CLUSTER_REDEMARRAGE,
+    avec_hote, cle_exclusion, planifier, ActionMembre, Cluster, Controle, ControleEvalue,
+    EtatCluster, EtatControle, EtatGlobal, EtatMembre, ModeEcriture, RefusPlan,
+    PIPELINE_CLUSTER_REDEMARRAGE,
 };
 use deployer_domain::keycloak::{NouvelleEntree, DOMAINE_CLUSTER};
 use deployer_domain::{Finding, Report, Run, RunStatus, Severity, StepElement, StepStatus};
@@ -49,7 +49,6 @@ impl ConfigCluster {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Demande {
     pub cluster: String,
-    pub mode: Mode,
     pub membres: Vec<String>,
     pub avec_optionnelles: bool,
     pub reprise_de: Option<String>,
@@ -60,13 +59,8 @@ impl Demande {
     pub fn depuis(p: &Value) -> Result<Self, String> {
         let s = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
         let cluster = s("cluster").ok_or("entrée cluster manquante")?;
-        let mode = match s("mode") {
-            None => Mode::Redemarrer,
-            Some(m) => Mode::parse(&m).ok_or_else(|| format!("mode inconnu : {m}"))?,
-        };
         Ok(Self {
             cluster,
-            mode,
             membres: p
                 .get("membres")
                 .and_then(Value::as_array)
@@ -110,7 +104,6 @@ pub struct VueMembre {
 pub struct DerniereOperation {
     pub run_id: String,
     pub statut: RunStatus,
-    pub mode: String,
     pub acteur: String,
     pub debut: chrono::DateTime<chrono::Utc>,
     pub resume: String,
@@ -122,14 +115,13 @@ pub struct VueCluster {
     pub cluster: String,
     pub titre: String,
     pub mode_ecriture: ModeEcriture,
-    pub modes: Vec<Mode>,
     pub etat: EtatGlobal,
     pub complet: bool,
     pub lu_a: chrono::DateTime<chrono::Utc>,
     pub taille_groupe: Option<usize>,
     pub groupe_mesure: bool,
     pub membres: Vec<VueMembre>,
-    pub ordre: BTreeMap<String, Vec<String>>,
+    pub ordre: Vec<String>,
     pub dependance_du_deployer: bool,
     pub optionnelles: bool,
     pub impact: bool,
@@ -432,12 +424,6 @@ impl ClusterService {
         let der = mine.first().map(|r| DerniereOperation {
             run_id: r.id.clone(),
             statut: r.status,
-            mode: r
-                .params
-                .get("mode")
-                .and_then(Value::as_str)
-                .unwrap_or("redemarrer")
-                .into(),
             acteur: r.trigger.actor.clone(),
             debut: r.started_at,
             resume: r
@@ -490,7 +476,6 @@ impl ClusterService {
             cluster: def.cluster.clone(),
             titre: def.titre.clone(),
             mode_ecriture: self.config.mode_de(nom),
-            modes: def.modes.clone(),
             etat: global,
             complet,
             lu_a: self.clock.now(),
@@ -511,11 +496,7 @@ impl ClusterService {
                     }
                 })
                 .collect(),
-            ordre: [
-                ("redemarrer".to_string(), def.ordre.redemarrer.clone()),
-                ("redeployer".to_string(), def.ordre.redeployer.clone()),
-            ]
-            .into(),
+            ordre: def.ordre.clone(),
             dependance_du_deployer: def.dependance_du_deployer,
             optionnelles: def
                 .membres
@@ -694,7 +675,7 @@ impl ClusterService {
                         })
                         .collect(),
                     result: json!({
-                        "cluster": d.cluster, "mode": d.mode.nom(), "apercu": d.apercu,
+                        "cluster": d.cluster, "apercu": d.apercu,
                         "membres": membres_json, "commit": commit, "duree_s": duree,
                     }),
                 }
@@ -721,7 +702,7 @@ impl ClusterService {
                         format!("{} : {} — {etat}", e.etape, e.cause),
                     )],
                     result: json!({
-                        "cluster": d.cluster, "mode": d.mode.nom(), "apercu": d.apercu,
+                        "cluster": d.cluster, "apercu": d.apercu,
                         "membres": membres_json, "duree_s": duree, "echec": {"etape": e.etape, "cause": e.cause},
                     }),
                 }
@@ -735,7 +716,7 @@ impl ClusterService {
             return String::new();
         };
         let mut p = vec![];
-        for id in def.ordre_pour(d.mode) {
+        for id in def.ordre() {
             match r.iter().find(|m| &m.id == id) {
                 Some(m) if m.statut == "ok" => p.push(format!("membre {id} redémarré et sain")),
                 Some(m) => p.push(format!("membre {id} en échec ({})", m.statut)),
@@ -778,9 +759,6 @@ impl ClusterService {
                             .into(),
                     ));
                 }
-                if !def.modes.contains(&d.mode) {
-                    return Err(AppError::Other(RefusPlan::ModeInterdit(d.mode).to_string()));
-                }
                 let liaisons = self.depot.liaisons(&def).await;
                 let mut manque = vec![];
                 for m in def.membres.values() {
@@ -797,12 +775,11 @@ impl ClusterService {
                     )));
                 }
                 let detail = format!(
-                    "cluster {} ({}), mode {}, {} membre(s), ordre {}",
+                    "cluster {} ({}), {} membre(s), ordre {}",
                     def.cluster,
                     def.titre,
-                    d.mode.nom(),
                     def.membres.len(),
-                    def.ordre_pour(d.mode).join(" → ")
+                    def.ordre().join(" → ")
                 );
                 Ok(((def, liaisons), StepOutcome::ok(detail)))
             })
@@ -940,7 +917,7 @@ impl ClusterService {
                     .iter()
                     .map(|(k, v)| (k.clone(), v.uuid.clone()))
                     .collect();
-                let plan = planifier(&def, d.mode, &selection_pour_plan(&def, &selection), d.avec_optionnelles, &avant, &uuids)
+                let plan = planifier(&def, &selection_pour_plan(&def, &selection), d.avec_optionnelles, &avant, &uuids)
                     .map_err(|r| AppError::Other(r.to_string()))?;
                 if !avant.groupe_mesure() {
                     avert.push("convergence non mesurée : la définition n'a pas de contrôle de groupe".into());
@@ -970,33 +947,6 @@ impl ClusterService {
                         }
                     }
                 }
-                // Compatibilité de version.
-                if let Some(cp) = &def.compatibilite {
-                    let cible = self.depot.version_cible(&def).await;
-                    let marche: Vec<(&String, &String)> = avant
-                        .membres
-                        .iter()
-                        .filter_map(|(k, m)| m.version.as_ref().map(|v| (k, v)))
-                        .collect();
-                    match (&cible, marche.first()) {
-                        (Some(c), Some((_, v))) if d.mode == Mode::Redeployer => {
-                            if !marche.iter().all(|(_, mv)| meme_mineure(mv, c)) {
-                                return Err(AppError::Other(format!(
-                                    "versions incompatibles pour un redéploiement progressif (en marche {v}, cible {c}, règle {}) : procédure manuelle d'arrêt complet",
-                                    cp.regle
-                                )));
-                            }
-                        }
-                        (None, _) | (_, None) if d.mode == Mode::Redeployer => avert.push("compatibilité de version non mesurée".into()),
-                        _ => {}
-                    }
-                }
-                if d.mode == Mode::Redeployer {
-                    match self.depot.revision().await {
-                        Some(r) => ctx.info("Contrôles préalables", format!("commit visé : {r}")),
-                        None => avert.push("commit visé inconnu : le clone du dépôt n'indique pas de révision".into()),
-                    }
-                }
                 let detail = format!(
                     "plan : {}{}",
                     plan.membres().join(" → "),
@@ -1014,8 +964,7 @@ impl ClusterService {
         avertissements.append(&mut avert);
         if d.apercu {
             let resume = format!(
-                "aperçu : {} {} (aucune écriture) — {}",
-                d.mode.nom(),
+                "aperçu : redémarrage {} (aucune écriture) — {}",
                 plan.membres().join(" → "),
                 if plan.impact() {
                     "ressource à impact incluse"
@@ -1041,8 +990,7 @@ impl ClusterService {
             &d.cluster,
             "",
             format!(
-                "{} {}{}{}",
-                d.mode.nom(),
+                "redemarrer {}{}{}",
                 plan.membres().join(", "),
                 if d.avec_optionnelles {
                     ", avec optionnelles"
@@ -1069,11 +1017,6 @@ impl ClusterService {
                 ..Default::default()
             });
         }
-        let commit_visé = if d.mode == Mode::Redeployer {
-            self.depot.revision().await
-        } else {
-            None
-        };
         // 6. Par membre, dans l'ordre : action → santé → contrôles → convergence → stabilisation.
         for a in plan.actions() {
             let t0 = Instant::now();
@@ -1083,11 +1026,11 @@ impl ClusterService {
                 "cluster.membre",
                 &d.cluster,
                 &a.membre,
-                format!("{} (avant : {av})", d.mode.nom()),
+                format!("redemarrer (avant : {av})"),
                 "tentative",
             )
             .map_err(|e| ko("Audit", e))?;
-            let r = self.membre(ctx, &def, d, a, &liaisons, total).await;
+            let r = self.membre(ctx, &def, a, &liaisons, total).await;
             let ap = match &r {
                 Ok(m) => m.clone(),
                 Err(_) => String::new(),
@@ -1139,23 +1082,48 @@ impl ClusterService {
                 let (e, _) = self.lire_tous(&def, &liaisons).await;
                 let mut avert = vec![];
                 if !e.complet() {
-                    let causes: Vec<String> = e.membres.iter().flat_map(|(k, m)| m.causes().into_iter().map(move |c| format!("{k} : {c}"))).collect();
-                    return Err(AppError::Other(format!("le cluster n'est pas complet : {}", causes.join(" ; "))));
+                    let causes: Vec<String> = e
+                        .membres
+                        .iter()
+                        .flat_map(|(k, m)| {
+                            m.causes().into_iter().map(move |c| format!("{k} : {c}"))
+                        })
+                        .collect();
+                    return Err(AppError::Other(format!(
+                        "le cluster n'est pas complet : {}",
+                        causes.join(" ; ")
+                    )));
                 }
-                let versions: std::collections::BTreeSet<&String> = e.membres.values().filter_map(|m| m.version.as_ref()).collect();
+                let versions: std::collections::BTreeSet<&String> = e
+                    .membres
+                    .values()
+                    .filter_map(|m| m.version.as_ref())
+                    .collect();
                 if versions.len() > 1 {
-                    avert.push(format!("versions différentes entre membres : {}", versions.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+                    avert.push(format!(
+                        "versions différentes entre membres : {}",
+                        versions
+                            .iter()
+                            .map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
                 }
-                let commits: std::collections::BTreeSet<&String> = e.membres.values().filter_map(|m| m.commit.as_ref()).filter(|c| !c.is_empty()).collect();
-                if d.mode == Mode::Redeployer && commits.len() > 1 {
-                    avert.push(format!("les membres n'ont pas déployé le même commit ({}) : un push est probablement survenu pendant l'opération", commits.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
-                }
-                let commit = commits.iter().next().map(|s| (*s).clone()).or(commit_visé.clone());
+                let commits: std::collections::BTreeSet<&String> = e
+                    .membres
+                    .values()
+                    .filter_map(|m| m.commit.as_ref())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+                let commit = commits.iter().next().map(|s| (*s).clone());
                 let resume = format!(
-                    "{} terminé : {} sain(s), cluster complet{}",
-                    d.mode.nom(),
+                    "redémarrage terminé : {} sain(s), cluster complet{}",
                     plan.membres().join(" → "),
-                    if e.groupe_mesure() { ", groupe convergé" } else { ", convergence non mesurée" }
+                    if e.groupe_mesure() {
+                        ", groupe convergé"
+                    } else {
+                        ", convergence non mesurée"
+                    }
                 );
                 let mut o = StepOutcome::ok(resume.clone());
                 if !avert.is_empty() {
@@ -1175,7 +1143,6 @@ impl ClusterService {
         &self,
         ctx: &RunContext,
         def: &Cluster,
-        d: &Demande,
         a: &ActionMembre,
         liaisons: &BTreeMap<String, Liaison>,
         total: Instant,
@@ -1188,15 +1155,11 @@ impl ClusterService {
             cause,
         };
         // Action Coolify : redémarrage ou déploiement de chaque ressource, dans l'ordre du plan.
-        let appel = |nouvelle: bool| async move {
+        let appel = || async move {
             let mut deploiements: Vec<(Liaison, Option<String>)> = vec![];
             for r in &a.ressources {
                 let l = &liaisons[&r.stack];
-                let r = if d.mode == Mode::Redeployer && !nouvelle {
-                    self.coolify.deployer(l).await.map(Some)
-                } else {
-                    self.coolify.redemarrer(l).await
-                };
+                let r = self.coolify.redemarrer(l).await;
                 deploiements.push((l.clone(), r.map_err(|e| e.summary())?));
             }
             Ok::<_, String>(deploiements)
@@ -1204,7 +1167,7 @@ impl ClusterService {
         let nom = nom_etape(id, PHASE_ACTION);
         let deploiements = ctx
             .step_with(&nom, async {
-                let dep = appel(false).await.map_err(AppError::Other)?;
+                let dep = appel().await.map_err(AppError::Other)?;
                 for (l, dep_uuid) in &dep {
                     if let Some(u) = dep_uuid {
                         let l = l.clone();
@@ -1241,24 +1204,14 @@ impl ClusterService {
                 }
                 Ok((
                     dep,
-                    StepOutcome::ok(format!(
-                        "{} ressource(s) {}",
-                        a.ressources.len(),
-                        if d.mode == Mode::Redeployer {
-                            "déployée(s)"
-                        } else {
-                            "redémarrée(s)"
-                        }
-                    )),
+                    StepOutcome::ok(format!("{} ressource(s) redémarrée(s)", a.ressources.len())),
                 ))
             })
             .await
             .map_err(|e| ko(PHASE_ACTION, e.to_string()))?;
         drop(deploiements);
         // Laisse à Coolify le temps de refléter le redémarrage avant de lire la santé (sinon l'ancien état « healthy » serait lu).
-        if d.mode == Mode::Redemarrer {
-            tokio::time::sleep(TOUR).await;
-        }
+        tokio::time::sleep(TOUR).await;
         // Santé, avec une seule relance automatique.
         let nom = nom_etape(id, PHASE_SANTE);
         let sante = |c: &Cluster| {

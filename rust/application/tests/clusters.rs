@@ -20,7 +20,6 @@ const TROIS: &str = r#"
 version: 1
 cluster: grappe
 titre: Grappe de test
-modes: [redemarrer, redeployer]
 max_indisponibles: 1
 droits: { lancer: [deployer-admins] }
 exclusions: [grappe]
@@ -28,7 +27,7 @@ membres:
   a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/a/web, role: service }, { stack: srv/a/db, role: donnees, optionnelle: true, impact: ecriture } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.1:80/" } ] }
   b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/b/web, role: service } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.2:80/" } ] }
   c: { titre: C, hote: 100.64.0.3, ressources: [ { stack: srv/c/web, role: service } ], controles: [ { type: coolify_sante }, { type: http, url: "http://100.64.0.3:80/" } ] }
-ordre: { redemarrer: [c, b, a], redeployer: [a, b, c] }
+ordre: [c, b, a]
 groupe: { controle: { type: metrique, url: "http://{hote}:9/metrics", nom: taille, valeur: taille_groupe } }
 delais: { coolify: 120, sante: 120, convergence: 60, stabilisation: 10, total: 3600 }
 "#;
@@ -146,9 +145,6 @@ fn params(cluster: &str, extra: Value) -> Value {
     for (k, v) in extra.as_object().cloned().unwrap_or_default() {
         p[k] = v;
     }
-    if p["mode"] == "redeployer" {
-        p["confirmation"] = "redeployer".into();
-    }
     p
 }
 
@@ -247,16 +243,16 @@ async fn redemarrage_nominal_keycloak_secondaire_d_abord() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn redeploiement_trois_membres_meme_commit_et_ordre_historique() {
+async fn redemarrage_trois_membres_dans_l_ordre_unique_de_la_definition() {
     let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
-    let r = lancer(&e, params("grappe", json!({"mode": "redeployer"}))).await;
+    let r = lancer(&e, params("grappe", json!({}))).await;
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
     assert_eq!(
         actions(&e),
         [
-            "u-srv/a/web:deployer",
-            "u-srv/b/web:deployer",
-            "u-srv/c/web:deployer"
+            "u-srv/c/web:redemarrer",
+            "u-srv/b/web:redemarrer",
+            "u-srv/a/web:redemarrer"
         ]
     );
     assert!(e.monde.max_hors_simultanes() <= 1);
@@ -265,21 +261,6 @@ async fn redeploiement_trois_membres_meme_commit_et_ordre_historique() {
         .findings
         .iter()
         .all(|f| f.severity != Severity::Error));
-    assert_eq!(rapport.result["commit"], "bbbbbbb");
-}
-
-#[tokio::test(start_paused = true)]
-async fn commits_differents_entre_membres_avertissement_fort() {
-    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
-    e.monde.commit_apres("u-srv/c/web", "ccccccc");
-    let r = lancer(&e, params("grappe", json!({"mode": "redeployer"}))).await;
-    assert_eq!(r.status, RunStatus::Succeeded);
-    assert!(r
-        .report
-        .unwrap()
-        .findings
-        .iter()
-        .any(|f| f.message.contains("même commit")));
 }
 
 #[tokio::test(start_paused = true)]
@@ -317,12 +298,7 @@ async fn invariant_jamais_plus_de_max_indisponibles_sur_latences_aleatoires() {
             e.monde
                 .groupe_apres(u, Duration::from_secs(rng.gen_range(0..40)));
         }
-        let mode = if seed % 2 == 0 {
-            "redemarrer"
-        } else {
-            "redeployer"
-        };
-        let r = lancer(&e, params("grappe", json!({"mode": mode}))).await;
+        let r = lancer(&e, params("grappe", json!({}))).await;
         assert_eq!(
             r.status,
             RunStatus::Succeeded,
@@ -334,16 +310,16 @@ async fn invariant_jamais_plus_de_max_indisponibles_sur_latences_aleatoires() {
     }
 }
 
-async fn echec(comportement: ComportementMonde, uuid: &str, mode: &str) -> (Env, Run) {
+async fn echec(comportement: ComportementMonde, uuid: &str) -> (Env, Run) {
     let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
     e.monde.comportement(uuid, comportement);
-    let r = lancer(&e, params("grappe", json!({"mode": mode}))).await;
+    let r = lancer(&e, params("grappe", json!({}))).await;
     (e, r)
 }
 
 #[tokio::test(start_paused = true)]
 async fn restart_refuse_arrete_avant_tout_autre_membre_et_sans_fuite() {
-    let (e, r) = echec(ComportementMonde::RefusRestart, "u-srv/b/web", "redemarrer").await;
+    let (e, r) = echec(ComportementMonde::RefusRestart, "u-srv/b/web").await;
     assert_eq!(r.status, RunStatus::Failed);
     // Ordre c, b, a : c fait, b refusé, a jamais appelé.
     assert_eq!(
@@ -370,21 +346,8 @@ async fn restart_refuse_arrete_avant_tout_autre_membre_et_sans_fuite() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn deploiement_failed_arrete_la_tache() {
-    let (e, r) = echec(
-        ComportementMonde::DeploiementEchoue,
-        "u-srv/a/web",
-        "redeployer",
-    )
-    .await;
-    assert_eq!(r.status, RunStatus::Failed);
-    assert_eq!(actions(&e), ["u-srv/a/web:deployer"]);
-    assert!(r.report.unwrap().summary.contains("failed"));
-}
-
-#[tokio::test(start_paused = true)]
 async fn jamais_sain_une_seule_relance_puis_arret() {
-    let (e, r) = echec(ComportementMonde::NeJamaisSain, "u-srv/b/web", "redemarrer").await;
+    let (e, r) = echec(ComportementMonde::NeJamaisSain, "u-srv/b/web").await;
     assert_eq!(r.status, RunStatus::Failed);
     assert_eq!(
         e.monde.appels("u-srv/b/web"),
@@ -404,12 +367,7 @@ async fn jamais_sain_une_seule_relance_puis_arret() {
 
 #[tokio::test(start_paused = true)]
 async fn une_relance_suffit_quand_le_membre_revient() {
-    let (e, r) = echec(
-        ComportementMonde::SainApresRelance,
-        "u-srv/b/web",
-        "redemarrer",
-    )
-    .await;
+    let (e, r) = echec(ComportementMonde::SainApresRelance, "u-srv/b/web").await;
     assert_eq!(
         r.status,
         RunStatus::Succeeded,
@@ -440,12 +398,7 @@ async fn controle_qui_oscille_ne_donne_jamais_un_membre_sain() {
 
 #[tokio::test(start_paused = true)]
 async fn groupe_qui_ne_converge_pas() {
-    let (e, r) = echec(
-        ComportementMonde::GroupeNeConverge,
-        "u-srv/c/web",
-        "redemarrer",
-    )
-    .await;
+    let (e, r) = echec(ComportementMonde::GroupeNeConverge, "u-srv/c/web").await;
     assert_eq!(r.status, RunStatus::Failed);
     assert_eq!(
         etape(&r, "Membre c : convergence du groupe").status,
@@ -456,12 +409,7 @@ async fn groupe_qui_ne_converge_pas() {
 
 #[tokio::test(start_paused = true)]
 async fn sonde_injoignable_distinguee_de_membre_malade() {
-    let (_e, r) = echec(
-        ComportementMonde::SondeInjoignable,
-        "u-srv/c/web",
-        "redemarrer",
-    )
-    .await;
+    let (_e, r) = echec(ComportementMonde::SondeInjoignable, "u-srv/c/web").await;
     // Dès l'état initial, le cluster n'est pas complet : refusé avant toute action, cause « connexion impossible ».
     assert_eq!(r.status, RunStatus::Failed);
     let s = serde_json::to_string(&r).unwrap();
@@ -470,7 +418,7 @@ async fn sonde_injoignable_distinguee_de_membre_malade() {
 
 #[tokio::test(start_paused = true)]
 async fn membre_qui_retombe_pendant_la_stabilisation() {
-    let (e, r) = echec(ComportementMonde::RetombeApres, "u-srv/c/web", "redemarrer").await;
+    let (e, r) = echec(ComportementMonde::RetombeApres, "u-srv/c/web").await;
     assert_eq!(r.status, RunStatus::Failed);
     assert_eq!(
         etape(&r, "Membre c : stabilisation").status,
@@ -661,7 +609,7 @@ async fn entrees_validees_avant_la_ligne_d_execution() {
         ),
         (
             json!({"cluster": "keycloak", "mode": "detruire", "confirmation": "redemarrer"}),
-            "mode",
+            "entrée inconnue",
         ),
         (
             json!({"cluster": "keycloak", "membres": ["zzz"], "confirmation": "redemarrer"}),
@@ -708,29 +656,6 @@ async fn liaison_manquante_refuse_le_plan() {
     assert_eq!(r.status, RunStatus::Failed);
     assert!(r.report.unwrap().summary.contains("sans liaison Coolify"));
     assert!(actions(&e).is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn redeploiement_refuse_si_la_mineure_differe() {
-    let e = env(
-        vec![def("keycloak", KEYCLOAK)],
-        ModeEcriture::Ecriture,
-        vec![],
-    );
-    *e.depot.version_cible.lock().unwrap() = Some("26.9.0".into());
-    let r = lancer(&e, params("keycloak", json!({"mode": "redeployer"}))).await;
-    assert_eq!(r.status, RunStatus::Failed);
-    assert!(r.report.unwrap().summary.contains("incompatibles"));
-    assert!(actions(&e).is_empty());
-    // Un correctif passe.
-    *e.depot.version_cible.lock().unwrap() = Some("26.8.9".into());
-    let r = lancer(&e, params("keycloak", json!({"mode": "redeployer"}))).await;
-    assert_eq!(
-        r.status,
-        RunStatus::Succeeded,
-        "{:?}",
-        r.report.map(|x| x.summary)
-    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -3,7 +3,6 @@
 version: 1
 cluster: keycloak
 titre: Keycloak (auth.silvain.eu)
-modes: [redemarrer, redeployer]
 strategie: glissante
 max_indisponibles: 1
 droits:
@@ -17,8 +16,7 @@ membres:
     hote: 100.64.0.14
     ressources:
       - { stack: data2/keycloak/keycloak, role: service }
-      # Bases : hors première version (question 3). Plus tard :
-      # - { stack: data2/keycloak/database, role: donnees, optionnelle: true, impact: ecriture }
+      # Bases : à déclarer dans un groupe optionnel (voir `groupes_optionnels`), jamais touchées par défaut.
     controles:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.14:9000/health/ready", statut: 200 }
@@ -32,9 +30,7 @@ membres:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.12:9000/health/ready", statut: 200 }
       - { type: http, url: "http://100.64.0.12:8080/realms/master/.well-known/openid-configuration", statut: 200 }
-ordre:
-  redemarrer: [project, data2] # secondaire d'abord : le principal reste intact si le premier échoue
-  redeployer: [data2, project] # ordre historique du workflow
+ordre: [project, data2] # secondaire d'abord : le principal reste intact si le premier échoue
 groupe:
   # Nom de la métrique à relever sur Keycloak 26.8 (KC_METRICS_ENABLED=true) ; taille du groupe Infinispan.
   controle: { type: metrique, url: "http://{hote}:9000/metrics", nom: vendor_cluster_size, valeur: taille_groupe }

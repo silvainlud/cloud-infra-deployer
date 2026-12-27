@@ -321,7 +321,7 @@ pub fn routes() -> Router<Shared> {
 
 fn resume_definition(c: &Cluster) -> Value {
     json!({
-        "cluster": c.cluster, "titre": c.titre, "modes": c.modes, "strategie": c.strategie,
+        "cluster": c.cluster, "titre": c.titre, "strategie": c.strategie,
         "max_indisponibles": c.max_indisponibles, "dependance_du_deployer": c.dependance_du_deployer,
         "droits": c.droits, "exclusions": c.exclusions, "ordre": c.ordre,
         "membres": c.membres.iter().map(|(id, m)| (id.clone(), json!({
@@ -347,7 +347,7 @@ async fn liste_clusters(
         .map(|c| {
             let d = cw.service.dernier(&c.cluster);
             json!({
-                "cluster": c.cluster, "titre": c.titre, "modes": c.modes,
+                "cluster": c.cluster, "titre": c.titre,
                 "membres": c.membres.iter().map(|(k, m)| json!({"id": k, "titre": m.titre})).collect::<Vec<_>>(),
                 "dependance_du_deployer": c.dependance_du_deployer,
                 "mode_ecriture": cw.service.config().mode_de(&c.cluster),

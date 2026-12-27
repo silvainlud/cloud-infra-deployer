@@ -136,18 +136,16 @@ export default function ClusterPage() {
   const etat = ETAT_GLOBAL[d.en_operation ? "enoperation" : e?.etat ?? "inconnu"];
   const raison = indisponible(d);
   const base = `/clusters/${encodeURIComponent(nom)}/redemarrage`;
-  const action = (mode: "redemarrer" | "redeployer", label: string) => d.definition.modes.includes(mode) && (
-    raison
-      ? <button key={mode} className="btn btn-sm btn-outline" disabled title={raison} data-action={mode}>{label}</button>
-      : <Link key={mode} className="btn btn-sm btn-primary cursor-pointer" to={`${base}?mode=${mode}`} data-action={mode}>{label}</Link>
-  );
+  const action = raison
+    ? <button className="btn btn-sm btn-outline" disabled title={raison} data-action="redemarrer">Redémarrer</button>
+    : <Link className="btn btn-sm btn-primary cursor-pointer" to={base} data-action="redemarrer">Redémarrer</Link>;
   return (
     <div className="space-y-6">
       <PageHero icon={Boxes} titre={d.definition.titre}
         sousTitre={<span className="inline-flex flex-wrap items-center gap-2"><PastilleUi ton={etat.ton}>{etat.label}</PastilleUi><span>{MODE_ECRITURE[d.mode_ecriture]}</span>{e && <span>· lu à {fmtTime(e.lu_a)}</span>}</span>}
         actions={<>
           <button className="btn btn-sm btn-ghost cursor-pointer" onClick={lire} disabled={lecture === "en_cours"}>{lecture === "en_cours" ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Lire l'état</button>
-          {action("redemarrer", "Redémarrer")}{action("redeployer", "Redéployer")}
+          {action}
         </>} />
       {raison && <p className="text-sm text-base-content/70" data-testid="raison-indisponible">{raison}</p>}
       {lecture !== "idle" && lecture !== "en_cours" && <div role="alert" className="alert alert-error text-sm">{lecture}</div>}
@@ -175,7 +173,7 @@ export default function ClusterPage() {
             <Link key={o.id} to={`/runs/${o.id}`} className="card bg-base-100 border border-base-300 ui-carte ui-neutre cursor-pointer" data-run={o.id}>
               <div className="card-body gap-1 p-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium">{o.apercu ? "Aperçu" : o.mode === "redeployer" ? "Redéploiement" : "Redémarrage"}</span>
+                  <span className="font-medium">{o.apercu ? "Aperçu" : "Redémarrage"}</span>
                   <StatusBadge status={o.statut as RunStatus} />
                 </div>
                 <p className="text-xs text-base-content/60">{fmtDate(o.debut)} · {o.acteur}</p>

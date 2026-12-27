@@ -27,16 +27,8 @@ pub trait DepotClusters: Send + Sync {
     async fn lire(&self) -> ClustersLus;
     /// Stack → liaison, pour les ressources de la définition (une stack sans liaison est absente).
     async fn liaisons(&self, c: &Cluster) -> BTreeMap<String, Liaison>;
-    /// Version cible lue dans le compose du dépôt (étiquette d'image), pour la règle de compatibilité.
-    async fn version_cible(&self, _c: &Cluster) -> Option<String> {
-        None
-    }
     /// Dernier commit de `main` touchant les dossiers du cluster (indicateur de retard de déploiement) ; `None` si inconnu.
     async fn dernier_commit(&self, _c: &Cluster) -> Option<String> {
-        None
-    }
-    /// Révision du clone lu (commit visé consigné avant un redéploiement).
-    async fn revision(&self) -> Option<String> {
         None
     }
 }
@@ -58,8 +50,6 @@ pub struct StatutRessource {
 pub trait CoolifyCluster: Send + Sync {
     /// Redémarre les conteneurs de la ressource (sans reconstruction). Renvoie l'uuid du déploiement si Coolify en crée un.
     async fn redemarrer(&self, l: &Liaison) -> Result<Option<String>, CoolifyError>;
-    /// Déploie la ressource (dernier commit de la branche).
-    async fn deployer(&self, l: &Liaison) -> Result<String, CoolifyError>;
     async fn statut_deploiement(
         &self,
         l: &Liaison,

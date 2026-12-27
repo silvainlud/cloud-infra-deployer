@@ -1,12 +1,12 @@
 // Assistant pleine page de redémarrage d'un cluster : Choix → Vérifications préalables (aperçu, rien n'est écrit) → Récapitulatif
 // (avec un second écran de confirmation forte au besoin) → Confirmation (mot retapé, ré-authentification récente).
-// L'état du choix vit dans l'adresse (?mode=&membres=&optionnelles=&reprise=) : il survit à la reconnexion.
+// L'état du choix vit dans l'adresse (?membres=&optionnelles=&reprise=) : il survit à la reconnexion.
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, CircleHelp, Loader2, RotateCw, ShieldAlert, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Boxes } from "lucide-react";
 import { api, ApiError } from "../api";
-import { causesEchec, clustersApi, type IssueTache, type ModeCluster } from "../clustersApi";
+import { causesEchec, clustersApi, type IssueTache } from "../clustersApi";
 import { useAsync } from "../hooks";
 import { useFilAriane } from "../components/FilAriane";
 import { PageHero, PastilleUi } from "../components/PageHero";
@@ -14,11 +14,7 @@ import type { Run, StepReport } from "../types";
 
 type Etape = "choix" | "verif" | "recap" | "forte" | "confirmation";
 const ETAPES: [Etape, string][] = [["choix", "Choix"], ["verif", "Vérifications préalables"], ["recap", "Récapitulatif"], ["confirmation", "Confirmation"]];
-const MOT: Record<ModeCluster, string> = { redemarrer: "redemarrer", redeployer: "redeployer" };
-const LIBELLE: Record<ModeCluster, { titre: string; texte: string }> = {
-  redemarrer: { titre: "Redémarrer", texte: "Relance les conteneurs actuels, un membre à la fois." },
-  redeployer: { titre: "Redéployer", texte: "Reconstruit depuis la dernière révision de cloud-infra, un membre à la fois." },
-};
+const MOT_CONFIRMATION = "redemarrer";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function Pas({ etape }: { etape: Etape }) {
@@ -46,7 +42,6 @@ export default function ClusterRedemarrage() {
   useFilAriane("Redémarrage");
 
   const [etape, setEtape] = useState<Etape>("choix");
-  const [mode, setMode] = useState<ModeCluster>(q.get("mode") === "redeployer" ? "redeployer" : "redemarrer");
   const [choisis, setChoisis] = useState<string[] | null>(q.get("membres") ? q.get("membres")!.split(",") : null);
   const [optionnelles, setOptionnelles] = useState(q.get("optionnelles") === "1");
   const reprise = q.get("reprise") || undefined;
@@ -66,10 +61,10 @@ export default function ClusterRedemarrage() {
   const aOptionnelles = !!d?.etat?.membres.some((m) => m.ressources.some((r) => r.optionnelle));
 
   const params = (extra: Record<string, unknown> = {}) => ({
-    cluster: nom, mode, ...(partiel ? { membres } : {}), ...(optionnelles ? { avec_optionnelles: true } : {}), ...(reprise ? { reprise_de: reprise } : {}), ...extra,
+    cluster: nom, ...(partiel ? { membres } : {}), ...(optionnelles ? { avec_optionnelles: true } : {}), ...(reprise ? { reprise_de: reprise } : {}), ...extra,
   });
   const urlRetour = () => {
-    const p = new URLSearchParams({ mode });
+    const p = new URLSearchParams();
     if (partiel) p.set("membres", membres.join(","));
     if (optionnelles) p.set("optionnelles", "1");
     if (reprise) p.set("reprise", reprise);
@@ -111,25 +106,16 @@ export default function ClusterRedemarrage() {
   const retour = `/clusters/${encodeURIComponent(nom)}`;
   const bloque = d.mode_ecriture !== "ecriture" ? "Le redémarrage est désactivé : l'aperçu reste possible en lecture seule." : !d.peut_lancer ? "Réservé aux administrateurs de ce cluster." : d.en_operation ? "Une opération est déjà en cours sur ce cluster." : null;
   const reauth = refus instanceof ApiError && refus.code === "validation_supplementaire_requise";
-  const motAttendu = MOT[mode];
+  const motAttendu = MOT_CONFIRMATION;
 
   return (
     <div className="space-y-6">
-      <PageHero icon={Boxes} titre={`${LIBELLE[mode].titre} ${d.definition.titre}`} sousTitre={reprise ? <>Reprise de la tâche <code>{reprise}</code> : les membres déjà terminés sont sautés.</> : "Un membre à la fois ; arrêt au premier échec."} />
+      <PageHero icon={Boxes} titre={`Redémarrer ${d.definition.titre}`} sousTitre={reprise ? <>Reprise de la tâche <code>{reprise}</code> : les membres déjà terminés sont sautés.</> : "Un membre à la fois ; arrêt au premier échec."} />
       <Pas etape={etape} />
       {bloque && <div role="alert" className="alert alert-warning text-sm" data-testid="cluster-bloque"><ShieldAlert size={16} /><span>{bloque}</span></div>}
 
       {etape === "choix" && (
         <section className="space-y-5" data-testid="etape-choix">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {d.definition.modes.map((m) => (
-              <div key={m} role="radio" aria-checked={mode === m} tabIndex={0} data-mode={m}
-                className={`card bg-base-100 border border-base-300 ui-carte cursor-pointer ${mode === m ? "ui-selectionnee ui-info" : "ui-neutre"}`}
-                onClick={() => setMode(m)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setMode(m); } }}>
-                <div className="card-body gap-1 p-4"><h2 className="font-semibold">{LIBELLE[m].titre}</h2><p className="text-sm text-base-content/70">{LIBELLE[m].texte}</p></div>
-              </div>
-            ))}
-          </div>
           <div>
             <h2 className="font-semibold mb-2">Membres</h2>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -241,7 +227,7 @@ export default function ClusterRedemarrage() {
           <div className="flex gap-2">
             <button className="btn btn-ghost cursor-pointer" onClick={() => setEtape(exigeForte ? "forte" : "recap")}><ArrowLeft size={16} />Retour</button>
             <button className="btn btn-error cursor-pointer" disabled={envoi || mot !== motAttendu || !!bloque} title={bloque ?? (mot !== motAttendu ? `Retapez « ${motAttendu} »` : undefined)} onClick={lancer} data-testid="lancer">
-              {envoi ? <Loader2 size={16} className="animate-spin" /> : <RotateCw size={16} />}{LIBELLE[mode].titre}
+              {envoi ? <Loader2 size={16} className="animate-spin" /> : <RotateCw size={16} />}Redémarrer
             </button>
           </div>
         </section>

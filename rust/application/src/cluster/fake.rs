@@ -292,22 +292,6 @@ impl CoolifyCluster for FakeCoolifyCluster {
         self.lancer(&l.uuid, "redemarrer")?;
         Ok(None)
     }
-    async fn deployer(&self, l: &Liaison) -> Result<String, CoolifyError> {
-        self.lancer(&l.uuid, "deployer")?;
-        let mut g = self.0 .0.lock().unwrap();
-        let n = g.seq;
-        let m = g.membres.get_mut(&l.uuid).unwrap();
-        let id = format!("dep-{}-{n}", l.uuid);
-        let echec = m.comportement == ComportementMonde::DeploiementEchoue;
-        let fin = Instant::now() + m.arret;
-        m.deploiements.insert(id.clone(), (fin, echec));
-        if let Some(c) = m.commit_apres.clone() {
-            m.commit = c;
-        } else {
-            m.commit = "bbbbbbb".into();
-        }
-        Ok(id)
-    }
     async fn statut_deploiement(
         &self,
         l: &Liaison,
@@ -434,8 +418,6 @@ impl Controles for FakeControles {
 pub struct FakeDepotClusters {
     pub lus: Mutex<ClustersLus>,
     pub sans_liaison: Mutex<Vec<String>>,
-    pub version_cible: Mutex<Option<String>>,
-    pub revision: Mutex<Option<String>>,
 }
 
 impl FakeDepotClusters {
@@ -446,8 +428,6 @@ impl FakeDepotClusters {
                 problemes: vec![],
             }),
             sans_liaison: Mutex::new(vec![]),
-            version_cible: Mutex::new(Some("26.8.5".into())),
-            revision: Mutex::new(Some("bbbbbbb".into())),
         }
     }
 }
@@ -474,11 +454,5 @@ impl DepotClusters for FakeDepotClusters {
                 )
             })
             .collect()
-    }
-    async fn version_cible(&self, _c: &Cluster) -> Option<String> {
-        self.version_cible.lock().unwrap().clone()
-    }
-    async fn revision(&self) -> Option<String> {
-        self.revision.lock().unwrap().clone()
     }
 }

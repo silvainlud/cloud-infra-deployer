@@ -6,7 +6,7 @@ use crate::pipelines::{parallel_key, validate_inputs, Pipeline, RunContext, Step
 use crate::AppError;
 use async_trait::async_trait;
 use deployer_domain::cluster::{
-    cle_exclusion, conflits_du_cluster, mot_de_confirmation, nom_valide, EtatGlobal, Mode,
+    cle_exclusion, conflits_du_cluster, mot_de_confirmation, nom_valide, EtatGlobal,
     PIPELINE_CLUSTER_LECTURE, PIPELINE_CLUSTER_REDEMARRAGE,
 };
 use deployer_domain::{Finding, InputSpec, PipelineSpec, Report, Severity};
@@ -117,12 +117,6 @@ impl ClusterRestartPipeline {
                 "Nom de la définition du cluster.",
             ),
             InputSpec::new(
-                "mode",
-                "string",
-                false,
-                "redemarrer (défaut) ou redeployer.",
-            ),
-            InputSpec::new(
                 "membres",
                 "array",
                 false,
@@ -144,7 +138,7 @@ impl ClusterRestartPipeline {
                 "confirmation",
                 "string",
                 false,
-                "Mot à retaper (redemarrer ou redeployer) ; requis sauf aperçu.",
+                "Mot à retaper (redemarrer) ; requis sauf aperçu.",
             ),
             InputSpec::new(
                 "confirmation_forte",
@@ -214,12 +208,6 @@ impl Pipeline for ClusterRestartPipeline {
                 d.cluster
             )),
             Some(def) => {
-                if !def.modes.contains(&d.mode) {
-                    pb.push(format!(
-                        "mode : {} non autorisé pour ce cluster",
-                        d.mode.nom()
-                    ));
-                }
                 for m in &d.membres {
                     if !def.membres.contains_key(m) {
                         pb.push(format!("membres : {m} inconnu"));
@@ -246,10 +234,10 @@ impl Pipeline for ClusterRestartPipeline {
             }
         }
         let conf = v.get("confirmation").and_then(Value::as_str).unwrap_or("");
-        if !d.apercu && conf != mot_de_confirmation(d.mode) {
+        if !d.apercu && conf != mot_de_confirmation() {
             pb.push(format!(
                 "confirmation : retapez « {} »",
-                mot_de_confirmation(d.mode)
+                mot_de_confirmation()
             ));
         }
         if pb.is_empty() {
@@ -293,6 +281,15 @@ fn validate_inputs_cluster(p: &Value) -> Result<Value, Vec<String>> {
             }
         }
     }
+    // Compatibilité : l'ancien champ `mode` (redemarrer ou redeployer) est ignoré, il n'y a plus qu'une action.
+    if let Some(o) = copie.as_object_mut() {
+        if matches!(
+            o.get("mode").and_then(Value::as_str),
+            Some("redemarrer" | "redeployer")
+        ) {
+            o.remove("mode");
+        }
+    }
     let mut spec = ClusterRestartPipeline::inputs();
     spec.retain(|i| i.name != "membres");
     let mut v = validate_inputs(&spec, &copie)?;
@@ -308,6 +305,5 @@ fn validate_inputs_cluster(p: &Value) -> Result<Value, Vec<String>> {
         }
         v["membres"] = m;
     }
-    let _ = Mode::Redemarrer;
     Ok(v)
 }

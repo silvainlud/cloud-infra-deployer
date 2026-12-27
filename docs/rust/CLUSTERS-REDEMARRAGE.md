@@ -44,17 +44,13 @@ clients Keycloak (`KEYCLOAK-CLIENTS.md`).
 8. **Dépendance circulaire reconnue** : un cluster peut être une dépendance du deployer lui-même (Keycloak l'authentifie). La définition le déclare et le
    deployer applique des garde-fous (§10).
 
-## 3. Deux modes d'action
+## 3. Une seule action : redémarrer
 
-La tâche porte une entrée `mode`, commune à tous les clusters :
-
-| Mode | Action Coolify | Usage |
-|---|---|---|
-| `redemarrer` (défaut) | redémarrage des conteneurs de la ressource (API `restart`), sans reconstruction ni nouveau commit | recharger une configuration montée, une variable, sortir d'un état dégradé |
-| `redeployer` | déploiement de la ressource (`POST /api/v1/deploy?uuid=…`, comme `scripts/coolify-deploy.sh`) : dernier commit de la branche, conteneurs recréés | appliquer un changement du dépôt |
-
-Une définition peut interdire un mode (`modes: [redemarrer]`). La route `restart` de Coolify 4.7.13 (méthode, réponse, suivi) est **à vérifier** : le port
-(§12) la cache derrière une seule méthode.
+Il n'y a qu'**une** action, `redemarrer` : redémarrage des conteneurs de la ressource (API `restart` de Coolify), sans reconstruction ni nouveau commit.
+Côté Coolify, redémarrer et redéployer s'appliquent à la même ressource et à la même opération ; l'ancienne distinction (mode `redeployer`, appel de
+déploiement, commit visé, comparaison des commits) a été retirée pour éviter toute confusion de l'opérateur. Aucune entrée `mode` : une ancienne valeur
+`redemarrer` ou `redeployer` reçue d'un client est ignorée, et les anciennes tâches et lignes d'audit restent lisibles telles quelles. La route `restart` de
+Coolify 4.7.13 (méthode, réponse, suivi) est **à vérifier** : le port (§12) la cache derrière une seule méthode.
 
 ## 4. Déclenchement, droits, ré-authentification
 
@@ -70,7 +66,7 @@ Plancher du deployer (non modifiable par une définition) :
   (`403 mode_lecture`).
 - **Ré-authentification récente** : session de moins de `DEPLOYER_REAUTH_MINUTES` (10, valeur existante `DEPLOYER_KEYCLOAK_REAUTH_MINUTES` reprise) ; sinon
   `403 validation_supplementaire_requise` et « Se reconnecter » (`/auth/login?reauth=1`).
-- **Confirmation par saisie** : le mot `redemarrer` ou `redeployer`, revérifié par le serveur (entrée `confirmation`).
+- **Confirmation par saisie** : le mot `redemarrer`, revérifié par le serveur (entrée `confirmation`).
 - **Anti-CSRF** `X-Requested-With: deployer`, cookie `HttpOnly`/`SameSite`.
 - **Validation supplémentaire** (jamais un plafond bloquant) : au-delà de `seuils.operations_par_jour` (3 par défaut, par cluster) ou si une ressource
   « à impact » est incluse (§6.3), second écran récapitulatif et `confirmation_forte` exigée. Une définition peut abaisser les seuils, jamais les relever.
@@ -81,7 +77,6 @@ Plancher du deployer (non modifiable par une définition) :
 | Entrée | Type | Obligatoire | Sens |
 |---|---|---|---|
 | `cluster` | string | oui | nom d'une définition connue (sinon 422) |
-| `mode` | string | non (`redemarrer`) | `redemarrer` ou `redeployer` |
 | `membres` | array de string | non (tous) | restreint à certains membres (réparation, §7.4) |
 | `avec_optionnelles` | boolean | non (`false`) | inclut les ressources marquées optionnelles (§6.3) |
 | `reprise_de` | string | non | tâche `interrupted`/`failed` dont on saute les membres terminés (§8.3) |
@@ -107,7 +102,6 @@ cluster (`[a-z0-9-]{1,40}`).
 version: 1
 cluster: <nom>                         # = nom du fichier
 titre: <libellé affiché>
-modes: [redemarrer, redeployer]        # modes autorisés
 strategie: glissante                   # v1 : un membre à la fois ; « arret_complet » réservée (§17)
 max_indisponibles: 1                   # membres simultanément hors service (>= 1, < nombre de membres)
 droits: { lancer: [<groupe>], lire: [<groupe>] }   # durcissement seulement (§4)
@@ -121,9 +115,7 @@ membres:                               # l'ordre n'est PAS ici : il vient de `or
       - { stack: <serveur/stack>, role: service }
       - { stack: <serveur/stack>, role: donnees, optionnelle: true, impact: ecriture }
     controles: [<contrôle>, …]         # états à obtenir, par type (§7)
-ordre:
-  redemarrer: [<id>, …]
-  redeployer: [<id>, …]
+ordre: [<id>, …]                       # ordre unique des membres, complet
 
 groupe:                                # convergence du cluster (quorum, §7.3)
   controle: <contrôle>                 # évalué sur CHAQUE membre
@@ -178,9 +170,9 @@ en réparer un autre. À la fin, le cluster doit être complet.
 
 ### 7.5 Compatibilité de version
 
-`compatibilite` (facultatif) empêche un déploiement progressif entre versions incompatibles : `source` lit la version en marche (contrôle `http` + chemin
-JSON) et la version cible (image du compose du dépôt) ; `regle: meme_mineure` refuse si la mineure diffère (les correctifs passent). Le refus renvoie vers
-la procédure manuelle d'arrêt complet.
+`compatibilite` (facultatif) sert à **lire la version en marche** de chaque membre (`source` : contrôle `http` + chemin JSON), affichée sur les cartes et
+comparée entre membres à la vérification finale. Le redémarrage ne change pas l'image : plus de comparaison avec la version cible du dépôt ni de refus
+de montée de version (ils ne concernaient que l'ancien redéploiement).
 
 ## 8. Déroulement, échec, reprise
 
@@ -188,20 +180,19 @@ la procédure manuelle d'arrêt complet.
 
 Tracées avec `RunContext::step_with`, éléments de type `membre` et `ressource Coolify`, pour l'onglet Flow :
 
-1. **Plan** : lecture et validation de la définition ; résolution des ressources en uuid ; ordre selon le mode ; liste des actions. Refus si une ressource
+1. **Plan** : lecture et validation de la définition ; résolution des ressources en uuid ; ordre de la définition ; liste des actions. Refus si une ressource
    n'a pas de liaison Coolify.
 2. **Exclusions** : tâche en conflit en cours (§9) ou déploiement Coolify en cours sur une des ressources (file de déploiements).
 3. **État initial** (lecture seule, gardé au rapport) : statut Coolify et commit de chaque ressource, valeur de chaque contrôle, version.
-4. **Contrôles préalables bloquants** : cluster complet (ou réparation, §7.4) ; compatibilité de version (§7.5) ; file Coolify vide ; « Automatic Deploy »
-   désactivé sur les ressources visées (champ `is_auto_deploy_enabled` de `GET /api/v1/<type>/<uuid>`, ou sous `settings` ; s'il est absent, nul ou inattendu, la valeur reste **inconnue** : avertissement non bloquant qui nomme la route et le champ, et renvoie à la vérification manuelle dans Coolify, Configuration > Advanced > Auto Deploy ; un 403 ou un 404 bloque avec son code HTTP) ; en `redeployer`, clone du dépôt synchronisé et **commit visé** consigné ; si une
+4. **Contrôles préalables bloquants** : cluster complet (ou réparation, §7.4) ; file Coolify vide ; « Automatic Deploy »
+   désactivé sur les ressources visées (champ `is_auto_deploy_enabled` de `GET /api/v1/<type>/<uuid>`, ou sous `settings` ; s'il est absent, nul ou inattendu, la valeur reste **inconnue** : avertissement non bloquant qui nomme la route et le champ, et renvoie à la vérification manuelle dans Coolify, Configuration > Advanced > Auto Deploy ; un 403 ou un 404 bloque avec son code HTTP); si une
    ressource « à impact » est incluse, contrôles supplémentaires déclarés par la définition (ex. dernière sauvegarde récente).
-5. **Par membre, dans l'ordre, une sous-étape par phase** (le suivant ne commence qu'à la fin du précédent) : *action Coolify* (restart ou deploy, suivi
+5. **Par membre, dans l'ordre, une sous-étape par phase** (le suivant ne commence qu'à la fin du précédent) : *action Coolify* (restart, suivi
    jusqu'à `finished`, délai `coolify`) → *santé* (`coolify_sante`, délai `sante`) → *contrôles du membre* → *convergence du groupe* (délai
    `convergence`) → *stabilisation* (pause `stabilisation`, puis relecture de la santé de **tous** les membres ; un membre qui retombe arrête la tâche).
-6. **Vérification finale** : cluster complet, groupe convergé, mêmes versions ; en `redeployer`, **tous les membres ont déployé le même commit** (sinon
-   avertissement fort : un push est survenu pendant l'opération).
+6. **Vérification finale** : cluster complet, groupe convergé, mêmes versions (avertissement si elles diffèrent).
 7. **Rapport** : résumé, durée par membre, commit/version avant et après, taille du groupe, constats ; résultat structuré
-   `{cluster, mode, membres:[{id, avant, apres, duree_s}], commit, groupe}`.
+   `{cluster, membres:[{id, avant, apres, duree_s}], commit, groupe}`.
 
 ### 8.2 Règles d'arrêt
 
@@ -210,8 +201,7 @@ Tracées avec `RunContext::step_with`, éléments de type `membre` et `ressource
   « Nouvelle tentative ». Jamais de boucle. `delais.total` est un arrêt dur.
 - À l'arrêt, le rapport dit l'état du cluster en clair (« membre A sain, non touché ; membre B en échec depuis 10:42 ; le service est porté par A ») avec le
   lien du déploiement Coolify ; l'interface propose « Reprendre ».
-- **Aucun retour arrière automatique.** En `redemarrer`, rien à annuler. En `redeployer`, les membres non touchés servent encore l'ancienne version ;
-  revenir en arrière = annuler le commit dans cloud-infra puis relancer, ou utiliser une variable de version (question 9).
+- **Aucun retour arrière automatique.** Un redémarrage ne change ni le commit ni l'image : rien à annuler.
 
 ### 8.3 Interruption et reprise
 
@@ -246,7 +236,7 @@ Mécanismes existants : `Pipeline::concurrency_key` (409 `deja_en_cours`), verro
 
 ### 9 bis. Surveillance après une opération réussie
 
-Après un redémarrage ou un redéploiement **réussi** (jamais après un aperçu ni un échec), le deployer relit l'état du cluster tout de suite, puis
+Après un redémarrage **réussi** (jamais après un aperçu ni un échec), le deployer relit l'état du cluster tout de suite, puis
 toutes les `surveillance.intervalle_min` minutes (15) pendant `surveillance.duree_min` minutes (120, soit 9 relectures ; `0` désactive). Choix :
 
 - **Lecture seule** : même lecture que « Lire l'état » (Coolify + contrôles typés), donc aussi en mode `lecture` ; aucune écriture, **aucun redémarrage
@@ -320,7 +310,7 @@ icônes des ressources, `PageHero`, classes `ui-*`, thème sombre.
   Coolify), **une carte par membre** (icône de ressource, état de chaque contrôle, liens Coolify), boutons « Redémarrer » / « Redéployer » désactivés avec
   explication (mode `lecture`, cluster incomplet → « Réparer le membre <x> », conflit en cours). Pour Keycloak, la page est aussi accessible depuis la
   section Keycloak de la navbar.
-- **Assistant** (`/clusters/<nom>/redemarrage`, pleine page) : 1. *Choix* (mode, membres, ressources optionnelles avec leur avertissement d'impact) ;
+- **Assistant** (`/clusters/<nom>/redemarrage`, pleine page) : 1. *Choix* (membres, ressources optionnelles avec leur avertissement d'impact) ;
   2. *Vérifications préalables* (aperçu en cartes vert/orange/rouge) ; 3. *Récapitulatif* (ordre, durée estimée, impact attendu, second écran de validation
   supplémentaire si requis) ; 4. *Confirmation* (mot à retaper, « Se reconnecter » si la session n'est plus récente). Le lancement ouvre la page de la tâche.
 - **Page de la tâche** : onglets existants **Synthèse** (carte par membre et par phase), **Flow** (React Flow : membres dans l'ordre, état en direct) et
@@ -373,15 +363,15 @@ Tout s'écrit sur doublures d'abord ; rien n'est vérifié contre le vrai Coolif
    d'appelant, les mentions des README et de `MIGRATION.md` (« Déploiement séquentiel des deux Keycloak »). Ajouter à `MIGRATION-WORKFLOWS.md` du deployer
    une ligne pour ce workflow (il n'y figure pas).
 4. **Conséquence à accepter** : plus de déploiement automatique par push. Le « Automatic Deploy » de Coolify reste désactivé ; les changements ne sont
-   appliqués que par `redeployer`. Compensation : indicateur **« retard de déploiement »** par cluster (commit déployé ≠ dernier commit de `main` touchant
+   appliqués que par un redéploiement Coolify manuel (hors deployer). Compensation : indicateur **« retard de déploiement »** par cluster (commit déployé ≠ dernier commit de `main` touchant
    les dossiers des stacks du cluster et leurs dossiers communs), sans notification externe.
 
 ## 17. Questions ouvertes
 
 Recommandation après chaque question ; rien n'est implémenté tant que les réponses 1, 2, 4, 6 et 14 manquent.
 
-1. **Sens de « redémarrer »** : conteneurs (`redemarrer`), redéploiement (`redeployer`), ou les deux ? *Les deux, `redemarrer` par défaut.*
-2. **Ordre des membres** : par cluster dans la définition (proposé : Keycloak `project` d'abord en `redemarrer`, `data2` d'abord en `redeployer`) ?
+1. **Sens de « redémarrer »** : décidé le 27/12 — une seule action, le redémarrage des conteneurs (même opération côté Coolify que le redéploiement).
+2. **Ordre des membres** : un seul ordre par cluster dans la définition (Keycloak : `project` d'abord, le secondaire).
 3. **Ressources de données (bases) dans la première version** ? *Hors première version pour Keycloak : définition sans ressource optionnelle, ajoutée
    ensuite (coupure d'écriture annoncée, validation supplémentaire).*
 4. **Joignabilité** : le conteneur du deployer (project) joint-il les membres sur le tailnet (Keycloak : `100.64.0.14` et `100.64.0.12`, ports 8080 et 9000) ?
@@ -393,7 +383,7 @@ Recommandation après chaque question ; rien n'est implémenté tant que les ré
    seule pour le retard de réplication) ? *Contrôle de santé dans Traefik ; SQL reporté avec les ressources optionnelles.*
 7. **Rôle** : administrateur seul, ou `redemarrer` ouvert à l'opérateur pour les clusters sans impact ? *Administrateur seul.*
 8. **Montée de version mineure** (Keycloak) : refuser (procédure manuelle) ou stratégie `arret_complet` (coupure assumée) ? *Refuser, ajouter après.*
-9. **Retour arrière en `redeployer`** : variable de version d'image (type `TAG_VERSION`) dans les `stack.env` pour réutiliser
+9. **Retour arrière après un redéploiement manuel** : variable de version d'image (type `TAG_VERSION`) dans les `stack.env` pour réutiliser
    `deploiement-retour-arriere`, ou « annuler le commit puis relancer » ? *Variable de version.*
 10. **Suppression du déploiement par push** (§16.4) et indicateur « retard de déploiement » : confirmé ? *Oui.*
 11. **Délais par défaut** (stabilisation 30 s, santé 600 s, total 60 min ; `start_period` Keycloak 180 s) : à ajuster ?
@@ -425,7 +415,6 @@ par défaut, readiness sur le port de gestion 9000 (`/health/ready`), domaine pu
 version: 1
 cluster: keycloak
 titre: Keycloak (auth.silvain.eu)
-modes: [redemarrer, redeployer]
 strategie: glissante
 max_indisponibles: 1
 droits: { lancer: [deployer-keycloak-admin], lire: [deployer-viewers] }
@@ -436,8 +425,7 @@ membres:
     titre: data2
     ressources:
       - { stack: data2/keycloak/keycloak, role: service }
-      # bases : hors première version (question 3) ; plus tard :
-      # - { stack: data2/keycloak/database, role: donnees, optionnelle: true, impact: ecriture }
+      # bases : à déclarer dans un groupe optionnel (§6.3), jamais touchées par défaut
     controles:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.14:9000/health/ready", statut: 200 }
@@ -450,9 +438,7 @@ membres:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.12:9000/health/ready", statut: 200 }
       - { type: http, url: "http://100.64.0.12:8080/realms/master/.well-known/openid-configuration", statut: 200 }
-ordre:
-  redemarrer: [project, data2]    # secondaire d'abord : le principal reste intact si le premier échoue
-  redeployer: [data2, project]    # ordre historique du workflow
+ordre: [project, data2]           # secondaire d'abord : le principal reste intact si le premier échoue
 groupe:
   controle: { type: metrique, nom: "<métrique Infinispan de taille de cluster, à relever>", valeur: taille_groupe }
 delais: { coolify: 600, sante: 600, convergence: 300, stabilisation: 30, total: 3600 }
@@ -461,5 +447,5 @@ compatibilite: { type: version, source: "/admin/serverinfo", regle: meme_mineure
 ```
 
 Particularités propres à Keycloak, déjà couvertes par le mécanisme générique : dépendance circulaire (§10) ; exclusion avec les écritures de clients (famille
-`keycloak`, §9) ; refus de la montée de version mineure (§7.5) ; ordre secondaire d'abord (§17, question 2) ; et, pour la remise en service manuelle, les
+`keycloak`, §9) ; ordre secondaire d'abord (§17, question 2) ; et, pour la remise en service manuelle, les
 ressources dans l'ordre `data2/keycloak/database`, `data2/keycloak/keycloak`, `project/keycloak/database`, `project/keycloak/keycloak`.

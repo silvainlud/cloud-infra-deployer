@@ -9,7 +9,6 @@ const TROIS: &str = r#"
 version: 1
 cluster: grappe
 titre: Grappe de test
-modes: [redemarrer, redeployer]
 max_indisponibles: 1
 droits: { lancer: [deployer-admins] }
 exclusions: [grappe]
@@ -17,7 +16,7 @@ membres:
   a: { titre: A, hote: 100.64.0.1, ressources: [ { stack: srv/app/web, role: service }, { stack: srv/app/db, role: donnees, optionnelle: true, impact: ecriture } ], controles: [ { type: coolify_sante } ] }
   b: { titre: B, hote: 100.64.0.2, ressources: [ { stack: srv/app2/web, role: service } ], controles: [ { type: coolify_sante } ] }
   c: { titre: C, hote: 100.64.0.3, ressources: [ { stack: srv/app3/web, role: service } ], controles: [ { type: coolify_sante } ] }
-ordre: { redemarrer: [c, b, a], redeployer: [a, b, c] }
+ordre: [c, b, a]
 groupe: { controle: { type: metrique, url: "http://{hote}:9/metrics", nom: taille, valeur: taille_groupe } }
 "#;
 
@@ -62,17 +61,9 @@ fn schema_strict_et_bornes() {
             "unknown field",
         ),
         ("cluster: grappe", "cluster: autre", "celui du fichier"),
-        (
-            "ordre: { redemarrer: [c, b, a]",
-            "ordre: { redemarrer: [c, b]",
-            "manque",
-        ),
-        ("redemarrer: [c, b, a]", "redemarrer: [c, b, z]", "inconnu"),
-        (
-            "redemarrer: [c, b, a]",
-            "redemarrer: [c, b, b, a]",
-            "deux fois",
-        ),
+        ("ordre: [c, b, a]", "ordre: [c, b]", "manque"),
+        ("ordre: [c, b, a]", "ordre: [c, b, z]", "inconnu"),
+        ("ordre: [c, b, a]", "ordre: [c, b, b, a]", "deux fois"),
         ("srv/app/web", "srv/app/UUID web", "non admise"),
         (
             "droits: { lancer: [deployer-admins] }",
@@ -159,7 +150,7 @@ fn uuids(d: &Cluster) -> BTreeMap<String, String> {
 fn plan_nominal_ordre_et_optionnelles_a_la_fin() {
     let d = def("grappe", TROIS);
     let e = etat(&[("a", sain()), ("b", sain()), ("c", sain())]);
-    let p = planifier(&d, Mode::Redemarrer, &[], false, &e, &uuids(&d)).unwrap();
+    let p = planifier(&d, &[], false, &e, &uuids(&d)).unwrap();
     assert_eq!(p.membres(), ["c", "b", "a"]);
     assert_eq!(
         p.actions()[2].ressources.len(),
@@ -167,9 +158,9 @@ fn plan_nominal_ordre_et_optionnelles_a_la_fin() {
         "optionnelle exclue par défaut"
     );
     assert!(!p.impact());
-    let p = planifier(&d, Mode::Redeployer, &[], true, &e, &uuids(&d)).unwrap();
-    assert_eq!(p.membres(), ["a", "b", "c"]);
-    let r: Vec<&str> = p.actions()[0]
+    let p = planifier(&d, &[], true, &e, &uuids(&d)).unwrap();
+    assert_eq!(p.membres(), ["c", "b", "a"]);
+    let r: Vec<&str> = p.actions()[2]
         .ressources
         .iter()
         .map(|r| r.stack.as_str())
@@ -183,14 +174,14 @@ fn plan_refuse_cluster_incomplet_et_liaison_manquante() {
     let d = def("grappe", TROIS);
     let e = etat(&[("a", sain()), ("b", malade()), ("c", sain())]);
     assert!(matches!(
-        planifier(&d, Mode::Redemarrer, &[], false, &e, &uuids(&d)),
+        planifier(&d, &[], false, &e, &uuids(&d)),
         Err(RefusPlan::ClusterIncomplet(_))
     ));
     let e = etat(&[("a", sain()), ("b", sain()), ("c", sain())]);
     let mut u = uuids(&d);
     u.remove("srv/app2/web");
     assert_eq!(
-        planifier(&d, Mode::Redemarrer, &[], false, &e, &u),
+        planifier(&d, &[], false, &e, &u),
         Err(RefusPlan::LiaisonManquante("srv/app2/web".into()))
     );
     // groupe non convergent = incomplet
@@ -200,7 +191,7 @@ fn plan_refuse_cluster_incomplet_et_liaison_manquante() {
         etat: EtatControle::Ko("2 sur 3".into()),
     });
     let e = etat(&[("a", sain()), ("b", b), ("c", sain())]);
-    assert!(planifier(&d, Mode::Redemarrer, &[], false, &e, &uuids(&d)).is_err());
+    assert!(planifier(&d, &[], false, &e, &uuids(&d)).is_err());
 }
 
 #[test]
@@ -208,54 +199,31 @@ fn reparation_et_dernier_membre_sain() {
     let d = def("grappe", TROIS);
     let u = uuids(&d);
     let e = etat(&[("a", sain()), ("b", malade()), ("c", sain())]);
-    let p = planifier(&d, Mode::Redemarrer, &["b".into()], false, &e, &u).unwrap();
+    let p = planifier(&d, &["b".into()], false, &e, &u).unwrap();
     assert!(p.reparation());
     assert_eq!(p.membres(), ["b"]);
     // Réparer un membre quand un autre est aussi malade : refusé (les autres doivent être sains).
     let e = etat(&[("a", malade()), ("b", malade()), ("c", sain())]);
     assert!(matches!(
-        planifier(&d, Mode::Redemarrer, &["b".into()], false, &e, &u),
+        planifier(&d, &["b".into()], false, &e, &u),
         Err(RefusPlan::AutresMembresMalades(_))
     ));
     // max_indisponibles=1 : redémarrer un membre sain alors qu'un autre est déjà hors service est refusé.
     let e = etat(&[("a", sain()), ("b", malade()), ("c", sain())]);
     assert!(matches!(
-        planifier(&d, Mode::Redemarrer, &["a".into()], false, &e, &u),
+        planifier(&d, &["a".into()], false, &e, &u),
         Err(RefusPlan::AutresMembresMalades(_) | RefusPlan::TropIndisponibles { .. })
     ));
     // Deux membres : on ne touche jamais le dernier sain pour réparer l'autre.
     let k = def("keycloak", KEYCLOAK);
     let e = etat(&[("data2", malade()), ("project", sain())]);
-    let r = planifier(
-        &k,
-        Mode::Redemarrer,
-        &["project".into()],
-        false,
-        &e,
-        &uuids(&k),
-    );
+    let r = planifier(&k, &["project".into()], false, &e, &uuids(&k));
     assert!(r.is_err(), "{r:?}");
-    assert!(planifier(
-        &k,
-        Mode::Redemarrer,
-        &["data2".into()],
-        false,
-        &e,
-        &uuids(&k)
-    )
-    .is_ok());
+    assert!(planifier(&k, &["data2".into()], false, &e, &uuids(&k)).is_ok());
 }
 
 #[test]
-fn compatibilite_de_version_et_conflits() {
-    assert!(meme_mineure("26.8.4", "26.8.5"));
-    assert!(!meme_mineure("26.8.4", "26.9.0"));
-    assert!(!meme_mineure("inconnue", "26.8.0"));
-    assert_eq!(
-        version_d_image("quay.io/keycloak/keycloak:26.8.4").as_deref(),
-        Some("26.8.4")
-    );
-    assert_eq!(version_d_image("postgres:latest"), None);
+fn conflits_du_cluster_et_familles() {
     let d = def("grappe", TROIS);
     let sans = conflits_du_cluster(&d, false);
     assert!(en_conflit(&sans, "traefik-synchronisation", &[]));

@@ -195,7 +195,7 @@ export default function RunDetail({ me }: { me: Me }) {
       {r.pipeline === "cluster-redemarrage" && (r.status === "failed" || r.status === "interrupted") && r.params?.apercu !== true && typeof r.params?.cluster === "string" && (
         <div role="status" className="alert alert-warning" data-testid="reprendre-cluster">
           <RotateCw size={18} /><span className="flex-1 text-sm">Le cluster peut être dans un état intermédiaire : la reprise saute les membres déjà terminés et rejoue les vérifications sur l'état réel.</span>
-          <Link className="btn btn-sm cursor-pointer" to={`/clusters/${encodeURIComponent(r.params.cluster)}/redemarrage?mode=${r.params.mode === "redeployer" ? "redeployer" : "redemarrer"}&reprise=${encodeURIComponent(r.id)}`}>Reprendre</Link>
+          <Link className="btn btn-sm cursor-pointer" to={`/clusters/${encodeURIComponent(r.params.cluster)}/redemarrage?reprise=${encodeURIComponent(r.id)}`}>Reprendre</Link>
         </div>
       )}
       <div className="stats stats-vertical sm:stats-horizontal bg-base-100 border border-base-300 w-full">

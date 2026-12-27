@@ -95,36 +95,6 @@ pub fn liaison_de(root: &Path, stack: &str) -> Option<Liaison> {
     None
 }
 
-/// Étiquette de version de la première image du compose de la stack (`image: x/y:26.8.4` ou `:${V:-26.8.4}`).
-pub fn version_image(root: &Path, stack: &str) -> Option<String> {
-    for nom in ["compose.yaml", "compose.yml"] {
-        let Ok(t) = lire_fichier(&root.join("src").join(stack).join(nom)) else {
-            continue;
-        };
-        for l in t.lines() {
-            let l = l.trim();
-            let Some(img) = l.strip_prefix("image:") else {
-                continue;
-            };
-            let img = img.trim().trim_matches(['"', '\'']);
-            let img = match img.split_once(":-") {
-                Some((_, d)) => d.trim_end_matches('}'),
-                None => img,
-            };
-            if let Some(v) = deployer_domain::cluster::version_d_image(img).or_else(|| {
-                // `${VAR:-26.8.4}` : la partie après `:-` est déjà isolée ci-dessus.
-                img.chars()
-                    .next()
-                    .filter(char::is_ascii_digit)
-                    .map(|_| img.to_string())
-            }) {
-                return Some(v);
-            }
-        }
-    }
-    None
-}
-
 #[async_trait]
 impl DepotClusters for FsClusters {
     async fn lire(&self) -> ClustersLus {
@@ -136,14 +106,5 @@ impl DepotClusters for FsClusters {
             .flat_map(|m| m.ressources.iter())
             .filter_map(|r| liaison_de(&self.root, &r.stack).map(|l| (r.stack.clone(), l)))
             .collect()
-    }
-    async fn version_cible(&self, c: &Cluster) -> Option<String> {
-        let premiere = c
-            .ordre
-            .redeployer
-            .first()
-            .and_then(|m| c.membres.get(m))
-            .and_then(|m| m.ressources.iter().find(|r| !r.optionnelle))?;
-        version_image(&self.root, &premiere.stack)
     }
 }

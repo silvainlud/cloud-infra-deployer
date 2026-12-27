@@ -8,29 +8,6 @@ use std::net::Ipv4Addr;
 /// Plancher du deployer : une définition ne peut pas relever le seuil quotidien au-delà de cette valeur.
 pub const OPERATIONS_PAR_JOUR_MAX: u32 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    Redemarrer,
-    Redeployer,
-}
-
-impl Mode {
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "redemarrer" => Some(Self::Redemarrer),
-            "redeployer" => Some(Self::Redeployer),
-            _ => None,
-        }
-    }
-    pub fn nom(self) -> &'static str {
-        match self {
-            Self::Redemarrer => "redemarrer",
-            Self::Redeployer => "redeployer",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -133,15 +110,6 @@ pub struct Droits {
     pub lancer: Vec<String>,
     #[serde(default)]
     pub lire: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ordre {
-    #[serde(default)]
-    pub redemarrer: Vec<String>,
-    #[serde(default)]
-    pub redeployer: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,7 +217,6 @@ pub struct Cluster {
     pub version: u32,
     pub cluster: String,
     pub titre: String,
-    pub modes: Vec<Mode>,
     #[serde(default = "strategie_defaut")]
     pub strategie: String,
     #[serde(default = "un")]
@@ -261,7 +228,8 @@ pub struct Cluster {
     #[serde(default)]
     pub exclusions: Vec<String>,
     pub membres: BTreeMap<String, Membre>,
-    pub ordre: Ordre,
+    /// Ordre unique des membres : une seule action (redémarrer), donc un seul ordre.
+    pub ordre: Vec<String>,
     #[serde(default)]
     pub groupe: Option<Groupe>,
     #[serde(default)]
@@ -397,9 +365,6 @@ impl Cluster {
         if self.titre.trim().is_empty() || self.titre.chars().any(|c| c.is_control()) {
             p.push("titre : libellé requis, sans caractère de contrôle".into());
         }
-        if self.modes.is_empty() {
-            p.push("modes : au moins un mode".into());
-        }
         if self.strategie != "glissante" {
             p.push(format!(
                 "strategie : « glissante » seule admise en version 1 ({})",
@@ -521,37 +486,21 @@ impl Cluster {
                 }
             }
         }
-        for mode in [Mode::Redemarrer, Mode::Redeployer] {
-            let ordre = match mode {
-                Mode::Redemarrer => &self.ordre.redemarrer,
-                Mode::Redeployer => &self.ordre.redeployer,
-            };
-            if !self.modes.contains(&mode) {
-                if !ordre.is_empty() {
-                    p.push(format!(
-                        "ordre.{} : mode non autorisé par `modes`",
-                        mode.nom()
-                    ));
-                }
-                continue;
-            }
+        {
+            let ordre = &self.ordre;
             let vus: BTreeSet<&String> = ordre.iter().collect();
             if vus.len() != ordre.len() {
-                p.push(format!(
-                    "ordre.{} : un membre apparaît deux fois",
-                    mode.nom()
-                ));
+                p.push("ordre : un membre apparaît deux fois".into());
             }
             for m in ordre {
                 if !self.membres.contains_key(m) {
-                    p.push(format!("ordre.{} : membre inconnu ({m})", mode.nom()));
+                    p.push(format!("ordre : membre inconnu ({m})"));
                 }
             }
             for m in self.membres.keys() {
                 if !vus.contains(m) {
                     p.push(format!(
-                        "ordre.{} : le membre {m} manque (l'ordre est complet)",
-                        mode.nom()
+                        "ordre : le membre {m} manque (l'ordre est complet)"
                     ));
                 }
             }
@@ -628,11 +577,8 @@ impl Cluster {
         }
     }
 
-    pub fn ordre_pour(&self, m: Mode) -> &[String] {
-        match m {
-            Mode::Redemarrer => &self.ordre.redemarrer,
-            Mode::Redeployer => &self.ordre.redeployer,
-        }
+    pub fn ordre(&self) -> &[String] {
+        &self.ordre
     }
 
     /// Le groupe qui peut lancer ce cluster **ne peut pas être plus large** que ce que le deployer reconnaît : voir

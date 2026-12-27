@@ -1,6 +1,6 @@
 //! États, règles pures et plan de redémarrage (spec §7, §8, §9). Aucun accès réseau ni disque.
 
-use super::definition::{Cluster, Impact, Mode, Role};
+use super::definition::{Cluster, Impact, Role};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -113,7 +113,6 @@ pub enum EtatGlobal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefusPlan {
-    ModeInterdit(Mode),
     MembreInconnu(String),
     SelectionVide,
     LiaisonManquante(String),
@@ -130,7 +129,6 @@ pub enum RefusPlan {
 impl std::fmt::Display for RefusPlan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ModeInterdit(m) => write!(f, "le mode {} n'est pas autorisé pour ce cluster", m.nom()),
             Self::MembreInconnu(m) => write!(f, "membre inconnu : {m}"),
             Self::SelectionVide => write!(f, "aucun membre à traiter"),
             Self::LiaisonManquante(s) => write!(f, "la stack {s} n'a pas de liaison Coolify (.coolify.yaml)"),
@@ -173,7 +171,6 @@ pub struct ActionMembre {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlanRedemarrage {
     cluster: String,
-    mode: Mode,
     actions: Vec<ActionMembre>,
     reparation: bool,
     impact: bool,
@@ -182,9 +179,6 @@ pub struct PlanRedemarrage {
 impl PlanRedemarrage {
     pub fn cluster(&self) -> &str {
         &self.cluster
-    }
-    pub fn mode(&self) -> Mode {
-        self.mode
     }
     pub fn actions(&self) -> &[ActionMembre] {
         &self.actions
@@ -210,15 +204,11 @@ impl PlanRedemarrage {
 /// Construit le plan (§8.1 étapes 1 et 4). `selection` vide = tous les membres ; sinon réparation. `uuids` : stack → uuid.
 pub fn planifier(
     def: &Cluster,
-    mode: Mode,
     selection: &[String],
     avec_optionnelles: bool,
     etat: &EtatCluster,
     uuids: &BTreeMap<String, String>,
 ) -> Result<PlanRedemarrage, RefusPlan> {
-    if !def.modes.contains(&mode) {
-        return Err(RefusPlan::ModeInterdit(mode));
-    }
     for s in selection {
         if !def.membres.contains_key(s) {
             return Err(RefusPlan::MembreInconnu(s.clone()));
@@ -233,7 +223,7 @@ pub fn planifier(
         return Err(RefusPlan::OptionnellesSansRessource);
     }
     let ordre: Vec<&String> = def
-        .ordre_pour(mode)
+        .ordre()
         .iter()
         .filter(|m| selection.is_empty() || selection.contains(m))
         .collect();
@@ -318,30 +308,10 @@ pub fn planifier(
     }
     Ok(PlanRedemarrage {
         cluster: def.cluster.clone(),
-        mode,
         actions,
         reparation,
         impact,
     })
-}
-
-/// Règle de compatibilité `meme_mineure` : même majeure et même mineure (les correctifs passent).
-pub fn meme_mineure(en_marche: &str, cible: &str) -> bool {
-    fn mm(v: &str) -> Option<(u64, u64)> {
-        let v = v.trim().trim_start_matches('v');
-        let mut it = v.split(['.', '-', '+']);
-        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
-    }
-    matches!((mm(en_marche), mm(cible)), (Some(a), Some(b)) if a == b)
-}
-
-/// Extrait la version d'une référence d'image (`quay.io/keycloak/keycloak:26.8.4` → `26.8.4`) ; `None` si l'étiquette n'est pas fixée.
-pub fn version_d_image(image: &str) -> Option<String> {
-    let t = image.rsplit_once(':')?.1;
-    if t.contains('/') || !t.chars().next()?.is_ascii_digit() {
-        return None;
-    }
-    Some(t.to_string())
 }
 
 // ---- verrous et exclusions (§9) ----

@@ -118,10 +118,6 @@ impl CoolifyCluster for HttpCoolifyCluster {
         Ok(rep.deployment_uuid.filter(|u| !u.is_empty()))
     }
 
-    async fn deployer(&self, l: &Liaison) -> Result<String, CoolifyError> {
-        self.client(l)?.deploy(&l.uuid).await
-    }
-
     async fn statut_deploiement(
         &self,
         l: &Liaison,
