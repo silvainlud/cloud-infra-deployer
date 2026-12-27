@@ -726,7 +726,14 @@ async fn groupes_optionnels_exposes_par_l_api_et_valides_a_l_admission() {
     assert_eq!(r["serveur"], "data2");
     assert!(r["uuid"].is_string(), "{r}");
     assert!(r["lien"].is_null(), "{r}");
-    assert!(r["motif_sans_lien"].is_string(), "{r}");
+    assert_eq!(r["motif_code"], "url_publique", "{r}");
+    assert!(
+        r["motif_sans_lien"]
+            .as_str()
+            .unwrap()
+            .contains("COOLIFY_INFRA_PUBLIC_URL"),
+        "{r}"
+    );
     // Un groupe inconnu est refusé avant la ligne d'exécution (422) ; un groupe déclaré est admis.
     let (s, v) = soumettre(
         &e,

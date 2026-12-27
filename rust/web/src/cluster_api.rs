@@ -431,20 +431,33 @@ async fn un_cluster(
                 }
             });
             let lien = equipe.as_ref().and_then(|e| liens.get(e)).cloned();
-            let (motif, variable) = match (&l, &equipe, &lien) {
-                (None, _, _) => (Some("sans liaison Coolify (.coolify.yaml)"), None),
+            // Trois cas distincts : lien disponible, ressource absente de la liaison (clé et fichier attendus), URL publique Coolify non configurée.
+            let (code, motif, variable) = match (&l, &equipe, &lien) {
+                (None, _, _) => (
+                    Some("sans_liaison"),
+                    Some(format!(
+                        "ressource « {} » absente de la liaison Coolify : attendue dans {}",
+                        r.stack,
+                        deployer_adapters::clusters_fs::liaison_attendue(&r.stack)
+                    )),
+                    None,
+                ),
                 (_, Some(e), None) => (
-                    Some("URL publique de Coolify non configurée"),
+                    Some("url_publique"),
+                    Some(format!(
+                        "URL publique de Coolify non configurée pour l'équipe {} : définir COOLIFY_{e}_PUBLIC_URL",
+                        e.to_lowercase()
+                    )),
                     Some(format!("COOLIFY_{e}_PUBLIC_URL")),
                 ),
-                _ => (None, None),
+                _ => (None, None, None),
             };
             ressources.insert(
                 r.stack.clone(),
                 json!({
                     "membre": mid, "serveur": r.stack.split('/').next().unwrap_or(""),
                     "uuid": l.map(|l| l.uuid.clone()), "equipe": equipe, "type": l.map(|l| l.kind.clone()),
-                    "lien": lien, "motif_sans_lien": motif, "variable_url": variable,
+                    "lien": lien, "motif_code": code, "motif_sans_lien": motif, "variable_url": variable,
                 }),
             );
         }

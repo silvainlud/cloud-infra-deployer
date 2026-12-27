@@ -9,7 +9,7 @@ export interface EtatMembreCluster { controles: ControleEvalue[]; groupe: Contro
 export interface RessourceMembre { stack: string; role: string; groupe: string | null; uuid: string | null; equipe: string | null; statut: string }
 export interface MembreCluster { id: string; titre: string; sain: boolean; injoignable: boolean; etat: EtatMembreCluster; ressources: RessourceMembre[] }
 /** Ressource de la définition, avec sa liaison Coolify ; `lien` est absent sans URL publique configurée (motif_sans_lien dit pourquoi). */
-export interface RessourceLiee { membre: string; serveur: string; uuid: string | null; equipe: string | null; type: string | null; lien: string | null; motif_sans_lien: string | null; variable_url: string | null }
+export interface RessourceLiee { membre: string; serveur: string; uuid: string | null; equipe: string | null; type: string | null; lien: string | null; motif_code: "sans_liaison" | "url_publique" | null; motif_sans_lien: string | null; variable_url: string | null }
 export interface EnOperationCluster { run_id: string; depuis: string; groupes_optionnels: string[] }
 export interface GroupeOptionnelCluster { id: string; titre: string; description: string | null; ressources: Record<string, string[]>; impact: boolean }
 export interface DerniereOperationCluster { run_id: string; statut: string; acteur: string; debut: string; resume: string }

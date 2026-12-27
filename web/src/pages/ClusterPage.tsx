@@ -68,7 +68,9 @@ function LigneRessource({ stack, role, impact, r }: { stack: string; role: strin
         <br />
         {r?.lien
           ? <a className="link inline-flex items-center gap-1 text-xs" href={r.lien} target="_blank" rel="noreferrer">Ouvrir dans Coolify <ExternalLink size={11} aria-hidden /></a>
-          : <span className="text-xs text-base-content/60" data-testid="sans-lien">Pas de lien Coolify : {r?.motif_sans_lien ?? "ressource inconnue de la liaison"}{r?.variable_url ? ` (${r.variable_url})` : ""}</span>}
+          : <span className={`text-xs ${r?.motif_code === "sans_liaison" || !r ? "text-warning" : "text-base-content/60"}`} data-testid="sans-lien" data-motif={r?.motif_code ?? "inconnu"}>
+              {r?.motif_sans_lien ?? "Le deployer n'a pas renvoyé la liaison de cette ressource (service plus ancien que cette page : le mettre à jour)."}
+            </span>}
       </span>
     </li>
   );

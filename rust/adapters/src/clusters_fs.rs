@@ -108,3 +108,42 @@ impl DepotClusters for FsClusters {
             .collect()
     }
 }
+
+/// Fichiers `.coolify.yaml` où `liaison_de` cherche la liaison d'une stack (message « sans liaison » : où elle devrait être, et sous quelle clé).
+pub fn liaison_attendue(stack: &str) -> String {
+    let cle = stack.rsplit('/').next().unwrap_or(stack);
+    let parent = stack.rsplit_once('/').map(|(p, _)| p).unwrap_or(stack);
+    format!("src/{parent}/.coolify.yaml (clé « {cle} ») ou src/{stack}/.coolify.yaml (clé « . »)")
+}
+
+#[cfg(test)]
+mod tests_liaison {
+    use super::*;
+
+    #[test]
+    fn les_stacks_keycloak_du_depot_reel_ont_une_liaison_quand_le_depot_est_present() {
+        let racine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../cloud-infra");
+        if !racine.join("src/project/keycloak/.coolify.yaml").exists() {
+            return; // dépôt voisin absent : rien à vérifier ici
+        }
+        for s in [
+            "project/keycloak/keycloak",
+            "project/keycloak/database",
+            "data2/keycloak/keycloak",
+            "data2/keycloak/database",
+        ] {
+            let l =
+                liaison_de(&racine, s).unwrap_or_else(|| panic!("{s} : {}", liaison_attendue(s)));
+            assert!(!l.uuid.is_empty() && !l.equipe.is_empty(), "{s}");
+        }
+    }
+
+    #[test]
+    fn liaison_attendue_nomme_les_fichiers_et_la_cle() {
+        let a = liaison_attendue("project/keycloak/keycloak");
+        assert!(
+            a.contains("src/project/keycloak/.coolify.yaml") && a.contains("« keycloak »"),
+            "{a}"
+        );
+    }
+}

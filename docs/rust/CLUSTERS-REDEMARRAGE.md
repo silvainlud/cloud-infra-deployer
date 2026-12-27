@@ -153,8 +153,10 @@ cours » de la page du cluster, et repris par « Reprendre ».
 L'Action composite `actions/cluster` (générique : paramètre `cluster`) est appelée par le workflow `deploy-keycloak.yml` de cloud-infra, **ciblé sur Keycloak**
 (cluster fixé dans le fichier, aucune entrée `cluster`), sur un runner GitHub standard (`ubuntu-latest`, **sans runner dédié**). Il remplace l'ancien
 `deploy-keycloak.yml` (déploiement par l'API Coolify sur runner auto-hébergé) : plus d'attente de « deux exécutions réelles », le retrait est acté.
-Déclencheurs : `push` sur `main` (dossiers Keycloak, définition du cluster, workflow) = cluster complet, **aucun groupe optionnel**, confirmation implicite,
-pas d'aperçu ; `workflow_dispatch` = groupe `database` au choix, aperçu, confirmation. L'Action crée la tâche `cluster-redemarrage-github` sur la gateway,
+Déclencheurs : `push` sur `main` (dossiers Keycloak, définition du cluster, workflow) = cluster complet, **aucun groupe optionnel**, pas d'aperçu ;
+`workflow_dispatch` = groupe `database` au choix, aperçu. **Aucune confirmation à saisir** : lancer le workflow vaut confirmation (le push est la décision ;
+le lancement manuel est protégé par l'environnement GitHub `production`) ; le workflow ciblé fixe `confirmer: true`, que l'Action (défaut `false`, Action
+générique) et le serveur exigent toujours. L'Action crée la tâche `cluster-redemarrage-github` sur la gateway,
 la suit jusqu'à sa fin, écrit le résumé et échoue si l'opération n'est pas un succès. Entrées : `cluster`, `groupes_optionnels` (liste, vide = aucun),
 `confirmer`, `apercu`, `delai`. C'est le même service que l'interface : mêmes membres, même ordre, mêmes contrôles et mêmes conflits.
 
