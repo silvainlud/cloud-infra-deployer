@@ -41,6 +41,8 @@ fn def(nom: &str, t: &str) -> Cluster {
 
 const KC_DATA2: &str = "u-data2/keycloak/keycloak";
 const KC_PROJECT: &str = "u-project/keycloak/keycloak";
+const KC_DB_DATA2: &str = "u-data2/keycloak/database";
+const KC_DB_PROJECT: &str = "u-project/keycloak/database";
 
 struct Env {
     runs: Arc<RunService>,
@@ -88,6 +90,8 @@ fn env(defs: Vec<Cluster>, mode: ModeEcriture, extra: Vec<Arc<dyn Pipeline>>) ->
     for (u, h) in [
         (KC_DATA2, "100.64.0.14"),
         (KC_PROJECT, "100.64.0.12"),
+        (KC_DB_DATA2, "100.64.0.15"),
+        (KC_DB_PROJECT, "100.64.0.13"),
         ("u-srv/a/web", "100.64.0.1"),
         ("u-srv/a/db", "100.64.0.11"),
         ("u-srv/b/redis", "100.64.0.21"),
@@ -102,7 +106,7 @@ fn env(defs: Vec<Cluster>, mode: ModeEcriture, extra: Vec<Arc<dyn Pipeline>>) ->
             } else {
                 "grappe"
             },
-            u != "u-srv/a/db" && u != "u-srv/b/redis",
+            u != "u-srv/a/db" && u != "u-srv/b/redis" && u != KC_DB_DATA2 && u != KC_DB_PROJECT,
         );
     }
     let depot = Arc::new(FakeDepotClusters::new(defs));
@@ -1111,4 +1115,41 @@ async fn apercu_avec_avertissements_est_un_succes_sans_ecriture() {
     assert!(rep.findings.iter().all(|f| f.severity != Severity::Error));
     assert_eq!(rep.result["apercu"], true);
     assert!(actions(&e).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn keycloak_groupe_database_exclu_par_defaut_impact_sur_la_primaire_seulement() {
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    // Par défaut : les bases ne sont pas touchées.
+    let r = lancer(&e, params("keycloak", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    assert!(!actions(&e).iter().any(|a| a.contains("database")));
+    // Avec le groupe : project (réplique, sans impact) puis data2 (primaire, impact), bases après le service de chaque membre.
+    let e = env(
+        vec![def("keycloak", KEYCLOAK)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    let r = lancer(
+        &e,
+        params(
+            "keycloak",
+            json!({"apercu": true, "groupes_optionnels": ["database"]}),
+        ),
+    )
+    .await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    let m = r.report.unwrap().result["membres"].clone();
+    assert_eq!(m[0]["id"], "project");
+    assert_eq!(
+        m[0]["stacks"],
+        json!(["project/keycloak/keycloak", "project/keycloak/database"])
+    );
+    assert!(m[0]["impact"].is_null());
+    assert_eq!(m[1]["id"], "data2");
+    assert_eq!(m[1]["impact"], true);
 }

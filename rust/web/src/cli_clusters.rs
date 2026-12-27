@@ -109,7 +109,7 @@ mod tests {
             ecrire(
                 d.path(),
                 &format!("src/{srv}/keycloak/.coolify.yaml"),
-                &format!("version: 1\nserveur: {srv}\ncoolify: infra\nressources:\n  keycloak: {{ uuid: uuid-{h}, type: application, nom: keycloak }}\n"),
+                &format!("version: 1\nserveur: {srv}\ncoolify: infra\nressources:\n  keycloak: {{ uuid: uuid-{h}, type: application, nom: keycloak }}\n  database: {{ uuid: uuid-db-{h}, type: application, nom: database }}\n"),
             );
         }
         let args = vec!["--racine".to_string(), d.path().display().to_string()];

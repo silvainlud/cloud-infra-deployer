@@ -440,7 +440,8 @@ membres:
     titre: data2
     ressources:
       - { stack: data2/keycloak/keycloak, role: service }
-      # bases : à déclarer dans un groupe optionnel (§6.3), jamais touchées par défaut
+      # base PostgreSQL : groupe optionnel (§6.3), jamais touchée par défaut ; la primaire coupe les écritures
+      - { stack: data2/keycloak/database, role: donnees, groupe: database, impact: ecriture }
     controles:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.14:9000/health/ready", statut: 200 }
@@ -449,6 +450,8 @@ membres:
     titre: project
     ressources:
       - { stack: project/keycloak/keycloak, role: service }
+      # réplique PostgreSQL : sans impact déclaré
+      - { stack: project/keycloak/database, role: donnees, groupe: database }
     controles:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.12:9000/health/ready", statut: 200 }

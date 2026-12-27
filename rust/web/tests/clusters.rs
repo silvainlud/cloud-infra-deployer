@@ -102,6 +102,12 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
     monde
         .membre(KC_PROJECT, "100.64.0.12")
         .groupe(KC_PROJECT, "kc", true);
+    for (u, h) in [
+        ("u-data2/keycloak/database", "100.64.0.15"),
+        ("u-project/keycloak/database", "100.64.0.13"),
+    ] {
+        monde.membre(u, h).groupe(u, "kc", false);
+    }
     let def = Cluster::depuis_yaml("keycloak", definition, &[]).unwrap();
     let audit = Arc::new(MemAudit::default());
     let store = Arc::new(MemRunStore::default());
@@ -683,21 +689,9 @@ async fn conflit_avec_traefik_en_409_en_conflit() {
 
 #[tokio::test]
 async fn groupes_optionnels_exposes_par_l_api_et_valides_a_l_admission() {
-    // La définition déclare un groupe « base » (une base par membre) ; Keycloak seul n'en déclare aucun.
-    let d = KEYCLOAK
-        .replace(
-            "ressources:\n      - { stack: data2/keycloak/keycloak, role: service }",
-            "ressources:\n      - { stack: data2/keycloak/keycloak, role: service }\n      - { stack: data2/keycloak/database, role: donnees, groupe: base, impact: ecriture }",
-        )
-        .replace(
-            "ressources:\n      - { stack: project/keycloak/keycloak, role: service }",
-            "ressources:\n      - { stack: project/keycloak/keycloak, role: service }\n      - { stack: project/keycloak/database, role: donnees, groupe: base, impact: ecriture }",
-        )
-        .replace(
-            "membres:\n",
-            "groupes_optionnels:\n  base: { titre: Bases de données }\nmembres:\n",
-        );
-    let e = env(ModeEcriture::Ecriture, LONG, &d).await;
+    // Keycloak déclare le groupe `database` (les deux bases) ; « base » n'existe pas.
+    let d = KEYCLOAK;
+    let e = env(ModeEcriture::Ecriture, LONG, d).await;
     let (s, v) = envoyer(
         &e.ui,
         "GET",
@@ -708,12 +702,12 @@ async fn groupes_optionnels_exposes_par_l_api_et_valides_a_l_admission() {
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(
-        v["definition"]["groupes_optionnels"]["base"]["titre"],
+        v["definition"]["groupes_optionnels"]["database"]["titre"],
         "Bases de données"
     );
     assert_eq!(
         v["definition"]["membres"]["data2"]["ressources"][1]["groupe"],
-        "base"
+        "database"
     );
     // Un groupe inconnu est refusé avant la ligne d'exécution (422) ; un groupe déclaré est admis.
     let (s, v) = soumettre(
@@ -728,7 +722,7 @@ async fn groupes_optionnels_exposes_par_l_api_et_valides_a_l_admission() {
         &e,
         &e.admin_kc,
         "cluster-redemarrage",
-        redemarrer(json!({"groupes_optionnels": ["base"], "apercu": true})),
+        redemarrer(json!({"groupes_optionnels": ["database"], "apercu": true})),
     )
     .await;
     assert!(s.is_success(), "{s} {v}");

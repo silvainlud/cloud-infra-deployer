@@ -16,7 +16,8 @@ membres:
     hote: 100.64.0.14
     ressources:
       - { stack: data2/keycloak/keycloak, role: service }
-      # Bases : à déclarer dans un groupe optionnel (voir `groupes_optionnels`), jamais touchées par défaut.
+      # Base PostgreSQL : groupe optionnel, jamais touchée par défaut. Le primaire coupe les écritures de Keycloak.
+      - { stack: data2/keycloak/database, role: donnees, groupe: database, impact: ecriture }
     controles:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.14:9000/health/ready", statut: 200 }
@@ -26,10 +27,16 @@ membres:
     hote: 100.64.0.12
     ressources:
       - { stack: project/keycloak/keycloak, role: service }
+      # Réplique PostgreSQL : sans impact déclaré (le primaire de data2 porte les écritures).
+      - { stack: project/keycloak/database, role: donnees, groupe: database }
     controles:
       - { type: coolify_sante }
       - { type: http, url: "http://100.64.0.12:9000/health/ready", statut: 200 }
       - { type: http, url: "http://100.64.0.12:8080/realms/master/.well-known/openid-configuration", statut: 200 }
+groupes_optionnels:
+  database:
+    titre: Bases de données
+    description: PostgreSQL de chaque membre (primaire sur data2, réplique sur project) ; à n'inclure que si nécessaire
 ordre: [project, data2] # secondaire d'abord : le principal reste intact si le premier échoue
 groupe:
   # Nom de la métrique à relever sur Keycloak 26.8 (KC_METRICS_ENABLED=true) ; taille du groupe Infinispan.
