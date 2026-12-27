@@ -107,6 +107,15 @@ La classification est une **fonction pure du domaine** (`classify(client, declar
 
 Le port d'écriture ne prend qu'un type `ClientGere` (constructeur privé, créé uniquement par `classify`) : on ne peut pas écrire sur autre chose, le compilateur l'interdit.
 
+### 5.1 bis Règle absolue : jamais de rôle de realm ni de client intégré
+
+Le deployer **ne crée, ne modifie, ne supprime et n'affecte jamais** :
+
+- un rôle de **realm** (niveau realm, par opposition aux rôles de client) ;
+- un rôle d'un **client intégré** de Keycloak : `realm-management`, `broker`, `account`, `account-console`, `admin-cli`, `security-admin-console`.
+
+Ces rôles peuvent **figurer dans un `keycloak.yaml`** (section `roles_compte_service`) : ils sont alors **captés** par « Lier », **affichés** (« hors deployer, lecture seule ») et **présents à titre documentaire, jamais synchronisés**. La déclaration est valide, sans erreur ni avertissement, et n'a **aucun effet** sur le plan, l'application, les seuils, la dérive ou l'empreinte (test : plan identique avec et sans ces entrées). L'impossibilité d'écrire est portée par les types : `AffectationClient` est le seul type destiné à un port d'écriture ; il n'a pas de variante realm et son constructeur refuse les clients intégrés. Conséquence pour `deployer-acces` : ses rôles `view-clients`, `manage-clients`, etc. sont hors périmètre du deployer, jamais gérés (§9).
+
 ### 5.2 Ce qui est « système » (liste d'ensemble, non retirable)
 
 1. **Clients intégrés de chaque realm** : `account`, `account-console`, `admin-cli`, `broker`, `realm-management`, `security-admin-console`, ainsi que tout client dont l'identifiant finit par `-realm` (clients de realm du `master`) et tout client `bearerOnly` natif.
@@ -210,6 +219,29 @@ Mapper complet, quand l'abrégé ne suffit pas :
           config: { user.attribute: foo, claim.name: foo, jsonType.label: String, id.token.claim: "true" }
 ```
 
+#### Rôles de client et rôles du compte de service (forme simple ou détaillée)
+
+```yaml
+roles:
+  client:
+    - lecteur                        # forme simple (historique, inchangée)
+    - nom: admin                     # forme détaillée, facultative, mélangeable dans la même liste
+      description: Administre l'application
+      agrege:                        # rôles agrégés (composite)
+        - lecteur                    #   autre rôle du même client
+        - realm: offline_access      #   rôle de realm
+        - { client: mon-api, role: lire }   # rôle d'un autre client
+      attributs:
+        famille: [gestion]
+roles_compte_service:                # profil service ou mode observe
+  - mon-api/lecteur                  # forme simple : client_id/rôle
+  - { client: mon-api, role: ecrivain }
+  - realm: default-roles-silvain     # documentaire, jamais synchronisé (§5.1 bis)
+  - realm-management/view-clients    # documentaire, jamais synchronisé (§5.1 bis)
+```
+
+Validation : nom de rôle unique (toutes formes confondues), un agrégat du même client doit être déclaré, pas d'auto-agrégat ni de cycle, `roles_compte_service` seulement avec un compte de service. La comparaison des rôles de client n'est **pas** encore faite par le plan : ils sont déclarés, validés et captés, pas écrits. Schéma : `docs/schemas/keycloak-stack.schema.json`.
+
 ### 6.3 Profils et mappers abrégés (liste fermée, extensible par le code)
 
 | Profil | Se déplie en |
@@ -305,6 +337,9 @@ Les runs (`runs`, `run_events`) existants portent les traces d'exécution ; l'au
 Étant dans la base sauvegardée par Databasus/Zerobyte, ces tables ne contiennent par conception rien de sensible (le diff est **rédigé** : valeurs de secret et jetons remplacés par `«masqué»`).
 
 ## 8. Flux et interface
+
+> **Liaison et rôles** : « Lier » lit, en lecture seule, les rôles du client avec leur description et leurs composites (au plus 60 requêtes supplémentaires par client ; une composition illisible est marquée « non lue »), puis les rôles du compte de service (`service-account-user` puis role mappings). Forme détaillée générée seulement quand une description, un agrégat ou un attribut existe, forme simple sinon. Les attributs au nom sensible (secret, token, password…) ne sont jamais repris.
+
 
 ### 8.1 Pipelines (toutes de l'interface uniquement)
 
