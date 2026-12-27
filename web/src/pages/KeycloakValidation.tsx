@@ -73,6 +73,8 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
     setCreation(true); setErr(undefined);
     try { setPr(await creer()); await apresCreation(); } catch (e) { setErr(e instanceof ApiError ? e.message : String(e)); } finally { setCreation(false); }
   };
+  const [viderConfirme, setViderConfirme] = useState(false);
+  const vider = async () => { setBusy("tout"); try { for (const f of fichiers) await retirer(f.fichier); setViderConfirme(false); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(undefined); } };
   const retire = async (f: string) => { setBusy(f); try { await retirer(f); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(undefined); } };
   const suivant = etape < 3 && !((etape === 0 && nb === 0) || (etape === 2 && bloque));
 
@@ -88,7 +90,11 @@ export default function KeycloakValidation({ suivi: d, fichiers, peut, retirer, 
 
       {etape === 0 && (
         <div className="space-y-3" data-testid="etape-recap">
-          <div className="flex items-center gap-2"><h2 className="font-semibold">Liens à proposer</h2><span className="badge badge-ghost">{nb}</span></div>
+          <div className="flex items-center gap-2"><h2 className="font-semibold">Liens à proposer</h2><span className="badge badge-ghost">{Math.max(nb, fichiers.length)}</span>
+            {fichiers.length > 0 && <span className="ml-auto flex items-center gap-2 text-sm">{!viderConfirme
+              ? <button type="button" className="btn btn-ghost btn-sm" disabled={!peut || busy === "tout"} onClick={() => setViderConfirme(true)} data-testid="vider-brouillon">Vider tout le brouillon</button>
+              : <><span>Abandonner les {fichiers.length} fichier{fichiers.length > 1 ? "s" : ""} du brouillon ?</span><button type="button" className="btn btn-error btn-sm" disabled={busy === "tout"} onClick={() => void vider()} data-testid="confirmer-vider-brouillon">{busy === "tout" ? <span className="loading loading-spinner loading-xs" /> : null}Confirmer</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => setViderConfirme(false)}>Annuler</button></>}</span>}
+          </div>
           {fichiers.length === 0 ? <p className="alert text-sm"><CircleAlert size={16} />Le brouillon est vide.</p> : (
             <ul className="space-y-3">
               {fichiers.map((f) => {

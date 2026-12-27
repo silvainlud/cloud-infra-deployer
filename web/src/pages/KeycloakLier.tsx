@@ -10,6 +10,7 @@ import { ApiError } from "../api";
 import StackIcon from "../components/StackIcon";
 import { keycloakApi, type InventaireKeycloak, type LienPrepare, type LigneClient } from "../keycloakApi";
 import KeycloakApercuEntree from "./KeycloakApercuEntree";
+import ErreurBrouillon, { erreurDeBrouillon } from "./KeycloakBrouillonErreur";
 import { IconeClient, typeClient } from "./KeycloakCartes";
 
 const ETAPES = [
@@ -44,24 +45,6 @@ function CarteChoix({ nom, valeur, coche, onChoisir, children, testId }: { nom: 
 function Verif({ niveau, children }: { niveau: "ok" | "warn" | "error" | "info"; children: React.ReactNode }) {
   const [Icone, ton] = { ok: [CircleCheck, "text-success"], warn: [TriangleAlert, "text-ambre"], error: [CircleX, "text-error"], info: [Info, "text-info"] }[niveau] as [typeof Info, string];
   return <li className="flex items-start gap-2 text-sm" data-niveau={niveau}><Icone size={16} className={`mt-0.5 shrink-0 ${ton}`} /><span>{children}</span></li>;
-}
-
-/** Brouillon périmé ou oublié qui bloque l'ajout : retrait en deux clics (confirmation simple, sans modale), puis nouvel essai possible. */
-function RetraitBrouillon({ message, onRetire }: { message: string; onRetire: () => void }) {
-  const fichier = /src\/\S+?keycloak\.yaml/.exec(message)?.[0];
-  const [confirme, setConfirme] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string>();
-  if (!fichier) return null;
-  const retirer = async () => { setBusy(true); setErr(undefined); try { await keycloakApi.retirerBrouillon(fichier); onRetire(); } catch (e) { setErr((e as Error).message); setConfirme(false); } finally { setBusy(false); } };
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="retrait-brouillon">
-      {!confirme
-        ? <button type="button" className="btn btn-sm btn-soft" onClick={() => setConfirme(true)}>Retirer le brouillon de ce fichier</button>
-        : <><span>Tous les liens en attente de <code className="font-mono">{fichier}</code> seront abandonnés.</span><button type="button" className="btn btn-sm btn-error" disabled={busy} onClick={() => void retirer()} data-testid="confirmer-retrait-brouillon">{busy ? <span className="loading loading-spinner loading-xs" /> : null}Confirmer le retrait</button><button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirme(false)}>Annuler</button></>}
-      {err && <span role="alert" className="text-error">{err}</span>}
-    </div>
-  );
 }
 
 export default function KeycloakLier({ inventaire, ressources, realm, initial, peutLier, mode, onFermer, onAjoute }: {
@@ -233,8 +216,9 @@ export default function KeycloakLier({ inventaire, ressources, realm, initial, p
             {apercu.chargement && <p className="text-sm text-base-content/70 flex items-center gap-2"><span className="loading loading-spinner loading-sm" />Lecture complète du client dans Keycloak pour constituer l'entrée…</p>}
             {apercu.erreur && <div role="alert" className="alert alert-error text-sm"><CircleX size={16} />{apercu.erreur}</div>}
             {apercu.lien && <KeycloakApercuEntree lien={apercu.lien} />}
-            {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lien"><CircleX size={16} />{erreur}</div>}
-            {erreur && codeErreur === "deja_au_brouillon" && <RetraitBrouillon message={erreur} onRetire={() => { setErreur(undefined); setCodeErreur(undefined); onAjoute("Brouillon du fichier retiré."); }} />}
+            {erreur && (erreurDeBrouillon(erreur, codeErreur)
+              ? <ErreurBrouillon message={erreur} onRetire={() => { setErreur(undefined); setCodeErreur(undefined); onAjoute("Brouillon du fichier retiré."); }} testId="erreur-lien" />
+              : <div role="alert" className="alert alert-error text-sm" data-testid="erreur-lien"><CircleX size={16} />{erreur}</div>)}
           </div>
         )}
       </div>

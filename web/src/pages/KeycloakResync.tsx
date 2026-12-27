@@ -7,6 +7,7 @@ import { ArrowLeft, ArrowRight, CircleAlert, CircleCheck, CircleX, ClipboardChec
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
+import ErreurBrouillon, { erreurDeBrouillon } from "./KeycloakBrouillonErreur";
 import { keycloakApi, type EcartFichier, type ResyncEcarts, type ResyncPrepare } from "../keycloakApi";
 
 const ETAPES = [{ label: "Écarts", icone: GitCompareArrows }, { label: "Aperçu du YAML", icone: FileDiff }, { label: "Brouillon", icone: ClipboardCheck }] as const;
@@ -39,12 +40,13 @@ function EcartLigne({ e, coche, onBascule }: { e: EcartFichier; coche: boolean; 
     <li className="rounded-box" data-testid="ligne-ecart" data-genre={e.genre}>
       <div className="flex items-start gap-2 px-2 py-1.5 hover:bg-base-200/60 rounded-box">
         <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer">
-          <input type="checkbox" className="checkbox checkbox-sm checkbox-primary mt-0.5" checked={coche} onChange={onBascule} aria-label={`${g.libelle} : ${titreSection(e.section)} ${e.element}`} data-testid={`coche-ecart-${e.cle}`} />
+          <input type="checkbox" className="checkbox checkbox-sm checkbox-primary mt-0.5" checked={coche && !e.au_brouillon} disabled={e.au_brouillon} onChange={onBascule} aria-label={`${g.libelle} : ${titreSection(e.section)} ${e.element}`} data-testid={`coche-ecart-${e.cle}`} />
           <span className="min-w-0 flex-1 space-y-0.5">
             <span className="flex flex-wrap items-center gap-1.5">
               <span className={`badge badge-sm badge-soft gap-1 ${g.classe}`}><g.Icone size={11} />{g.libelle}</span>
               <span className="text-sm font-medium">{titreSection(e.section)}</span>
               {e.element && <code className="font-mono text-xs break-all">{court(e.element, 60)}</code>}
+              {e.au_brouillon && <span className="badge badge-sm badge-ghost gap-1" data-testid="deja-au-brouillon" title="Le brouillon en cours de ce fichier le couvre déjà"><ClipboardCheck size={10} />déjà au brouillon</span>}
               {e.documentaire && <span className="badge badge-sm badge-ghost gap-1" title="Rôle d'un client intégré : documentaire, jamais synchronisé"><Lock size={10} />documentaire</span>}
             </span>
             {e.genre === "modifie" && <span className="block text-xs text-base-content/70 font-mono break-all"><span className="text-error">{court(e.avant)}</span> → <span className="text-success">{court(e.apres)}</span></span>}
@@ -72,6 +74,7 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
   const [apercus, setApercus] = useState<Record<string, { chargement?: boolean; p?: ResyncPrepare; erreur?: string }>>({});
   const [envoi, setEnvoi] = useState(false);
   const [erreur, setErreur] = useState<string>();
+  const [codeErreur, setCodeErreur] = useState<string>();
   const [faits, setFaits] = useState<ResyncPrepare[]>([]);
   const [terminee, setTerminee] = useState(false);
 
@@ -82,8 +85,8 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
       try {
         const d = await keycloakApi.resyncEcarts(c.realm, c.client_id);
         setLu((x) => ({ ...x, [clef(c)]: { etat: "ok", d } }));
-        d.ecarts.filter((e) => !e.documentaire).forEach((e) => choisis.add(idEcart(c, e)));
-        setSel((x) => new Set([...x, ...d.ecarts.filter((e) => !e.documentaire).map((e) => idEcart(c, e))]));
+        d.ecarts.filter((e) => !e.documentaire && !e.au_brouillon).forEach((e) => choisis.add(idEcart(c, e)));
+        setSel((x) => new Set([...x, ...d.ecarts.filter((e) => !e.documentaire && !e.au_brouillon).map((e) => idEcart(c, e))]));
       } catch (e) {
         setLu((x) => ({ ...x, [clef(c)]: { etat: "erreur", message: e instanceof ApiError ? e.message : (e as Error).message } }));
       }
@@ -94,13 +97,13 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
   const parClient = useMemo(() => cibles.map((c) => {
     const l = lu[clef(c)];
     const ecarts = l?.etat === "ok" ? l.d.ecarts : [];
-    return { c, l, ecarts, choisis: ecarts.filter((e) => sel.has(idEcart(c, e))) };
+    return { c, l, ecarts, choisis: ecarts.filter((e) => !e.au_brouillon && sel.has(idEcart(c, e))) };
   }), [cibles, lu, sel]);
   const total = parClient.reduce((n, x) => n + x.choisis.length, 0);
   const enCours = parClient.some((x) => x.l?.etat === "charge" || !x.l);
   const avecEcarts = parClient.filter((x) => x.choisis.length > 0);
   const bascule = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const tout = (c: CibleResync, ecarts: EcartFichier[], v: boolean) => setSel((x) => { const n = new Set(x); ecarts.forEach((e) => (v ? n.add(idEcart(c, e)) : n.delete(idEcart(c, e)))); return n; });
+  const tout = (c: CibleResync, ecarts: EcartFichier[], v: boolean) => setSel((x) => { const n = new Set(x); ecarts.filter((e) => !e.au_brouillon).forEach((e) => (v ? n.add(idEcart(c, e)) : n.delete(idEcart(c, e)))); return n; });
 
   // Étape 2 : diff du fichier avec les écarts choisis (lecture, rien au brouillon).
   useEffect(() => {
@@ -129,7 +132,7 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
         setFaits([...ok]);
       }
       setTerminee(true); onAjoute(`Resynchronisation de ${avecEcarts.length} client(s) ajoutée au brouillon (${total} écart(s)).`);
-    } catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); onAjoute(); }
+    } catch (e) { setErreur(e instanceof ApiError ? e.message : (e as Error).message); setCodeErreur(e instanceof ApiError ? e.code : undefined); onAjoute(); }
     finally { setEnvoi(false); }
   };
 
@@ -189,7 +192,9 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
                 <article key={clef(x.c)} className="rounded-box border border-base-300 p-3 space-y-2">
                   <header className="flex flex-wrap items-center gap-2"><FileCode size={15} className="text-primary" /><span className="font-mono text-sm break-all">{x.l?.etat === "ok" ? x.l.d.fichier : x.c.client_id}</span><span className="text-xs text-base-content/60">{x.c.client_id} · {x.choisis.length} écart(s)</span></header>
                   {(!a || a.chargement) && <p className="text-sm text-base-content/70 flex items-center gap-2"><span className="loading loading-spinner loading-sm" />Calcul du fichier…</p>}
-                  {a?.erreur && <div role="alert" className="alert alert-error text-sm" data-testid="resync-erreur-apercu"><CircleX size={16} />{a.erreur}</div>}
+                  {a?.erreur && (erreurDeBrouillon(a.erreur)
+                    ? <ErreurBrouillon message={a.erreur} onRetire={() => setEtape(0)} testId="resync-erreur-apercu" />
+                    : <div role="alert" className="alert alert-error text-sm" data-testid="resync-erreur-apercu"><CircleX size={16} />{a.erreur}</div>)}
                   {a?.p && (<>
                     {a.p.avertissements.map((w, i) => <p key={i} className="text-xs text-base-content/70 flex items-start gap-1.5"><Info size={13} className="mt-0.5 shrink-0" />{w}</p>)}
                     <pre className="rounded-box bg-base-200 p-3 text-xs overflow-x-auto" data-testid="resync-diff">{a.p.diff.split("\n").map((l, i) => <LigneDiff key={i} l={l} />)}</pre>
@@ -208,7 +213,9 @@ export default function KeycloakResync({ cibles, titre, peut, onFermer, onAjoute
             </div>
             {geres.length > 0 && <p className="alerte-ambre text-sm items-center" data-testid="resync-avert-gere"><TriangleAlert size={16} />{geres.map((x) => x.c.client_id).join(", ")} : client géré, le fichier est la source de vérité. Cette resynchronisation remplace la déclaration par l'état de Keycloak.</p>}
             {!peut && <div role="alert" className="alert alert-error alert-soft text-sm"><CircleAlert size={16} />Le droit opérateur Keycloak est requis.</div>}
-            {erreur && <div role="alert" className="alert alert-error text-sm" data-testid="resync-erreur"><CircleX size={16} />{erreur}{" "}{faits.length > 0 && <span>({faits.length} déjà au brouillon.)</span>}</div>}
+            {erreur && (erreurDeBrouillon(erreur, codeErreur)
+              ? <ErreurBrouillon message={erreur} onRetire={() => { setErreur(undefined); setCodeErreur(undefined); onAjoute("Brouillon du fichier retiré."); }} testId="resync-erreur" />
+              : <div role="alert" className="alert alert-error text-sm" data-testid="resync-erreur"><CircleX size={16} />{erreur}{" "}{faits.length > 0 && <span>({faits.length} déjà au brouillon.)</span>}</div>)}
           </div>
         )}
       </div>

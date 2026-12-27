@@ -265,7 +265,7 @@ export default function Keycloak() {
     ["tout", "Tous", Boxes, null], ["a_examiner", "À examiner", ShieldAlert, compte("a_examiner")], ["non_lies", "Non liés", Unlink, compte("non_lie")],
     ["geres", "Liés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
   ];
-  const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={brouillon.data.suivi.total} vers="/keycloak/valider" />;
+  const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={Math.max(brouillon.data.suivi.total, brouillon.data.fichiers.length)} vers="/keycloak/valider" />;
   if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
   if (resync) return <><KeycloakResync cibles={resync.cibles} titre={resync.titre} peut={peutLier && s.mode !== "off"} onFermer={() => setResync(null)} onAjoute={ajoute} />{barre}</>;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;

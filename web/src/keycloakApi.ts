@@ -43,7 +43,7 @@ export interface ConfirmationSuppression { client_id: string; realm: string; com
 export interface LienPrepare { realm: string; client_id: string; ressource: string; id: string; fichier: string; nouveau: boolean; entree: string; contenu: string; diff: string; rapport: LigneRapport[] }
 
 /** Écart entre le keycloak.yaml d'un client lié et le client réel : `ajoute` = dans Keycloak mais pas dans le fichier, `retire` = dans le fichier mais plus dans Keycloak. */
-export interface EcartFichier { cle: string; section: string; element: string; genre: "ajoute" | "modifie" | "retire"; avant: string | null; apres: string | null; documentaire: boolean }
+export interface EcartFichier { cle: string; section: string; element: string; genre: "ajoute" | "modifie" | "retire"; avant: string | null; apres: string | null; documentaire: boolean; au_brouillon?: boolean }
 export interface ResyncEcarts { realm: string; client_id: string; fichier: string; observe: boolean; ecarts: EcartFichier[]; avertissements: string[]; rapport: LigneRapport[] }
 export interface ResyncPrepare { realm: string; client_id: string; fichier: string; ecarts: EcartFichier[]; entree: string; contenu: string; diff: string; avertissements: string[] }
 
