@@ -599,6 +599,11 @@ impl HttpKeycloak {
         if attendu.contains(&s) {
             return Ok(r);
         }
+        let detail = if matches!(s, 400 | 405 | 415 | 422) {
+            motif_keycloak(r).await
+        } else {
+            String::new()
+        };
         Err(match s {
             401 => {
                 self.jetons.lock().unwrap().remove(realm);
@@ -607,8 +612,27 @@ impl HttpKeycloak {
             403 => KeycloakError::Refuse(format!("realm {realm} : droits insuffisants pour {quoi} (manage-clients requis ; le palier d'écriture n'est pas accordé)")),
             404 => KeycloakError::Autre(format!("realm {realm} : {quoi} : introuvable")),
             409 => KeycloakError::Autre(format!("realm {realm} : {quoi} : conflit (le client existe déjà)")),
-            s => KeycloakError::Autre(format!("realm {realm} : {quoi} refusé (statut {s})")),
+            s => KeycloakError::Autre(format!(
+                "realm {realm} : {quoi} refusé (statut {s}){detail}"
+            )),
         })
+    }
+}
+
+/// Motif donné par Keycloak à un refus (`errorMessage`, `error`, `error_description`), borné et nettoyé : jamais le corps brut.
+async fn motif_keycloak(r: reqwest::Response) -> String {
+    let Ok(v) = r.json::<serde_json::Value>().await else {
+        return String::new();
+    };
+    let m: Vec<String> = ["errorMessage", "error", "error_description"]
+        .iter()
+        .filter_map(|k| v.get(*k).and_then(|x| x.as_str()))
+        .map(|t| t.chars().filter(|c| !c.is_control()).take(300).collect())
+        .collect();
+    if m.is_empty() {
+        String::new()
+    } else {
+        format!(" : « {} »", m.join(" ; "))
     }
 }
 
@@ -899,7 +923,7 @@ impl KeycloakWriter for HttpKeycloak {
     }
 
     /// Relit, ajoute les deux marques et aligne les champs voulus ; `secret` jamais renvoyé.
-    async fn adopter(&self, c: &ClientAAdopter, v: &Souhaite) -> Result<(), KeycloakError> {
+    async fn adopter(&self, c: &ClientAAdopter, _v: &Souhaite) -> Result<(), KeycloakError> {
         let (realm, uuid) = (c.realm().to_string(), c.uuid().to_string());
         if uuid.is_empty()
             || !uuid
@@ -932,13 +956,11 @@ impl KeycloakWriter for HttpKeycloak {
         };
         o.remove("secret");
         o.remove("registrationAccessToken");
-        o.insert("publicClient".into(), v.public.into());
-        o.insert("bearerOnly".into(), v.bearer_only.into());
-        o.insert("serviceAccountsEnabled".into(), v.compte_de_service.into());
-        o.insert("redirectUris".into(), serde_json::json!(v.redirections));
-        let attrs = o
-            .entry("attributes")
-            .or_insert_with(|| serde_json::json!({}));
+        // Fusion minimale : seules les deux marques changent ; l'alignement des champs voulus relève de la mise à jour qui suit dans le plan.
+        let attrs = o.entry("attributes").or_insert(serde_json::Value::Null);
+        if !attrs.is_object() {
+            *attrs = serde_json::json!({});
+        }
         if let Some(a) = attrs.as_object_mut() {
             a.insert(ATTR_GERE.into(), "true".into());
             a.insert(ATTR_ID.into(), c.id().into());
@@ -951,7 +973,7 @@ impl KeycloakWriter for HttpKeycloak {
                     .json(&corps)
             },
             &[204],
-            "adoption du client",
+            &format!("adoption du client (PUT /admin/realms/{realm}/clients/{uuid})"),
         )
         .await
         .map(|_| ())

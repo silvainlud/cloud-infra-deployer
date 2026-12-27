@@ -19,6 +19,7 @@ const SECRET_KC: &str = "SENTINELLE-secret-du-client";
 struct Etat {
     recu: Arc<Mutex<Vec<(String, Value)>>>,
     refuser: Arc<Mutex<bool>>,
+    refuser_400: Arc<Mutex<bool>>,
 }
 
 async fn token(Form(_): Form<HashMap<String, String>>) -> Json<Value> {
@@ -65,9 +66,17 @@ async fn effacer(State(e): State<Etat>) -> StatusCode {
     e.recu.lock().unwrap().push(("DELETE".into(), Value::Null));
     StatusCode::NO_CONTENT
 }
-async fn mettre(State(e): State<Etat>, Json(c): Json<Value>) -> StatusCode {
+async fn mettre(State(e): State<Etat>, Json(c): Json<Value>) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if *e.refuser_400.lock().unwrap() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"errorMessage": "Client policy refuse : attribut invalide", "secret": SECRET_KC})),
+        )
+            .into_response();
+    }
     e.recu.lock().unwrap().push(("PUT".into(), c));
-    StatusCode::NO_CONTENT
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn demarrer() -> (HttpKeycloak, Etat) {
@@ -257,4 +266,52 @@ async fn le_detail_lit_le_client_et_ses_roles_sans_jamais_garder_le_secret() {
     assert!(d.roles[2].composite && d.roles[2].composites.is_none());
     assert_eq!(d.roles[0].composites, Some(vec![]));
     assert!(kc.detail("Silvain.Eu", "../x").await.is_err());
+}
+
+#[tokio::test]
+async fn l_adoption_ne_change_que_les_deux_marques_et_garde_le_reste() {
+    let (kc, etat) = demarrer().await;
+    let d = decl();
+    let vivant = ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: "u-9".into(),
+        client_id: "dozzle".into(),
+        ..Default::default()
+    };
+    let c = a_adopter(&d, &vivant, &Protections::default()).unwrap();
+    kc.adopter(&c, &souhaite(&d).unwrap()).await.unwrap();
+    let recu = etat.recu.lock().unwrap();
+    let corps = &recu[0].1;
+    // le client lu a redirectUris ["https://ancien"] et publicClient false : rien d'autre que les marques n'est modifié
+    assert_eq!(corps["redirectUris"], json!(["https://ancien"]));
+    assert_eq!(corps["description"], "garder");
+    assert_eq!(corps["attributes"][ATTR_GERE], "true");
+}
+
+#[tokio::test]
+async fn un_refus_400_remonte_le_motif_de_keycloak_sans_secret() {
+    let (kc, etat) = demarrer().await;
+    *etat.refuser_400.lock().unwrap() = true;
+    let d = decl();
+    let vivant = ClientObserve {
+        realm: "Silvain.Eu".into(),
+        uuid: "u-9".into(),
+        client_id: "dozzle".into(),
+        ..Default::default()
+    };
+    let c = a_adopter(&d, &vivant, &Protections::default()).unwrap();
+    let e = kc
+        .adopter(&c, &souhaite(&d).unwrap())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("statut 400") && e.contains("Client policy refuse"),
+        "{e}"
+    );
+    assert!(
+        e.contains("PUT /admin/realms/Silvain.Eu/clients/u-9"),
+        "{e}"
+    );
+    assert!(!e.contains("SENTINELLE"), "{e}");
 }
