@@ -61,6 +61,7 @@ const BLOCS: { id: string; titre: string; Icone: LucideIcon; ton: string; cles: 
   { id: "acces", titre: "Accès et flux", Icone: KeyRound, ton: "info", cles: ["profil"], vide: "Profil non déduit" },
   { id: "urls", titre: "Redirections", Icone: Globe, ton: "secondary", cles: ["urls"], vide: "Aucune URL reprise" },
   { id: "roles", titre: "Rôles", Icone: Users, ton: "neutre", cles: ["roles"], vide: "Aucun rôle repris" },
+  { id: "compte", titre: "Compte de service", Icone: KeyRound, ton: "info", cles: ["roles_compte_service"], vide: "Aucun rôle de compte de service" },
   { id: "mappers", titre: "Mappers", Icone: Shapes, ton: "info", cles: ["mappers"], vide: "Aucun mapper repris" },
   { id: "avance", titre: "Configuration avancée", Icone: Settings2, ton: "neutre", cles: ["representation", "nom"], vide: "Rien de plus à reprendre" },
 ];
@@ -85,6 +86,39 @@ export function RolesListe({ texte }: { texte: string }) {
   );
 }
 
+const CLIENTS_INTEGRES = ["realm-management", "broker", "account", "account-console", "admin-cli", "security-admin-console"];
+export interface RoleCompteVue { portee: "realm" | "client"; client?: string; nom: string; documentaire: boolean }
+/** Rôles du compte de service (`roles_compte_service:`) : realm et clients intégrés = documentaires (jamais synchronisés). */
+export function rolesCompteVue(texte: string): RoleCompteVue[] {
+  const out: RoleCompteVue[] = []; let courant: Record<string, string> = {};
+  const net = (v: string) => v.trim().replace(/^['"]|['"]$/g, "");
+  const clore = () => {
+    if (courant.realm) out.push({ portee: "realm", nom: courant.realm, documentaire: true });
+    else if (courant.client && courant.role) out.push({ portee: "client", client: courant.client, nom: courant.role, documentaire: CLIENTS_INTEGRES.includes(courant.client) });
+    courant = {};
+  };
+  for (const brut of texte.split("\n")) {
+    let l = brut.trim(); if (!l || l.startsWith("roles_compte_service:")) continue;
+    if (l.startsWith("- ")) { clore(); l = l.slice(2).trim(); const simple = l.match(/^([^:\s/]+)\/(.+)$/); if (simple) { courant = { client: net(simple[1]), role: net(simple[2]) }; continue; } }
+    const m = l.match(/^([a-z]+):\s*(.*)$/); if (m) courant[m[1]] = net(m[2]);
+  }
+  clore();
+  return out;
+}
+export function RolesCompteService({ texte }: { texte: string }) {
+  const roles = rolesCompteVue(texte);
+  return (
+    <ul className="space-y-1.5" data-testid="roles-compte-service">
+      {roles.map((r, i) => (
+        <li key={i} className="flex flex-wrap items-center gap-1.5" data-testid={`role-compte-${r.portee}`}>
+          <span className="keycloak-valeur"><span className="text-base-content/60">{r.portee === "realm" ? "realm" : r.client}</span><span className="font-mono">{r.nom}</span></span>
+          {r.documentaire && <span className="badge badge-sm badge-ghost" data-testid="hors-deployer" title="Présent à titre documentaire : jamais synchronisé, jamais écrit par le deployer">hors deployer (lecture seule)</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function FicheEntree({ e, seulement }: { e: EntreeFiche; seulement?: string[] }) {
   return (
     <div className="keycloak-fiche" data-testid="entree-ajoutee">
@@ -96,7 +130,9 @@ export default function FicheEntree({ e, seulement }: { e: EntreeFiche; seulemen
         return (
           <section key={b.id} className="keycloak-fiche-bloc" aria-label={b.titre} data-testid={`fiche-${b.id}`}>
             <h4><span className="keycloak-pastille keycloak-fiche-icone" data-ton={b.ton} aria-hidden><b.Icone size={14} /></span>{b.titre}{valeurs.length > 0 && b.id !== "identite" && <span className="badge badge-sm badge-ghost ml-auto">{valeurs.length}</span>}</h4>
-            {b.id === "roles" && valeurs.length > 0
+            {b.id === "compte" && valeurs.length > 0
+              ? <RolesCompteService texte={e.sections.find((x) => x.cle === "roles_compte_service")?.texte ?? ""} />
+              : b.id === "roles" && valeurs.length > 0
               ? <RolesListe texte={e.sections.find((x) => x.cle === "roles")?.texte ?? ""} />
               : valeurs.length === 0
               ? <p className="text-xs text-base-content/60">{b.vide}</p>

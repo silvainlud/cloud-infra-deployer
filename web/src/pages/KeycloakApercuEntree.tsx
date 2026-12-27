@@ -3,7 +3,7 @@
 import { CircleSlash, Copy, FileCode, Sparkles, Equal } from "lucide-react";
 import { useState } from "react";
 import type { LienPrepare, LigneRapport } from "../keycloakApi";
-import { RolesListe } from "./KeycloakFiche";
+import { RolesListe, RolesCompteService } from "./KeycloakFiche";
 
 const ORIGINES = {
   deduit: { titre: "Déduit", aide: "calculé à partir de Keycloak (profil, racine, formes abrégées)", Icone: Sparkles, teinte: "info", couleur: "var(--color-info)" },
@@ -17,6 +17,8 @@ export default function KeycloakApercuEntree({ lien }: { lien: LienPrepare }) {
   // bloc `roles:` de l'entrée générée (jusqu'à la clé suivante de même niveau) : rôles avec description et rôles agrégés, sans lire le YAML à l'œil
   const brut = lien.entree.split("\n"); const debut = brut.findIndex((x) => /^ {4}roles:/.test(x));
   const rolesTexte = debut < 0 ? "" : brut.slice(debut, debut + 1 + brut.slice(debut + 1).findIndex((x) => /^ {4}\S/.test(x) || /^\S/.test(x)) + (brut.slice(debut + 1).some((x) => /^ {4}\S/.test(x)) ? 0 : brut.length)).join("\n");
+  const dc = brut.findIndex((x) => /^ {4}roles_compte_service:/.test(x));
+  const compteTexte = dc < 0 ? "" : brut.slice(dc, dc + 1 + Math.max(0, brut.slice(dc + 1).findIndex((x) => /^ {4}\S/.test(x) || /^\S/.test(x)) < 0 ? brut.length : brut.slice(dc + 1).findIndex((x) => /^ {4}\S/.test(x) || /^\S/.test(x)))).join("\n");
   return (
     <div className="space-y-3" data-testid="apercu-entree">
       <div className="flex flex-wrap items-center gap-2 text-sm"><FileCode size={15} className="text-primary" /><span className="font-mono break-all">{lien.fichier}</span>
@@ -27,6 +29,9 @@ export default function KeycloakApercuEntree({ lien }: { lien: LienPrepare }) {
       </section>
       {rolesTexte && (
         <section aria-label="Rôles repris" className="keycloak-fiche-bloc" data-testid="apercu-roles"><h4>Rôles repris</h4><RolesListe texte={rolesTexte} /></section>
+      )}
+      {compteTexte && (
+        <section aria-label="Rôles du compte de service" className="keycloak-fiche-bloc" data-testid="apercu-compte-service"><h4>Rôles du compte de service</h4><RolesCompteService texte={compteTexte} /></section>
       )}
       <section aria-label="Rapport de reprise" className="space-y-3" data-testid="rapport">
         <ul className="flex flex-wrap gap-2" aria-label="Légende">

@@ -51,7 +51,7 @@ function FicheLue({ realm, clientId }: { realm: string; clientId: string }) {
   return (
     <>
       {!f.data.lue && <p className="text-xs text-base-content/70 rounded-box border border-base-300 p-2" data-testid="fiche-non-lue">Configuration détaillée non lue{f.data.rapport[0] ? ` : ${f.data.rapport[0].detail}` : ""}. Seule l'identité est connue.</p>}
-      {entree && f.data.lue && <FicheEntree e={entree} seulement={["roles", "mappers", "avance"]} />}
+      {entree && f.data.lue && <FicheEntree e={entree} seulement={["roles", "compte", "mappers", "avance"]} />}
       {f.data.lue && f.data.rapport.some((r) => r.origine === "non_repris") && (
         <ul className="space-y-1" aria-label="Non repris">{f.data.rapport.filter((r) => r.origine === "non_repris").map((r, i) => <li key={i} className="keycloak-puce" style={{ ["--keycloak-puce" as string]: "color-mix(in oklab, var(--color-warning) 85%, var(--color-base-content))" }}><span className="font-mono text-base-content/70">{r.section}</span> {r.detail}</li>)}</ul>
       )}
