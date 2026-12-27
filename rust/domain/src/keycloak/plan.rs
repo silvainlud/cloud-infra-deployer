@@ -3,7 +3,8 @@
 //! L'étape 4 n'appliquera qu'un plan non expiré, une seule fois, dont l'empreinte est inchangée.
 
 use super::classify::{classify, Classe, Declarations, Declare, Protections};
-use super::observed::ClientObserve;
+use super::observed::{ClientObserve, RoleObserve};
+use super::stack_file::{client_integre, RoleAgrege, RoleDecl, ROLES_RESERVES};
 use super::{ClientDecl, Profil};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,42 @@ pub struct Souhaite {
     pub bearer_only: bool,
     pub compte_de_service: bool,
     pub redirections: Vec<String>,
+    /// Rôles de client déclarés (jamais de rôle de realm ni d'un client intégré : voir `souhaite`).
+    pub roles: Vec<RoleVoulu>,
+    /// La déclaration porte une section `roles` (sinon les rôles du client ne sont pas gérés).
+    pub roles_geres: bool,
+    /// `roles.supprimer_orphelins` : seul cas où le plan propose de supprimer un rôle ou un agrégat non déclaré.
+    pub supprimer_roles_orphelins: bool,
+}
+
+/// Rôle de client voulu. Les agrégats vers un rôle de realm ou d'un autre client sont **documentaires** : jamais écrits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RoleVoulu {
+    pub nom: String,
+    pub description: Option<String>,
+    /// Agrégats vers d'autres rôles du MÊME client.
+    pub agreges: Vec<String>,
+    pub attributs: BTreeMap<String, Vec<String>>,
+}
+
+fn role_voulu(r: &RoleDecl) -> RoleVoulu {
+    let (description, attributs) = match r {
+        RoleDecl::Simple(_) => (None, BTreeMap::new()),
+        RoleDecl::Detail(d) => (d.description.clone(), d.attributs.clone()),
+    };
+    RoleVoulu {
+        nom: r.nom().to_string(),
+        description,
+        agreges: r
+            .agrege()
+            .iter()
+            .filter_map(|a| match a {
+                RoleAgrege::Meme(n) => Some(n.clone()),
+                _ => None,
+            })
+            .collect(),
+        attributs,
+    }
 }
 
 /// État voulu d'une déclaration gérée ; `None` pour un simple lien (`mode: observe`).
@@ -46,7 +83,21 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     }
     redirections.sort();
     redirections.dedup();
+    // jamais de rôle d'un client intégré (realm-management…) : impossible de les écrire, même déclarés
+    let roles_geres = c.roles.is_some() && !client_integre(&c.client_id);
+    let roles = if roles_geres {
+        c.roles
+            .iter()
+            .flat_map(|r| r.client.iter().map(role_voulu))
+            .collect()
+    } else {
+        vec![]
+    };
     Some(Souhaite {
+        roles,
+        roles_geres,
+        supprimer_roles_orphelins: roles_geres
+            && c.roles.as_ref().is_some_and(|r| r.supprimer_orphelins),
         public: profil == Profil::SpaPublicPkce,
         bearer_only: profil == Profil::Bearer,
         compte_de_service: profil == Profil::Service,
@@ -65,6 +116,8 @@ pub enum Action {
     AdoptionRequise,
     /// Système ou à examiner : jamais écrit.
     Refuse,
+    /// Supprime un rôle de client (ou retire un agrégat) absent de la déclaration : destructif, jamais appliqué par le plan ordinaire.
+    SupprimerRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +136,34 @@ pub struct LignePlan {
     pub action: Action,
     pub raison: Option<String>,
     pub ecarts: Vec<Ecart>,
+    /// Ligne `SupprimerRole` : rôle visé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Ligne `SupprimerRole` : si présent, seul cet agrégat est retiré du rôle (le rôle reste).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agrege: Option<String>,
+}
+
+impl LignePlan {
+    /// Identifiant de sélection : `realm/client_id`, ou `realm/client_id#role:NOM[#agrege:ENFANT]` pour une suppression de rôle.
+    pub fn cle(&self) -> String {
+        let mut c = format!("{}/{}", self.realm, self.client_id);
+        if let Some(r) = &self.role {
+            c.push_str(&format!("#role:{r}"));
+        }
+        if let Some(a) = &self.agrege {
+            c.push_str(&format!("#agrege:{a}"));
+        }
+        c
+    }
+    /// Ce que l'administrateur doit retaper pour confirmer cette suppression : le nom du rôle, ou `rôle/agrégat`.
+    pub fn confirmation(&self) -> Option<String> {
+        let r = self.role.as_ref()?;
+        Some(match &self.agrege {
+            Some(a) => format!("{r}/{a}"),
+            None => r.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +224,92 @@ fn comparer(c: &ClientObserve, s: &Souhaite) -> Vec<Ecart> {
     e
 }
 
+/// Écarts de rôles (création, description, attributs, agrégats ajoutés) et suppressions proposées (rôles et agrégats non déclarés).
+/// `observes` à `None` : rôles non lus, rien n'est comparé. Les suppressions ne sont proposées qu'avec `supprimer_orphelins`.
+fn comparer_roles(
+    observes: Option<&[RoleObserve]>,
+    s: &Souhaite,
+    client_existe: bool,
+) -> (Vec<Ecart>, Vec<(String, Option<String>)>) {
+    let (mut ecarts, mut suppressions) = (vec![], vec![]);
+    if s.roles.is_empty() && !s.supprimer_roles_orphelins {
+        return (ecarts, suppressions);
+    }
+    let vivants: &[RoleObserve] = if client_existe {
+        observes.unwrap_or(&[])
+    } else {
+        &[]
+    };
+    if client_existe && observes.is_none() {
+        return (ecarts, suppressions);
+    }
+    for v in &s.roles {
+        let champ = |suite: &str| format!("rôle {}{suite}", v.nom);
+        let Some(o) = vivants.iter().find(|o| o.nom == v.nom) else {
+            let detail = [
+                v.description.as_ref().map(|_| "description".to_string()),
+                (!v.agreges.is_empty()).then(|| format!("agrège {}", v.agreges.join(", "))),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ; ");
+            ecarts.push(ecart(
+                &champ(""),
+                "absent",
+                if detail.is_empty() {
+                    "à créer".to_string()
+                } else {
+                    format!("à créer ({detail})")
+                },
+            ));
+            continue;
+        };
+        if let Some(d) = &v.description {
+            if o.description.as_deref() != Some(d.as_str()) {
+                ecarts.push(ecart(
+                    &champ(" · description"),
+                    o.description.clone().unwrap_or_default(),
+                    d,
+                ));
+            }
+        }
+        for (k, vals) in &v.attributs {
+            if o.attributs.get(k) != Some(vals) {
+                ecarts.push(ecart(
+                    &champ(&format!(" · attribut {k}")),
+                    o.attributs.get(k).map(|a| a.join(", ")).unwrap_or_default(),
+                    vals.join(", "),
+                ));
+            }
+        }
+        if let Some(actuels) = &o.agreges_meme {
+            for a in v.agreges.iter().filter(|a| !actuels.contains(a)) {
+                ecarts.push(ecart(
+                    &champ(&format!(" · agrège {a}")),
+                    "absent",
+                    "à ajouter",
+                ));
+            }
+            // retrait d'agrégat : seulement si la déclaration liste ses agrégats du même client (source de vérité)
+            if s.supprimer_roles_orphelins && !v.agreges.is_empty() {
+                for a in actuels.iter().filter(|a| !v.agreges.contains(a)) {
+                    suppressions.push((v.nom.clone(), Some(a.clone())));
+                }
+            }
+        }
+    }
+    if s.supprimer_roles_orphelins {
+        for o in vivants {
+            if !s.roles.iter().any(|v| v.nom == o.nom) && !ROLES_RESERVES.contains(&o.nom.as_str())
+            {
+                suppressions.push((o.nom.clone(), None));
+            }
+        }
+    }
+    (ecarts, suppressions)
+}
+
 /// Calcule le plan. `declarations` : `(fichier, déclaration)` des seuls clients gérés ; `observes` : clients lus par realm
 /// (realm illisible : absent de la table, ses déclarations sont refusées).
 pub fn planifier(
@@ -163,6 +330,7 @@ pub fn planifier(
             .collect(),
     );
     let mut lignes = vec![];
+    let mut supprimer_lignes: Vec<LignePlan> = vec![];
     for (fichier, d) in declarations {
         let Some(voulu) = souhaite(d) else { continue };
         let base = |action, raison: Option<String>, ecarts| LignePlan {
@@ -173,6 +341,8 @@ pub fn planifier(
             action,
             raison,
             ecarts,
+            role: None,
+            agrege: None,
         };
         let Some(clients) = observes.get(&d.realm) else {
             lignes.push(base(
@@ -184,15 +354,36 @@ pub fn planifier(
         };
         let decls_realm = decls.clone().avec_observes(clients);
         let Some(c) = clients.iter().find(|c| c.client_id == d.client_id) else {
-            let ecarts = comparer(&ClientObserve::default(), &voulu);
+            let mut ecarts = comparer(&ClientObserve::default(), &voulu);
+            ecarts.extend(comparer_roles(None, &voulu, false).0);
             lignes.push(base(Action::Creer, None, ecarts));
             continue;
         };
         lignes.push(match classify(c, &decls_realm, protections) {
             Classe::Gere(_) => {
-                let ecarts = comparer(c, &voulu);
+                let mut ecarts = comparer(c, &voulu);
+                let (e_roles, suppressions) = comparer_roles(c.roles.as_deref(), &voulu, true);
+                ecarts.extend(e_roles);
+                for (role, agrege) in suppressions {
+                    let mut l = base(
+                        Action::SupprimerRole,
+                        Some(match &agrege {
+                            Some(a) => format!("l'agrégat {a} n'est plus déclaré pour le rôle {role}"),
+                            None => format!("le rôle {role} n'est plus déclaré : sa suppression retire aussi ses affectations et les agrégats qui l'incluent"),
+                        }),
+                        vec![],
+                    );
+                    l.role = Some(role);
+                    l.agrege = agrege;
+                    supprimer_lignes.push(l);
+                }
+                let sans_lecture = !voulu.roles.is_empty() && c.roles.is_none();
                 if ecarts.is_empty() {
-                    base(Action::Conforme, None, vec![])
+                    base(
+                        Action::Conforme,
+                        sans_lecture.then(|| "rôles non lus : non comparés".to_string()),
+                        vec![],
+                    )
                 } else {
                     base(Action::MettreAJour, None, ecarts)
                 }
@@ -206,7 +397,15 @@ pub fn planifier(
             Classe::AExaminer { raison } => base(Action::Refuse, Some(format!("à examiner : {raison}")), vec![]),
         });
     }
-    lignes.sort_by(|a, b| (&a.realm, &a.client_id).cmp(&(&b.realm, &b.client_id)));
+    lignes.extend(supprimer_lignes);
+    lignes.sort_by(|a, b| {
+        (&a.realm, &a.client_id, &a.role, &a.agrege).cmp(&(
+            &b.realm,
+            &b.client_id,
+            &b.role,
+            &b.agrege,
+        ))
+    });
     let canon = serde_json::to_vec(&lignes).unwrap_or_default();
     let empreinte = Sha256::digest(&canon)
         .iter()
@@ -307,5 +506,138 @@ mod tests {
         let autre = planifier(&decl(&Y.replace("/cb", "/cb2")), &vide, &p, now);
         assert_ne!(a.empreinte, autre.empreinte);
         assert!(!a.expire(now + Duration::minutes(14)) && a.expire(now + Duration::minutes(15)));
+    }
+
+    fn obs_roles(roles: Vec<RoleObserve>) -> BTreeMap<String, Vec<ClientObserve>> {
+        let mut c = observe("a", true);
+        c.roles = Some(roles);
+        BTreeMap::from([("R".to_string(), vec![c])])
+    }
+    fn ro(nom: &str, desc: Option<&str>, agr: Option<Vec<&str>>) -> RoleObserve {
+        RoleObserve {
+            nom: nom.into(),
+            description: desc.map(String::from),
+            agreges_meme: agr.map(|a| a.into_iter().map(String::from).collect()),
+            attributs: BTreeMap::new(),
+        }
+    }
+    const R: &str = "version: 1\nclients:\n  - id: a\n    realm: R\n    client_id: a\n    profil: web-confidentiel\n    urls: {racine: 'https://a.x', redirections: [/cb]}\n    roles:\n      client:\n        - viewer\n        - nom: admin\n          description: Administre\n          agrege: [viewer, { realm: offline_access }]\n";
+
+    fn conforme_hors_roles(mut c: ClientObserve) -> ClientObserve {
+        c.redirections = vec!["https://a.x/cb".into()];
+        c
+    }
+
+    #[test]
+    fn un_role_declare_absent_est_cree_avec_son_detail_sans_rien_supprimer() {
+        let (p, now) = (Protections::default(), Utc::now());
+        let mut obs = obs_roles(vec![ro("autre", None, Some(vec![]))]);
+        obs.get_mut("R").unwrap()[0] = conforme_hors_roles(obs["R"][0].clone());
+        let plan = planifier(&decl(R), &obs, &p, now);
+        // sans `supprimer_orphelins` : jamais de ligne de suppression, même pour un rôle non déclaré
+        assert_eq!(plan.lignes.len(), 1);
+        let l = &plan.lignes[0];
+        assert_eq!(l.action, Action::MettreAJour);
+        let champs: Vec<&str> = l.ecarts.iter().map(|e| e.champ.as_str()).collect();
+        assert_eq!(champs, vec!["rôle viewer", "rôle admin"]);
+        assert!(
+            l.ecarts[1].voulu.contains("description")
+                && l.ecarts[1].voulu.contains("agrège viewer")
+        );
+        // l'agrégat vers un rôle de realm est documentaire : jamais comparé
+        assert!(!l.ecarts.iter().any(|e| e.voulu.contains("offline_access")));
+    }
+
+    #[test]
+    fn mise_a_jour_de_description_et_ajout_d_agregat_puis_conforme() {
+        let (p, now) = (Protections::default(), Utc::now());
+        let mut o = obs_roles(vec![
+            ro("viewer", None, Some(vec![])),
+            ro("admin", Some("Ancienne"), Some(vec![])),
+        ]);
+        o.get_mut("R").unwrap()[0] = conforme_hors_roles(o["R"][0].clone());
+        let plan = planifier(&decl(R), &o, &p, now);
+        let champs: Vec<&str> = plan.lignes[0]
+            .ecarts
+            .iter()
+            .map(|e| e.champ.as_str())
+            .collect();
+        assert_eq!(
+            champs,
+            vec!["rôle admin · description", "rôle admin · agrège viewer"]
+        );
+        // rien à faire quand tout correspond (idempotent)
+        let mut ok = obs_roles(vec![
+            ro("viewer", None, Some(vec![])),
+            ro("admin", Some("Administre"), Some(vec!["viewer"])),
+        ]);
+        ok.get_mut("R").unwrap()[0] = conforme_hors_roles(ok["R"][0].clone());
+        assert_eq!(
+            planifier(&decl(R), &ok, &p, now).lignes[0].action,
+            Action::Conforme
+        );
+    }
+
+    #[test]
+    fn la_suppression_d_un_role_est_opt_in_dediee_et_jamais_pour_un_role_reserve() {
+        let (p, now) = (Protections::default(), Utc::now());
+        let avec = R.replace(
+            "    roles:\n",
+            "    roles:\n      supprimer_orphelins: true\n",
+        );
+        let mut o = obs_roles(vec![
+            ro("viewer", None, Some(vec![])),
+            ro("admin", Some("Administre"), Some(vec!["viewer", "extra"])),
+            ro("ancien", None, Some(vec![])),
+            ro("uma_protection", None, Some(vec![])),
+        ]);
+        o.get_mut("R").unwrap()[0] = conforme_hors_roles(o["R"][0].clone());
+        let plan = planifier(&decl(&avec), &o, &p, now);
+        let dels: Vec<&LignePlan> = plan
+            .lignes
+            .iter()
+            .filter(|l| l.action == Action::SupprimerRole)
+            .collect();
+        let cles: Vec<String> = dels.iter().map(|l| l.cle()).collect();
+        assert_eq!(cles, vec!["R/a#role:admin#agrege:extra", "R/a#role:ancien"]);
+        assert_eq!(dels[1].confirmation().as_deref(), Some("ancien"));
+        assert_eq!(dels[0].confirmation().as_deref(), Some("admin/extra"));
+        // le client lui-même n'a aucun écart : sa ligne reste conforme (les suppressions sont à part)
+        assert_eq!(plan.lignes[0].action, Action::Conforme);
+        assert_eq!(plan.changements(), 0);
+    }
+
+    #[test]
+    fn jamais_de_role_pour_un_client_integre_et_roles_non_lus_non_compares() {
+        let d = decl("version: 1\nclients:\n  - id: b\n    realm: R\n    client_id: broker\n    profil: service\n    roles:\n      supprimer_orphelins: true\n      client: [x]\n");
+        let s = souhaite(&d[0].1).unwrap();
+        assert!(s.roles.is_empty() && !s.roles_geres && !s.supprimer_roles_orphelins);
+        // rôles non lus : aucune comparaison ni suppression, dit dans la raison
+        let (p, now) = (Protections::default(), Utc::now());
+        let mut c = conforme_hors_roles(observe("a", true));
+        c.roles = None;
+        let plan = planifier(
+            &decl(R),
+            &BTreeMap::from([("R".to_string(), vec![c])]),
+            &p,
+            now,
+        );
+        assert_eq!(plan.lignes[0].action, Action::Conforme);
+        assert_eq!(
+            plan.lignes[0].raison.as_deref(),
+            Some("rôles non lus : non comparés")
+        );
+        // à la création : tous les rôles sont à créer avec le client
+        let vide = BTreeMap::from([("R".to_string(), vec![])]);
+        let plan = planifier(&decl(R), &vide, &p, now);
+        assert_eq!(plan.lignes[0].action, Action::Creer);
+        assert_eq!(
+            plan.lignes[0]
+                .ecarts
+                .iter()
+                .filter(|e| e.champ.starts_with("rôle "))
+                .count(),
+            2
+        );
     }
 }

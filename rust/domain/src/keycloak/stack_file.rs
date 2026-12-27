@@ -150,6 +150,24 @@ pub enum RoleAgrege {
     Client { client: String, role: String },
 }
 
+/// Clients INTÉGRÉS de Keycloak : leurs rôles (realm-management, broker, account…) sont gérés hors du deployer, comme les rôles de realm.
+/// Le deployer ne les crée, ne les modifie ni ne les supprime jamais.
+pub const CLIENTS_INTEGRES: [&str; 6] = [
+    "realm-management",
+    "broker",
+    "account",
+    "account-console",
+    "admin-cli",
+    "security-admin-console",
+];
+
+pub fn client_integre(client_id: &str) -> bool {
+    CLIENTS_INTEGRES.contains(&client_id)
+}
+
+/// Rôle créé par Keycloak lui-même (autorisations) : jamais proposé à la suppression.
+pub const ROLES_RESERVES: [&str; 1] = ["uma_protection"];
+
 impl RoleDecl {
     pub fn nom(&self) -> &str {
         match self {

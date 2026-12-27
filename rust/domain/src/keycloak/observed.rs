@@ -30,6 +30,20 @@ pub struct ClientObserve {
     pub attributs: BTreeMap<String, String>,
     /// Le compte de service porte un rôle `realm-management` ; `None` si la lecture ne permet pas de le savoir (non vérifié).
     pub service_realm_management: Option<bool>,
+    /// Rôles du client lus pour le plan (jamais sérialisés dans l'inventaire) ; `None` : non lus, donc non comparés.
+    #[serde(skip)]
+    pub roles: Option<Vec<RoleObserve>>,
+}
+
+/// Rôle de client tel que lu pour comparer avec la déclaration.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RoleObserve {
+    pub nom: String,
+    pub description: Option<String>,
+    /// Rôles agrégés **du même client** ; `None` : composition illisible (non comparée). Les agrégats vers un rôle de realm ou d'un autre
+    /// client ne sont jamais comparés ni modifiés.
+    pub agreges_meme: Option<Vec<String>>,
+    pub attributs: BTreeMap<String, Vec<String>>,
 }
 
 impl ClientObserve {

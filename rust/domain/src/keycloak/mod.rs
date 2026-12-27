@@ -29,10 +29,11 @@ pub use ecriture::{
 };
 pub use injection::{cibles, valeur_information, VariableCible};
 pub use observed::{
-    ClientObserve, Inventaire, InventaireRealm, LigneClient, ATTR_GERE, ATTR_ID, ATTR_SYSTEME,
+    ClientObserve, Inventaire, InventaireRealm, LigneClient, RoleObserve, ATTR_GERE, ATTR_ID,
+    ATTR_SYSTEME,
 };
 pub use plan::{
-    planifier, souhaite, Action, Ecart, LignePlan, Plan, Souhaite, VALIDITE_PLAN_MINUTES,
+    planifier, souhaite, Action, Ecart, LignePlan, Plan, RoleVoulu, Souhaite, VALIDITE_PLAN_MINUTES,
 };
 pub use reprise::{
     entree_minimale, reprendre, violations_yamllint, DetailClient, LigneRapport, Origine, Reprise,
@@ -41,8 +42,8 @@ pub use reprise::{
 pub use roles::{requirement, KeycloakPolicy, KeycloakRole, Requirement};
 pub use secret::Secret;
 pub use stack_file::{
-    ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil, RoleAgrege, RoleDecl, RoleDetail,
-    RolesDecl, StackFile, Urls,
+    client_integre, ClientDecl, Injection, Mapper, ModeLien, Prerequis, Profil, RoleAgrege,
+    RoleDecl, RoleDetail, RolesDecl, StackFile, Urls, CLIENTS_INTEGRES, ROLES_RESERVES,
 };
 pub use validation::{valider_depot, Niveau, Probleme, INFORMATIONS};
 
@@ -56,6 +57,8 @@ pub const PIPELINE_PLAN: &str = "keycloak-plan";
 pub const PIPELINE_ADOPTION: &str = "keycloak-adoption";
 /// Supprime un client orphelin créé par le deployer (administrateur Keycloak, confirmation tapée).
 pub const PIPELINE_SUPPRESSION: &str = "keycloak-suppression";
+/// Suppression de rôles de client (et retrait d'agrégats) d'un plan : administrateur, connexion récente, confirmation dédiée.
+pub const PIPELINE_SUPPRESSION_ROLES: &str = "keycloak-suppression-roles";
 /// Ouvre l'étape finale d'une suppression : revérifie l'éligibilité, calcule l'impact, démarre le délai minimal (administrateur Keycloak).
 pub const PIPELINE_SUPPRESSION_PREPARATION: &str = "keycloak-suppression-preparation";
 /// Écrit les variables Keycloak dans les ressources Coolify (mode écriture seulement).
