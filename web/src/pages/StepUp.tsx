@@ -8,6 +8,16 @@ export default function StepUp() {
   const id = query.get("prepare") ?? query.get("intention") ?? "";
   let context: StepUpContext | null = null;
   try { context = lireStepUp(id); } catch { /* Le parcours générique affiche une erreur de contexte. */ }
+  if (context?.wizard === "keycloak-plan" && context.preparation.pipeline === "keycloak-application") {
+    try {
+      const retour = new URL(context.retour, window.location.origin);
+      if (retour.origin === window.location.origin && /^\/keycloak(?:\/[^/]+)?$/.test(retour.pathname)) {
+        retour.searchParams.set("step_up", id);
+        retour.searchParams.set("validation", query.has("erreur") ? "refusee" : query.has("prepare") ? "preparee" : "retour");
+        return <Navigate to={`${retour.pathname}${retour.search}`} replace />;
+      }
+    } catch { /* Le parcours générique signale le contexte invalide. */ }
+  }
   if (context?.preparation.pipeline === "cluster-redemarrage" && typeof context.preparation.params.cluster === "string") {
     const chemin = `/clusters/${encodeURIComponent(context.preparation.params.cluster)}/redemarrage`;
     try {

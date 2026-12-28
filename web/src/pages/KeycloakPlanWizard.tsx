@@ -3,16 +3,16 @@
 // plan complet et la liste des lignes cochées : le serveur recalcule, compare l'empreinte et n'écrit QUE ces lignes. Jamais de valeur de
 // variable ni de secret à l'écran.
 import KeycloakEtapes from "./KeycloakEtapes";
-import { ClipboardCheck, ListChecks, PartyPopper, ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleSlash, CircleX, Clock, Hammer, Info, Trash2, Link2, Lock, PlusCircle, RotateCcw, ShieldAlert, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ClipboardCheck, ListChecks, PartyPopper, ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, CircleSlash, CircleX, Clock, Hammer, Info, Trash2, Link2, Lock, PlusCircle, RotateCcw, ShieldAlert, ShieldCheck, TriangleAlert, KeyRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../api";
 import StackIcon from "../components/StackIcon";
 import { cleSuppression, confirmationSuppression, keycloakApi, type ActionPlan, type LignePlan, type LigneVariable, type PlanKeycloak } from "../keycloakApi";
 import KeycloakDetailLigne from "./KeycloakDetailLigne";
-import { preparerStepUp } from "../stepUp";
+import { creerIntentionStepUp, enregistrerStepUp } from "../stepUp";
 
-const ETAPES = [{ label: "Choisir", icone: ListChecks }, { label: "Vérifications", icone: ShieldCheck }, { label: "Récapitulatif", icone: ClipboardCheck }, { label: "Résultat", icone: PartyPopper }] as const;
+export const ETAPES = [{ label: "Choisir", icone: ListChecks }, { label: "Vérifications", icone: ShieldCheck }, { label: "Récapitulatif", icone: ClipboardCheck }, { label: "Confirmation", icone: KeyRound }, { label: "Résultat", icone: PartyPopper }] as const;
 const SEUIL = 10;
 const ACTIONS: Record<ActionPlan, { libelle: string; ton: string; Icone: typeof Lock }> = {
   creer: { libelle: "créer", ton: "badge-success", Icone: PlusCircle },
@@ -39,6 +39,7 @@ interface Groupe { actionnable?: boolean; cle: string; realm: string; client_id:
 type Sort = "ok" | "echec" | "ignore";
 
 export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { mode: string; peut: boolean; onFermer: () => void; onFait: () => void }) {
+  const nav = useNavigate();
   const [etape, setEtape] = useState(0);
   const [plan, setPlan] = useState<PlanKeycloak>();
   const [vars, setVars] = useState<LigneVariable[]>([]);
@@ -110,7 +111,12 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
     setEncours(true); setErreur(undefined);
     if (lignesSel.length) {
       try {
-        await preparerStepUp("keycloak-application", { empreinte: plan.empreinte, confirmation_forte: forte, lignes: lignesSel }, window.location.pathname, varsSel);
+        const contexte = await creerIntentionStepUp("keycloak-application", { empreinte: plan.empreinte, confirmation_forte: forte, lignes: lignesSel }, window.location.pathname, varsSel);
+        enregistrerStepUp({ ...contexte, wizard: "keycloak-plan" });
+        const retour = new URL(window.location.href);
+        retour.searchParams.set("step_up", contexte.preparation.id);
+        retour.searchParams.set("validation", "preparee");
+        nav(`${retour.pathname}${retour.search}`, { replace: true });
       } catch (e) {
         setErreur(e instanceof Error ? e.message : "Préparation de la validation impossible.");
         setEncours(false);
@@ -146,7 +152,7 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
         else sorts.set(id, { sort: "echec", texte: echec ?? "non écrite" });
       }
     }
-    setResultat({ sorts, echec }); setEncours(false); setEtape(3); onFait();
+    setResultat({ sorts, echec }); setEncours(false); setEtape(4); onFait();
   };
 
   const cartes = groupes.map((g) => {
@@ -268,16 +274,16 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
             <div className="rounded-box border border-base-300 p-3 space-y-1" data-testid="impact-coolify"><h3 className="text-sm font-medium">Impact sur Coolify (noms seulement, jamais de valeur)</h3>
               <ul className="text-xs space-y-0.5">{[...parRessource].map(([r, n]) => <li key={r}><span className="font-mono">{r}</span> : {n.join(", ")} — pas de redéploiement</li>)}</ul></div>
           )}
-          <label className="block text-sm">Tapez les 8 premiers caractères de l'empreinte (<code>{plan.empreinte.slice(0, 8)}</code>) pour confirmer
+          {lignesSel.length === 0 && <label className="block text-sm">Tapez les 8 premiers caractères de l'empreinte (<code>{plan.empreinte.slice(0, 8)}</code>) pour confirmer
             <input className="input input-bordered w-full sm:max-w-xs mt-1 font-mono" value={saisie} onChange={(e) => setSaisie(e.target.value.trim())} data-testid="plan-confirmation" />
-          </label>
+          </label>}
           {grand && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="checkbox checkbox-sm checkbox-primary" checked={forte} onChange={(e) => setForte(e.target.checked)} data-testid="plan-forte" />Confirmation forte : seuil de changements ou plafond journalier dépassé</label>}
           <div className="flex gap-2"><button className="btn btn-ghost" onClick={() => setEtape(1)}><ArrowLeft size={16} />Retour</button>
-            <button className="btn btn-primary" disabled={!ecriture || !peut || expire || encours || saisie !== plan.empreinte.slice(0, 8) || (grand && !forte)} onClick={() => void appliquer()} data-testid="appliquer-plan">{encours ? <span className="loading loading-spinner loading-sm" /> : <Check size={16} />}Appliquer la sélection</button></div>
+            <button className="btn btn-primary" disabled={!ecriture || !peut || expire || encours || (lignesSel.length === 0 && saisie !== plan.empreinte.slice(0, 8)) || (grand && !forte)} onClick={() => void appliquer()} data-testid="appliquer-plan">{encours ? <span className="loading loading-spinner loading-sm" /> : <Check size={16} />}{lignesSel.length ? "Continuer vers la confirmation" : "Appliquer la sélection"}</button></div>
         </div>
       )}
 
-      {etape === 3 && resultat && (
+      {etape === 4 && resultat && (
         <div className="space-y-3" data-testid="etape-resultat">
           <h2 className="font-semibold">Résultat</h2>
           {resultat.echec && <div role="alert" className="alert alert-error text-sm"><CircleX size={16} />{resultat.echec}</div>}

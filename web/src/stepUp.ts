@@ -8,6 +8,7 @@ export interface StepUpContext {
   soumissionEnCours?: boolean;
   injectionRunId?: string;
   injectionEnCours?: boolean;
+  wizard?: "keycloak-plan";
 }
 
 const key = (id: string) => `deployer-step-up-${id}`;

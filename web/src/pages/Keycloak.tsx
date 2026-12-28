@@ -18,6 +18,7 @@ import { BarreBrouillon } from "../components/ValidationBrouillon";
 import DroitAucun from "./KeycloakDroit";
 import KeycloakPlan from "./KeycloakPlan";
 import KeycloakPlanWizard from "./KeycloakPlanWizard";
+import KeycloakPlanValidation from "./KeycloakPlanValidation";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 import KeycloakAdmin, { type CibleAdmin } from "./KeycloakAdmin";
 import KeycloakResync, { type CibleResync } from "./KeycloakResync";
@@ -224,6 +225,7 @@ const memo = { lire: () => { try { return localStorage.getItem(CLE_REALM) ?? "";
 /** Deux niveaux : /keycloak (choix du realm, grandes cartes) puis /keycloak/:realm (clients de ce realm). Le realm est dans l'URL (lien partageable, retour du navigateur) et mémorisé. */
 export default function Keycloak() {
   const { realm: realmUrl } = useParams();
+  const [query, setQuery] = useSearchParams();
   const realm = realmUrl ? decodeURIComponent(realmUrl) : "";
   const nav = useNavigate();
   const statut = useAsync<StatutKeycloak>(keycloakApi.statut, []);
@@ -266,6 +268,7 @@ export default function Keycloak() {
     ["geres", "Liés", ShieldCheck, compte("gere")], ["systeme", "Système", Lock, compte("systeme")],
   ];
   const barre = brouillon.data && <BarreBrouillon titre="Liens Keycloak" nombre={Math.max(brouillon.data.suivi.total, brouillon.data.fichiers.length)} vers="/keycloak/valider" />;
+  if (query.has("step_up")) return <KeycloakPlanValidation key={`${query.get("step_up")}:${query.get("validation")}`} mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => { const q = new URLSearchParams(query); q.delete("step_up"); q.delete("validation"); setQuery(q, { replace: true }); setPlanOuvert(false); }} />;
   if (planOuvert) return <KeycloakPlanWizard mode={s.mode} peut={peutLier && s.mode !== "off"} onFermer={() => setPlanOuvert(false)} onFait={() => void lire()} />;
   if (resync) return <><KeycloakResync cibles={resync.cibles} titre={resync.titre} peut={peutLier && s.mode !== "off"} onFermer={() => setResync(null)} onAjoute={ajoute} />{barre}</>;
   if (admin) return <KeycloakAdmin cible={admin} onFermer={() => setAdmin(null)} onFait={() => void lire()} />;

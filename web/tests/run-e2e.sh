@@ -58,6 +58,7 @@ lancer "Confirmations (viewer)" viewer confirmations.e2e.cjs viewer X=1
 lancer "Confirmations (sans-jeton)" sans-jeton confirmations.e2e.cjs sans-jeton X=1
 lancer "Confirmations (vide)" operator confirmations.e2e.cjs vide EMPTY=1
 lancer "Documentation" operator documentation.e2e.cjs normal
+lancer "Plan Keycloak (step-up)" operator keycloak-plan-step-up.e2e.cjs normal
 node tests/rapport.cjs "$REPORT" || echo "rapport non généré" >&2
 [ "$fail" -eq 0 ] && echo "TOUT OK" || echo "ÉCHECS"
 exit "$fail"
