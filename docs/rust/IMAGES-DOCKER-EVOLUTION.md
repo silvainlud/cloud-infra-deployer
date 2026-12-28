@@ -8,7 +8,7 @@
 
 Améliorer l'expérience de la page Images Docker : chargement progressif, cache,
 relance ciblée, résolution des références, recherche de versions, analyse des
-vulnérabilités et fiche de détail par ressource ou service.
+vulnérabilités, fiche de détail et assistant de création d'une pull request.
 
 La page existante est décrite dans
 [le parcours utilisateur Images Docker](../utilisateurs/parcours/images-docker.md).
@@ -16,12 +16,14 @@ Elle inventorie actuellement les déclarations Compose, compare certains tags
 numériques et ne vérifie pas que l'image active dans Coolify correspond à la
 référence déclarée. Son cache de registre est en mémoire.
 
-La fonctionnalité reste **informative et en lecture seule** à l'égard de
-l'infrastructure : elle ne modifie pas les fichiers Compose, les images ou les
-ressources Coolify, ne crée pas de pull request et ne lance pas de déploiement.
+L'inventaire et les scans restent **informatifs**. L'assistant décrit en
+section 7 bis permet, sur sélection et confirmation explicites, de proposer des
+modifications Compose dans une pull request ; il ne modifie pas directement la
+branche cible ni les ressources Coolify et ne lance pas de déploiement. La
+création de la pull request ne vaut pas fusion. Les éventuels automatismes du
+dépôt après fusion sont distincts et ne sont pas déclenchés par l'assistant.
 Le blocage en CI, les notifications et les actions automatiques, notamment
-l'undeploy après découverte d'une vulnérabilité, sont hors périmètre. Ils
-pourront faire l'objet d'évolutions distinctes.
+l'undeploy après découverte d'une vulnérabilité, sont hors périmètre.
 
 ## 2. Inventaire et chargement
 
@@ -52,12 +54,27 @@ pourront faire l'objet d'évolutions distinctes.
   dans le cache : afficher à la fois ce résultat, son ancienneté et l'erreur.
   Un cache vide ou indisponible ne doit pas être présenté comme un résultat
   valide.
-- Exécuter automatiquement la recherche de versions et les scans toutes les
-  **24 heures par défaut**, avec une fréquence configurable. La relance manuelle
-  ciblée reste disponible entre deux exécutions.
+- Exécuter automatiquement la recherche de versions et les scans selon la
+  fréquence commune configurée dans le deployer, par défaut **24 heures**
+  (section 3.1). La relance manuelle ciblée reste disponible entre deux
+  exécutions.
 - Éviter les traitements simultanés redondants pour une même donnée partagée.
   La coordination entre plusieurs instances et le comportement précis en cas
   d'indisponibilité de Redis restent à définir.
+
+### 3.1 Configuration de la fréquence
+
+La variable d'environnement du deployer `DEPLOYER_DOCKER_IMAGES_INTERVAL`
+configure l'intervalle commun des recherches de versions et des scans
+périodiques. Absente, elle vaut `24h`. Elle ne modifie ni les réglages de scan
+par image ni la possibilité d'une relance manuelle.
+
+Sa valeur est une durée explicite : un entier décimal suivi de `m`, `h` ou `d`
+(minutes, heures ou jours), par exemple `30m`, `24h` ou `2d`. La durée doit
+être strictement positive et représentable sans débordement. Une valeur vide,
+négative, nulle, sans unité ou mal formée est invalide : signaler explicitement
+l'erreur de configuration et ne pas démarrer silencieusement le traitement
+périodique avec une valeur de repli.
 
 ## 4. Résolution des références
 
@@ -68,9 +85,14 @@ effectivement active dans Coolify.
 
 ### 4.1 Tag `latest`
 
-Considérer `latest` comme **à jour par convention** pour l'état de mise à jour,
-avec un avertissement invitant à déclarer une version précise. Ne pas présenter
-cette convention comme une preuve qu'une version immuable est à jour.
+Considérer `latest`, y compris avec un préfixe ou suffixe de variante tel que
+`alpine-latest` ou `latest-amd64`, comme **à jour par convention** pour l'état
+de mise à jour, avec un avertissement invitant à déclarer une version précise.
+Ne pas présenter cette convention comme une preuve qu'une version immuable est
+à jour. Pour
+alimenter l'assistant de pull request, rechercher néanmoins les tags numériques
+si la politique et l'accès au registre le permettent ; l'état « à jour par
+convention » ne doit pas masquer la possibilité de remplacer `latest`.
 L'éventuel scan reste régi par les règles de la section 6.
 
 ### 4.2 Tag piloté par une variable d'environnement
@@ -101,7 +123,9 @@ lecture et d'affichage des variables Coolify restent à vérifier.
 
 Reconnaître les versions numériques d'un à trois composants, avec ou sans `v`
 devant la partie numérique et avec d'éventuels préfixe et suffixe. Exemples :
-`1`, `1.2`, `v1.2.3`, `alpine-v1.2.3` et `1.2.3-amd64`.
+`1`, `1.2`, `v1.2.3`, `v1.106.6`, `alpine-v1.2.3` et `1.2.3-amd64`.
+La limite de trois porte sur le **nombre de composants séparés par des points**,
+pas sur le nombre de chiffres de chaque composant : `106` est un seul composant.
 
 Comparer les tags d'une même variante : conserver exactement le préfixe et le
 suffixe autres que le `v` initial de la partie version. La présence de ce `v`
@@ -125,12 +149,27 @@ Parmi les mises à jour comparables et autorisées :
 3. ne jamais suggérer une régression par rapport à la version déclarée ou
    résolue.
 
+Comparer chaque composant selon sa valeur numérique, et non comme du texte :
+`v1.106.6` est plus récent que `v1.99.6`.
+
+À version numérique, précision et variante égales, préférer le tag qui conserve
+la présence ou l'absence de `v` dans la déclaration actuelle. Pour une
+déclaration `latest`, avec ou sans variante, préférer le tag sans `v`. Si seule
+l'autre forme est disponible parmi les candidats éligibles, elle reste
+proposable. Par exemple, pour `v1.2`, préférer `v1.3.4` à `1.3.4` lorsque les
+deux sont éligibles ; pour `latest`, préférer `1.3.4` à `v1.3.4`. Ce départage
+ne présume pas que les deux tags désignent une image ou un digest identique.
+
 Ainsi, entre `16.2.9` et `16.3`, suggérer `16.2.9` : la précision est
 prioritaire sur une version moins précise mais numériquement plus élevée.
-Lorsqu'un tag compatible plus précis est disponible, avertir que la déclaration
-pourrait être plus précise pour faciliter la reconstruction de l'infrastructure.
-Le critère exact permettant de rattacher ce tag plus précis à la déclaration
-reste à préciser.
+Pour une déclaration numérique à moins de trois composants, avertir qu'elle
+pourrait être plus précise lorsqu'un tag disponible de même variante prolonge
+ses composants numériques : `1.2.7` pour `1.2`, ou `1.2` et `1.2.7` pour `1`.
+Un tag `1.3.4` seul ne déclenche pas cet avertissement pour `1.2` : il s'agit
+également d'une montée de version. La présence ou l'absence de `v` reste
+tolérée. La disponibilité d'un tag plus précis ne garantit pas qu'il soit une
+suggestion éligible : indiquer séparément une éventuelle restriction de
+politique ou d'âge, ou un âge invérifiable.
 
 ### 5.3 Règles de mise à jour existantes
 
@@ -141,8 +180,9 @@ existante continue de s'appliquer.
 
 Afficher séparément :
 
-- la meilleure version trouvée sans restriction de politique ;
-- la suggestion autorisée par la politique de l'image.
+- la meilleure version trouvée sans restriction de politique ni d'âge, avec
+  son état d'éligibilité ;
+- la suggestion autorisée par la politique et par le critère d'âge de l'image.
 
 Exemple de configuration existante :
 
@@ -160,9 +200,75 @@ mais `max_update: minor` limite la suggestion au meilleur tag autorisé en
 `16.x.y`, s'il est disponible. Avec `max_update: none`, ne pas rechercher de
 mise à jour ; le scan est réglé indépendamment.
 
-Les règles filtrent les suggestions et ne déclenchent aucune mise à jour.
+Les règles filtrent les suggestions et ne déclenchent aucune mise à jour
+automatique. Le cas particulier de `latest`, sans version de référence
+permettant toujours de vérifier la politique, est traité en section 7 bis.
 Préserver les indications existantes lorsqu'un registre est indisponible, une
 version non comparable ou une mise à jour bloquée par la politique.
+
+### 5.4 Configuration du scan et âge minimal des versions
+
+Étendre le fichier facultatif `docker-images.yaml`, en conservant la version 1
+et la compatibilité avec les configurations existantes :
+
+```yaml
+version: 1
+defaults:
+  min_age: 2d
+images:
+  postgres:
+    max_update: minor
+    min_age: 7d
+    scan: true
+  mongo:
+    max_update: minor
+    scan: false
+```
+
+- `scan` est un booléen par image. S'il est absent, le scan est activé
+  (`true`) ; `false` le désactive pour cette image, indépendamment de
+  `max_update`.
+- `defaults.min_age` est l'âge minimal global ; `images.<image>.min_age` le
+  surcharge pour cette image. Si aucune valeur ne s'applique, le défaut est
+  **`2d`**, y compris pour un fichier existant sans ces champs ou en l'absence
+  de fichier.
+- `min_age` est une durée explicite, chaîne composée d'un entier décimal suivi
+  de `m`, `h` ou `d` : par exemple `30m`, `48h`, `2d`. `0d` désactive l'attente.
+  Les durées négatives, vides, sans unité, mal formées ou non représentables
+  sont invalides. Refuser les types incorrects, les valeurs inconnues et les
+  champs inconnus avec une erreur de validation explicite ; ne pas ignorer
+  silencieusement une configuration invalide ni la remplacer par les défauts.
+
+L'âge est calculé à partir de la **date de publication du tag dans le registre**,
+pas de la date de création de l'image ni de la première observation par le
+deployer. Pour une durée non nulle, un tag dont l'âge connu est inférieur au
+minimum est exclu des suggestions automatiques, y compris du préremplissage du
+wizard. À la limite exacte, il est éligible. Si la date est indisponible ou
+incertaine, le tag peut être proposé, mais un avertissement indique que son âge
+est invérifiable ; ne pas lui attribuer une date supposée.
+
+Afficher, lorsqu'elles sont disponibles, la date de publication, l'âge et le
+minimum applicable, ainsi que le motif d'exclusion ou l'avertissement. La
+meilleure version globale peut donc être affichée comme trop récente tandis
+qu'une version plus ancienne est suggérée. Si aucune version éligible n'est
+trouvée, le signaler au lieu d'inventer une suggestion. Une saisie manuelle
+d'une version trop récente dans le wizard reste possible avec avertissement et
+confirmation explicite (section 7 bis).
+
+L'interface rend cette règle visible sans obliger à consulter la configuration :
+
+- dans l'inventaire et sur la fiche, indiquer l'âge minimal applicable à chaque
+  image, y compris lorsqu'il est désactivé, et préciser s'il provient du défaut
+  global ou d'une surcharge de l'image ;
+- lorsqu'une version est trop récente, montrer sa date de publication connue,
+  le délai minimal et, si elle est calculable, la date à laquelle elle deviendra
+  éligible. Expliquer pourquoi une autre version est suggérée ou pourquoi
+  aucune ne l'est ;
+- si la date est inconnue ou incertaine, indiquer clairement que l'âge n'a pas
+  pu être vérifié, y compris lorsqu'une version est tout de même proposée ;
+- dans le wizard, rappeler la règle et afficher ces informations à la sélection
+  et au récapitulatif. Pour une saisie trop récente, rendre l'avertissement
+  visible avant la confirmation explicite.
 
 ## 6. Analyse des vulnérabilités
 
@@ -175,10 +281,9 @@ version non comparable ou une mise à jour bloquée par la politique.
 - Distinguer une analyse réussie sans vulnérabilité détectée d'une analyse en
   attente, périmée, incomplète ou en échec. L'absence de résultat n'est jamais
   une preuve d'absence de vulnérabilité.
-- Ajouter dans la configuration par image un réglage de scan indépendant de
+- Utiliser le réglage `scan` par image défini en section 5.4, indépendant de
   `max_update`. Le scan est **activé par défaut** et peut être désactivé
-  explicitement. La forme exacte de ce réglage reste à définir en conservant la
-  compatibilité avec les fichiers existants.
+  explicitement.
 - La relance unique de la section 2 effectue les recherches et scans autorisés.
   Une recherche désactivée par `max_update: none` n'empêche pas le scan si
   celui-ci est activé ; une suggestion indisponible ne doit pas empêcher le scan
@@ -209,6 +314,78 @@ clairement les limites lorsque l'historique est incomplet ou inaccessible.
 Une date de modification Git n'est **pas** une date de déploiement confirmé.
 L'historique des déploiements réels n'est pas inclus dans cette première étape.
 
+## 7 bis. Assistant de pull request pour préciser les versions
+
+### Candidats et sélection
+
+Proposer un assistant permettant de préparer **une pull request unique** pour
+remplacer des références `latest`, avec ou sans préfixe ou suffixe de variante,
+par des tags numériques précis. Il permet
+également d'inclure, au choix de l'utilisateur, les tags numériques insuffisamment
+précis, par exemple `16` ou `16.2`, afin de les remplacer par une version
+proposée plus précise. Les alias opaques tels que `stable` et les mises à jour
+de tags déjà à trois composants ne font pas partie de cette sélection.
+
+Présenter les composants regroupés par ressource, avec leur service, la
+référence actuelle, la version proposée et les avertissements. L'utilisateur
+choisit explicitement les composants à inclure dans la PR, peut modifier sa
+sélection avant confirmation et peut inclure plusieurs ressources. Les
+composants non sélectionnés ne sont pas modifiés, y compris lorsqu'ils partagent
+un fichier Compose avec des composants sélectionnés.
+
+### Choix des versions
+
+- Pour un tag numérique insuffisamment précis, proposer une version compatible
+  selon les règles de variantes, de précision, de non-régression et de politique
+  de la section 5.
+- Pour `latest`, préremplir un champ modifiable avec le meilleur tag numérique
+  éligible de la même variante, en appliquant l'âge minimal et en privilégiant
+  la précision comme en section 5. Pour `latest` seul, rechercher un tag sans préfixe ni suffixe ;
+  pour `alpine-latest` ou `latest-amd64`, conserver respectivement `alpine-`
+  ou `-amd64` autour de la version numérique. L'utilisateur confirme ou saisit
+  la version souhaitée ; conserver le tag exact du registre dans la proposition.
+- Appliquer la politique lorsqu'elle est vérifiable. Par exemple, pour
+  `postgres:latest` avec `max_update: minor`, la version majeure de départ est
+  inconnue : préremplir avec la meilleure version numérique de PostgreSQL
+  éligible selon l'âge minimal, permettre la saisie manuelle et avertir que la
+  restriction `minor` ne peut pas être vérifiée. Ne pas présenter cette version
+  comme conforme à la politique ; la confirmation intervient en connaissance
+  de cet avertissement.
+- Si aucune version appropriée ne peut être obtenue, ou si la recherche est
+  désactivée par `max_update: none`, le signaler explicitement et ne pas
+  inventer de suggestion. Les conditions d'une éventuelle saisie manuelle sans
+  vérification du registre restent à arbitrer.
+- Si l'utilisateur saisit une version dont la date de publication connue est
+  trop récente, afficher l'âge et le minimum applicable et demander une
+  confirmation explicite avant publication. Si la date est indisponible ou
+  incertaine, avertir que l'âge ne peut pas être vérifié. Ces avertissements
+  apparaissent également dans le récapitulatif avant création de la PR.
+
+Le comportement de modification des références pilotées par une variable reste
+à définir : ne pas remplacer silencieusement une expression de variable par
+une valeur littérale ni modifier une variable partagée sans décision explicite.
+
+### Parcours de validation et publication
+
+S'aligner sur le parcours de validation existant du deployer : sélection et
+récapitulatif, aperçu du diff fichier par fichier, vérifications, création puis
+résultat avec lien vers la PR. L'aperçu montre les références avant/après, les
+ressources concernées et les avertissements, notamment les politiques non
+vérifiables. Rien n'est publié avant confirmation explicite.
+
+Préserver autant que possible la structure et les commentaires des fichiers
+Compose ; ne modifier que les déclarations sélectionnées. Avant publication,
+vérifier les droits, la disponibilité de la publication, la validité de la
+sélection et l'applicabilité du diff à la révision cible. Si un fichier a changé
+depuis l'aperçu ou si la modification ne peut pas être appliquée sûrement,
+arrêter et demander une nouvelle vérification plutôt que d'écraser les
+changements. Une erreur de publication doit être visible et ne doit pas être
+présentée comme une PR créée.
+
+La PR propose uniquement les changements sélectionnés. Sa création ne fusionne
+pas la PR et ne déclenche pas directement de déploiement ; les éventuels
+workflows du dépôt après fusion restent hors du contrôle de l'assistant.
+
 ## 8. Critères d'acceptation
 
 1. Avec plusieurs services utilisant la même image, chacun possède son entrée et
@@ -219,12 +396,14 @@ L'historique des déploiements réels n'est pas inclus dans cette première éta
 3. Si Redis contient un résultat, sa date et sa fraîcheur sont visibles. Après
    vidage du cache, la page indique l'absence de résultat et les traitements le
    reconstruisent progressivement.
-4. `latest` est marqué à jour par convention et accompagné d'un avertissement ;
-   une variable résolue indique sa source. Une ambiguïté est signalée et ne
-   conduit pas à choisir arbitrairement une application.
+4. `latest`, y compris `alpine-latest` et `latest-amd64`, est marqué à jour
+   par convention et accompagné d'un avertissement ; une variable résolue
+   indique sa source. Une ambiguïté est signalée et ne conduit pas à choisir
+   arbitrairement une application.
 5. `alpine-v1.2` accepte une suggestion `alpine-1.3.4` mais pas une variante
    différente. À variantes et politiques compatibles, `16.2.9` est préféré à
-   `16.3`, sans suggérer de régression.
+   `16.3`, sans suggérer de régression. `v1.106.6` est reconnu et comparé
+   numériquement comme plus récent que `v1.99.6`.
 6. La politique `minor` empêche une suggestion majeure pour PostgreSQL ;
    `none` supprime la recherche de mise à jour sans désactiver implicitement un
    scan activé.
@@ -233,8 +412,44 @@ L'historique des déploiements réels n'est pas inclus dans cette première éta
    s'affiche pas comme zéro vulnérabilité.
 8. La fiche affiche les changements Compose trouvés dans Git et précise qu'ils
    ne prouvent pas un déploiement. Les limites de l'historique sont visibles.
-9. Aucun changement de fichier Compose, aucune PR, aucun déploiement, blocage
-   CI, notification ou undeploy n'est déclenché par cette fonctionnalité.
+9. L'inventaire et les scans ne créent pas de PR. L'assistant crée une PR
+   uniquement après sélection et confirmation : son diff ne contient que les
+   composants choisis, même lorsque plusieurs partagent un fichier.
+10. Pour `postgres:latest` et `max_update: minor`, la meilleure version
+    numérique éligible selon l'âge est préremplie et modifiable ;
+    l'impossibilité de vérifier la politique est visible avant confirmation.
+11. L'assistant peut inclure un tag `16.2` pour proposer un tag plus précis
+    autorisé. Un tag opaque n'est pas inclus dans ces candidats ; une expression
+    de variable n'est pas remplacée silencieusement par une valeur littérale.
+    Pour `alpine-latest` ou `latest-amd64`, il propose une version numérique
+    conservant la variante correspondante, sans choisir une autre variante.
+12. Un fichier modifié depuis l'aperçu bloque la publication jusqu'à une
+    nouvelle vérification. La création de la PR ne fusionne rien et ne lance
+    directement ni déploiement ni autre action sur Coolify.
+13. Aucun blocage CI, aucune notification ni aucun undeploy n'est déclenché par
+    cette fonctionnalité.
+14. Sans configuration d'âge, un tag publié depuis moins de 48 heures n'est pas
+    suggéré automatiquement ; à 48 heures il est éligible. Une surcharge
+    `min_age: 7d` s'applique uniquement à son image. Une date inconnue donne lieu
+    à un avertissement sans exclusion automatique.
+15. Une version trop récente peut être saisie dans le wizard uniquement avec un
+    avertissement et une confirmation explicite. La version globale peut être
+    affichée comme trop récente tandis que la suggestion respecte l'âge minimal.
+16. `scan: false` désactive uniquement le scan de l'image concernée ; un fichier
+    existant sans `scan` l'active par défaut. Les durées ou types invalides sont
+    signalés ; une fréquence absente vaut `24h` et une fréquence invalide ne
+    provoque pas de démarrage silencieux du traitement périodique.
+17. L'inventaire, la fiche et le wizard indiquent l'âge minimal applicable et
+    expliquent une exclusion pour âge ou une date invérifiable. Pour un tag trop
+    récent dont la date est connue, la date d'éligibilité est affichée si elle
+    est calculable.
+18. Pour `v1.2`, à variante et éligibilité identiques, `v1.3.4` est préféré à
+    `1.3.4` ; pour `latest`, `1.3.4` est préféré à `v1.3.4`. Une forme non
+    préférée reste utilisable si elle est la seule éligible.
+19. Pour `1.2`, la présence d'un tag compatible `1.2.7` déclenche
+    l'avertissement de précision ; la seule présence de `1.3.4` ne le déclenche
+    pas. Une éventuelle restriction d'âge ou de politique est indiquée
+    séparément.
 
 ## 9. Points ouverts avant implémentation
 
@@ -242,15 +457,21 @@ L'historique des déploiements réels n'est pas inclus dans cette première éta
   cache et le comportement exact en cas de panne Redis, y compris au démarrage.
 - Définir la coordination entre instances, les limites de concurrence et de
   durée, ainsi que la gestion des erreurs et des quotas des registres.
-- Préciser le départage de tags à version et précision égales, notamment avec et
-  sans `v`, et le critère de l'avertissement de précision.
+- Préciser le départage d'éventuels tags encore distincts après application de
+  la préférence avec ou sans `v`, par exemple en présence de zéros initiaux.
 - Vérifier la résolution des variables Compose et Coolify, les droits de
   lecture, les valeurs masquées et la protection des données sensibles.
 - Définir l'intégration et l'exploitation de Trivy : accès aux registres et
   plateformes, identification de l'image analysée, mises à jour de la base de
   vulnérabilités et signalement des analyses partielles ou impossibles.
-- Définir la forme et la validation du réglage de scan dans
-  `docker-images.yaml`, ainsi que les valeurs de configuration de la fréquence.
+- Vérifier quels registres exposent une date fiable de publication du tag et
+  comment signaler les dates indisponibles ou incertaines, notamment pour les
+  tags modifiables.
 - Vérifier la disponibilité de l'historique Git dans le dépôt utilisé en
   production, notamment en cas de clone partiel ou d'historique tronqué, et
   définir le suivi des renommages ou suppressions de services.
+- Définir les droits, la conservation éventuelle du brouillon et les modalités de
+  publication du wizard, en réutilisant les mécanismes existants appropriés.
+- Arbitrer la saisie manuelle d'un tag indisponible ou non vérifiable, les
+  éventuels écarts aux politiques vérifiables et le traitement des références
+  pilotées par variable, sans modification implicite d'une valeur partagée.
