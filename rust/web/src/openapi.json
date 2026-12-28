@@ -1648,6 +1648,31 @@
         }
       }
     },
+    "/api/docker-images": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireInventaireImagesDocker",
+        "summary": "Inventaire des images Docker",
+        "description": "Références déclarées dans les Compose, derniers tags numériques repérés et suggestions filtrées selon la règle du dépôt. Lecture seule : aucune mise à jour ni aucun redéploiement.",
+        "responses": {
+          "200": {
+            "description": "Inventaire d'images avec état explicite de comparabilité ou d'indisponibilité des registres",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
     "/api/traefik": {
       "get": {
         "tags": [

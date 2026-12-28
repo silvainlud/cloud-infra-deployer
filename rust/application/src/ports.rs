@@ -3,13 +3,17 @@
 use crate::AppError;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use deployer_domain::{Catalog, CoolifyInventory, NetworkDiagram, Run};
+use deployer_domain::{Catalog, CoolifyInventory, DockerImageDeclaration, NetworkDiagram, Run};
 
 /// Lecture seule du dépôt cloud-infra.
 #[async_trait]
 pub trait InfraRepo: Send + Sync {
     async fn catalog(&self) -> Result<Catalog, AppError>;
     async fn diagram(&self) -> Result<NetworkDiagram, AppError>;
+    /// Références Docker déclarées dans les Compose et règles facultatives du dépôt.
+    async fn docker_images(&self) -> Result<Vec<DockerImageDeclaration>, AppError> {
+        Ok(vec![])
+    }
     /// Révision du clone lu à l'instant de l'appel (le lien `current` de git-sync est résolu à chaque appel). `None` si inconnue.
     async fn revision(&self) -> Result<Option<crate::depot::RepoRevision>, AppError> {
         Ok(None)
@@ -18,6 +22,12 @@ pub trait InfraRepo: Send + Sync {
     async fn link_files(&self) -> Result<Vec<deployer_domain::coolify_link::LinkFile>, AppError> {
         Ok(vec![])
     }
+}
+
+/// Lecture des tags publiquement consultables d'un dépôt OCI, sans authentification ni écriture.
+#[async_trait]
+pub trait DockerImageRegistry: Send + Sync {
+    async fn tags(&self, repository: &str) -> Result<Vec<String>, String>;
 }
 
 /// Synchronise le clone lu avec le dépôt distant (git fetch en lecture seule). Aucun secret ne sort de l'adaptateur.

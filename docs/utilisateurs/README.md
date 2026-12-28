@@ -23,6 +23,7 @@ Le deployer permet de déclencher des opérations d'infrastructure depuis GitHub
 
 - [Confirmer les éléments incertains](parcours/confirmations.md)
 - [Gérer les liaisons Coolify](parcours/conformite.md)
+- [Inventorier les images Docker](parcours/images-docker.md)
 
 ## Principes
 

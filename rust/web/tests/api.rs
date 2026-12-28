@@ -28,7 +28,7 @@ fn repo_fixture() -> tempfile::TempDir {
     };
     w(
         "src/data2/immich/compose.yaml",
-        "services:\n  immich-server: {}\n",
+        "services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v3\n",
     );
     w("diagrammes/reseau.yaml", "serveurs: {data2: d}\nexternes: {utilisateurs: U}\nflux:\n  - {de: utilisateurs, vers: data2/immich, via: public, ports_internes: [\"immich-server 2283\"]}\n  - {de: data2/immich/nope, vers: data2/immich, via: local}\n");
     d
@@ -190,6 +190,25 @@ async fn call_body(
         status,
         serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
     )
+}
+
+#[tokio::test]
+async fn inventaire_images_est_authentifie_et_lit_les_references_declarees() {
+    let d = repo_fixture();
+    let (app, op, _) = app(d.path());
+    assert_eq!(
+        call(&app, "GET", "/api/docker-images", None, false).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, body) = call(&app, "GET", "/api/docker-images", Some(&op), false).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["images"][0]["reference"],
+        "ghcr.io/immich-app/immich-server:v3"
+    );
+    assert_eq!(body["images"][0]["current_tag"], "v3");
+    assert_eq!(body["images"][0]["update_policy"], "major");
+    assert_eq!(body["images"][0]["status"], "registry_unavailable");
 }
 
 #[tokio::test]

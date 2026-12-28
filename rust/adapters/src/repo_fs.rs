@@ -2,7 +2,10 @@
 
 use async_trait::async_trait;
 use deployer_application::{AppError, InfraRepo};
-use deployer_domain::{Catalog, CoolifyLink, NetworkDiagram, Node};
+use deployer_domain::{
+    Catalog, CoolifyLink, DockerImageDeclaration, DockerImageUpdatePolicy, NetworkDiagram, Node,
+};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -42,7 +45,12 @@ struct Raw {
 
 fn walk(dir: &Path, rel: &str, out: &mut BTreeMap<String, Raw>) -> Result<(), AppError> {
     let mut raw = Raw::default();
-    for name in ["compose.yaml", "compose.yml", "docker-compose.yaml"] {
+    for name in [
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yaml",
+        "docker-compose.yml",
+    ] {
         let p = dir.join(name);
         if p.is_file() {
             let text = std::fs::read_to_string(&p).map_err(|e| io(e, &p))?;
@@ -136,6 +144,169 @@ fn build_catalog(src: &Path) -> Result<Catalog, AppError> {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DockerImageRules {
+    version: u8,
+    #[serde(default)]
+    images: BTreeMap<String, DockerImageRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DockerImageRule {
+    max_update: DockerImageUpdatePolicy,
+}
+
+fn image_reference(raw: &str) -> (String, Option<String>) {
+    if raw.contains('$') {
+        return (raw.to_string(), None);
+    }
+    let name = raw.split_once('@').map_or(raw, |(name, _)| name);
+    let (name, tag) = match name.rsplit_once('/') {
+        Some((prefix, last)) => match last.rsplit_once(':') {
+            Some((image, tag)) => (format!("{prefix}/{image}"), Some(tag.to_string())),
+            None => (name.to_string(), None),
+        },
+        None => match name.rsplit_once(':') {
+            Some((image, tag)) => (image.to_string(), Some(tag.to_string())),
+            None => (name.to_string(), None),
+        },
+    };
+    let mut parts = name.splitn(2, '/');
+    let first = parts.next().unwrap_or_default();
+    let has_registry = first.contains('.') || first.contains(':') || first == "localhost";
+    let (registry, path) = if has_registry {
+        (first, parts.next().unwrap_or_default())
+    } else {
+        ("docker.io", name.as_str())
+    };
+    let path = if registry == "docker.io" && !path.contains('/') {
+        format!("library/{path}")
+    } else {
+        path.to_string()
+    };
+    let registry = if registry == "index.docker.io" {
+        "docker.io"
+    } else {
+        registry
+    };
+    (
+        format!("{registry}/{path}"),
+        Some(tag.unwrap_or_else(|| "latest".into())),
+    )
+}
+
+fn walk_docker_images(
+    dir: &Path,
+    rel: &str,
+    rules: &BTreeMap<String, DockerImageUpdatePolicy>,
+    out: &mut Vec<DockerImageDeclaration>,
+) -> Result<(), AppError> {
+    for name in [
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yaml",
+        "docker-compose.yml",
+    ] {
+        let p = dir.join(name);
+        if !p.is_file() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).map_err(|e| io(e, &p))?;
+        let value: serde_yaml::Value = serde_yaml::from_str(&text)
+            .map_err(|e| AppError::Repo(format!("{} : compose illisible : {e}", p.display())))?;
+        if let Some(services) = value
+            .get("services")
+            .and_then(serde_yaml::Value::as_mapping)
+        {
+            for (service, definition) in services {
+                let Some(image) = definition.get("image") else {
+                    continue;
+                };
+                let image = image.as_str().ok_or_else(|| {
+                    AppError::Repo(format!(
+                        "{} : image du service {:?} doit être une chaîne",
+                        p.display(),
+                        service.as_str().unwrap_or("<inconnu>")
+                    ))
+                })?;
+                let service = service.as_str().ok_or_else(|| {
+                    AppError::Repo(format!("{} : nom de service invalide", p.display()))
+                })?;
+                let (repository, current_tag) = image_reference(image);
+                let update_policy = rules.get(&repository).copied().unwrap_or_default();
+                out.push(DockerImageDeclaration {
+                    stack: rel.to_string(),
+                    service: service.to_string(),
+                    reference: image.to_string(),
+                    repository,
+                    current_tag,
+                    update_policy,
+                });
+            }
+        }
+        break;
+    }
+    let mut subs: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| io(e, dir))?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    subs.sort_by_key(|e| e.file_name());
+    for e in subs {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "config" || name == "node_modules" {
+            continue;
+        }
+        walk_docker_images(&e.path(), &format!("{rel}/{name}"), rules, out)?;
+    }
+    Ok(())
+}
+
+fn read_docker_images(root: &Path) -> Result<Vec<DockerImageDeclaration>, AppError> {
+    let rules_path = root.join("docker-images.yaml");
+    let rules: BTreeMap<String, DockerImageUpdatePolicy> = if rules_path.is_file() {
+        let text = std::fs::read_to_string(&rules_path).map_err(|e| io(e, &rules_path))?;
+        let config: DockerImageRules = serde_yaml::from_str(&text).map_err(|e| {
+            AppError::Repo(format!(
+                "{} : règles d'images illisibles : {e}",
+                rules_path.display()
+            ))
+        })?;
+        if config.version != 1 {
+            return Err(AppError::Repo(format!(
+                "{} : version {} inconnue (version 1 attendue)",
+                rules_path.display(),
+                config.version
+            )));
+        }
+        config
+            .images
+            .into_iter()
+            .map(|(reference, rule)| {
+                let (repository, _) = image_reference(&reference);
+                (repository, rule.max_update)
+            })
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    let src = root.join("src");
+    let mut servers: Vec<_> = std::fs::read_dir(&src)
+        .map_err(|e| io(e, &src))?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+        .collect();
+    servers.sort_by_key(|e| e.file_name());
+    let mut out = Vec::new();
+    for server in servers {
+        let name = server.file_name().to_string_lossy().to_string();
+        walk_docker_images(&server.path(), &name, &rules, &mut out)?;
+    }
+    Ok(out)
+}
+
 /// Révision courte du dépôt, lue dans `.git` (dossier ou worktree) sans lancer git ; `None` si indisponible.
 fn revision(root: &Path) -> Option<String> {
     crate::repo_revision::read_revision(root).map(|r| r.sha.chars().take(12).collect())
@@ -152,6 +323,13 @@ impl InfraRepo for FsInfraRepo {
         })
         .await
         .map_err(|e| AppError::Other(e.to_string()))?
+    }
+
+    async fn docker_images(&self) -> Result<Vec<DockerImageDeclaration>, AppError> {
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || read_docker_images(&root))
+            .await
+            .map_err(|e| AppError::Other(e.to_string()))?
     }
 
     async fn link_files(&self) -> Result<Vec<deployer_domain::coolify_link::LinkFile>, AppError> {
@@ -328,6 +506,44 @@ mod tests {
         assert_eq!(
             files.iter().map(|f| f.dir.as_str()).collect::<Vec<_>>(),
             ["data2/a", "project/keycloak"]
+        );
+    }
+
+    #[tokio::test]
+    async fn docker_images_collect_compose_refs_and_apply_exact_repository_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(
+            root,
+            "src/data2/immich/compose.yaml",
+            "services:\n  server:\n    image: ghcr.io/immich-app/immich-server:v3\n  db:\n    image: postgres:16.2\n  variable:\n    image: \"example/app:${VERSION}\"\n",
+        );
+        write(
+            root,
+            "docker-images.yaml",
+            "version: 1\nimages:\n  postgres:\n    max_update: minor\n",
+        );
+        let images = FsInfraRepo::new(root).docker_images().await.unwrap();
+        assert_eq!(images.len(), 3);
+        let server = images
+            .iter()
+            .find(|image| image.service == "server")
+            .unwrap();
+        assert_eq!(server.repository, "ghcr.io/immich-app/immich-server");
+        assert_eq!(server.current_tag.as_deref(), Some("v3"));
+        let db = images.iter().find(|image| image.service == "db").unwrap();
+        assert_eq!(db.repository, "docker.io/library/postgres");
+        assert_eq!(db.current_tag.as_deref(), Some("16.2"));
+        assert_eq!(db.update_policy, DockerImageUpdatePolicy::Minor);
+        let variable = images
+            .iter()
+            .find(|image| image.service == "variable")
+            .unwrap();
+        assert_eq!(variable.current_tag, None);
+        assert_eq!(
+            server.update_policy,
+            DockerImageUpdatePolicy::Major,
+            "sans règle explicite, aucune restriction ne s'applique"
         );
     }
 

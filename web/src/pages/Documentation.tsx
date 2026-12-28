@@ -1,4 +1,4 @@
-import { BookOpen, Boxes, ChevronRight, CircleCheck, FileCheck2, Gauge, KeyRound, Link2, Monitor, Rocket, Search, ServerCog, ShieldCheck, Stethoscope, Timer, Workflow, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Boxes, ChevronRight, CircleCheck, FileCheck2, Gauge, KeyRound, Link2, Monitor, PackageOpen, Rocket, Search, ServerCog, ShieldCheck, Stethoscope, Timer, Workflow, X, type LucideIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -27,6 +27,7 @@ const TITRES: Record<string, string> = {
   "configuration/client-keycloak": "🔑 Configurer un client Keycloak",
   "parcours/confirmations": "✅ Confirmations",
   "parcours/conformite": "🔗 Conformité Coolify",
+  "parcours/images-docker": "📦 Images Docker",
 };
 
 const SECTIONS: { titre: string; pages: string[] }[] = [
@@ -35,7 +36,7 @@ const SECTIONS: { titre: string; pages: string[] }[] = [
   { titre: "🛡️ Sauvegardes", pages: ["configuration/sauvegarde", "actions/sauvegardes"] },
   { titre: "⚡ GitHub Actions", pages: ["actions/README", "actions/installation", "actions/crons", "actions/traefik", "actions/traefik-proxy", "actions/cluster"] },
   { titre: "⚙️ Configuration", pages: ["configuration/ressources", "configuration/client-keycloak"] },
-  { titre: "🔧 Interface", pages: ["parcours/confirmations", "parcours/conformite"] },
+  { titre: "🔧 Interface", pages: ["parcours/confirmations", "parcours/conformite", "parcours/images-docker"] },
 ];
 
 const ICONES: Record<string, { icon: LucideIcon; logo?: string }> = {
@@ -56,6 +57,7 @@ const ICONES: Record<string, { icon: LucideIcon; logo?: string }> = {
   "configuration/client-keycloak": { icon: KeyRound, logo: "keycloak" },
   "parcours/confirmations": { icon: CircleCheck },
   "parcours/conformite": { icon: FileCheck2 },
+  "parcours/images-docker": { icon: PackageOpen },
 };
 
 function GuideIcon({ page }: { page: string }) {

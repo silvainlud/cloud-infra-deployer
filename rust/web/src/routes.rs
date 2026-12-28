@@ -31,6 +31,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/tasks/{id}/result"),
     ("GET", "/api/diagram"),
     ("GET", "/api/diagram/status"),
+    ("GET", "/api/docker-images"),
     ("GET", "/api/traefik"),
     ("GET", "/api/confirmations"),
     ("PUT", "/api/confirmations/decision"),
@@ -234,6 +235,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/pipelines", get(pipelines))
         .route("/api/diagram", get(diagram))
         .route("/api/diagram/status", get(diagram_status))
+        .route("/api/docker-images", get(docker_images))
         .route("/api/traefik", get(traefik_view))
         .merge(crate::tasks_api::routes())
         .merge(crate::confirmations_api::routes())
@@ -649,6 +651,14 @@ async fn diagram(
     _a: Authed,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     Ok(Json(json!(st.queries.diagram().await?)))
+}
+
+/// Inventaire des références Compose ; la consultation des tags de registres est uniquement informative.
+async fn docker_images(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(st.queries.docker_images().await?)))
 }
 
 /// État Coolify des stacks du diagramme ; Coolify injoignable n'est pas une erreur (voir `unreachable`).

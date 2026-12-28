@@ -1,4 +1,4 @@
-import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
+import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, DockerImageInventory, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -96,6 +96,7 @@ export const api = {
   submitTask,
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
+  dockerImages: () => request<DockerImageInventory>("/api/docker-images"),
   /** État courant des sauvegardes : tâche `sauvegardes-lecture` (ouverte au rôle lecteur). Volet inactif : `null`. */
   backupsRead: async (): Promise<BackupsRead | null> => {
     try { return await runTask<BackupsRead>("sauvegardes-lecture"); } catch (e) { if (inactive(e)) return null; throw e; }

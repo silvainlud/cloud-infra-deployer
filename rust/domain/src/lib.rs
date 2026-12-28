@@ -10,6 +10,7 @@ pub mod coolify_link;
 pub mod crons;
 pub mod deploy;
 pub mod diagram;
+pub mod docker_images;
 pub mod finding;
 pub mod identity;
 pub mod keycloak;
@@ -19,6 +20,10 @@ pub mod traefik;
 
 pub use consistency::{check_consistency, ConsistencyInput};
 pub use diagram::{Flow, NetworkDiagram, Port, Storage, Via};
+pub use docker_images::{
+    DockerImage, DockerImageDeclaration, DockerImageInventory, DockerImageUpdatePolicy,
+    ImageUpdateStatus,
+};
 pub use finding::{Finding, Severity};
 pub use identity::{sanitize_picture, Action, Identity, Policy, Role};
 pub use run::{

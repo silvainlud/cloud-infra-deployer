@@ -59,6 +59,15 @@ export interface DiagramView {
   findings: Finding[]; findings_run: string | null;
 }
 
+export type DockerImageUpdatePolicy = "major" | "minor" | "patch" | "none";
+export type DockerImageUpdateStatus = "update_available" | "up_to_date" | "policy_blocked" | "policy_disabled" | "not_comparable" | "registry_unavailable";
+export interface DockerImage {
+  stack: string; service: string; reference: string; repository: string;
+  current_tag: string | null; latest_tag: string | null; suggested_tag: string | null;
+  update_policy: DockerImageUpdatePolicy; status: DockerImageUpdateStatus; detail: string | null;
+}
+export interface DockerImageInventory { generated_at: string; images: DockerImage[] }
+
 /** État agrégé d'une ressource Coolify (`GET /api/diagram/status`). */
 export type ResourceState = "running" | "stopped" | "degraded" | "unknown";
 export type ResourceHealth = "healthy" | "unhealthy" | "unknown";

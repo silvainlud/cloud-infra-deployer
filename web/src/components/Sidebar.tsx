@@ -28,6 +28,7 @@ const GROUPES: { id: string; label: string; icon: typeof Rocket; children: Entre
   ] },
   { id: "conformite", label: "Conformité", icon: FileCheck2, children: [
     { to: "/liens-coolify", label: "Liens Coolify", icon: Link2 },
+    { to: "/images-docker", label: "Images Docker", icon: Package },
     { to: "/confirmations", label: "Confirmations", icon: ListChecks },
   ] },
 ];

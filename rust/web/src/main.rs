@@ -520,7 +520,8 @@ async fn serve() {
         Err(e) => tracing::error!(erreur = %e, "reprise des tâches impossible"),
     }
     runs.spawn_snapshots(std::time::Duration::from_secs(20));
-    let queries = QueryService::new(repo.clone(), runs.clone());
+    let queries = QueryService::new(repo.clone(), runs.clone())
+        .with_image_registry(Arc::new(deployer_adapters::HttpDockerImageRegistry::new()));
     // Minuteur de secours : soumet la tâche de synchronisation au répartiteur (disponible seulement ici).
     if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), runs.clone(), &process_env)
         .unwrap_or_else(|e| fail(&e))
