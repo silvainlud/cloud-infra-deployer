@@ -881,7 +881,7 @@ impl KeycloakService {
         };
         let minimale = entree_minimale(client_id, realm, client_id);
         let decls = decls.clone().avec_observes(&clients);
-        if matches!(classify(&client, &decls, &prot), Classe::Systeme { .. }) {
+        if matches!(classify(client, &decls, &prot), Classe::Systeme { .. }) {
             return Ok(FicheClient {
                 realm: realm.into(),
                 client_id: client_id.into(),

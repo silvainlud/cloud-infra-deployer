@@ -1584,19 +1584,20 @@ async fn conflits_du_redemarrage_utilisent_le_snapshot_valide() {
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(10)).await;
-    let mut defs = e.depot.lus.lock().unwrap();
-    for r in &mut defs
-        .clusters
-        .get_mut("grappe")
-        .unwrap()
-        .membres
-        .get_mut("a")
-        .unwrap()
-        .ressources
     {
-        r.impact = None;
+        let mut defs = e.depot.lus.lock().unwrap();
+        for r in &mut defs
+            .clusters
+            .get_mut("grappe")
+            .unwrap()
+            .membres
+            .get_mut("a")
+            .unwrap()
+            .ressources
+        {
+            r.impact = None;
+        }
     }
-    drop(defs);
     e.svc.rafraichir().await;
     let result = e
         .runs

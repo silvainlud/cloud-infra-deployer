@@ -148,6 +148,8 @@ struct LiveRun {
     abort: Option<tokio::task::AbortHandle>,
 }
 
+type FinishedObserver = Arc<dyn Fn(&Run, bool) + Send + Sync>;
+
 pub struct RunService {
     pipelines: PipelineRegistry,
     store: Arc<dyn RunStore>,
@@ -155,7 +157,7 @@ pub struct RunService {
     /// Exécutions en cours : la ligne et sa clé d'exclusion (voir `Pipeline::concurrency_key`).
     live: Mutex<HashMap<String, LiveRun>>,
     seq: AtomicU64,
-    finished_observer: Mutex<Option<Arc<dyn Fn(&Run, bool) + Send + Sync>>>,
+    finished_observer: Mutex<Option<FinishedObserver>>,
 }
 
 impl RunService {
@@ -175,7 +177,7 @@ impl RunService {
     }
 
     /// Observe les fins de tâches, y compris les échecs et interruptions.
-    pub fn observe_finished(&self, observer: Arc<dyn Fn(&Run, bool) + Send + Sync>) {
+    pub fn observe_finished(&self, observer: FinishedObserver) {
         *self.finished_observer.lock().unwrap() = Some(observer);
     }
 
