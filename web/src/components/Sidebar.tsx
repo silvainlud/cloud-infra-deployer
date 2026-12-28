@@ -1,5 +1,5 @@
 import Logo from "./Logo";
-import { BookOpen, Boxes, ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, X } from "lucide-react";
+import { BookOpen, Boxes, ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { api } from "../api";
@@ -239,6 +239,7 @@ export function Sidebar({ me, depot, drawer, onClose }: { me: Me; depot: ReturnT
         {GROUPES.map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
       </nav>
       <div className={`shrink-0 border-t border-base-300 py-2 space-y-1 ${collapsed ? "px-2" : "px-3"}`}>
+        <NavItem to="/diagnostic" label="Diagnostic" icon={Wrench} collapsed={collapsed} onNavigate={nav} />
         <DepotChip me={me} depot={depot} collapsed={collapsed} />
         <UserMenu me={me} collapsed={collapsed} />
         {desktop && (

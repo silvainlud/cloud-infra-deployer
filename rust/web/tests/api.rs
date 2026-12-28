@@ -42,8 +42,21 @@ fn app_with_webhook(
     repo_dir: &std::path::Path,
     webhook_secret: Option<&'static str>,
 ) -> (axum::Router, String, String) {
+    app_with_oidc(repo_dir, webhook_secret, None, false)
+}
+
+fn app_with_oidc(
+    repo_dir: &std::path::Path,
+    webhook_secret: Option<&'static str>,
+    oidc: Option<deployer_adapters::oidc::OidcConfig>,
+    diagnostic: bool,
+) -> (axum::Router, String, String) {
     let repo = Arc::new(FsInfraRepo::new(repo_dir));
-    let sessions = Sessions::default();
+    let sessions = if diagnostic {
+        Sessions::with_diagnostic("2".into(), std::time::Duration::from_secs(300))
+    } else {
+        Sessions::default()
+    };
     let who = |g: &str| Identity {
         subject: g.into(),
         name: g.into(),
@@ -108,7 +121,10 @@ fn app_with_webhook(
         )),
         queries: QueryService::new(repo.clone(), runs.clone()),
         runs,
-        auth: AuthMode::Dev(who("dev")),
+        auth: match oidc {
+            Some(cfg) => AuthMode::Oidc(Arc::new(deployer_adapters::oidc::OidcClient::new(cfg))),
+            None => AuthMode::Dev(who("dev")),
+        },
         policy: Policy::default(),
         sessions,
         secure_cookies: false,
@@ -160,6 +176,9 @@ async fn call_body(
     if post_header {
         b = b.header("x-requested-with", "deployer");
     }
+    if body.is_some() {
+        b = b.header(header::CONTENT_TYPE, "application/json");
+    }
     let resp = app
         .clone()
         .oneshot(b.body(body.map_or_else(Body::empty, Body::from)).unwrap())
@@ -210,6 +229,155 @@ async fn api_requires_session_and_role() {
         task(&app, "inconnue", Some(&op), true).await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn diagnostic_step_up_desactive_et_mode_dev_ne_donnent_aucune_validation() {
+    let d = repo_fixture();
+    let (app, op, _) = app(d.path());
+    assert_eq!(
+        call(&app, "POST", "/api/step-up-test", Some(&op), true)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app, "POST", "/api/step-up-test", None, true).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (dev, op, _) = app_with_oidc(d.path(), None, None, true);
+    assert_eq!(
+        call(&dev, "POST", "/api/step-up-test", Some(&op), true)
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        call(&dev, "POST", "/api/step-up-test", Some(&op), false)
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn diagnostic_step_up_annule_est_lie_a_la_session_et_non_rejouable() {
+    use axum::{
+        extract::State,
+        routing::{get, post},
+        Form, Json,
+    };
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Clone)]
+    struct Mock {
+        issuer: String,
+        form: Arc<Mutex<Option<HashMap<String, String>>>>,
+    }
+    async fn discovery(State(mock): State<Mock>) -> Json<serde_json::Value> {
+        Json(serde_json::json!({
+            "issuer": mock.issuer,
+            "authorization_endpoint": format!("{}/auth", mock.issuer),
+            "token_endpoint": format!("{}/token", mock.issuer),
+            "jwks_uri": format!("{}/jwks", mock.issuer),
+            "pushed_authorization_request_endpoint": format!("{}/par", mock.issuer),
+        }))
+    }
+    async fn par(
+        State(mock): State<Mock>,
+        Form(form): Form<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        *mock.form.lock().unwrap() = Some(form);
+        Json(serde_json::json!({"request_uri":"urn:request:test","expires_in":60}))
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let forms = Arc::new(Mutex::new(None));
+    let mock = axum::Router::new()
+        .route("/.well-known/openid-configuration", get(discovery))
+        .route("/par", post(par))
+        .with_state(Mock {
+            issuer: issuer.clone(),
+            form: forms.clone(),
+        });
+    let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let d = repo_fixture();
+    let (app, op, viewer) = app_with_oidc(
+        d.path(),
+        None,
+        Some(deployer_adapters::oidc::OidcConfig {
+            issuer,
+            client_id: "deployer".into(),
+            client_secret: None,
+            redirect_url: "http://localhost/auth/callback".into(),
+            groups_claim: "groups".into(),
+        }),
+        true,
+    );
+    let (status, body) = call(&app, "POST", "/api/step-up-test", Some(&op), true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["url"].as_str().unwrap().contains("request_uri="));
+    let form = forms.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&form["claims"]).unwrap()["id_token"]["acr"]
+            ["values"][0],
+        "2"
+    );
+    let uri = format!("/auth/callback?error=access_denied&state={}", form["state"]);
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header(header::COOKIE, format!("deployer_session={op}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+    let location = resp.headers()[header::LOCATION].to_str().unwrap();
+    let id = location.strip_prefix("/diagnostic?step_up_test=").unwrap();
+    let body = serde_json::json!({"id": id}).to_string();
+    assert_eq!(
+        call_body(
+            &app,
+            "POST",
+            "/api/step-up-test/result",
+            Some(&viewer),
+            true,
+            Some(body.clone())
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, result) = call_body(
+        &app,
+        "POST",
+        "/api/step-up-test/result",
+        Some(&op),
+        true,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["valide"], false);
+    assert_eq!(
+        call_body(
+            &app,
+            "POST",
+            "/api/step-up-test/result",
+            Some(&op),
+            true,
+            Some(body)
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    server.abort();
 }
 
 #[tokio::test]

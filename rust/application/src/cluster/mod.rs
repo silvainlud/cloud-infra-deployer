@@ -12,8 +12,9 @@ pub use fake::{
 pub use pipelines::{ClusterGithubPipeline, ClusterReadPipeline, ClusterRestartPipeline};
 pub use ports::{ClustersLus, Controles, CoolifyCluster, DepotClusters, Liaison, StatutRessource};
 pub use service::{
-    nom_etape, ClusterService, ConfigCluster, Demande, DerniereOperation, EnOperation, VueCluster,
-    VueMembre, VueRessource, DELAI_APRES_MODIFICATION, INTERVALLE_LECTURE, PHASE_ACTION,
-    PHASE_CONTROLES, PHASE_CONVERGENCE, PHASE_SANTE, PHASE_STABILISATION, TOUR,
+    nom_etape, ClusterService, ConfigCluster, Demande, DerniereOperation, EnOperation,
+    SnapshotRedemarrage, VueCluster, VueMembre, VueRessource, DELAI_APRES_MODIFICATION,
+    INTERVALLE_LECTURE, PHASE_ACTION, PHASE_CONTROLES, PHASE_CONVERGENCE, PHASE_SANTE,
+    PHASE_STABILISATION, TOUR,
 };
 pub use surveillance::{Verification, VueSurveillance};

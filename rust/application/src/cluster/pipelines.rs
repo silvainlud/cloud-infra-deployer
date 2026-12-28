@@ -251,7 +251,10 @@ impl Pipeline for ClusterRestartPipeline {
         v
     }
     async fn execute(&self, ctx: &RunContext) -> Result<Report, AppError> {
-        let r = self.service.executer(ctx).await?;
+        let r = match &ctx.cluster_snapshot {
+            Some(snapshot) => self.service.executer_avec_snapshot(ctx, snapshot).await?,
+            None => self.service.executer(ctx).await?,
+        };
         // Surveillance (lecture seule) d'une opération réussie ; un aperçu n'écrit rien et n'en déclenche pas.
         if let Ok(d) = Demande::depuis(ctx.params()) {
             if !d.apercu

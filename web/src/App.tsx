@@ -16,6 +16,8 @@ import ValiderLiens from "./pages/ValiderLiens";
 import ValiderConfirmations from "./pages/ValiderConfirmations";
 import Documentation from "./pages/Documentation";
 import Dashboard from "./pages/Dashboard";
+import Diagnostic from "./pages/Diagnostic";
+import StepUp from "./pages/StepUp";
 import Executions from "./pages/Executions";
 import Keycloak from "./pages/Keycloak";
 import Clusters from "./pages/Clusters";
@@ -31,7 +33,9 @@ import { DepotBandeau, useDepot } from "./components/DepotFraicheur";
 import type { Me } from "./types";
 
 function Shell({ me }: { me: Me }) {
-  const path = useLocation().pathname;
+  const location = useLocation();
+  const path = location.pathname;
+  const authError = new URLSearchParams(location.search).get("auth_error");
   const plein = path.startsWith("/diagramme");
   const wide = plein || path.startsWith("/sauvegardes");
   const depot = useDepot();
@@ -46,9 +50,12 @@ function Shell({ me }: { me: Me }) {
       <DepotBandeau depot={depot} />
       <BandeauCluster />
       <main className={plein ? "flex-1 min-h-0 p-2 overflow-auto" : wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
+        {authError && <div role="alert" className="alert alert-error mb-4">{ERREURS_CONNEXION[authError] ?? "La validation a échoué. Recommencez depuis l'action."}</div>}
         <ErrorBoundary key={path}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} depot={depot} />} />
+          <Route path="/diagnostic" element={<Diagnostic me={me} />} />
+          <Route path="/step-up" element={<StepUp />} />
           <Route path="/pipelines" element={<Pipelines me={me} />} />
           <Route path="/executions" element={<Executions />} />
           <Route path="/runs/:id" element={<RunDetail me={me} />} />

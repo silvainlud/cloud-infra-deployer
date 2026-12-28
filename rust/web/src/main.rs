@@ -552,7 +552,11 @@ async fn serve() {
             viewer_groups: cfg.viewer_groups.clone(),
             operator_groups: cfg.operator_groups.clone(),
         },
-        sessions: Sessions::default(),
+        sessions: if cfg.oidc.is_some() {
+            Sessions::with_diagnostic(cfg.step_up_acr.clone(), cfg.step_up_ttl)
+        } else {
+            Sessions::default()
+        },
         secure_cookies: cfg.secure_cookies,
         version: cfg.version.clone(),
         web_dist: cfg.web_dist.clone(),

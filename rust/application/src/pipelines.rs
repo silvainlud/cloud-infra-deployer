@@ -16,6 +16,8 @@ pub struct RunContext {
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) steps: Arc<Mutex<Vec<StepReport>>>,
     pub(crate) params: serde_json::Value,
+    /// Instantané fiable transmis par l'admission serveur, jamais issu des paramètres HTTP.
+    pub(crate) cluster_snapshot: Option<crate::cluster::SnapshotRedemarrage>,
     /// Revendications du jeton GitHub quand la tâche vient d'un workflow ; `None` pour l'interface et le minuteur.
     pub(crate) claims: Option<deployer_domain::deploy::Claims>,
     /// Base des exécutions : l'instantané d'un point de reprise y est écrit tout de suite.

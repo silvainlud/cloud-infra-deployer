@@ -1,30 +1,79 @@
 // Assistant pleine page de redémarrage d'un cluster : Choix → Vérifications préalables (aperçu, rien n'est écrit) → Récapitulatif
-// (avec un second écran de confirmation forte au besoin) → Confirmation (mot retapé, ré-authentification récente).
+// (avec un second écran de confirmation forte au besoin) → Confirmation avec validation Keycloak.
 // L'état du choix vit dans l'adresse (?membres=&groupes=&reprise=) : il survit à la reconnexion.
-import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, CircleHelp, Loader2, RotateCw, ShieldAlert, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, CircleHelp, ClipboardCheck, KeyRound, Layers, ListChecks, Loader2, RotateCw, ShieldAlert, ShieldCheck, XCircle, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Boxes } from "lucide-react";
-import { api, ApiError } from "../api";
+import { api, ApiError, type StepUpAction } from "../api";
 import { causesEchec, clustersApi, type IssueTache } from "../clustersApi";
 import { useAsync } from "../hooks";
 import { useFilAriane } from "../components/FilAriane";
 import { PageHero, PastilleUi } from "../components/PageHero";
+import KeycloakEtapes from "./KeycloakEtapes";
 import type { Run, StepReport } from "../types";
+import { creerIntentionStepUp, enregistrerStepUp, lireStepUp, supprimerStepUp, type StepUpContext } from "../stepUp";
 
-type Etape = "choix" | "groupes" | "verif" | "recap" | "forte" | "confirmation";
-const ETAPES: [Etape, string][] = [["choix", "Choix"], ["groupes", "Groupes optionnels"], ["verif", "Vérifications préalables"], ["recap", "Récapitulatif"], ["confirmation", "Confirmation"]];
+type Etape = "choix" | "groupes" | "verif" | "recap" | "forte" | "validation";
+const ETAPES: { id: Etape; label: string; icone: LucideIcon }[] = [
+  { id: "choix", label: "Choix", icone: ListChecks },
+  { id: "groupes", label: "Groupes optionnels", icone: Layers },
+  { id: "verif", label: "Vérifications", icone: ShieldCheck },
+  { id: "recap", label: "Récapitulatif", icone: ClipboardCheck },
+  { id: "validation", label: "Confirmation", icone: KeyRound },
+];
 const MOT_CONFIRMATION = "redemarrer";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const objet = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const listeChaines = (v: unknown): string[] | null => Array.isArray(v) && v.every((x) => typeof x === "string") ? v : null;
+
+function resumeValidation(action: StepUpAction, nom: string) {
+  if (action.pipeline !== "cluster-redemarrage" || action.params.cluster !== nom || !objet(action.snapshot)
+    || !objet(action.snapshot.definition) || !objet(action.snapshot.liaisons)) return null;
+  const def = action.snapshot.definition;
+  if (def.cluster !== nom || typeof def.titre !== "string" || !objet(def.membres) || !objet(def.groupes_optionnels)) return null;
+  const definitionsGroupes = def.groupes_optionnels;
+  const ordre = listeChaines(def.ordre);
+  const selection = action.params.membres == null ? [] : listeChaines(action.params.membres);
+  const membres = selection && selection.length > 0 ? selection : ordre;
+  const groupes = action.params.groupes_optionnels == null ? [] : listeChaines(action.params.groupes_optionnels);
+  if (!ordre || !selection || !membres || !groupes) return null;
+  const lignes: { id: string; titre: string; ressources: { stack: string; equipe: string; uuid: string; impact: boolean }[] }[] = [];
+  for (const id of ordre.filter((m) => membres.includes(m))) {
+    const membre = def.membres[id];
+    if (!objet(membre) || typeof membre.titre !== "string" || !Array.isArray(membre.ressources)) return null;
+    const ressources: typeof lignes[number]["ressources"] = [];
+    for (const ressource of membre.ressources) {
+      if (!objet(ressource) || typeof ressource.stack !== "string" || !(ressource.groupe === null || typeof ressource.groupe === "string")) return null;
+      if (ressource.groupe && !groupes.includes(ressource.groupe)) continue;
+      const liaison = action.snapshot.liaisons[ressource.stack];
+      if (!objet(liaison) || typeof liaison.equipe !== "string" || typeof liaison.uuid !== "string") return null;
+      ressources.push({ stack: ressource.stack, equipe: liaison.equipe, uuid: liaison.uuid, impact: ressource.impact != null });
+    }
+    lignes.push({ id, titre: membre.titre, ressources });
+  }
+  if (lignes.length !== membres.length) return null;
+  const titresGroupes = groupes.map((id) => {
+    const groupe = definitionsGroupes[id];
+    return objet(groupe) && typeof groupe.titre === "string" ? groupe.titre : null;
+  });
+  if (titresGroupes.some((titre) => titre === null)) return null;
+  return { titre: def.titre, lignes, groupes: titresGroupes, reprise: typeof action.params.reprise_de === "string" ? action.params.reprise_de : null, forte: action.params.confirmation_forte === true };
+}
 
 function Pas({ etape, avecGroupes }: { etape: Etape; avecGroupes: boolean }) {
-  const etapes = ETAPES.filter(([k]) => avecGroupes || k !== "groupes");
-  const i = etapes.findIndex(([k]) => k === (etape === "forte" ? "recap" : etape));
-  return (
-    <ul className="steps steps-horizontal w-full text-xs" aria-label="Étapes">
-      {etapes.map(([k, l], n) => <li key={k} className={`step ${n <= i ? "step-primary" : ""}`} aria-current={n === i ? "step" : undefined}>{l}</li>)}
-    </ul>
-  );
+  const conteneur = useRef<HTMLDivElement>(null);
+  const etapes = ETAPES.filter(({ id }) => avecGroupes || id !== "groupes");
+  const courante = etapes.findIndex(({ id }) => id === (etape === "forte" ? "recap" : etape));
+  useEffect(() => {
+    const zone = conteneur.current;
+    const active = zone?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (!zone || !active) return;
+    const zoneRect = zone.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    zone.scrollLeft += activeRect.left + activeRect.width / 2 - zoneRect.left - zoneRect.width / 2;
+  }, [courante, avecGroupes]);
+  return <div ref={conteneur} className="overflow-x-auto pb-2" data-testid="navigation-etapes"><div className="min-w-136"><KeycloakEtapes etapes={etapes} courante={courante} libelle="Étapes du redémarrage" /></div></div>;
 }
 
 function EtapeIcone({ s }: { s: StepReport["status"] }) {
@@ -37,12 +86,14 @@ function EtapeIcone({ s }: { s: StepReport["status"] }) {
 export default function ClusterRedemarrage() {
   const { nom = "" } = useParams();
   const nav = useNavigate();
-  const [q] = useSearchParams();
+  const [q, setQ] = useSearchParams();
+  const intentionId = q.get("step_up");
+  const phaseValidation = q.get("validation");
   const detail = useAsync(() => clustersApi.detail(nom), [nom]);
   const d = detail.data;
   useFilAriane("Redémarrage");
 
-  const [etape, setEtape] = useState<Etape>("choix");
+  const [etape, setEtape] = useState<Etape>(intentionId ? "validation" : "choix");
   const [choisis, setChoisis] = useState<string[] | null>(q.get("membres") ? q.get("membres")!.split(",") : null);
   const [groupes, setGroupes] = useState<string[]>(q.get("groupes") ? q.get("groupes")!.split(",").filter(Boolean) : []);
   const reprise = q.get("reprise") || undefined;
@@ -52,9 +103,31 @@ export default function ClusterRedemarrage() {
   const [mot, setMot] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const [refus, setRefus] = useState<ApiError | Error | null>(null);
+  const [intention, setIntention] = useState<StepUpContext | null>(() => {
+    try { return intentionId ? lireStepUp(intentionId) : null; } catch { return null; }
+  });
+  const [actionValidee, setActionValidee] = useState<StepUpAction | null>(null);
+  const [lectureValidation, setLectureValidation] = useState(false);
+  const [erreurValidation, setErreurValidation] = useState<string>();
   const annule = useRef(false);
   // Remis à faux au montage : sous StrictMode (ou après un rechargement à chaud) le nettoyage s'exécute une fois tout de suite et figerait l'interrogation.
   useEffect(() => { annule.current = false; return () => { annule.current = true; }; }, []);
+  useEffect(() => {
+    if (!intentionId || phaseValidation !== "retour" || !intention || intention.soumissionEnCours || intention.runId) return;
+    let active = true;
+    setLectureValidation(true);
+    api.stepUpAction(intentionId).then((action) => {
+      if (!active) return;
+      if (action.pipeline !== "cluster-redemarrage" || action.params.cluster !== nom) {
+        setErreurValidation("La validation ne correspond pas à ce cluster. Recommencez depuis l'assistant.");
+        return;
+      }
+      setActionValidee(action);
+    }).catch((e: unknown) => {
+      if (active) setErreurValidation(e instanceof Error ? e.message : "Impossible de vérifier la validation.");
+    }).finally(() => { if (active) setLectureValidation(false); });
+    return () => { active = false; };
+  }, [intentionId, phaseValidation, intention, nom]);
 
   const tous = useMemo(() => d?.definition ? Object.keys(d.definition.membres) : [], [d]);
   const membres = choisis ?? tous;
@@ -96,17 +169,49 @@ export default function ClusterRedemarrage() {
   const seuilAtteint = !!d?.etat && d.etat.operations_24h >= d.etat.seuil_par_jour;
   const exigeForte = impact || seuilAtteint || forte;
 
-  const lancer = async () => {
+  const preparer = async () => {
     setEnvoi(true); setRefus(null);
     try {
-      const id = await clustersApi.lancer(params({ confirmation: mot, ...(exigeForte ? { confirmation_forte: true } : {}) }));
-      nav(`/runs/${id}`);
+      const context = await creerIntentionStepUp("cluster-redemarrage", params(exigeForte ? { confirmation_forte: true } : {}), urlRetour());
+      setIntention(context);
+      setActionValidee(null);
+      setMot("");
+      setErreurValidation(undefined);
+      const retour = new URL(urlRetour(), window.location.origin);
+      retour.searchParams.set("step_up", context.preparation.id);
+      retour.searchParams.set("validation", "preparee");
+      setQ(retour.searchParams, { replace: true });
+      setEtape("validation");
     } catch (e) {
       const err = e as ApiError;
       if (err.code === "confirmation_forte_requise") { setForte(true); setForteCochee(false); setEtape("forte"); }
       else setRefus(err);
+    } finally { setEnvoi(false); }
+  };
+
+  const lancerValide = async () => {
+    if (!intention || !intentionId || !actionValidee || mot !== MOT_CONFIRMATION || envoi) return;
+    setEnvoi(true); setErreurValidation(undefined);
+    try {
+      const enCours = { ...intention, soumissionEnCours: true };
+      enregistrerStepUp(enCours);
+      setIntention(enCours);
+      const { id } = await api.submitTask(actionValidee.pipeline, { ...actionValidee.params, confirmation: mot }, intentionId);
+      enregistrerStepUp({ ...enCours, runId: id, soumissionEnCours: false });
+      nav(`/runs/${encodeURIComponent(id)}`);
+    } catch (e: unknown) {
+      setErreurValidation(`${e instanceof Error ? e.message : "Soumission impossible."} Consultez l'historique des tâches avant toute nouvelle tentative.`);
       setEnvoi(false);
     }
+  };
+
+  const recommencer = () => {
+    if (intentionId) supprimerStepUp(intentionId);
+    setIntention(null); setActionValidee(null); setErreurValidation(undefined); setRefus(null); setMot("");
+    const prochain = new URLSearchParams(q);
+    prochain.delete("step_up"); prochain.delete("validation");
+    setQ(prochain, { replace: true });
+    setEtape("choix");
   };
 
   if (detail.error && !d) return <div role="alert" className="alert alert-error">{detail.error.message}</div>;
@@ -115,12 +220,19 @@ export default function ClusterRedemarrage() {
   const bloque = d.mode_ecriture !== "ecriture" ? "Le redémarrage est désactivé : l'aperçu reste possible en lecture seule." : !d.peut_lancer ? "Réservé aux administrateurs de ce cluster." : d.en_operation ? "Une opération est déjà en cours sur ce cluster." : null;
   const reauth = refus instanceof ApiError && refus.code === "validation_supplementaire_requise";
   const motAttendu = MOT_CONFIRMATION;
+  const actionPresentee = actionValidee ?? (phaseValidation === "preparee" ? intention?.preparation : undefined);
+  const resume = actionPresentee ? resumeValidation(actionPresentee, nom) : null;
 
   return (
     <div className="space-y-6">
       <PageHero icon={Boxes} titre={`Redémarrer ${d.definition.titre}`} sousTitre={reprise ? <>Reprise de la tâche <code>{reprise}</code> : les membres déjà terminés sont sautés.</> : "Un membre à la fois ; arrêt au premier échec."} />
       <Pas etape={etape} avecGroupes={avecGroupes} />
       {bloque && <div role="alert" className="alert alert-warning text-sm" data-testid="cluster-bloque"><ShieldAlert size={16} /><span>{bloque}</span></div>}
+      {refus && (etape === "recap" || etape === "forte") && (
+        <div role="alert" className="alert alert-error text-sm" data-testid="refus"><span>{refus.message}</span>
+          {reauth && <a className="btn btn-sm cursor-pointer" href={`/auth/login?reauth=1&next=${encodeURIComponent(urlRetour())}`} data-testid="se-reconnecter">Se reconnecter</a>}
+        </div>
+      )}
 
       {etape === "choix" && (
         <section className="space-y-5" data-testid="etape-choix">
@@ -227,7 +339,7 @@ export default function ClusterRedemarrage() {
           {seuilAtteint && <div role="alert" className="alert alert-warning text-sm"><AlertTriangle size={16} /><span>{d.etat!.operations_24h} opération(s) sur les dernières 24 h (seuil {d.etat!.seuil_par_jour}) : confirmation forte requise.</span></div>}
           <div className="flex gap-2">
             <button className="btn btn-ghost cursor-pointer" onClick={() => setEtape("verif")}><ArrowLeft size={16} />Retour</button>
-            <button className="btn btn-primary cursor-pointer" onClick={() => { setForteCochee(false); setEtape(exigeForte ? "forte" : "confirmation"); }} data-testid="continuer-confirmation">Continuer<ArrowRight size={16} /></button>
+            <button className="btn btn-primary cursor-pointer" disabled={envoi || !!bloque} onClick={() => { setForteCochee(false); if (exigeForte) setEtape("forte"); else void preparer(); }} data-testid="continuer-confirmation">{envoi ? <Loader2 size={16} className="animate-spin" /> : <>Continuer<ArrowRight size={16} /></>}</button>
           </div>
         </section>
       )}
@@ -244,26 +356,61 @@ export default function ClusterRedemarrage() {
           </label>
           <div className="flex gap-2">
             <button className="btn btn-ghost cursor-pointer" onClick={() => setEtape("recap")}><ArrowLeft size={16} />Retour</button>
-            <button className="btn btn-error cursor-pointer" disabled={!forteCochee} onClick={() => setEtape("confirmation")} data-testid="forte-continuer">Continuer<ArrowRight size={16} /></button>
+            <button className="btn btn-error cursor-pointer" disabled={!forteCochee || envoi || !!bloque} onClick={() => void preparer()} data-testid="forte-continuer">{envoi ? <Loader2 size={16} className="animate-spin" /> : <>Continuer<ArrowRight size={16} /></>}</button>
           </div>
         </section>
       )}
 
-      {etape === "confirmation" && (
-        <section className="space-y-4 max-w-xl" data-testid="etape-confirmation">
-          <label className="block text-sm">Retapez <code className="font-semibold">{motAttendu}</code> pour confirmer
-            <input className="input input-bordered w-full mt-1 font-mono" value={mot} onChange={(e) => setMot(e.target.value)} autoFocus autoComplete="off" spellCheck={false} data-testid="confirmation-mot" />
-          </label>
-          {refus && (
-            <div role="alert" className="alert alert-error text-sm" data-testid="refus"><span>{refus.message}</span>
-              {reauth && <a className="btn btn-sm cursor-pointer" href={`/auth/login?reauth=1&next=${encodeURIComponent(urlRetour())}`} data-testid="se-reconnecter">Se reconnecter</a>}
+      {etape === "validation" && (
+        <section className="space-y-4" data-testid="etape-validation">
+          <div className="space-y-1">
+            <h2 className="font-semibold">Confirmation du redémarrage</h2>
+            <p className="text-sm text-base-content/70">Validez votre identité avec Keycloak, puis confirmez le lancement.</p>
+          </div>
+          <div className="alert alert-info text-sm items-start">
+            <KeyRound size={16} className="mt-0.5 shrink-0" />
+            <span>Cette validation est temporaire et ne peut servir qu'une fois. Le redémarrage ne commence qu'après votre confirmation finale.</span>
+          </div>
+          {phaseValidation === "refusee" && <div role="alert" className="alert alert-error text-sm"><XCircle size={16} /><span>Validation refusée ou annulée, identité différente ou groupes modifiés. Aucun redémarrage n'a été lancé. Reconnectez-vous si vos droits ont changé.</span></div>}
+          {!intention && <div role="alert" className="alert alert-error text-sm">Le contexte de validation est absent dans cet onglet. Recommencez depuis le choix du cluster.</div>}
+          {lectureValidation && <div role="status" className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin" />Vérification du retour Keycloak…</div>}
+          {erreurValidation && <div role="alert" className="alert alert-error text-sm"><CircleAlert size={16} /><span>{erreurValidation}</span></div>}
+          {actionPresentee && !resume && <div role="alert" className="alert alert-error text-sm">Les détails de l'action préparée sont incomplets ou ne correspondent pas au cluster. Recommencez.</div>}
+          {resume && (
+            <div className="space-y-3" data-testid="validation-recap">
+              <div className="card bg-base-100 border border-base-300 ui-carte ui-statique ui-neutre">
+                <div className="card-body p-4 gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Redémarrage demandé · {resume.titre}</h3>
+                  {actionValidee ? <PastilleUi ton="ok" icon={ShieldCheck}>Identité validée</PastilleUi> : <PastilleUi ton="info" icon={KeyRound}>Validation requise</PastilleUi>}</div>
+                <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                  <p><span className="text-base-content/60">Groupes : </span>{resume.groupes.length ? resume.groupes.join(", ") : "aucun"}</p>
+                  {resume.forte && <p className="flex items-center gap-1"><ShieldCheck size={14} className="text-success" />Confirmation forte</p>}
+                  {resume.reprise && <p><span className="text-base-content/60">Reprise : </span><code>{resume.reprise}</code></p>}
+                </div>
+                </div>
+              </div>
+              <h3 className="font-semibold text-sm">Ordre des opérations</h3>
+              <ol className="grid gap-3 md:grid-cols-2">{resume.lignes.map((m, i) => <li key={m.id} className="card bg-base-100 border border-base-300 ui-carte ui-statique ui-neutre">
+                <div className="card-body gap-1 p-4">
+                  <div className="flex items-center justify-between gap-2"><span className="font-semibold text-sm">{i + 1}. {m.titre}</span>{m.ressources.some((r) => r.impact) && <PastilleUi ton="bad">Impact</PastilleUi>}</div>
+                  <ul className="text-xs text-base-content/60 space-y-0.5">{m.ressources.map((r) => <li key={r.stack} className="wrap-break-word">{r.stack}</li>)}</ul>
+                  <details className="text-xs text-base-content/60"><summary className="cursor-pointer">Liaisons Coolify</summary><ul className="mt-1 space-y-0.5">{m.ressources.map((r) => <li key={r.stack} className="break-all">{r.stack} · {r.equipe} · {r.uuid}</li>)}</ul></details>
+                </div>
+              </li>)}</ol>
+              <details className="text-xs text-base-content/60"><summary className="cursor-pointer">Définition complète</summary><pre className="mt-2 overflow-auto max-h-80 whitespace-pre-wrap">{JSON.stringify(actionPresentee?.snapshot, null, 2)}</pre></details>
             </div>
           )}
-          <div className="flex gap-2">
-            <button className="btn btn-ghost cursor-pointer" onClick={() => setEtape(exigeForte ? "forte" : "recap")}><ArrowLeft size={16} />Retour</button>
-            <button className="btn btn-error cursor-pointer" disabled={envoi || mot !== motAttendu || !!bloque} title={bloque ?? (mot !== motAttendu ? `Retapez « ${motAttendu} »` : undefined)} onClick={lancer} data-testid="lancer">
-              {envoi ? <Loader2 size={16} className="animate-spin" /> : <RotateCw size={16} />}Redémarrer
-            </button>
+          {intention?.soumissionEnCours && !intention.runId && <div role="alert" className="alert alert-warning text-sm">Résultat de soumission inconnu. <Link className="link" to="/executions">Consultez l'historique</Link> avant de recommencer.</div>}
+          {intention?.runId && <div role="status" className="alert alert-success text-sm">Redémarrage lancé. <Link className="link" to={`/runs/${encodeURIComponent(intention.runId)}`}>Voir la tâche {intention.runId}</Link></div>}
+          {phaseValidation === "retour" && actionValidee && intention && resume && !intention.soumissionEnCours && !intention.runId && (
+            <label className="block text-sm max-w-xl">Retapez <code className="font-semibold">{motAttendu}</code> pour confirmer
+              <input className="input input-bordered w-full mt-1 font-mono" value={mot} onChange={(e) => setMot(e.target.value)} autoComplete="off" spellCheck={false} data-testid="confirmation-mot" />
+            </label>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button className="btn btn-ghost" onClick={recommencer} disabled={envoi}><ArrowLeft size={16} />Recommencer</button>
+            {phaseValidation === "preparee" && intention && resume && <button className="btn btn-primary" disabled={!!bloque} onClick={() => window.location.assign(intention.preparation.url)}><KeyRound size={16} />Valider avec Keycloak</button>}
+            {phaseValidation === "retour" && actionValidee && intention && resume && !intention.soumissionEnCours && !intention.runId && <button className="btn btn-error" disabled={envoi || !!bloque || mot !== motAttendu} onClick={() => void lancerValide()}>{envoi ? <Loader2 size={16} className="animate-spin" /> : <RotateCw size={16} />}Lancer le redémarrage</button>}
           </div>
         </section>
       )}

@@ -298,6 +298,147 @@ fn actions(e: &Env) -> Vec<String> {
         .collect()
 }
 
+async fn lancer_avec_snapshot(e: &Env, snapshot: SnapshotRedemarrage, cluster: &str) -> Run {
+    e.svc.rafraichir().await;
+    let runs = RunService::new(
+        PipelineRegistry::default().with(Arc::new(ClusterRestartPipeline {
+            service: e.svc.clone(),
+        })),
+        e.store.clone(),
+        Arc::new(SystemClock),
+    );
+    let id = runs
+        .submit_cluster_avec_snapshot(
+            Trigger {
+                kind: "manual".into(),
+                actor: "ludwig".into(),
+            },
+            params(cluster, json!({})),
+            snapshot,
+        )
+        .await
+        .unwrap();
+    runs.wait_finished(&id, Duration::from_secs(36_000))
+        .await
+        .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshot_redemarrage_refuse_definition_ou_liaison_modifiee() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let snapshot = e.svc.snapshot_redemarrage("grappe").await.unwrap();
+    e.depot
+        .lus
+        .lock()
+        .unwrap()
+        .clusters
+        .get_mut("grappe")
+        .unwrap()
+        .titre = "titre modifié".into();
+    let run = lancer_avec_snapshot(&e, snapshot, "grappe").await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(etape(&run, "Plan")
+        .detail
+        .contains("modifiées depuis la validation"));
+    assert!(actions(&e).is_empty());
+
+    let snapshot = e.svc.snapshot_redemarrage("grappe").await.unwrap();
+    e.depot
+        .sans_liaison
+        .lock()
+        .unwrap()
+        .push("srv/a/web".into());
+    let run = lancer_avec_snapshot(&e, snapshot, "grappe").await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(etape(&run, "Plan")
+        .detail
+        .contains("modifiées depuis la validation"));
+    assert!(actions(&e).is_empty());
+    assert!(e.svc.snapshot_redemarrage("grappe").await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshot_redemarrage_inchange_permet_le_plan_valide() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let snapshot = e.svc.snapshot_redemarrage("grappe").await.unwrap();
+    let run = lancer_avec_snapshot(&e, snapshot, "grappe").await;
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert!(!actions(&e).is_empty());
+    assert!(run.params.get("cluster_snapshot").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshot_redemarrage_ne_peut_pas_cibler_un_autre_cluster() {
+    let autre = TROIS.replace("cluster: grappe", "cluster: autre");
+    let e = env(
+        vec![def("grappe", TROIS), def("autre", &autre)],
+        ModeEcriture::Ecriture,
+        vec![],
+    );
+    let snapshot = e.svc.snapshot_redemarrage("grappe").await.unwrap();
+    let run = lancer_avec_snapshot(&e, snapshot, "autre").await;
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(etape(&run, "Plan")
+        .detail
+        .contains("modifiées depuis la validation"));
+    assert!(actions(&e).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn snapshot_redemarrage_reste_la_cible_si_le_depot_change_apres_le_plan() {
+    let mut e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let coolify = Arc::new(CoolifyRetarde {
+        inner: FakeCoolifyCluster(e.monde.clone()),
+        bloquer: AtomicBool::new(true),
+        debut: tokio::sync::Notify::new(),
+        suite: tokio::sync::Notify::new(),
+    });
+    e.svc = ClusterService::new(
+        e.depot.clone(),
+        coolify.clone(),
+        Arc::new(FakeControles(e.monde.clone())),
+        e.audit.clone(),
+        e.store.clone(),
+        Arc::new(SystemClock),
+        ConfigCluster {
+            mode: ModeEcriture::Ecriture,
+            modes: Default::default(),
+        },
+    );
+    let snapshot = e.svc.snapshot_redemarrage("grappe").await.unwrap();
+    let e = Arc::new(e);
+    let exec = {
+        let e = e.clone();
+        tokio::spawn(async move { lancer_avec_snapshot(&e, snapshot, "grappe").await })
+    };
+    coolify.debut.notified().await;
+    e.depot
+        .sans_liaison
+        .lock()
+        .unwrap()
+        .push("srv/c/web".into());
+    e.depot
+        .lus
+        .lock()
+        .unwrap()
+        .clusters
+        .get_mut("grappe")
+        .unwrap()
+        .ordre
+        .reverse();
+    coolify.suite.notify_one();
+    let run = exec.await.unwrap();
+    assert_eq!(run.status, RunStatus::Succeeded);
+    assert_eq!(
+        actions(&e),
+        vec![
+            "u-srv/c/web:redemarrer",
+            "u-srv/b/web:redemarrer",
+            "u-srv/a/web:redemarrer"
+        ]
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn redemarrage_nominal_keycloak_secondaire_d_abord() {
     let e = env(
@@ -1424,6 +1565,105 @@ async fn conflits_dans_les_deux_sens_et_familles() {
         )
         .await
         .ok();
+}
+
+#[tokio::test(start_paused = true)]
+async fn conflits_du_redemarrage_utilisent_le_snapshot_valide() {
+    let porte = Arc::new(tokio::sync::Notify::new());
+    let e = env(
+        vec![def("grappe", TROIS)],
+        ModeEcriture::Ecriture,
+        vec![Arc::new(Bloquante {
+            id: "sauvegardes-sync",
+            conflits: vec![],
+            porte: porte.clone(),
+        })],
+    );
+    let snapshot = e.svc.snapshot_redemarrage("grappe").await.unwrap();
+    soumettre(&e, "sauvegardes-sync", Value::Null)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let mut defs = e.depot.lus.lock().unwrap();
+    for r in &mut defs
+        .clusters
+        .get_mut("grappe")
+        .unwrap()
+        .membres
+        .get_mut("a")
+        .unwrap()
+        .ressources
+    {
+        r.impact = None;
+    }
+    drop(defs);
+    e.svc.rafraichir().await;
+    let result = e
+        .runs
+        .submit_cluster_avec_snapshot(
+            Trigger {
+                kind: "manual".into(),
+                actor: "ludwig".into(),
+            },
+            params("grappe", json!({"groupes_optionnels": ["database"]})),
+            snapshot,
+        )
+        .await;
+    assert!(matches!(result, Err(TaskError::Conflict(_))));
+    assert!(actions(&e).is_empty());
+    porte.notify_waiters();
+}
+
+#[tokio::test]
+async fn preparation_step_up_valide_sans_creer_de_tache() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    charger(&e).await;
+    let p = params("grappe", json!({}));
+    assert_eq!(
+        e.runs
+            .preparer_action_step_up("cluster-redemarrage", &p)
+            .unwrap(),
+        p
+    );
+    let mut sans_mot = p.clone();
+    sans_mot.as_object_mut().unwrap().remove("confirmation");
+    assert_eq!(
+        e.runs
+            .preparer_intention_step_up("cluster-redemarrage", &sans_mot)
+            .unwrap(),
+        sans_mot
+    );
+    assert!(matches!(
+        e.runs
+            .preparer_action_step_up("cluster-redemarrage", &sans_mot),
+        Err(TaskError::Invalid(_))
+    ));
+    assert_eq!(
+        e.runs
+            .preparer_intention_step_up("cluster-redemarrage", &p)
+            .unwrap(),
+        sans_mot
+    );
+    assert!(matches!(
+        e.runs.preparer_action_step_up(
+            "cluster-redemarrage",
+            &params("grappe", json!({"confirmation":"incorrecte"}))
+        ),
+        Err(TaskError::Invalid(_))
+    ));
+    assert!(matches!(
+        e.runs.preparer_action_step_up(
+            "cluster-redemarrage",
+            &params("grappe", json!({"apercu":true}))
+        ),
+        Err(TaskError::Forbidden(_))
+    ));
+    assert!(matches!(
+        e.runs
+            .preparer_action_step_up("cluster-lecture", &json!({"cluster":"grappe"})),
+        Err(TaskError::Forbidden(_))
+    ));
+    assert!(e.store.0.lock().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

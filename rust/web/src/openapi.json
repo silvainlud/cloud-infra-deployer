@@ -433,6 +433,10 @@
             "type": "string",
             "description": "Identifiant de la pipeline (voir GET /api/pipelines, avec ses entrées)"
           },
+          "step_up": {
+            "type": "string",
+            "description": "Identifiant de l'intention validée pour keycloak-application ou un redémarrage réel de cluster ; lié à la session et à l'action, consommable une fois."
+          },
           "params": {
             "type": "object",
             "description": "Entrées de la pipeline ; contrôlées avant la création de l'exécution (422 sinon, y compris pour une entrée inconnue). Jamais de secret. Schémas des entrées : DeploiementDemande, RetourArriereDemande, SauvegardesDemande, TraefikDemande, TraefikRestauration, TraefikProxyDemande, CronsDemande.",
@@ -2094,6 +2098,73 @@
         }
       }
     },
+    "/api/step-up": {
+      "post": {
+        "tags": ["Session et compte"],
+        "operationId": "preparerActionStepUp",
+        "summary": "Préparer une validation d'action critique",
+        "description": "Valide les paramètres et droits, capture l'instantané du cluster et prépare une requête OIDC PAR. Ne lance aucune tâche. Réservé à keycloak-application et aux redémarrages réels.",
+        "security": [{"session": []}],
+        "parameters": [{"$ref": "#/components/parameters/XRequestedWith"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["pipeline", "params"], "properties": {"pipeline": {"type": "string"}, "params": {"type": "object"}}}}}},
+        "responses": {
+          "200": {"description": "Intention à présenter avant la redirection", "content": {"application/json": {"schema": {"type": "object", "required": ["id", "url", "pipeline", "params", "snapshot"], "properties": {"id": {"type": "string"}, "url": {"type": "string"}, "pipeline": {"type": "string"}, "params": {"type": "object"}, "snapshot": {}}}}}},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"},
+          "403": {"description": "Droits insuffisants ou action hors périmètre"},
+          "422": {"description": "Paramètres invalides"},
+          "502": {"description": "Requête Keycloak impossible"}
+        }
+      }
+    },
+    "/api/step-up/{id}": {
+      "get": {
+        "tags": ["Session et compte"],
+        "operationId": "lireActionStepUp",
+        "summary": "Lire l'action validée pour la session",
+        "security": [{"session": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Action associée à la validation, sans la consommer"},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"},
+          "404": {"description": "Validation inconnue, expirée ou consommée"}
+        }
+      }
+    },
+    "/api/step-up-test": {
+      "post": {
+        "tags": ["Session et compte"],
+        "operationId": "demarrerDiagnosticStepUp",
+        "summary": "Démarrer le diagnostic Keycloak",
+        "description": "Disponible si OIDC est configuré. Ne confère aucune autorisation d'action.",
+        "security": [{"session": []}],
+        "parameters": [{"$ref": "#/components/parameters/XRequestedWith"}],
+        "responses": {
+          "200": {"description": "URL de la requête d'autorisation PAR", "content": {"application/json": {"schema": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}}}}},
+          "400": {"description": "En-tête CSRF manquant"},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"},
+          "404": {"description": "Diagnostic désactivé"},
+          "429": {"description": "Limite des diagnostics en attente atteinte"},
+          "502": {"description": "Requête Keycloak impossible"}
+        }
+      }
+    },
+    "/api/step-up-test/result": {
+      "post": {
+        "tags": ["Session et compte"],
+        "operationId": "consommerDiagnosticStepUp",
+        "summary": "Consommer le résultat du diagnostic",
+        "description": "Résultat à usage unique, lié à la session qui a lancé le diagnostic ; ne confère aucune autorisation d'action.",
+        "security": [{"session": []}],
+        "parameters": [{"$ref": "#/components/parameters/XRequestedWith"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}}}},
+        "responses": {
+          "200": {"description": "Résultat consommé", "content": {"application/json": {"schema": {"type": "object", "required": ["valide"], "properties": {"valide": {"type": "boolean"}}}}}},
+          "400": {"description": "En-tête CSRF manquant"},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"},
+          "404": {"description": "Résultat inconnu, expiré ou déjà consommé"}
+        }
+      }
+    },
     "/api/me": {
       "get": {
         "tags": [
@@ -2103,7 +2174,7 @@
         "summary": "Identité et rôle courants",
         "responses": {
           "200": {
-            "description": "Identité. `identity.picture` : URL https de l'avatar (revendication OIDC `picture`), null si absente ou non https.",
+            "description": "Identité. `identity.picture` : URL https de l'avatar (revendication OIDC `picture`), null si absente ou non https. `step_up_test` indique si le diagnostic est disponible.",
             "content": {
               "application/json": {
                 "schema": {

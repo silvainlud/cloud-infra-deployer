@@ -7,7 +7,7 @@ use deployer_domain::cluster::{Cluster, Controle, EtatControle};
 use std::collections::BTreeMap;
 
 /// Ressource Coolify d'une stack, résolue par son `.coolify.yaml` (équipe = suffixe de `COOLIFY_<NOM>_*`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Liaison {
     pub equipe: String,
     pub uuid: String,

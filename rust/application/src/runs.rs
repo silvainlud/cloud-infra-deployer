@@ -196,6 +196,63 @@ impl RunService {
             .result_for_caller(run, claims)
     }
 
+    /// Vérifie les entrées d'une action critique avant de construire une intention, sans créer de tâche.
+    pub fn preparer_action_step_up(
+        &self,
+        pipeline_id: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, TaskError> {
+        use deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE;
+        use deployer_domain::keycloak::PIPELINE_APPLICATION;
+        if !matches!(
+            pipeline_id,
+            PIPELINE_CLUSTER_REDEMARRAGE | PIPELINE_APPLICATION
+        ) {
+            return Err(TaskError::Forbidden(
+                "cette action ne relève pas du step-up".into(),
+            ));
+        }
+        let pipeline = self
+            .pipelines
+            .get(pipeline_id)
+            .ok_or_else(|| TaskError::Unknown(pipeline_id.into()))?;
+        if !pipeline.spec().launchable || !pipeline.audience().serves(Audience::Interface) {
+            return Err(TaskError::NotLaunchable(pipeline_id.into()));
+        }
+        let params = pipeline.admit(None, params)?;
+        if pipeline_id == PIPELINE_CLUSTER_REDEMARRAGE
+            && params.get("apercu").and_then(serde_json::Value::as_bool) == Some(true)
+        {
+            return Err(TaskError::Forbidden(
+                "un aperçu ne nécessite pas de step-up".into(),
+            ));
+        }
+        Ok(params)
+    }
+
+    /// Prépare les paramètres liés à l'intention ; le mot est vérifié lors de la soumission finale.
+    pub fn preparer_intention_step_up(
+        &self,
+        pipeline_id: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, TaskError> {
+        let mut params = params.clone();
+        if pipeline_id == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
+            if let Some(objet) = params.as_object_mut() {
+                objet.entry("confirmation").or_insert_with(|| {
+                    serde_json::json!(deployer_domain::cluster::mot_de_confirmation())
+                });
+            }
+        }
+        let mut params = self.preparer_action_step_up(pipeline_id, &params)?;
+        if pipeline_id == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
+            if let Some(objet) = params.as_object_mut() {
+                objet.remove("confirmation");
+            }
+        }
+        Ok(params)
+    }
+
     /// Point d'entrée unique des tâches : le répartiteur choisit la pipeline, ses entrées sont validées, la ligne d'exécution est
     /// enregistrée, puis la pipeline part en arrière-plan. Renvoie l'identifiant dès que la ligne existe (le résultat se lit avec
     /// [`Self::get`]). Une seule exécution à la fois par pipeline.
@@ -205,7 +262,26 @@ impl RunService {
         trigger: Trigger,
         params: serde_json::Value,
     ) -> Result<String, TaskError> {
-        self.dispatch(pipeline_id, trigger, None, params).await
+        self.dispatch(pipeline_id, trigger, None, params, None)
+            .await
+    }
+
+    /// Soumet un redémarrage d'interface avec un instantané conservé côté serveur.
+    /// L'appelant doit avoir vérifié l'autorisation associée à cet instantané.
+    pub async fn submit_cluster_avec_snapshot(
+        self: &Arc<Self>,
+        trigger: Trigger,
+        params: serde_json::Value,
+        snapshot: crate::cluster::SnapshotRedemarrage,
+    ) -> Result<String, TaskError> {
+        self.dispatch(
+            deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE,
+            trigger,
+            None,
+            params,
+            Some(snapshot),
+        )
+        .await
     }
 
     /// Soumission par un workflow GitHub : les revendications du jeton (déjà vérifié) servent à l'admission de la pipeline.
@@ -220,7 +296,7 @@ impl RunService {
             kind: "github".into(),
             actor: claims.repository.clone(),
         };
-        self.dispatch(pipeline_id, trigger, Some(claims), params)
+        self.dispatch(pipeline_id, trigger, Some(claims), params, None)
             .await
     }
 
@@ -230,6 +306,7 @@ impl RunService {
         trigger: Trigger,
         claims: Option<Claims>,
         params: serde_json::Value,
+        cluster_snapshot: Option<crate::cluster::SnapshotRedemarrage>,
     ) -> Result<String, TaskError> {
         // 1. répartition
         let pipeline = self
@@ -258,7 +335,15 @@ impl RunService {
         let params = pipeline.admit(claims.as_ref(), &params)?;
         let key = pipeline.concurrency_key(&params);
         let families = pipeline.families();
-        let conflicts = pipeline.conflicts_with(&params);
+        let conflicts = if let Some(snapshot) = &cluster_snapshot {
+            let def = snapshot.definition();
+            let groupes = crate::cluster::Demande::depuis(&params)
+                .map_err(|e| TaskError::Invalid(vec![e]))?
+                .groupes_optionnels;
+            deployer_domain::cluster::conflits_du_cluster(def, def.groupes_a_impact(&groupes))
+        } else {
+            pipeline.conflicts_with(&params)
+        };
         // 3. ligne d'exécution
         let now = self.clock.now();
         let id = format!(
@@ -324,6 +409,7 @@ impl RunService {
             clock: self.clock.clone(),
             steps,
             params,
+            cluster_snapshot,
             claims,
             store: self.store.clone(),
             control: self.clone(),
@@ -463,6 +549,7 @@ impl RunService {
                 clock: self.clock.clone(),
                 steps,
                 params,
+                cluster_snapshot: None,
                 claims: None,
                 store: self.store.clone(),
                 control: self.clone(),

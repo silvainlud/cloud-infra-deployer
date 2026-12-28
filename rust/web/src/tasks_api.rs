@@ -7,7 +7,7 @@
 //! d'interface (décider une confirmation, éditer un brouillon) et les entrées d'événements externes (webhook GitHub) restent
 //! des appels directs.
 
-use crate::auth::Session;
+use crate::auth::{cookie_value, Session, StepUpAction, COOKIE};
 use crate::routes::{require_header, ApiError, Authed, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -118,6 +118,35 @@ pub(crate) struct TaskBody {
     pub(crate) pipeline: String,
     #[serde(default)]
     pub(crate) params: Value,
+    #[serde(default)]
+    pub(crate) step_up: Option<String>,
+}
+
+/// Les mêmes contrôles sont nécessaires avant la préparation et juste avant l'admission.
+pub(crate) async fn authorize_task(
+    st: &Shared,
+    s: &Session,
+    headers: &HeaderMap,
+    req: &TaskBody,
+) -> Result<String, ApiError> {
+    // Une pipeline de lecture de l'état courant est ouverte au rôle lecteur ; toute autre demande le rôle opérateur.
+    let actor = if let Some(need) = deployer_domain::keycloak::requirement(&req.pipeline) {
+        // Pipelines Keycloak : droits propres (groupes dédiés), distincts du rôle opérateur historique.
+        crate::keycloak_api::authorize(st, s, need)?;
+        crate::keycloak_api::exiger_reauth(st, headers, &req.pipeline)?;
+        actor_of(s)
+    } else if let Some(need) = deployer_domain::cluster::exigence(&req.pipeline) {
+        // Pipelines de clusters : administrateur du cluster, mode d'écriture, ré-authentification, confirmation forte.
+        crate::cluster_api::admettre(st, s, headers, &req.pipeline, &req.params, need).await?;
+        actor_of(s)
+    } else if st.runs.open_to_viewers(&req.pipeline)
+        && s.role.is_some_and(|r| r.allows(Action::View))
+    {
+        actor_of(s)
+    } else {
+        require_operator(s)?
+    };
+    Ok(actor)
 }
 
 async fn submit(
@@ -134,22 +163,79 @@ async fn submit(
             format!("corps JSON invalide (attendu {{\"pipeline\": …, \"params\": …}}) : {e}"),
         )
     })?;
-    // Une pipeline de lecture de l'état courant est ouverte au rôle lecteur ; toute autre demande le rôle opérateur.
-    let actor = if let Some(need) = deployer_domain::keycloak::requirement(&req.pipeline) {
-        // Pipelines Keycloak : droits propres (groupes dédiés), distincts du rôle opérateur historique.
-        crate::keycloak_api::authorize(&st, &s, need)?;
-        crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
-        actor_of(&s)
-    } else if let Some(need) = deployer_domain::cluster::exigence(&req.pipeline) {
-        // Pipelines de clusters : administrateur du cluster, mode d'écriture, ré-authentification, confirmation forte.
-        crate::cluster_api::admettre(&st, &s, &headers, &req.pipeline, &req.params, need).await?;
-        actor_of(&s)
-    } else if st.runs.open_to_viewers(&req.pipeline)
-        && s.role.is_some_and(|r| r.allows(Action::View))
-    {
-        actor_of(&s)
+    let actor = authorize_task(&st, &s, &headers, &req).await?;
+    let critique = req.pipeline == deployer_domain::keycloak::PIPELINE_APPLICATION
+        || (req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE
+            && req.params.get("apercu").and_then(Value::as_bool) != Some(true));
+    let snapshot = if critique {
+        // Vérifier le mot réellement soumis avant de comparer l'action liée à l'intention.
+        if let Err(e) = st.runs.preparer_action_step_up(&req.pipeline, &req.params) {
+            return Ok(task_error(e));
+        }
+        let params = match st
+            .runs
+            .preparer_intention_step_up(&req.pipeline, &req.params)
+        {
+            Ok(params) => params,
+            Err(e) => return Ok(task_error(e)),
+        };
+        let session_id = cookie_value(
+            headers.get(header::COOKIE).and_then(|v| v.to_str().ok()),
+            COOKIE,
+        )
+        .ok_or(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "non_authentifie",
+            "Connexion requise.".into(),
+        ))?;
+        let id = req.step_up.as_deref().ok_or(ApiError(
+            StatusCode::FORBIDDEN,
+            "step_up_requis",
+            "Une validation Keycloak propre à cette action est requise.".into(),
+        ))?;
+        let action = st.sessions.step_up_action(&session_id, id).ok_or(ApiError(
+            StatusCode::FORBIDDEN,
+            "step_up_invalide",
+            "Validation expirée, déjà utilisée ou inconnue ; recommencez.".into(),
+        ))?;
+        let snapshot = snapshot_action(&st, &req.pipeline, &params).await?;
+        // L'instantané actualisé a pu modifier les droits et les confirmations.
+        authorize_task(&st, &s, &headers, &req).await?;
+        authorize_snapshot(&st, &s, &req.pipeline, &snapshot)?;
+        let expected = StepUpAction {
+            pipeline: req.pipeline.clone(),
+            params,
+            snapshot,
+        };
+        if action != expected {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "action_modifiee",
+                "L'action ou sa configuration a changé ; recommencez la validation.".into(),
+            ));
+        }
+        let used = st
+            .sessions
+            .consume_step_up_for(&session_id, id, &expected)
+            .ok_or(ApiError(
+                StatusCode::FORBIDDEN,
+                "step_up_invalide",
+                "Validation expirée ou déjà utilisée ; recommencez.".into(),
+            ))?;
+        if req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
+            Some(serde_json::from_value(used.snapshot).map_err(|e| {
+                tracing::error!(error = %e, "instantané step-up invalide");
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "erreur_interne",
+                    "Instantané invalide.".into(),
+                )
+            })?)
+        } else {
+            None
+        }
     } else {
-        require_operator(&s)?
+        None
     };
     tracing::info!(pipeline = %req.pipeline, acteur = %actor, "tâche demandée");
     let trigger = Trigger {
@@ -157,11 +243,85 @@ async fn submit(
         actor,
     };
     Ok(
-        match st.runs.submit(&req.pipeline, trigger, req.params).await {
+        match if let Some(snapshot) = snapshot {
+            st.runs
+                .submit_cluster_avec_snapshot(trigger, req.params, snapshot)
+                .await
+        } else {
+            st.runs.submit(&req.pipeline, trigger, req.params).await
+        } {
             Ok(id) => accepted(&req.pipeline, &id),
             Err(e) => task_error(e),
         },
     )
+}
+
+pub(crate) fn authorize_snapshot(
+    st: &Shared,
+    session: &Session,
+    pipeline: &str,
+    snapshot: &Value,
+) -> Result<(), ApiError> {
+    if pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
+        let snapshot: deployer_application::cluster::SnapshotRedemarrage =
+            serde_json::from_value(snapshot.clone()).map_err(|e| {
+                tracing::error!(error = %e, "instantané step-up invalide");
+                ApiError(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "erreur_interne",
+                    "Instantané invalide.".into(),
+                )
+            })?;
+        let cw = st.operations.clusters.as_ref().ok_or(ApiError(
+            StatusCode::NOT_FOUND,
+            "clusters_inactif",
+            "Les clusters ne sont pas configurés.".into(),
+        ))?;
+        if !cw.peut_lancer(st, session, snapshot.definition()) {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "role_cluster_insuffisant",
+                "Vous ne disposez pas des droits pour la définition préparée.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn snapshot_action(
+    st: &Shared,
+    pipeline: &str,
+    params: &Value,
+) -> Result<Value, ApiError> {
+    if pipeline != deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
+        return Ok(Value::Null);
+    }
+    let cw = st.operations.clusters.as_ref().ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        "clusters_inactif",
+        "Les clusters ne sont pas configurés.".into(),
+    ))?;
+    let nom = params
+        .get("cluster")
+        .and_then(Value::as_str)
+        .ok_or(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "entrees_invalides",
+            "Nom du cluster manquant.".into(),
+        ))?;
+    let snapshot = cw
+        .service
+        .snapshot_redemarrage(nom)
+        .await
+        .map_err(ApiError::from)?;
+    serde_json::to_value(snapshot).map_err(|e| {
+        tracing::error!(error = %e, "sérialisation de l'instantané impossible");
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "erreur_interne",
+            "Instantané indisponible.".into(),
+        )
+    })
 }
 
 /// Critères de `GET /api/tasks` (voir openapi.json). Les listes sont séparées par des virgules.

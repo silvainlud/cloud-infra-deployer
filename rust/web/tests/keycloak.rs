@@ -73,6 +73,8 @@ struct Env {
     gw: axum::Router,
     ui: axum::Router,
     kc: Arc<FakeKeycloak>,
+    runs: Arc<RunService>,
+    sessions: Sessions,
     lecteur: String,
     op_deployer: String,
     op_keycloak: String,
@@ -94,6 +96,10 @@ fn env(mode: Mode) -> Env {
 }
 
 fn env_avec(mode: Mode, reauth_s: u64) -> Env {
+    env_avec_oidc(mode, reauth_s, None)
+}
+
+fn env_avec_oidc(mode: Mode, reauth_s: u64, issuer: Option<String>) -> Env {
     let mut dozzle = client("dozzle");
     dozzle.attributs.insert(ATTR_GERE.into(), "true".into());
     dozzle.attributs.insert(ATTR_ID.into(), "dozzle".into());
@@ -197,7 +203,7 @@ fn env_avec(mode: Mode, reauth_s: u64) -> Env {
         version: "t".into(),
     });
 
-    let sessions = Sessions::default();
+    let sessions = Sessions::with_diagnostic("2".into(), Duration::from_secs(300));
     let mk =
         |s: &Sessions, id: Identity, role: Option<Role>| s.create(Session { identity: id, role });
     let lecteur = mk(&sessions, qui("lecteur", &[]), Some(Role::Viewer));
@@ -223,17 +229,17 @@ fn env_avec(mode: Mode, reauth_s: u64) -> Env {
             Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
         )),
         queries: QueryService::new(repo, runs.clone()),
-        runs,
+        runs: runs.clone(),
         // Authentification réelle (pas le mode développement, qui donnerait tous les droits Keycloak).
         auth: AuthMode::Oidc(Arc::new(OidcClient::new(OidcConfig {
-            issuer: "https://auth.example.test/realms/x".into(),
+            issuer: issuer.unwrap_or_else(|| "https://auth.example.test/realms/x".into()),
             client_id: "deployer".into(),
             client_secret: None,
             redirect_url: "https://d.example.test/auth/callback".into(),
             groups_claim: "groups".into(),
         }))),
         policy: Policy::default(),
-        sessions,
+        sessions: sessions.clone(),
         secure_cookies: false,
         version: "test".into(),
         web_dist: "/nonexistent".into(),
@@ -244,6 +250,8 @@ fn env_avec(mode: Mode, reauth_s: u64) -> Env {
         gw,
         ui: router(state),
         kc,
+        runs,
+        sessions,
         lecteur,
         op_deployer,
         op_keycloak,
@@ -287,14 +295,41 @@ fn tache(p: &str, params: Value) -> Option<Value> {
     Some(json!({"pipeline": p, "params": params}))
 }
 
+fn validation_test(e: &Env, cookie: &str, p: &str, params: &Value) -> String {
+    let normalized = e.runs.preparer_action_step_up(p, params).unwrap();
+    let state = deployer_web::auth::random_token();
+    let pending = deployer_adapters::oidc::PendingLogin {
+        state: state.clone(),
+        nonce: "test".into(),
+        verifier: "test".into(),
+    };
+    let action = deployer_web::auth::StepUpAction {
+        pipeline: p.into(),
+        params: normalized,
+        snapshot: Value::Null,
+    };
+    let id = e
+        .sessions
+        .begin_step_up(cookie, action, pending, Duration::from_secs(300))
+        .unwrap();
+    let subject = e.sessions.get(cookie).unwrap().identity.subject;
+    assert!(e.sessions.take_step_up_login(cookie, &state).is_some());
+    assert!(e.sessions.finish_step_up(cookie, &id, &subject));
+    id
+}
+
 /// Soumet depuis l'interface ; renvoie (statut de la soumission, résultat une fois fini).
 async fn lancer(e: &Env, cookie: &str, p: &str, params: Value) -> (StatusCode, Value) {
+    let mut body = tache(p, params.clone()).unwrap();
+    if p == "keycloak-application" && e.runs.preparer_action_step_up(p, &params).is_ok() {
+        body["step_up"] = json!(validation_test(e, cookie, p, &params));
+    }
     let (s, v) = envoyer(
         &e.ui,
         "POST",
         "/api/tasks",
         (None, Some(cookie)),
-        tache(p, params),
+        Some(body),
     )
     .await;
     if s != StatusCode::ACCEPTED {
@@ -312,6 +347,253 @@ async fn lancer(e: &Env, cookie: &str, p: &str, params: Value) -> (StatusCode, V
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("résultat indisponible");
+}
+
+#[tokio::test]
+async fn application_step_up_requise_liee_a_la_session_et_selection_et_unique() {
+    let e = env(Mode::Ecriture);
+    let params = json!({"empreinte": "a".repeat(64), "lignes": ["Silvain.Eu/dozzle"]});
+    let direct = tache("keycloak-application", params.clone());
+    let (status, body) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.op_keycloak)),
+        direct,
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("step_up_requis"))
+    );
+    let id = validation_test(&e, &e.op_keycloak, "keycloak-application", &params);
+    let endpoint = format!("/api/step-up/{id}");
+    assert_eq!(
+        envoyer(
+            &e.ui,
+            "GET",
+            &endpoint,
+            (None, Some(&e.admin_keycloak)),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        envoyer(&e.ui, "GET", &endpoint, (None, Some(&e.op_keycloak)), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let changed = json!({"pipeline": "keycloak-application", "params": {"empreinte": "a".repeat(64), "lignes": ["Silvain.Eu/autre"]}, "step_up": id});
+    let (status, body) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.op_keycloak)),
+        Some(changed),
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("action_modifiee"))
+    );
+    let body = json!({"pipeline": "keycloak-application", "params": params, "step_up": id});
+    let (wrong_session, _) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.admin_keycloak)),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(wrong_session, StatusCode::FORBIDDEN);
+    let (a, b) = tokio::join!(
+        envoyer(
+            &e.ui,
+            "POST",
+            "/api/tasks",
+            (None, Some(&e.op_keycloak)),
+            Some(body.clone())
+        ),
+        envoyer(
+            &e.ui,
+            "POST",
+            "/api/tasks",
+            (None, Some(&e.op_keycloak)),
+            Some(body)
+        )
+    );
+    assert_eq!(
+        [a.0, b.0]
+            .iter()
+            .filter(|s| **s == StatusCode::ACCEPTED)
+            .count(),
+        1
+    );
+    assert_eq!(
+        [a.0, b.0]
+            .iter()
+            .filter(|s| **s == StatusCode::FORBIDDEN)
+            .count(),
+        1
+    );
+    assert_eq!(
+        envoyer(&e.ui, "GET", &endpoint, (None, Some(&e.op_keycloak)), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn retour_step_up_annule_ne_valide_pas_l_action() {
+    let e = env(Mode::Ecriture);
+    let params = json!({"empreinte": "a".repeat(64)});
+    let state = deployer_web::auth::random_token();
+    let id = e
+        .sessions
+        .begin_step_up(
+            &e.op_keycloak,
+            deployer_web::auth::StepUpAction {
+                pipeline: "keycloak-application".into(),
+                params: e
+                    .runs
+                    .preparer_action_step_up("keycloak-application", &params)
+                    .unwrap(),
+                snapshot: Value::Null,
+            },
+            deployer_adapters::oidc::PendingLogin {
+                state: state.clone(),
+                nonce: "n".into(),
+                verifier: "v".into(),
+            },
+            Duration::from_secs(300),
+        )
+        .unwrap();
+    let response =
+        e.ui.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/auth/callback?error=access_denied&state={state}"))
+                    .header(
+                        header::COOKIE,
+                        format!("deployer_session={}", e.op_keycloak),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .starts_with("/step-up?erreur=refuse"));
+    let body = json!({"pipeline": "keycloak-application", "params": params, "step_up": id});
+    let (status, _) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.op_keycloak)),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn preparation_par_et_retour_annule_ne_creent_pas_de_tache() {
+    use axum::{
+        extract::State,
+        routing::{get, post},
+        Form, Json,
+    };
+    use std::sync::Mutex;
+    #[derive(Clone)]
+    struct Mock {
+        issuer: String,
+        form: Arc<Mutex<Option<HashMap<String, String>>>>,
+    }
+    async fn discovery(State(mock): State<Mock>) -> Json<Value> {
+        Json(
+            json!({"issuer": mock.issuer, "authorization_endpoint": format!("{}/auth", mock.issuer),
+            "token_endpoint": format!("{}/token", mock.issuer), "jwks_uri": format!("{}/jwks", mock.issuer),
+            "pushed_authorization_request_endpoint": format!("{}/par", mock.issuer)}),
+        )
+    }
+    async fn par(
+        State(mock): State<Mock>,
+        Form(form): Form<HashMap<String, String>>,
+    ) -> Json<Value> {
+        *mock.form.lock().unwrap() = Some(form);
+        Json(json!({"request_uri":"urn:request:test","expires_in":60}))
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let forms = Arc::new(Mutex::new(None));
+    let mock = axum::Router::new()
+        .route("/.well-known/openid-configuration", get(discovery))
+        .route("/par", post(par))
+        .with_state(Mock {
+            issuer: issuer.clone(),
+            form: forms.clone(),
+        });
+    let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let e = env_avec_oidc(Mode::Ecriture, 600_000, Some(issuer));
+    let params = json!({"empreinte": "a".repeat(64), "lignes": ["Silvain.Eu/dozzle"]});
+    let (status, body) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/step-up",
+        (None, Some(&e.op_keycloak)),
+        tache("keycloak-application", params.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["url"].as_str().unwrap().contains("request_uri="));
+    assert_eq!(body["params"]["lignes"], params["lignes"]);
+    let form = forms.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&form["claims"]).unwrap()["id_token"]["acr"]["values"][0],
+        "2"
+    );
+    let id = body["id"].as_str().unwrap();
+    let response =
+        e.ui.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/auth/callback?error=access_denied&state={}",
+                        form["state"]
+                    ))
+                    .header(
+                        header::COOKIE,
+                        format!("deployer_session={}", e.op_keycloak),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .starts_with("/step-up?erreur=refuse"));
+    let request = json!({"pipeline":"keycloak-application","params":params,"step_up":id});
+    let (status, _) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.op_keycloak)),
+        Some(request),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(e.kc.appels().is_empty());
+    server.abort();
 }
 
 #[tokio::test]

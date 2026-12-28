@@ -78,6 +78,9 @@ struct Env {
     monde: Monde,
     audit: Arc<MemAudit>,
     service: Arc<ClusterService>,
+    runs: Arc<RunService>,
+    sessions: Sessions,
+    depot: Arc<FakeDepotClusters>,
     lecteur: String,
     operateur: String,
     admin_kc: String,
@@ -112,8 +115,9 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
     let def = Cluster::depuis_yaml("keycloak", definition, &[]).unwrap();
     let audit = Arc::new(MemAudit::default());
     let store = Arc::new(MemRunStore::default());
+    let depot = Arc::new(FakeDepotClusters::new(vec![def]));
     let service = ClusterService::new(
-        Arc::new(FakeDepotClusters::new(vec![def])),
+        depot.clone(),
         Arc::new(FakeCoolifyCluster(monde.clone())),
         Arc::new(FakeControles(monde.clone())),
         audit.clone(),
@@ -205,7 +209,7 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
             Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
         )),
         queries: QueryService::new(repo, runs.clone()),
-        runs,
+        runs: runs.clone(),
         auth: AuthMode::Oidc(Arc::new(OidcClient::new(OidcConfig {
             issuer: "https://auth.example.test/realms/x".into(),
             client_id: "deployer".into(),
@@ -214,7 +218,7 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
             groups_claim: "groups".into(),
         }))),
         policy: Policy::default(),
-        sessions,
+        sessions: sessions.clone(),
         secure_cookies: false,
         version: "test".into(),
         web_dist: "/nonexistent".into(),
@@ -228,11 +232,130 @@ async fn env(mode: ModeEcriture, reauth: Duration, definition: &str) -> Env {
         monde,
         audit,
         service,
+        runs,
+        sessions,
+        depot,
         lecteur,
         operateur,
         admin_kc,
         inconnu,
     }
+}
+
+#[tokio::test]
+async fn redemarrage_direct_et_instantane_modifie_sont_refuses() {
+    let e = env(ModeEcriture::Ecriture, LONG, KEYCLOAK).await;
+    let params = redemarrer(json!({}));
+    let (status, body) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.admin_kc)),
+        tache("cluster-redemarrage", params.clone()),
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("step_up_requis"))
+    );
+    let normalized = e
+        .runs
+        .preparer_intention_step_up("cluster-redemarrage", &params)
+        .unwrap();
+    let snapshot = e.service.snapshot_redemarrage("keycloak").await.unwrap();
+    let state = deployer_web::auth::random_token();
+    let id = e
+        .sessions
+        .begin_step_up(
+            &e.admin_kc,
+            deployer_web::auth::StepUpAction {
+                pipeline: "cluster-redemarrage".into(),
+                params: normalized,
+                snapshot: serde_json::to_value(snapshot).unwrap(),
+            },
+            deployer_adapters::oidc::PendingLogin {
+                state: state.clone(),
+                nonce: "n".into(),
+                verifier: "v".into(),
+            },
+            Duration::from_secs(300),
+        )
+        .unwrap();
+    assert!(e.sessions.take_step_up_login(&e.admin_kc, &state).is_some());
+    assert!(e.sessions.finish_step_up(&e.admin_kc, &id, "adm"));
+    for confirmation in [None, Some("incorrect")] {
+        let mut essais = params.clone();
+        if let Some(mot) = confirmation {
+            essais["confirmation"] = json!(mot);
+        } else {
+            essais.as_object_mut().unwrap().remove("confirmation");
+        }
+        let (status, response) = envoyer(
+            &e.ui,
+            "POST",
+            "/api/tasks",
+            (None, Some(&e.admin_kc)),
+            Some(json!({"pipeline": "cluster-redemarrage", "params": essais, "step_up": id})),
+        )
+        .await;
+        assert_eq!(
+            (status, response["code"].as_str()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some("entrees_invalides"))
+        );
+        assert!(e.sessions.step_up_action(&e.admin_kc, &id).is_some());
+        assert!(e.monde.commandes().is_empty());
+    }
+    let titre_initial = e.depot.lus.lock().unwrap().clusters["keycloak"]
+        .titre
+        .clone();
+    e.depot
+        .lus
+        .lock()
+        .unwrap()
+        .clusters
+        .get_mut("keycloak")
+        .unwrap()
+        .titre = "modifié".into();
+    let body = json!({"pipeline": "cluster-redemarrage", "params": params, "step_up": id});
+    let (status, response) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.admin_kc)),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(
+        (status, response["code"].as_str()),
+        (StatusCode::CONFLICT, Some("action_modifiee"))
+    );
+    assert!(e.monde.commandes().is_empty());
+    e.depot
+        .lus
+        .lock()
+        .unwrap()
+        .clusters
+        .get_mut("keycloak")
+        .unwrap()
+        .titre = titre_initial;
+    let (status, _) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.admin_kc)),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let (status, _) = envoyer(
+        &e.ui,
+        "POST",
+        "/api/tasks",
+        (None, Some(&e.admin_kc)),
+        Some(body),
+    )
+    .await;
+    assert_ne!(status, StatusCode::ACCEPTED);
 }
 
 #[tokio::test]
@@ -299,12 +422,41 @@ fn tache(p: &str, params: Value) -> Option<Value> {
 }
 
 async fn soumettre(e: &Env, cookie: &str, p: &str, params: Value) -> (StatusCode, Value) {
+    let mut body = tache(p, params.clone()).unwrap();
+    if p == "cluster-redemarrage" && params["apercu"] != true {
+        if let Ok(normalized) = e.runs.preparer_intention_step_up(p, &params) {
+            if let Some(name) = normalized["cluster"].as_str() {
+                if let Ok(snapshot) = e.service.snapshot_redemarrage(name).await {
+                    let state = deployer_web::auth::random_token();
+                    let pending = deployer_adapters::oidc::PendingLogin {
+                        state: state.clone(),
+                        nonce: "test".into(),
+                        verifier: "test".into(),
+                    };
+                    let action = deployer_web::auth::StepUpAction {
+                        pipeline: p.into(),
+                        params: normalized,
+                        snapshot: serde_json::to_value(snapshot).unwrap(),
+                    };
+                    if let Some(id) =
+                        e.sessions
+                            .begin_step_up(cookie, action, pending, Duration::from_secs(300))
+                    {
+                        let subject = e.sessions.get(cookie).unwrap().identity.subject;
+                        assert!(e.sessions.take_step_up_login(cookie, &state).is_some());
+                        assert!(e.sessions.finish_step_up(cookie, &id, &subject));
+                        body["step_up"] = json!(id);
+                    }
+                }
+            }
+        }
+    }
     envoyer(
         &e.ui,
         "POST",
         "/api/tasks",
         (None, Some(cookie)),
-        tache(p, params),
+        Some(body),
     )
     .await
 }

@@ -34,6 +34,8 @@ pub enum OidcError {
     Discovery(String),
     #[error("échange du code refusé : {0}")]
     Exchange(String),
+    #[error("demande d'authentification renforcée refusée : {0}")]
+    StepUp(String),
     #[error("jeton d'identité invalide : {0}")]
     Token(String),
 }
@@ -46,11 +48,14 @@ struct Discovery {
     jwks_uri: String,
     #[serde(default)]
     userinfo_endpoint: Option<String>,
+    #[serde(default)]
+    pushed_authorization_request_endpoint: Option<String>,
 }
 
 pub struct OidcClient {
     cfg: OidcConfig,
     http: reqwest::Client,
+    par_http: reqwest::Client,
     discovery: OnceCell<Discovery>,
 }
 
@@ -81,9 +86,15 @@ impl OidcClient {
             .timeout(Duration::from_secs(15))
             .build()
             .expect("client HTTP");
+        let par_http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client HTTP PAR");
         Self {
             cfg,
             http,
+            par_http,
             discovery: OnceCell::new(),
         }
     }
@@ -120,6 +131,81 @@ impl OidcClient {
         self.begin_avec(true).await
     }
 
+    /// La requête PAR empêche le navigateur de modifier le niveau d'authentification demandé.
+    pub async fn begin_step_up(&self, acr: &str) -> Result<(String, PendingLogin), OidcError> {
+        if acr.is_empty() {
+            return Err(OidcError::StepUp("niveau ACR absent".into()));
+        }
+        let d = self.discovery().await?;
+        if d.issuer != self.cfg.issuer {
+            return Err(OidcError::StepUp("émetteur de découverte inattendu".into()));
+        }
+        let endpoint = d
+            .pushed_authorization_request_endpoint
+            .as_ref()
+            .ok_or_else(|| OidcError::StepUp("point d'accès PAR absent".into()))?;
+        let issuer_url =
+            url::Url::parse(&self.cfg.issuer).map_err(|e| OidcError::Discovery(e.to_string()))?;
+        let endpoint_url =
+            url::Url::parse(endpoint).map_err(|e| OidcError::StepUp(e.to_string()))?;
+        if issuer_url.scheme() == "https" && endpoint_url.scheme() != "https" {
+            return Err(OidcError::StepUp("point d'accès PAR non HTTPS".into()));
+        }
+        let pending = PendingLogin {
+            state: random_b64(24),
+            nonce: random_b64(24),
+            verifier: random_b64(48),
+        };
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(pending.verifier.as_bytes()));
+        let claims = serde_json::json!({"id_token": {"acr": {"essential": true, "values": [acr]}}})
+            .to_string();
+        let mut form = vec![
+            ("response_type", "code"),
+            ("client_id", self.cfg.client_id.as_str()),
+            ("redirect_uri", self.cfg.redirect_url.as_str()),
+            ("scope", "openid profile email"),
+            ("state", pending.state.as_str()),
+            ("nonce", pending.nonce.as_str()),
+            ("code_challenge", challenge.as_str()),
+            ("code_challenge_method", "S256"),
+            ("claims", claims.as_str()),
+        ];
+        if let Some(secret) = &self.cfg.client_secret {
+            form.push(("client_secret", secret));
+        }
+        #[derive(Deserialize)]
+        struct ParResponse {
+            request_uri: String,
+            expires_in: u64,
+        }
+        let response = self
+            .par_http
+            .post(endpoint)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| OidcError::StepUp(e.without_url().to_string()))?;
+        if !response.status().is_success() {
+            return Err(OidcError::StepUp(format!(
+                "PAR HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        let response: ParResponse = response
+            .json()
+            .await
+            .map_err(|_| OidcError::StepUp("réponse PAR illisible".into()))?;
+        if response.request_uri.is_empty() || response.expires_in == 0 {
+            return Err(OidcError::StepUp("réponse PAR invalide".into()));
+        }
+        let mut url = url::Url::parse(&d.authorization_endpoint)
+            .map_err(|e| OidcError::Discovery(e.to_string()))?;
+        url.query_pairs_mut()
+            .append_pair("client_id", &self.cfg.client_id)
+            .append_pair("request_uri", &response.request_uri);
+        Ok((url.to_string(), pending))
+    }
+
     async fn begin_avec(&self, reauth: bool) -> Result<(String, PendingLogin), OidcError> {
         let d = self.discovery().await?;
         let pending = PendingLogin {
@@ -152,7 +238,32 @@ impl OidcClient {
         code: &str,
         pending: &PendingLogin,
     ) -> Result<Identity, OidcError> {
+        self.complete_with_acr(code, pending, None).await
+    }
+
+    /// Échange un code de step-up et refuse tout jeton qui ne porte pas exactement l'ACR attendu.
+    pub async fn complete_step_up(
+        &self,
+        code: &str,
+        pending: &PendingLogin,
+        acr: &str,
+    ) -> Result<Identity, OidcError> {
+        if acr.is_empty() {
+            return Err(OidcError::StepUp("niveau ACR absent".into()));
+        }
+        self.complete_with_acr(code, pending, Some(acr)).await
+    }
+
+    async fn complete_with_acr(
+        &self,
+        code: &str,
+        pending: &PendingLogin,
+        required_acr: Option<&str>,
+    ) -> Result<Identity, OidcError> {
         let d = self.discovery().await?.clone();
+        if required_acr.is_some() && d.issuer != self.cfg.issuer {
+            return Err(OidcError::Token("émetteur de découverte inattendu".into()));
+        }
         let mut form = vec![
             ("grant_type", "authorization_code".to_string()),
             ("code", code.to_string()),
@@ -196,13 +307,14 @@ impl OidcClient {
             .json()
             .await
             .map_err(|_| OidcError::Token("JWKS illisible".into()))?;
-        let mut who = verify_id_token(
+        let mut who = verify_id_token_with_acr(
             &tok.id_token,
             &jwks,
             &d.issuer,
             &self.cfg.client_id,
             &pending.nonce,
             &self.cfg.groups_claim,
+            required_acr,
         )?;
         // Repli : l'avatar peut n'être exposé que par l'endpoint userinfo.
         if who.picture.is_none() {
@@ -243,6 +355,18 @@ pub fn verify_id_token(
     nonce: &str,
     groups_claim: &str,
 ) -> Result<Identity, OidcError> {
+    verify_id_token_with_acr(token, jwks, issuer, client_id, nonce, groups_claim, None)
+}
+
+fn verify_id_token_with_acr(
+    token: &str,
+    jwks: &JwkSet,
+    issuer: &str,
+    client_id: &str,
+    nonce: &str,
+    groups_claim: &str,
+    required_acr: Option<&str>,
+) -> Result<Identity, OidcError> {
     let bad = |m: &str| OidcError::Token(m.to_string());
     let header = jsonwebtoken::decode_header(token).map_err(|_| bad("en-tête illisible"))?;
     if header.alg != Algorithm::RS256 {
@@ -257,7 +381,33 @@ pub fn verify_id_token(
     v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
     let data = jsonwebtoken::decode::<serde_json::Value>(token, &key, &v)
         .map_err(|e| OidcError::Token(e.to_string()))?;
+    if let Some(acr) = required_acr {
+        verify_step_up_claims(&data.claims, client_id, acr)?;
+    }
     identity_from_claims(&data.claims, nonce, groups_claim)
+}
+
+fn verify_step_up_claims(
+    claims: &serde_json::Value,
+    client_id: &str,
+    acr: &str,
+) -> Result<(), OidcError> {
+    let bad = |m: &str| OidcError::Token(m.to_string());
+    if claims.get("acr").and_then(|v| v.as_str()) != Some(acr) {
+        return Err(bad("niveau ACR absent ou insuffisant"));
+    }
+    if claims
+        .get("azp")
+        .is_some_and(|v| v.as_str() != Some(client_id))
+        || (claims
+            .get("aud")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.len() > 1)
+            && claims.get("azp").and_then(|v| v.as_str()) != Some(client_id))
+    {
+        return Err(bad("client autorisé incorrect"));
+    }
+    Ok(())
 }
 
 /// Revendications vérifiées → identité (pure, testable).
@@ -293,6 +443,11 @@ pub fn identity_from_claims(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{extract::State, routing::get, Form, Json, Router};
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+    };
 
     #[test]
     fn rejects_unsigned_and_wrong_algorithm_tokens() {
@@ -317,6 +472,141 @@ mod tests {
             URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes())),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn step_up_rejects_wrong_acr_and_authorized_party() {
+        let claims = serde_json::json!({"acr": "2", "aud": "deployer"});
+        assert!(verify_step_up_claims(&claims, "deployer", "2").is_ok());
+        for invalid in [
+            serde_json::json!({"aud": "deployer"}),
+            serde_json::json!({"acr": "1", "aud": "deployer"}),
+            serde_json::json!({"acr": 2, "aud": "deployer"}),
+            serde_json::json!({"acr": "2", "aud": "deployer", "azp": "autre"}),
+            serde_json::json!({"acr": "2", "aud": ["deployer", "autre"]}),
+            serde_json::json!({"acr": "2", "aud": ["deployer", "autre"], "azp": "autre"}),
+        ] {
+            assert!(
+                verify_step_up_claims(&invalid, "deployer", "2").is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(verify_step_up_claims(
+            &serde_json::json!({"acr": "2", "aud": ["deployer", "autre"], "azp": "deployer"}),
+            "deployer",
+            "2",
+        )
+        .is_ok());
+    }
+
+    #[tokio::test]
+    async fn step_up_pushes_essential_acr_and_pkce_without_exposing_parameters() {
+        #[derive(Clone)]
+        struct Mock {
+            issuer: String,
+            received: Arc<Mutex<Option<HashMap<String, String>>>>,
+        }
+        async fn discovery(State(mock): State<Mock>) -> Json<serde_json::Value> {
+            Json(serde_json::json!({
+                "issuer": mock.issuer,
+                "authorization_endpoint": format!("{}/auth", mock.issuer),
+                "token_endpoint": format!("{}/token", mock.issuer),
+                "jwks_uri": format!("{}/jwks", mock.issuer),
+                "pushed_authorization_request_endpoint": format!("{}/par", mock.issuer),
+            }))
+        }
+        async fn par(
+            State(mock): State<Mock>,
+            Form(form): Form<HashMap<String, String>>,
+        ) -> Json<serde_json::Value> {
+            *mock.received.lock().unwrap() = Some(form);
+            Json(serde_json::json!({"request_uri": "urn:request:test", "expires_in": 60}))
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let received = Arc::new(Mutex::new(None));
+        let app = Router::new()
+            .route("/.well-known/openid-configuration", get(discovery))
+            .route("/par", axum::routing::post(par))
+            .with_state(Mock {
+                issuer: issuer.clone(),
+                received: received.clone(),
+            });
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = OidcClient::new(OidcConfig {
+            issuer,
+            client_id: "deployer".into(),
+            client_secret: Some("secret-test".into()),
+            redirect_url: "https://deployer.example/auth/callback".into(),
+            groups_claim: "groups".into(),
+        });
+        let (url, pending) = client.begin_step_up("2").await.unwrap();
+        let form = received.lock().unwrap().take().unwrap();
+        assert_eq!(form["client_secret"], "secret-test");
+        assert_eq!(form["state"], pending.state);
+        assert_eq!(form["nonce"], pending.nonce);
+        assert_eq!(form["code_challenge_method"], "S256");
+        assert_eq!(
+            form["code_challenge"],
+            URL_SAFE_NO_PAD.encode(Sha256::digest(pending.verifier.as_bytes()))
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&form["claims"]).unwrap(),
+            serde_json::json!({"id_token": {"acr": {"essential": true, "values": ["2"]}}})
+        );
+        let url = url::Url::parse(&url).unwrap();
+        let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(query.len(), 2);
+        assert_eq!(query["client_id"], "deployer");
+        assert_eq!(query["request_uri"], "urn:request:test");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn step_up_rejects_missing_par_and_insecure_endpoint() {
+        let client = OidcClient::new(OidcConfig {
+            issuer: "https://issuer.example".into(),
+            client_id: "deployer".into(),
+            client_secret: None,
+            redirect_url: "https://deployer.example/auth/callback".into(),
+            groups_claim: "groups".into(),
+        });
+        assert!(client
+            .discovery
+            .set(Discovery {
+                issuer: "https://issuer.example".into(),
+                authorization_endpoint: "https://issuer.example/auth".into(),
+                token_endpoint: "https://issuer.example/token".into(),
+                jwks_uri: "https://issuer.example/jwks".into(),
+                userinfo_endpoint: None,
+                pushed_authorization_request_endpoint: None,
+            })
+            .is_ok());
+        assert!(client
+            .begin_step_up("2")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("PAR absent"));
+
+        let client = OidcClient::new(client.cfg.clone());
+        assert!(client
+            .discovery
+            .set(Discovery {
+                issuer: "https://issuer.example".into(),
+                authorization_endpoint: "https://issuer.example/auth".into(),
+                token_endpoint: "https://issuer.example/token".into(),
+                jwks_uri: "https://issuer.example/jwks".into(),
+                userinfo_endpoint: None,
+                pushed_authorization_request_endpoint: Some("http://issuer.example/par".into()),
+            })
+            .is_ok());
+        assert!(client
+            .begin_step_up("2")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("non HTTPS"));
     }
 
     #[test]

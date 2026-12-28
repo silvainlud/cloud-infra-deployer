@@ -10,6 +10,7 @@ import { ApiError } from "../api";
 import StackIcon from "../components/StackIcon";
 import { cleSuppression, confirmationSuppression, keycloakApi, type ActionPlan, type LignePlan, type LigneVariable, type PlanKeycloak } from "../keycloakApi";
 import KeycloakDetailLigne from "./KeycloakDetailLigne";
+import { preparerStepUp } from "../stepUp";
 
 const ETAPES = [{ label: "Choisir", icone: ListChecks }, { label: "Vérifications", icone: ShieldCheck }, { label: "Récapitulatif", icone: ClipboardCheck }, { label: "Résultat", icone: PartyPopper }] as const;
 const SEUIL = 10;
@@ -107,11 +108,19 @@ export default function KeycloakPlanWizard({ mode, peut, onFermer, onFait }: { m
   const appliquer = async () => {
     if (!plan) return;
     setEncours(true); setErreur(undefined);
+    if (lignesSel.length) {
+      try {
+        await preparerStepUp("keycloak-application", { empreinte: plan.empreinte, confirmation_forte: forte, lignes: lignesSel }, window.location.pathname, varsSel);
+      } catch (e) {
+        setErreur(e instanceof Error ? e.message : "Préparation de la validation impossible.");
+        setEncours(false);
+      }
+      return;
+    }
     const sorts = new Map<string, { sort: Sort; texte: string }>();
     let echec: string | undefined;
     let appliques: string[] = [], ecrites: string[] = [];
     try {
-      if (lignesSel.length) appliques = (await keycloakApi.appliquer(plan.empreinte, forte, lignesSel)).appliques;
       if (varsSel.length) ecrites = (await keycloakApi.injecter(varsSel)).ecrites;
     } catch (e) {
       echec = e instanceof ApiError ? e.message : (e as Error).message;

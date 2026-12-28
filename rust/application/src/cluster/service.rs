@@ -15,7 +15,7 @@ use deployer_domain::cluster::{
 };
 use deployer_domain::keycloak::{NouvelleEntree, DOMAINE_CLUSTER};
 use deployer_domain::{Finding, Report, Run, RunStatus, Severity, StepElement, StepStatus};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,6 +58,19 @@ pub struct Demande {
     pub groupes_optionnels: Vec<String>,
     pub reprise_de: Option<String>,
     pub apercu: bool,
+}
+
+/// État présenté avant validation : ne doit provenir que du stockage de l'intention côté serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotRedemarrage {
+    definition: Cluster,
+    liaisons: BTreeMap<String, Liaison>,
+}
+
+impl SnapshotRedemarrage {
+    pub fn definition(&self) -> &Cluster {
+        &self.definition
+    }
 }
 
 impl Demande {
@@ -557,6 +570,36 @@ impl ClusterService {
         }
     }
 
+    /// Capture la définition complète et les liaisons, sans lancer d'action.
+    pub async fn snapshot_redemarrage(&self, nom: &str) -> Result<SnapshotRedemarrage, AppError> {
+        let lus = self.rafraichir().await;
+        let definition = lus
+            .clusters
+            .get(nom)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound(format!("cluster {nom} inconnu")))?;
+        let liaisons = self.depot.liaisons(&definition).await;
+        for ressource in definition.membres.values().flat_map(|m| &m.ressources) {
+            if !liaisons.contains_key(&ressource.stack) {
+                return Err(AppError::Conflict(format!(
+                    "ressource sans liaison Coolify : {}",
+                    ressource.stack
+                )));
+            }
+        }
+        if self.rafraichir().await.clusters.get(nom) != Some(&definition)
+            || self.depot.liaisons(&definition).await != liaisons
+        {
+            return Err(AppError::Conflict(format!(
+                "cluster {nom} : définition ou liaisons modifiées pendant la préparation"
+            )));
+        }
+        Ok(SnapshotRedemarrage {
+            definition,
+            liaisons,
+        })
+    }
+
     /// Lit l'état d'un cluster (lecture seule) et le garde pour les pages.
     pub async fn lire(&self, nom: &str) -> Result<VueCluster, AppError> {
         let _lecture = self.lecture_verrou.lock().await;
@@ -841,10 +884,27 @@ impl ClusterService {
     }
 
     pub async fn executer(&self, ctx: &RunContext) -> Result<Report, AppError> {
+        self.executer_interne(ctx, None).await
+    }
+
+    /// Exécute uniquement le plan correspondant à l'instantané conservé côté serveur.
+    pub async fn executer_avec_snapshot(
+        &self,
+        ctx: &RunContext,
+        snapshot: &SnapshotRedemarrage,
+    ) -> Result<Report, AppError> {
+        self.executer_interne(ctx, Some(snapshot)).await
+    }
+
+    async fn executer_interne(
+        &self,
+        ctx: &RunContext,
+        snapshot: Option<&SnapshotRedemarrage>,
+    ) -> Result<Report, AppError> {
         let d = Demande::depuis(ctx.params()).map_err(AppError::Other)?;
         let debut = Instant::now();
         let mut resultats: Vec<ResultatMembre> = vec![];
-        let r = self.derouler(ctx, &d, &mut resultats).await;
+        let r = self.derouler(ctx, &d, &mut resultats, snapshot).await;
         self.retirer_operation(&d.cluster, &ctx.run_id());
         let steps = ctx.steps.lock().unwrap().clone();
         let duree = (Instant::now() - debut).as_secs();
@@ -925,6 +985,7 @@ impl ClusterService {
         ctx: &RunContext,
         d: &Demande,
         resultats: &mut Vec<ResultatMembre>,
+        snapshot: Option<&SnapshotRedemarrage>,
     ) -> Result<(String, Option<String>, Vec<String>), Echec> {
         let ko = |etape: &str, cause: String| Echec {
             etape: etape.into(),
@@ -954,6 +1015,11 @@ impl ClusterService {
                     ));
                 }
                 let liaisons = self.depot.liaisons(&def).await;
+                if snapshot.is_some_and(|s| s.definition != def || s.liaisons != liaisons) {
+                    return Err(AppError::Conflict(
+                        "définition ou liaisons du cluster modifiées depuis la validation ; recommencez".into(),
+                    ));
+                }
                 let mut manque = vec![];
                 for m in def.membres.values() {
                     for r in &m.ressources {

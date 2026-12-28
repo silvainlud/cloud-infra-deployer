@@ -3,7 +3,9 @@
 
 use async_trait::async_trait;
 use deployer_application::keycloak::*;
-use deployer_application::{AppError, InfraRepo, SystemClock};
+use deployer_application::{
+    AppError, InfraRepo, PipelineRegistry, RunService, SystemClock, TaskError,
+};
 use deployer_domain::keycloak::*;
 use deployer_domain::{Catalog, NetworkDiagram, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,6 +134,43 @@ fn env(mode: Mode) -> Env {
         writer,
         audit,
     }
+}
+
+#[test]
+fn preparation_step_up_keycloak_valide_les_entrees_sans_ecriture() {
+    let e = env(Mode::Ecriture);
+    let runs = RunService::new(
+        PipelineRegistry::default().with(Arc::new(KeycloakApplyPipeline {
+            service: Arc::new(e.service),
+        })),
+        Arc::new(deployer_application::deploy::fakes::MemRuns::default()),
+        Arc::new(SystemClock),
+    );
+    let p = serde_json::json!({
+        "empreinte": "a".repeat(64),
+        "lignes": ["Silvain.Eu/dozzle"],
+        "confirmation_forte": true
+    });
+    assert_eq!(
+        runs.preparer_action_step_up("keycloak-application", &p)
+            .unwrap(),
+        p
+    );
+    assert!(matches!(
+        runs.preparer_action_step_up(
+            "keycloak-application",
+            &serde_json::json!({"empreinte":"incorrect"})
+        ),
+        Err(TaskError::Invalid(_))
+    ));
+    assert!(matches!(
+        runs.preparer_action_step_up(
+            "keycloak-application",
+            &serde_json::json!({"empreinte":"a".repeat(64),"lignes":[42]})
+        ),
+        Err(TaskError::Invalid(_))
+    ));
+    assert!(e.writer.appels().is_empty());
 }
 
 fn classe(inv: &Inventaire, realm: &str, id: &str) -> String {

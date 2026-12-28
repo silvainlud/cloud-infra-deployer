@@ -1,6 +1,6 @@
-use crate::auth::{cookie_value, AuthMode, Session, Sessions, COOKIE};
+use crate::auth::{cookie_value, AuthMode, Session, Sessions, StepUpAction, COOKIE};
 use crate::status::StatusService;
-use axum::extract::{FromRequestParts, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::{header, request::Parts, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -20,6 +20,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/auth/callback"),
     ("POST", "/auth/logout"),
     ("GET", "/api/me"),
+    ("POST", "/api/step-up-test"),
+    ("POST", "/api/step-up-test/result"),
+    ("POST", "/api/step-up"),
+    ("GET", "/api/step-up/{id}"),
     ("GET", "/api/pipelines"),
     ("POST", "/api/tasks"),
     ("GET", "/api/tasks"),
@@ -223,6 +227,10 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/step-up-test", post(start_step_up_test))
+        .route("/api/step-up-test/result", post(step_up_test_result))
+        .route("/api/step-up", post(start_step_up))
+        .route("/api/step-up/{id}", get(read_step_up))
         .route("/api/pipelines", get(pipelines))
         .route("/api/diagram", get(diagram))
         .route("/api/diagram/status", get(diagram_status))
@@ -304,6 +312,94 @@ async fn callback(
     let AuthMode::Oidc(client) = &st.auth else {
         return Redirect::to("/").into_response();
     };
+    if let (Some(state), Some(session_id)) = (
+        q.state.as_deref(),
+        cookie_value(
+            headers.get(header::COOKIE).and_then(|v| v.to_str().ok()),
+            COOKIE,
+        ),
+    ) {
+        if let Some((id, pending)) = st.sessions.take_step_up_login(&session_id, state) {
+            let identity = if let (None, Some(code), Some(config)) =
+                (&q.error, q.code.as_deref(), st.sessions.diagnostic_config())
+            {
+                match client.complete_step_up(code, &pending, &config.acr).await {
+                    Ok(identity) => Some(identity),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "validation step-up refusée");
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            let ok = identity.as_ref().is_some_and(|identity| {
+                st.sessions.get(&session_id).is_some_and(|session| {
+                    let old: std::collections::BTreeSet<_> =
+                        session.identity.groups.iter().collect();
+                    let new: std::collections::BTreeSet<_> = identity.groups.iter().collect();
+                    old == new
+                        && st
+                            .sessions
+                            .finish_step_up(&session_id, &id, &identity.subject)
+                })
+            });
+            if !ok {
+                st.sessions.reject_step_up(&session_id, &id);
+            }
+            let target = if ok {
+                format!("/step-up?intention={id}")
+            } else {
+                format!("/step-up?erreur=refuse&intention={id}")
+            };
+            let mut response = Redirect::to(&target).into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response.headers_mut().insert(
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            );
+            return response;
+        }
+        if let Some((id, pending)) = st.sessions.take_diagnostic_login(&session_id, state) {
+            let subject = if q.error.is_none() {
+                if let Some(code) = q.code.as_deref() {
+                    let Some(config) = st.sessions.diagnostic_config() else {
+                        return auth_failure("requete_invalide", st.secure_cookies);
+                    };
+                    match client.complete_step_up(code, &pending, &config.acr).await {
+                        Ok(identity) => Some(identity.subject),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "diagnostic step-up refusé");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                }
+            } else {
+                tracing::info!("diagnostic step-up annulé ou refusé par le fournisseur");
+                None
+            };
+            if !st
+                .sessions
+                .finish_diagnostic(&session_id, &id, subject.as_deref())
+            {
+                return auth_failure("etat_inconnu", st.secure_cookies);
+            }
+            let mut response =
+                Redirect::to(&format!("/diagnostic?step_up_test={id}")).into_response();
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response.headers_mut().insert(
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            );
+            return response;
+        }
+    }
     if let Some(e) = q.error {
         tracing::warn!(error = %e, "connexion refusée par le fournisseur");
         return auth_failure("connexion_refusee", st.secure_cookies);
@@ -333,6 +429,171 @@ async fn callback(
             auth_failure("jeton_invalide", st.secure_cookies)
         }
     }
+}
+
+fn authenticated_session_id(st: &Shared, headers: &HeaderMap) -> Result<String, ApiError> {
+    cookie_value(
+        headers.get(header::COOKIE).and_then(|v| v.to_str().ok()),
+        COOKIE,
+    )
+    .filter(|id| st.sessions.get(id).is_some())
+    .ok_or(ApiError(
+        StatusCode::UNAUTHORIZED,
+        "non_authentifie",
+        "connexion requise".into(),
+    ))
+}
+
+async fn start_step_up(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    headers: HeaderMap,
+    Json(req): Json<crate::tasks_api::TaskBody>,
+) -> Result<Response, ApiError> {
+    require_header(&headers)?;
+    let session_id = authenticated_session_id(&st, &headers)?;
+    let config = st.sessions.diagnostic_config().ok_or(ApiError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "step_up_indisponible",
+        "Step-up non configuré.".into(),
+    ))?;
+    let AuthMode::Oidc(client) = &st.auth else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "oidc_requis",
+            "La validation exige Keycloak OIDC.".into(),
+        ));
+    };
+    let params = match st
+        .runs
+        .preparer_intention_step_up(&req.pipeline, &req.params)
+    {
+        Ok(params) => params,
+        Err(e) => return Ok(crate::tasks_api::task_error(e)),
+    };
+    let req = crate::tasks_api::TaskBody {
+        pipeline: req.pipeline,
+        params,
+        step_up: None,
+    };
+    crate::tasks_api::authorize_task(&st, &s, &headers, &req).await?;
+    let snapshot = crate::tasks_api::snapshot_action(&st, &req.pipeline, &req.params).await?;
+    crate::tasks_api::authorize_task(&st, &s, &headers, &req).await?;
+    crate::tasks_api::authorize_snapshot(&st, &s, &req.pipeline, &snapshot)?;
+    let (url, pending) = client.begin_step_up(&config.acr).await.map_err(|e| {
+        tracing::warn!(error = %e, "préparation step-up impossible");
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            "step_up_indisponible",
+            "Impossible de préparer la validation Keycloak ; consultez les journaux.".into(),
+        )
+    })?;
+    let action = StepUpAction {
+        pipeline: req.pipeline,
+        params: req.params,
+        snapshot,
+    };
+    let id = st
+        .sessions
+        .begin_step_up(&session_id, action.clone(), pending, config.ttl)
+        .ok_or(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "step_up_limite",
+            "Session expirée ou trop de validations en attente.".into(),
+        ))?;
+    tracing::info!(pipeline = %action.pipeline, sujet = %s.identity.subject, "intention step-up préparée");
+    let mut response = Json(json!({"id": id, "url": url, "pipeline": action.pipeline, "params": action.params, "snapshot": action.snapshot})).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+async fn read_step_up(
+    State(st): State<Shared>,
+    Authed(_): Authed,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let session_id = authenticated_session_id(&st, &headers)?;
+    let action = st
+        .sessions
+        .step_up_action(&session_id, &id)
+        .ok_or(ApiError(
+            StatusCode::NOT_FOUND,
+            "step_up_invalide",
+            "Validation expirée, déjà utilisée ou inconnue ; recommencez.".into(),
+        ))?;
+    let mut response = Json(
+        json!({"pipeline": action.pipeline, "params": action.params, "snapshot": action.snapshot}),
+    )
+    .into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+async fn start_step_up_test(
+    State(st): State<Shared>,
+    Authed(_): Authed,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_header(&headers)?;
+    let session_id = authenticated_session_id(&st, &headers)?;
+    let config = st.sessions.diagnostic_config().ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        "diagnostic_inactif",
+        "diagnostic step-up désactivé".into(),
+    ))?;
+    let AuthMode::Oidc(client) = &st.auth else {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "oidc_requis",
+            "le diagnostic exige Keycloak OIDC".into(),
+        ));
+    };
+    let (url, pending) = client.begin_step_up(&config.acr).await.map_err(|e| {
+        tracing::warn!(error = %e, "démarrage du diagnostic step-up impossible");
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            "step_up_indisponible",
+            "Impossible de préparer la demande Keycloak ; consultez les journaux du deployer."
+                .into(),
+        )
+    })?;
+    st.sessions
+        .begin_diagnostic(&session_id, pending)
+        .ok_or(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "diagnostic_limite",
+            "Session expirée ou trop de diagnostics en attente ; réessayez plus tard.".into(),
+        ))?;
+    Ok(Json(json!({"url": url})))
+}
+
+#[derive(Deserialize)]
+struct DiagnosticResultBody {
+    id: String,
+}
+
+async fn step_up_test_result(
+    State(st): State<Shared>,
+    Authed(_): Authed,
+    headers: HeaderMap,
+    Json(body): Json<DiagnosticResultBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_header(&headers)?;
+    let session_id = authenticated_session_id(&st, &headers)?;
+    let result = st
+        .sessions
+        .take_diagnostic_result(&session_id, &body.id)
+        .ok_or(ApiError(
+            StatusCode::NOT_FOUND,
+            "diagnostic_inconnu",
+            "Diagnostic expiré, inconnu ou déjà consulté.".into(),
+        ))?;
+    Ok(Json(json!({"valide": result})))
 }
 
 pub(crate) fn require_header(h: &HeaderMap) -> Result<(), ApiError> {
@@ -369,7 +630,7 @@ async fn me(State(st): State<Shared>, parts: Parts) -> Response {
         COOKIE,
     );
     match id.and_then(|i| st.sessions.get(&i)) {
-        Some(s) => Json(json!({"identity": s.identity, "role": s.role})).into_response(),
+        Some(s) => Json(json!({"identity": s.identity, "role": s.role, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response(),
         None => ApiError(
             StatusCode::UNAUTHORIZED,
             "non_authentifie",

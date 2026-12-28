@@ -2,6 +2,7 @@
 
 use deployer_adapters::oidc::OidcConfig;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -19,6 +20,10 @@ pub struct Config {
     pub viewer_groups: Vec<String>,
     pub operator_groups: Vec<String>,
     pub secure_cookies: bool,
+    /// Durée maximale d'une intention de validation, sans réutilisation entre actions.
+    pub step_up_ttl: Duration,
+    /// Valeur exacte d'ACR que Keycloak doit retourner pour une validation renforcée.
+    pub step_up_acr: String,
     pub version: String,
 }
 
@@ -73,6 +78,39 @@ pub fn retention_days(v: Option<&str>) -> Result<i64, String> {
     }
 }
 
+fn step_up_ttl(v: Option<&str>) -> Result<Duration, String> {
+    let seconds = match v {
+        None => 300,
+        Some(s) => s
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|seconds| (1..=3600).contains(seconds))
+            .ok_or_else(|| {
+                "DEPLOYER_STEP_UP_TTL_SECONDS invalide : entier entre 1 et 3600 attendu".to_string()
+            })?,
+    };
+    Ok(Duration::from_secs(seconds))
+}
+
+fn step_up_acr(v: Option<&str>) -> Result<String, String> {
+    match v {
+        None => Ok("2".into()),
+        Some(value) if !value.is_empty() && value.len() <= 128 && !value.chars().any(char::is_whitespace) => {
+            Ok(value.into())
+        }
+        Some(_) => Err("DEPLOYER_STEP_UP_ACR invalide : valeur non vide sans espaces, de 128 caractères au maximum".into()),
+    }
+}
+
+fn optional_env(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!("{name} invalide : UTF-8 attendu")),
+    }
+}
+
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -105,6 +143,11 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| data_dir.join("deployer.db"));
         let retention_days = retention_days(get("DEPLOYER_RETENTION_DAYS").as_deref())?;
+        // Une variable explicitement vide est une erreur et ne doit pas revenir silencieusement au défaut.
+        let configured_ttl = optional_env("DEPLOYER_STEP_UP_TTL_SECONDS")?;
+        let configured_acr = optional_env("DEPLOYER_STEP_UP_ACR")?;
+        let step_up_ttl = step_up_ttl(configured_ttl.as_deref())?;
+        let step_up_acr = step_up_acr(configured_acr.as_deref())?;
         Ok(Self {
             listen: get("DEPLOYER_LISTEN").unwrap_or_else(|| "0.0.0.0:8080".into()),
             infra_dir: get("CLOUD_INFRA_DIR")
@@ -121,6 +164,8 @@ impl Config {
             viewer_groups: list("DEPLOYER_VIEWER_GROUPS", "deployer-viewers"),
             operator_groups: list("DEPLOYER_OPERATOR_GROUPS", "deployer-admins"),
             secure_cookies,
+            step_up_ttl,
+            step_up_acr,
             version: get("DEPLOYER_VERSION").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
         })
     }
@@ -141,6 +186,23 @@ mod tests {
                     .contains("DEPLOYER_RETENTION_DAYS"),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn step_up_configuration_is_bounded_and_explicit() {
+        assert_eq!(step_up_ttl(None), Ok(Duration::from_secs(300)));
+        assert_eq!(step_up_ttl(Some("120")), Ok(Duration::from_secs(120)));
+        for bad in ["", "0", "-1", "3601", "abc", "18446744073709551616"] {
+            assert!(step_up_ttl(Some(bad)).is_err(), "{bad:?}");
+        }
+        assert_eq!(step_up_acr(None), Ok("2".into()));
+        assert_eq!(
+            step_up_acr(Some("deployer-step-up")),
+            Ok("deployer-step-up".into())
+        );
+        for bad in ["", "2 3", "2\n", " 2", &"x".repeat(129)] {
+            assert!(step_up_acr(Some(bad)).is_err(), "{bad:?}");
         }
     }
 

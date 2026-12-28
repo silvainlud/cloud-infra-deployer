@@ -38,8 +38,11 @@ async function runTask<T>(pipeline: string, params: Record<string, unknown> = {}
 }
 
 /** Point d'entrée unique des exécutions : renvoie l'identifiant de la tâche (202). */
-const submitTask = (pipeline: string, params: Record<string, unknown>) =>
-  request<{ id: string }>("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) });
+const submitTask = (pipeline: string, params: Record<string, unknown>, step_up?: string) =>
+  request<{ id: string }>("/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params, ...(step_up ? { step_up } : {}) }) });
+
+export interface StepUpAction { pipeline: string; params: Record<string, unknown>; snapshot: unknown }
+export interface StepUpPreparation extends StepUpAction { id: string; url: string }
 
 /** Types de tâche qui ne font que lire l'état courant : écartés des historiques, ils ne sont pas des actions. */
 export const READ_TASKS = ["applications-lecture", "sauvegardes-lecture", "keycloak-lecture", "cluster-lecture"];
@@ -67,6 +70,11 @@ function syncOpOf(t: TaskItem<SyncOp>): SyncOp {
 
 export const api = {
   me: () => request<Me>("/api/me"),
+  stepUpTestStart: () => request<{ url: string }>("/api/step-up-test", { method: "POST" }),
+  stepUpTestResult: (id: string) => request<{ valide: boolean }>("/api/step-up-test/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }),
+  stepUpStart: (pipeline: string, params: Record<string, unknown>) => request<StepUpPreparation>("/api/step-up", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) }),
+  stepUpAction: (id: string) => request<StepUpAction>(`/api/step-up/${encodeURIComponent(id)}`),
+  taskResult: (id: string) => request<TaskResult>(`/api/tasks/${encodeURIComponent(id)}/result`),
   pipelines: async (): Promise<Pipeline[]> => {
     const r = await request<Pipeline[]>("/api/pipelines");
     if (!Array.isArray(r)) throw new ApiError(502, "Réponse inattendue de /api/pipelines (tableau attendu).");
