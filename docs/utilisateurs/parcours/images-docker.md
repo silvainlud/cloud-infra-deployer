@@ -37,7 +37,7 @@ La clé est le dépôt d'image sans tag (`postgres` = `docker.io/library/postgre
 
 Les tags comptent un à trois composants numériques, avec ou sans `v` (`16`, `16.2`, `v16.2.1`), plus une variante éventuelle (préfixe ou suffixe, par exemple `-alpine`) : seules les versions de la **même variante** sont comparées. Le classement privilégie la précision (trois composants avant deux, etc.), puis la version, puis la forme avec ou sans `v` de la déclaration ; une version moins précise n'est jamais suggérée si une version plus précise de la même série existe. Le tag `latest` est « à jour par convention » : cela ne prouve pas qu'une version immuable soit à jour. Un tag opaque, un digest ou un dépôt piloté par variable n'est pas comparé.
 
-Une version publiée depuis moins que l'âge minimal n'est pas suggérée (état « version trop récente »). Docker Hub et Quay fournissent les dates de publication ; GitHub Container Registry n'en fournit pas en accès anonyme : l'âge est alors signalé comme non vérifiable.
+Une version publiée depuis moins que l'âge minimal n'est pas suggérée (état « version trop récente »). Docker Hub et Quay fournissent les dates de publication ; GitHub Container Registry les fournit par l'API GitHub Packages, avec le jeton `DEPLOYER_GHCR_TOKEN` (le jeton doit avoir la permission `read:packages` et accéder au paquet : un jeton « fine-grained » ne suffit pas, il faut un jeton classique) ; sans date, l'âge est signalé comme non vérifiable.
 
 ## Tags pilotés par une variable
 
@@ -75,4 +75,4 @@ Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY
 
 Les images de **Docker Hub** (`docker.io`, y compris les références sans nom de registre) sont toujours comparées et analysées. `ghcr.io` l'est dès que `DEPLOYER_GHCR_TOKEN` est défini : un jeton GitHub avec le seul droit `read:packages`, en variable secrète de l'application deployer (dans `.env.local` en local). Le même jeton doit être donné au worker Trivy sous le nom `TRIVY_WORKER_GHCR_TOKEN` (le `compose.yaml` local le fait tout seul) ; il n'est utilisé que pour `ghcr.io` et n'apparaît jamais dans les journaux.
 
-Les images des autres registres (`quay.io`, registres privés) et celles de `ghcr.io` sans jeton affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées. GHCR n'expose pas de date de publication des tags : les versions suggérées portent un avertissement d'âge non vérifiable (l'assistant le rappelle sans l'exiger).
+Les images des autres registres (`quay.io`, registres privés) et celles de `ghcr.io` sans jeton affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées. Les dates de publication des tags GHCR viennent de l'API GitHub Packages (jeton classique `read:packages`) ; si elles sont indisponibles, les versions suggérées portent un avertissement d'âge non vérifiable (l'assistant le rappelle sans l'exiger).

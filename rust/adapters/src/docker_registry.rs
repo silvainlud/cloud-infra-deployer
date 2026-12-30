@@ -198,7 +198,7 @@ impl HttpDockerImageRegistry {
         Ok((tags.tags.unwrap_or_default(), following))
     }
 
-    /// Dates de publication des tags les plus récemment publiés. Docker Hub et Quay les exposent ; GHCR non.
+    /// Dates de publication des tags les plus récemment publiés. Docker Hub et Quay les exposent ; ghcr.io via l'API GitHub Packages (jeton).
     async fn publication_dates(
         &self,
         repository: &str,
@@ -271,6 +271,12 @@ impl HttpDockerImageRegistry {
                     }
                 }
             }
+            "ghcr.io" => {
+                let Some(token) = self.ghcr_token.clone() else {
+                    return Err("ghcr.io n'expose pas la date de publication des tags sans jeton GitHub (DEPLOYER_GHCR_TOKEN)".into());
+                };
+                dates = self.github_package_dates(t.path, &token).await?;
+            }
             other => {
                 return Err(format!(
                     "{other} n'expose pas la date de publication des tags en accès anonyme"
@@ -278,6 +284,71 @@ impl HttpDockerImageRegistry {
             }
         }
         Ok(dates)
+    }
+
+    /// Dates de publication des tags d'un paquet ghcr.io d'après l'API GitHub Packages (versions du paquet, les plus récentes
+    /// d'abord). Le jeton (`read:packages`) n'est envoyé qu'à api.github.com. Le propriétaire est une organisation ou un
+    /// utilisateur : les deux sont essayés.
+    async fn github_package_dates(
+        &self,
+        path: &str,
+        token: &str,
+    ) -> Result<HashMap<String, DateTime<Utc>>, String> {
+        let (owner, package) = path
+            .split_once('/')
+            .ok_or_else(|| "dépôt ghcr.io sans propriétaire".to_string())?;
+        let package = package.replace('/', "%2F");
+        let mut last_error = String::new();
+        for kind in ["orgs", "users"] {
+            let mut dates = HashMap::new();
+            let mut found = true;
+            for page in 1..=MAX_DATE_PAGES {
+                let url = Url::parse(&format!(
+                    "https://api.github.com/{kind}/{owner}/packages/container/{package}/versions?per_page=100&page={page}"
+                ))
+                .map_err(|_| "URL GitHub Packages invalide".to_string())?;
+                let response = self
+                    .http
+                    .get(url)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("X-GitHub-Api-Version", "2022-11-28")
+                    .bearer_auth(token)
+                    .send()
+                    .await
+                    .map_err(|e| format!("API GitHub injoignable ({})", e.without_url()))?;
+                let status = response.status();
+                if status == reqwest::StatusCode::NOT_FOUND {
+                    last_error = format!("paquet introuvable côté {kind} (HTTP 404)");
+                    found = false;
+                    break;
+                }
+                if status == reqwest::StatusCode::UNAUTHORIZED
+                    || status == reqwest::StatusCode::FORBIDDEN
+                {
+                    return Err(format!("API GitHub Packages : accès refusé (HTTP {status}) : le jeton doit avoir la permission read:packages et accéder au paquet"));
+                }
+                if !status.is_success() {
+                    return Err(format!("API GitHub Packages : réponse HTTP {status}"));
+                }
+                let versions: Vec<GithubVersion> = read_json(response).await?;
+                let count = versions.len();
+                for version in versions {
+                    let Some(date) = version.created_at else {
+                        continue;
+                    };
+                    for tag in version.metadata.container.tags {
+                        dates.entry(tag).or_insert(date);
+                    }
+                }
+                if count < 100 {
+                    break;
+                }
+            }
+            if found {
+                return Ok(dates);
+            }
+        }
+        Err(last_error)
     }
 
     async fn manifest(
@@ -573,6 +644,25 @@ struct HubTag {
     name: String,
     tag_last_pushed: Option<DateTime<Utc>>,
     last_updated: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+struct GithubVersion {
+    created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    metadata: GithubMetadata,
+}
+
+#[derive(Deserialize, Default)]
+struct GithubMetadata {
+    #[serde(default)]
+    container: GithubContainer,
+}
+
+#[derive(Deserialize, Default)]
+struct GithubContainer {
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 #[derive(Deserialize)]
