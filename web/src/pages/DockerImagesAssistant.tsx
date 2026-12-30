@@ -103,8 +103,8 @@ export default function DockerImagesAssistant() {
           {wizard.error && <div role="alert" className="alert alert-error text-sm">{wizard.error.message}</div>}
           <div className="space-y-4">
             {groups.map(([stack, list]) => (
-              <section key={stack} className="rounded-box border border-base-300 bg-base-100 overflow-hidden">
-                <header className="px-4 py-2 bg-base-200/50 border-b border-base-300 font-semibold">{stack}</header>
+              <section key={stack} className="rounded-box border border-base-300 bg-base-100">
+                <header className="rounded-t-box px-4 py-2 bg-base-200/50 border-b border-base-300 font-semibold">{stack}</header>
                 <div className="divide-y divide-base-300">{list.map((e) => <EntryCard key={e.id} entry={e} choice={choice[e.id]} onPick={(tag) => pick(e.id, tag)} />)}</div>
               </section>
             ))}

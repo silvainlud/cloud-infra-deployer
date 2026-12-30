@@ -6,7 +6,7 @@ import { api, ApiError } from "../api";
 import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
 import type { DockerImage, DockerImageInventory } from "../types";
-import { ageFr, EtatBadge, idPath, ImageLogo, imageLogo, POLITIQUE, ScanChips, SOURCE_AGE, STATUT, StatutImage } from "./dockerImagesShared";
+import { ageFr, idPath, ImageLogo, imageLogo, POLITIQUE, ScanChips, SOURCE_AGE, STATUT, StatutCompact } from "./dockerImagesShared";
 
 /** Ligne d'une image dans sa stack : logo, référence, versions, état, analyses. Tout est cliquable vers la page de détail. */
 function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerImage; operator: boolean; onRefresh: () => void; refreshing: boolean }) {
@@ -47,11 +47,8 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
         <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
         {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
       </div>
-      <div className="w-56 shrink-0 flex items-center justify-end gap-2" data-testid="colonne-etat">
-        <div className="text-right space-y-0.5">
-          <StatutImage status={image.status} />
-          <div><EtatBadge state={image.versions.state} /></div>
-        </div>
+      <div className="w-24 shrink-0 flex items-center justify-end gap-1" data-testid="colonne-etat">
+        <StatutCompact status={image.status} state={image.versions.state} />
         <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
       </div>
     </div>
@@ -64,8 +61,8 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
   const [server, ...rest] = stack.split("/");
   const logos = [...new Set(images.map(imageLogo).filter((l): l is string => !!l))];
   return (
-    <section className="rounded-box border border-base-300 bg-base-100 overflow-hidden" data-testid="stack-images">
-      <header className="flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
+    <section className="rounded-box border border-base-300 bg-base-100" data-testid="stack-images">
+      <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
         <div className="flex items-center -space-x-1.5" aria-hidden>
           {logos.slice(0, 4).map((l) => <span key={l} className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><img src={l} alt="" className="w-5 h-5 object-contain" /></span>)}
           {!logos.length && <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><PackageOpen size={16} className="text-base-content/50" /></span>}

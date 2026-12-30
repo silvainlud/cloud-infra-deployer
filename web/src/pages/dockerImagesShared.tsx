@@ -1,5 +1,6 @@
 // Éléments communs à la liste des images Docker et à la page de détail : états, âges, logo selon l'image, résumé des analyses.
 import { AlertTriangle, Check, CircleHelp, Clock3, Hourglass, Package, ShieldAlert, ShieldCheck } from "lucide-react";
+import Avertissements from "../components/Avertissements";
 import { logoFor } from "../diagram/logos";
 import type { DockerImage, DockerImageUpdateStatus, ScanSlot, TreatmentState, VulnSeverity } from "../types";
 
@@ -62,6 +63,13 @@ export function StatutImage({ status }: { status: DockerImageUpdateStatus }) {
   const s = STATUT[status];
   const Icon = s.icon;
   return <span className={`inline-flex items-center gap-1.5 text-sm ${s.tone}`}><Icon size={15} className="shrink-0" />{s.label}</span>;
+}
+
+/** Statut compact (liste) : pictogramme coloré, le libellé et l'état de la recherche sont dans l'infobulle. */
+export function StatutCompact({ status, state }: { status: DockerImageUpdateStatus; state: TreatmentState }) {
+  const s = STATUT[status];
+  const ton = s.tone.includes("success") ? "success" : s.tone.includes("error") ? "error" : s.tone.includes("warning") ? "warning" : s.tone.includes("info") ? "info" : "neutre";
+  return <Avertissements messages={[`Recherche de versions : ${ETAT[state]}`]} titre={s.label} icon={s.icon} ton={ton} aligne="droite" testId="statut-image" />;
 }
 
 /** Résumé compact d'une analyse : état puis comptes par gravité. */

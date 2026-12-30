@@ -11,8 +11,8 @@ import { ageFr, dateFr, EtatBadge, GRAVITE, GRAVITE_LABEL, ImageLogo, POLITIQUE,
 
 function Bloc({ titre, icon: Icon, children, testId }: { titre: string; icon: typeof Tag; children: React.ReactNode; testId?: string }) {
   return (
-    <section className="rounded-box border border-base-300 bg-base-100 overflow-hidden" data-testid={testId}>
-      <h2 className="flex items-center gap-2 px-4 py-2.5 bg-base-200/50 border-b border-base-300 font-semibold"><Icon size={16} className="text-base-content/60" />{titre}</h2>
+    <section className="rounded-box border border-base-300 bg-base-100" data-testid={testId}>
+      <h2 className="rounded-t-box flex items-center gap-2 px-4 py-2.5 bg-base-200/50 border-b border-base-300 font-semibold"><Icon size={16} className="text-base-content/60" />{titre}</h2>
       <div className="p-4 space-y-2">{children}</div>
     </section>
   );
@@ -136,7 +136,7 @@ export default function DockerImageDetail() {
             visuel={<div className="grid place-items-center size-16 shrink-0 rounded-2xl bg-base-100 shadow-sm border border-base-300"><ImageLogo image={e} size={44} /></div>}
             titre={e.service}
             sousTitre={<>{e.stack}{d.resource.server && <> · serveur {d.resource.server}</>}<br /><code className="text-xs break-all">{e.reference}</code></>}
-            actions={<><Avertissements messages={e.warnings.map((w) => w.message)} /><StatutImage status={e.status} /><button className="btn btn-sm btn-outline gap-1" onClick={() => void detail.reload()}><RefreshCw size={14} /> Relire</button></>}
+            actions={<><Avertissements aligne="droite" messages={e.warnings.map((w) => w.message)} /><StatutImage status={e.status} /><button className="btn btn-sm btn-outline gap-1" onClick={() => void detail.reload()}><RefreshCw size={14} /> Relire</button></>}
           />
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="tuiles-image">
