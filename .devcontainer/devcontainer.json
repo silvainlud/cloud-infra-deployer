@@ -3,9 +3,11 @@
   "image": "mcr.microsoft.com/devcontainers/go:1-1.23-bookworm",
   "features": {
     "ghcr.io/devcontainers/features/rust:1": { "profile": "default", "components": "clippy,rustfmt" },
-    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": true, "dockerDashComposeVersion": "v2" }
   },
   "runArgs": ["--dns=100.100.100.100", "--dns=192.168.1.1"],
+  "//": "docker-in-docker : `make dev` (compose.yaml : Redis + worker Trivy) tourne dans le conteneur, donc 127.0.0.1:6379 et 127.0.0.1:8090 sont joignables par le deployer. Le feature demande le mode privilégié (ajouté automatiquement).",
   "containerEnv": {
     "DEPLOYER_AUTH_DEV": "1",
     "DEPLOYER_LISTEN": "0.0.0.0:8080",
