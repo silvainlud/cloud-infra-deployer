@@ -35,11 +35,14 @@ interface Props {
   /** Hors du shell (pas de menu ni de routeur) : carte centrée au lieu du hero. */
   plein?: boolean;
   testId?: string;
+  /** Remplace le titre et le message du genre (ex. « Exécution introuvable »). */
+  titre?: string;
+  message?: string;
   children?: ReactNode;
 }
 
-export function PageErreur({ genre, detail, onReessayer, plein, testId, children }: Props) {
-  const g = GENRES[genre];
+export function PageErreur({ genre, detail, onReessayer, plein, testId, titre, message, children }: Props) {
+  const g = { ...GENRES[genre], ...(titre && { titre }), ...(message && { message }) };
   const Icone = g.icone;
   const actions = (
     <div className="flex flex-wrap justify-center gap-2">

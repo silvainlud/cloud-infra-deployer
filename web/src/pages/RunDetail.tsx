@@ -1,5 +1,6 @@
 import { Activity, CornerLeftUp, GitFork, ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
 import { PageHero } from "../components/PageHero";
+import { genreDe, PageErreur } from "../components/PageErreur";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -213,7 +214,15 @@ export default function RunDetail({ me }: { me: Me }) {
     return () => clearInterval(t);
   }, [running]);
   const views = useMemo(() => (r ? stepViews(r, running ? now : 0) : []), [r, running, now]);
-  if (run.error) return <div role="alert" className="alert alert-error">{run.error.message}</div>;
+  if (run.error) {
+    const genre = genreDe(run.error);
+    return (
+      <PageErreur genre={genre} testId="run-introuvable" detail={`${id} : ${run.error.message}`} onReessayer={genre === "introuvable" ? undefined : run.reload}
+        {...(genre === "introuvable" && { titre: "Exécution introuvable", message: "Aucune exécution ne porte cet identifiant. Elle a peut-être été purgée, ou le lien est incomplet." })}>
+        <Link className="btn btn-sm" to="/executions"><ListTree size={14} /> Voir les exécutions</Link>
+      </PageErreur>
+    );
+  }
   if (!r) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-6">

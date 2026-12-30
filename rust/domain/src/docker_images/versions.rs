@@ -129,6 +129,20 @@ fn scan_version(rest: &str) -> Option<(bool, Vec<u64>, &str)> {
     Some((has_v, parts, &body[index..]))
 }
 
+/// Préfixes des tags qui désignent une révision de code (empreinte de commit) et non une version.
+fn is_revision_prefix(prefix: &str) -> bool {
+    let name = prefix
+        .trim_end_matches(is_separator)
+        .rsplit(is_separator)
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "sha" | "sha1" | "sha256" | "git" | "commit" | "rev" | "revision" | "build"
+    )
+}
+
 /// Analyse un tag numérique d'un à trois composants ; `None` pour tout autre tag (non comparable).
 pub fn parse_tag(raw: &str) -> Option<TagVersion> {
     let mut starts = vec![0];
@@ -143,6 +157,10 @@ pub fn parse_tag(raw: &str) -> Option<TagVersion> {
         };
         if !(suffix.is_empty() || suffix.starts_with(['-', '_', '+'])) || suffix.len() == 1 {
             continue;
+        }
+        // Un identifiant de commit (`sha-7598620`, `git-…`) contient des chiffres mais n'est pas une version : jamais comparé.
+        if is_revision_prefix(&raw[..start]) {
+            return None;
         }
         return Some(TagVersion {
             raw: raw.to_string(),
@@ -726,6 +744,19 @@ mod tests {
         assert!(postgres.policy_unverifiable);
         assert_eq!(postgres.suggested.unwrap().tag, "17.2");
         assert!(!select("latest", DockerImageUpdatePolicy::Major, &registry).policy_unverifiable);
+    }
+
+    #[test]
+    fn une_empreinte_de_commit_n_est_pas_une_version() {
+        assert!(parse_tag("sha-7598620").is_none());
+        assert!(parse_tag("sha256-0367246").is_none());
+        assert!(parse_tag("main-sha-7598620").is_none());
+        let result = select(
+            "latest",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["sha-7598620", "sha-0367246", "latest"]),
+        );
+        assert!(result.suggested.is_none(), "{result:?}");
     }
 
     #[test]
