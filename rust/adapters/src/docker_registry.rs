@@ -733,10 +733,38 @@ impl DockerImageRegistry for HttpDockerImageRegistry {
             .acquire()
             .await
             .map_err(|_| "lecture des registres arrêtée".to_string())?;
-        let names = self.get_tags(repository).await?;
-        let (dates, dates_unavailable) = match self.publication_dates(repository).await {
-            Ok(dates) => (dates, None),
-            Err(error) => (HashMap::new(), Some(error)),
+        // Dépôts énormes (plus de 60 000 tags) : la liste du registre est alphabétique et inutilisable. ghcr.io (avec jeton) et Docker Hub
+        // savent classer par date de publication : seuls les tags les plus récemment publiés sont alors lus.
+        let by_date = |dates: HashMap<String, DateTime<Utc>>| {
+            let names: Vec<String> = dates.keys().cloned().collect();
+            (names, dates, None)
+        };
+        let ghcr = repository.starts_with("ghcr.io/") && self.ghcr_token.is_some();
+        let (names, dates, dates_unavailable) = {
+            let mut recent = None;
+            if ghcr {
+                if let Ok(dates) = self.publication_dates(repository).await {
+                    if !dates.is_empty() {
+                        recent = Some(by_date(dates));
+                    }
+                }
+            }
+            match recent {
+                Some(found) => found,
+                None => match self.get_tags(repository).await {
+                    Ok(names) => match self.publication_dates(repository).await {
+                        Ok(dates) => (names, dates, None),
+                        Err(error) => (names, HashMap::new(), Some(error)),
+                    },
+                    Err(error) if error.contains("trop de tags") => {
+                        match self.publication_dates(repository).await {
+                            Ok(dates) if !dates.is_empty() => by_date(dates),
+                            _ => return Err(error),
+                        }
+                    }
+                    Err(error) => return Err(error),
+                },
+            }
         };
         let tags = names
             .into_iter()
