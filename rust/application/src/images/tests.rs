@@ -279,7 +279,7 @@ async fn avant_tout_traitement_chaque_entree_est_en_attente_sans_appel_reseau() 
 async fn les_resultats_arrivent_entree_par_entree_et_une_erreur_n_en_bloque_pas_une_autre() {
     let f = fixture(vec![
         decl("a", "pg", "postgres:16.2"),
-        decl("b", "x", "ghcr.io/o/broken:1.0.0"),
+        decl("b", "x", "docker.io/o/broken:1.0.0"),
     ]);
     f.registry.set_tags(
         "docker.io/library/postgres",
@@ -432,14 +432,34 @@ async fn un_cache_indisponible_n_est_jamais_presente_comme_un_resultat_valide() 
 }
 
 #[tokio::test]
+async fn les_registres_autres_que_docker_hub_sont_exclus() {
+    let f = fixture(vec![
+        decl("a", "hub", "docker.io/o/app:1.0.0"),
+        decl("a", "ghcr", "ghcr.io/o/app:1.0.0"),
+    ]);
+    f.registry
+        .set_tags("docker.io/o/app", &[("1.0.0", 20), ("1.1.0", 20)]);
+    run_all(&f, None).await;
+    let view = f.service.view().await.unwrap();
+    let excluded = entry(&view, "a/ghcr");
+    assert_eq!(excluded.status, ImageUpdateStatus::RegistryExcluded);
+    assert!(excluded.warnings.iter().any(|w| w.code == "registre_exclu"));
+    assert!(excluded.versions.result.is_none());
+    assert_eq!(
+        entry(&view, "a/hub").status,
+        ImageUpdateStatus::UpdateAvailable
+    );
+}
+
+#[tokio::test]
 async fn latest_est_a_jour_par_convention_avec_avertissement_et_suggestion_numerique() {
     let f = fixture(vec![
-        decl("a", "plain", "ghcr.io/o/app:latest"),
-        decl("a", "alp", "ghcr.io/o/app:alpine-latest"),
-        decl("a", "arch", "ghcr.io/o/app:latest-amd64"),
+        decl("a", "plain", "docker.io/o/app:latest"),
+        decl("a", "alp", "docker.io/o/app:alpine-latest"),
+        decl("a", "arch", "docker.io/o/app:latest-amd64"),
     ]);
     f.registry.set_tags(
-        "ghcr.io/o/app",
+        "docker.io/o/app",
         &[
             ("1.4.0", 20),
             ("alpine-1.5.2", 20),
@@ -644,10 +664,10 @@ async fn variable_geree_par_le_deployer_sinon_valeur_coolify_sinon_ignoree() {
     let f = fixture(vec![decl(
         "project/app",
         "web",
-        "ghcr.io/o/app:${TAG_VERSION_APP}",
+        "docker.io/o/app:${TAG_VERSION_APP}",
     )]);
     f.registry
-        .set_tags("ghcr.io/o/app", &[("1.2.3", 40), ("1.3.0", 20)]);
+        .set_tags("docker.io/o/app", &[("1.2.3", 40), ("1.3.0", 20)]);
     // 1. une application du deployer, sans ambiguïté
     *f.vars.managed.lock().unwrap() = vec!["app".into()];
     *f.vars.managed_value.lock().unwrap() = Some(VariableLookup::Value("1.2.3".into()));
@@ -818,13 +838,13 @@ mod wizard {
         }
     }
 
-    const COMPOSE: &str = "# stack\nservices:\n  pg:\n    image: postgres:16  # base\n    restart: always\n  app:\n    image: ghcr.io/o/app:1.2.3\n";
+    const COMPOSE: &str = "# stack\nservices:\n  pg:\n    image: postgres:16  # base\n    restart: always\n  app:\n    image: docker.io/o/app:1.2.3\n";
 
     async fn setup() -> (Fixture, Arc<Publisher>, Arc<Files>) {
         let mut f = fixture(vec![
             decl("a", "pg", "postgres:16"),
-            decl("a", "app", "ghcr.io/o/app:1.2.3"),
-            decl("a", "var", "ghcr.io/o/x:${V}"),
+            decl("a", "app", "docker.io/o/app:1.2.3"),
+            decl("a", "var", "docker.io/o/x:${V}"),
         ]);
         let files = Arc::new(Files(Mutex::new(HashMap::from([(
             "src/a/compose.yaml".to_string(),
@@ -850,7 +870,7 @@ mod wizard {
                 ("17", 10),
             ],
         );
-        f.registry.set_tags("ghcr.io/o/app", &[("1.2.3", 90)]);
+        f.registry.set_tags("docker.io/o/app", &[("1.2.3", 90)]);
         f.service.prepare(None).await.unwrap();
         (f, publisher, files)
     }

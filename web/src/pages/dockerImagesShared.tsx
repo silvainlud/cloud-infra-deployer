@@ -11,6 +11,7 @@ export const STATUT: Record<DockerImageUpdateStatus, { label: string; tone: stri
   age_blocked: { label: "Version trop récente", tone: "text-warning", icon: Clock3 },
   policy_blocked: { label: "Bloquée par la règle", tone: "text-warning", icon: ShieldAlert },
   policy_disabled: { label: "Vérification désactivée", tone: "text-base-content/60", icon: CircleHelp },
+  registry_excluded: { label: "Registre exclu", tone: "text-base-content/60", icon: CircleHelp },
   not_comparable: { label: "Non comparable", tone: "text-base-content/60", icon: CircleHelp },
   variable_unresolved: { label: "Variable non résolue", tone: "text-warning", icon: CircleHelp },
   registry_unavailable: { label: "Registre indisponible", tone: "text-error", icon: AlertTriangle },

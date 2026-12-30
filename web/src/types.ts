@@ -60,7 +60,7 @@ export interface DiagramView {
 }
 
 export type DockerImageUpdatePolicy = "major" | "minor" | "patch" | "none";
-export type DockerImageUpdateStatus = "pending" | "update_available" | "up_to_date" | "policy_blocked" | "policy_disabled" | "not_comparable" | "registry_unavailable" | "latest_by_convention" | "age_blocked" | "variable_unresolved";
+export type DockerImageUpdateStatus = "pending" | "update_available" | "up_to_date" | "policy_blocked" | "policy_disabled" | "registry_excluded" | "not_comparable" | "registry_unavailable" | "latest_by_convention" | "age_blocked" | "variable_unresolved";
 export type TreatmentState = "pending" | "running" | "available" | "stale" | "error";
 export interface Treatment<T> { state: TreatmentState; result: T | null; computed_at: string | null; error: { message: string; at: string } | null }
 export type Eligibility = { state: "eligible" } | { state: "policy_blocked" } | { state: "too_recent"; eligible_at: string } | { state: "age_unknown" };

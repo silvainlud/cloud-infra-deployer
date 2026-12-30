@@ -144,6 +144,12 @@ pub fn tag_variable(expression: &str) -> Option<(String, Option<String>)> {
     valid_name(name).then(|| (name.to_string(), None))
 }
 
+/// Registres consultés pour l'instant : Docker Hub seulement. GHCR, Quay et les registres privés demandent un jeton
+/// ou une configuration dédiée ; les images concernées sont exclues de la recherche de versions et de l'analyse.
+pub fn is_registry_supported(repository: &str) -> bool {
+    repository.starts_with("docker.io/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

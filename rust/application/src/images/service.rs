@@ -7,7 +7,7 @@ use super::ports::{DockerImageRegistry, ImageCache, ImageScanner, ImageVariables
 use crate::ports::{Clock, InfraRepo};
 use crate::AppError;
 use chrono::{DateTime, Duration, Utc};
-use deployer_domain::docker_images::references::tag_variable;
+use deployer_domain::docker_images::references::{is_registry_supported, tag_variable};
 use deployer_domain::docker_images::scan::{SbomOutcome, ScanReport, ScanTarget};
 use deployer_domain::docker_images::versions::{
     classify_tag, select_version, DeclaredTag, Eligibility, Selection, SelectionInput,
@@ -121,6 +121,7 @@ impl Drop for RunningGuard<'_> {
 /// Politique de recherche de versions applicable à une entrée.
 fn needs_versions(declaration: &DockerImageDeclaration, effective_tag: Option<&str>) -> bool {
     declaration.update_policy != DockerImageUpdatePolicy::None
+        && is_registry_supported(&declaration.repository)
         && declaration.digest.is_none()
         && !declaration.repository.contains('$')
         && effective_tag.is_some_and(|tag| !matches!(classify_tag(tag), DeclaredTag::Opaque))
@@ -284,7 +285,9 @@ impl ImagesService {
             if entry.status != ImageUpdateStatus::PolicyDisabled
                 && !matches!(
                     entry.status,
-                    ImageUpdateStatus::NotComparable | ImageUpdateStatus::VariableUnresolved
+                    ImageUpdateStatus::NotComparable
+                        | ImageUpdateStatus::VariableUnresolved
+                        | ImageUpdateStatus::RegistryExcluded
                 )
                 && stale(
                     entry.versions.state,
@@ -552,6 +555,13 @@ impl ImagesService {
             _ if declaration.update_policy == DockerImageUpdatePolicy::None => {
                 ImageUpdateStatus::PolicyDisabled
             }
+            _ if !is_registry_supported(&declaration.repository) => {
+                warnings.push(Warning::new(
+                    "registre_exclu",
+                    "Registre autre que Docker Hub : exclu pour l'instant (un jeton ou une configuration dédiée sera nécessaire).",
+                ));
+                ImageUpdateStatus::RegistryExcluded
+            }
             _ if !searching => ImageUpdateStatus::NotComparable,
             _ => {
                 let latest = kind == ReferenceKind::Latest
@@ -695,6 +705,8 @@ impl ImagesService {
             .unwrap_or_else(|| declaration.reference.clone());
         let unavailable = if !declaration.scan {
             Some("scan désactivé pour cette image (scan: false)".to_string())
+        } else if !is_registry_supported(&declaration.repository) {
+            Some("registre autre que Docker Hub : exclu pour l'instant".to_string())
         } else if self.scanner.is_none() {
             Some("worker Trivy non configuré".to_string())
         } else {
@@ -1028,7 +1040,11 @@ impl ImagesService {
         let mut wanted: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for declaration in &declarations {
             let id = format!("{}/{}", declaration.stack, declaration.service);
-            if !declaration.scan || self.scanner.is_none() || declaration.repository.contains('$') {
+            if !declaration.scan
+                || self.scanner.is_none()
+                || declaration.repository.contains('$')
+                || !is_registry_supported(&declaration.repository)
+            {
                 continue;
             }
             let current = match &declaration.digest {

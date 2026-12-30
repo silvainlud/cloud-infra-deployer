@@ -28,6 +28,8 @@ pub enum ImageUpdateStatus {
     UpToDate,
     PolicyBlocked,
     PolicyDisabled,
+    /// Registre autre que Docker Hub : exclu tant qu'aucun jeton ou configuration n'est prévu pour lui.
+    RegistryExcluded,
     NotComparable,
     RegistryUnavailable,
     /// `latest` : à jour par convention, sans preuve qu'une version immuable soit à jour.

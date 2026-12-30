@@ -70,3 +70,7 @@ Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY
 ## Redis et worker Trivy en local
 
 `make dev` démarre Redis et le worker Trivy (`compose.yaml`, ports publiés sur `127.0.0.1` seulement) ; `make undev` les arrête. Les variables correspondantes sont en commentaire dans `.env.local.example` (`DEPLOYER_REDIS_URL=redis://127.0.0.1:6379`, `DEPLOYER_TRIVY_WORKER_URL=http://127.0.0.1:8090` et le jeton de développement). En production, le workflow de release publie l'image du worker sous `ghcr.io/<propriétaire>/trivy-worker` (mêmes tags que les autres images, sans redéploiement automatique).
+
+## Registres pris en charge
+
+Pour l'instant, seules les images de **Docker Hub** (`docker.io`, y compris les références sans nom de registre) sont comparées et analysées. Les images d'un autre registre (`ghcr.io`, `quay.io`, registres privés) affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées par Trivy. Chacun demandera un jeton ou une configuration dédiée (pour `ghcr.io`, le jeton GitHub du deployer pourra servir), à ajouter plus tard.
