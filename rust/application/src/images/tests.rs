@@ -432,6 +432,19 @@ async fn un_cache_indisponible_n_est_jamais_presente_comme_un_resultat_valide() 
 }
 
 #[tokio::test]
+async fn une_entree_sans_traitement_possible_ne_laisse_pas_l_inventaire_en_cours() {
+    let f = fixture(vec![
+        decl("a", "excluded", "ghcr.io/o/app:1.0.0"),
+        decl("a", "variable", "docker.io/o/app:${TAG}"),
+    ]);
+    let view = f.service.view().await.unwrap();
+    assert!(
+        !view.busy,
+        "rien à attendre : ni recherche ni analyse possibles"
+    );
+}
+
+#[tokio::test]
 async fn les_registres_autres_que_docker_hub_sont_exclus() {
     let f = fixture(vec![
         decl("a", "hub", "docker.io/o/app:1.0.0"),

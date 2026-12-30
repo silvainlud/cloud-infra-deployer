@@ -244,20 +244,31 @@ impl ImagesService {
         for declaration in &declarations {
             images.push(self.entry_view(declaration, now, cache.available).await);
         }
+        let working = |state: &TreatmentState| {
+            matches!(state, TreatmentState::Pending | TreatmentState::Running)
+        };
         let busy = images.iter().any(|image| {
-            let slots = [Some(&image.scan_current), image.scan_suggested.as_ref()];
-            matches!(
-                image.versions.state,
-                TreatmentState::Pending | TreatmentState::Running
-            ) && image.status != ImageUpdateStatus::PolicyDisabled
-                || slots.into_iter().flatten().any(|slot| {
+            // Seules les entrées dont la recherche de versions a lieu d'être attendent un résultat : une entrée non comparable,
+            // exclue ou à variable non résolue garde un état « en attente » sans qu'aucun traitement ne la concerne.
+            let searched = !matches!(
+                image.status,
+                ImageUpdateStatus::PolicyDisabled
+                    | ImageUpdateStatus::NotComparable
+                    | ImageUpdateStatus::VariableUnresolved
+                    | ImageUpdateStatus::RegistryExcluded
+            );
+            // Analyse : tant que l'identification n'a pas échoué (sinon le rapport reste « en attente » pour toujours).
+            let scanning = [Some(&image.scan_current), image.scan_suggested.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|slot| {
                     slot.enabled
                         && slot.unavailable_reason.is_none()
-                        && (matches!(
-                            slot.report.state,
-                            TreatmentState::Pending | TreatmentState::Running
-                        ) || slot.identification.state == TreatmentState::Running)
-                })
+                        && slot.identification.state != TreatmentState::Error
+                        && (working(&slot.identification.state)
+                            || (slot.image.is_some() && working(&slot.report.state)))
+                });
+            (searched && working(&image.versions.state)) || scanning
         }) && cache.available;
         Ok(ImageInventoryView {
             generated_at: now,
