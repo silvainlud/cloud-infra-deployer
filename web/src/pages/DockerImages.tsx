@@ -71,7 +71,6 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
           <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>
           {rest.length > 0 && <div className="text-xs text-base-content/60">serveur {server}</div>}
         </div>
-        <span className="badge badge-outline badge-sm">{images.length} image{images.length > 1 ? "s" : ""}</span>
         {updates > 0 && <span className="badge badge-info badge-sm">{updates} mise{updates > 1 ? "s" : ""} à jour</span>}
       </header>
       <div className="divide-y divide-base-300">
