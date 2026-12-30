@@ -43,9 +43,44 @@ Le choix retenu est d'inscrire l'OTP ou l'authentificateur WebAuthn séparément
 
 L'utilisateur peut gérer ses facteurs dans la console de compte Keycloak, si la politique du realm l'autorise. Après inscription, une **nouvelle demande protégée** de niveau 2 doit être lancée : l'application doit vérifier son jeton et le même sujet, puis appliquer les contrôles de session, d'intention et d'usage unique avant toute action. Elle doit refuser en cas d'échec ou d'annulation.
 
-L'erreur générique observée lors du pilote ne permet pas de déduire avec certitude qu'un facteur manque : ne pas afficher ce diagnostic comme un fait, ni démarrer silencieusement une inscription pour toute erreur. Une option explicite permettant de gérer ses facteurs peut être proposée sans attribuer de cause. L'inscription du premier facteur est une opération sensible : définir avec l'administrateur Keycloak les exigences d'identité, de réauthentification, d'enrôlement et de récupération. Une nouvelle validation avec un facteur nouvellement inscrit ne corrige pas à elle seule une prise de contrôle de la session utilisée pour l'inscrire.
+L'erreur générique observée lors du pilote ne permet pas de déduire avec certitude qu'un facteur manque : ne pas afficher ce diagnostic comme un fait, ni démarrer silencieusement une inscription pour toute erreur. Une option explicite permettant de gérer ses facteurs peut être proposée sans attribuer de cause. L'inscription du premier facteur est une opération sensible : définir avec l'administrateur Keycloak les exigences d'identité, de réauthentification, d'enrôlement et de récupération. Une nouvelle validation avec un facteur nouvellement inscrit ne corrige pas à elle seule une prise de contrôle de la session utilisée pour l'inscrire. Les exigences d'enrôlement sont décrites dans la sous-section suivante, qui est obligatoire avant production.
 
 Avant déploiement, vérifier séparément OTP et WebAuthn, absence de facteur, annulation et erreur d'inscription, changement de compte, expiration, redemande effective du facteur après inscription, refus de réutilisation et comportement de `Restrict`. Les politiques d'inscription et de réauthentification doivent être validées sur le client et le realm pilotes sans modifier le flux partagé.
+
+#### Verrouiller l'enrôlement du second facteur (obligatoire avant production)
+
+**Faille à fermer.** Un compte qui n'a prouvé que le niveau 1 (connexion fédérée) ne doit jamais pouvoir enregistrer lui-même son OTP ou son authentificateur WebAuthn. Sinon, il s'inscrit un facteur sous son seul contrôle, puis le valide au niveau 2 et obtient `acr=2` : le second facteur ne prouve plus rien. Cette porte existe tant que les actions requises d'enrôlement sont activées dans le realm, par deux chemins :
+
+1. **dans le flux** : si un authentificateur du niveau 2 est exécuté pour un utilisateur sans facteur et qu'aucune branche toujours exécutable ne passe avant lui, Keycloak peut ajouter l'action requise d'enrôlement et laisser la connexion se poursuivre ;
+2. **hors flux** : toute demande d'autorisation portant `kc_action=CONFIGURE_TOTP` (ou l'action WebAuthn), envoyée à n'importe quel client du realm, y compris la console de compte, déclenche l'enrôlement après la seule authentification initiale. Les contrôles faits dans le sous-flux de niveau 2 ne s'appliquent pas à ce chemin.
+
+Le flux de niveau 2 ne peut donc pas, à lui seul, fermer la porte : le contrôle doit se trouver dans le realm. Principe retenu : **l'enrôlement n'est possible qu'à la suite d'une décision de l'administrateur Keycloak, hors de la session du compte concerné** ; cette décision est la preuve préexistante.
+
+Réglages à appliquer sur le realm de préproduction, puis de production après validation :
+
+1. **Authentication → Required actions** : désactiver (*Enabled* à *Off*) et retirer de *Set as default action* : **Configure OTP**, **WebAuthn Register**, **WebAuthn Register Passwordless** et, si le flux local est conservé, **Recovery Authentication Codes**. Aucune de ces actions ne doit rester activable par l'utilisateur ou par un paramètre `kc_action`. Un authentificateur de niveau 2 qui voudrait déclencher un enrôlement échoue alors au lieu de réussir : le comportement attendu est un refus, à vérifier.
+2. **Flux de niveau 2** : conserver l'alternative toujours exécutable `Deny access` dans le choix du facteur (§4.3), afin que l'absence de facteur aboutisse à un refus explicite. Cette branche est une seconde barrière ; le point 1 est la barrière principale. Ne pas la retirer parce que le point 1 est en place.
+3. **Console de compte** : pour les comptes ordinaires, retirer le rôle `manage-account` des rôles par défaut du realm, ou restreindre la console de compte par la politique de clients du realm, afin que « Signing in » ne propose pas d'ajouter un facteur. Cette mesure complète le point 1 mais ne le remplace pas : `kc_action` fonctionne sans cette page.
+4. **Procédure d'enrôlement par l'administrateur** (fenêtre courte, une personne à la fois) :
+   1. identifier la personne par un moyen indépendant de sa session (en personne ou par un canal déjà fiable) ;
+   2. activer l'action requise voulue (OTP ou WebAuthn) dans **Authentication → Required actions**, ou l'attribuer au seul compte concerné si la console le permet pour une action activée ;
+   3. la personne se connecte et enregistre son facteur ; vérifier qu'il apparaît dans ses identifiants ;
+   4. **désactiver de nouveau l'action requise immédiatement** ; consigner l'enrôlement (qui, quand, quel facteur) sans aucun secret ni QR code.
+
+   Même règle pour le remplacement d'un facteur perdu : décision de l'administrateur, jamais auto-service avec la seule connexion fédérée.
+5. **Événements** : activer les événements de realm `UPDATE_TOTP`, `REMOVE_TOTP`, `UPDATE_CREDENTIAL`, `REMOVE_CREDENTIAL` et `CUSTOM_REQUIRED_ACTION` (ajout de facteur) et les relire. Tout enrôlement hors fenêtre administrateur est un incident.
+
+Limites : le contrôle repose sur la discipline de la fenêtre d'enrôlement et sur l'administrateur ; il n'existe pas ici de mécanisme natif « enrôlement seulement avec un niveau déjà prouvé ». Si les enrôlements deviennent fréquents, étudier une action requise personnalisée qui exige un jeton d'invitation émis par l'administrateur, plutôt que d'ouvrir l'enrôlement en libre-service.
+
+Tests à passer sur le client pilote, avec un compte **sans** facteur et le seul niveau 1 :
+
+- lancer le diagnostic : le niveau 2 est refusé, **aucun écran d'enrôlement n'est proposé** et aucun facteur n'est créé ;
+- ouvrir directement l'URL d'autorisation du client pilote avec `kc_action=CONFIGURE_TOTP`, puis `kc_action=webauthn-register` : refus ou action ignorée, aucun facteur créé ;
+- même essai depuis la console de compte (client `account-console`) ;
+- relever dans les identifiants du compte qu'aucun facteur n'existe après chaque essai ;
+- fenêtre d'enrôlement : un compte enrôlé par l'administrateur obtient `acr=2` avec son facteur, puis les trois essais précédents échouent de nouveau une fois l'action requise redésactivée.
+
+Si un seul de ces essais crée un facteur ou aboutit à `acr=2`, arrêter : la porte est ouverte. Le comportement exact de Keycloak 26.8.2 face à une action requise désactivée n'est pas vérifié par ce dépôt ; c'est ce test qui fait foi, pas ce paragraphe.
 
 #### Condition « user configured »
 
@@ -297,7 +332,8 @@ Une fois le parcours implémenté et un flux pilote défini :
 2. Vérifier que les détails de l'action sont affichés, puis que deux actions distinctes demandent chacune un nouveau facteur, même avec le SSO actif.
 3. Tester OTP seul, WebAuthn seul, les deux facteurs et aucun facteur. L'annulation, l'échec, l'absence de facteur ou un niveau `acr` insuffisant doivent refuser l'action.
 4. Tester une autre identité ou session, une intention expirée ou rejouée, un changement de cible ou de plan, ainsi que deux soumissions simultanées : aucune validation ne doit permettre une action différente ni deux admissions.
-5. Tester une panne Keycloak, une perte de réponse réseau et une déconnexion. Contrôler les événements et l'audit sans consigner de secrets ou de jetons.
+5. Tester l'enrôlement : un compte sans facteur et au seul niveau 1 ne doit pouvoir créer ni OTP ni WebAuthn, ni dans le flux, ni par `kc_action`, ni par la console de compte (voir « Verrouiller l'enrôlement du second facteur »).
+6. Tester une panne Keycloak, une perte de réponse réseau et une déconnexion. Contrôler les événements et l'audit sans consigner de secrets ou de jetons.
 
 ## 8. Mise en service et retour arrière
 
