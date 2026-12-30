@@ -134,6 +134,13 @@ fn app_with_oidc(
             links: Some(Arc::new(deployer_web::run_links::RunLinks::default())),
             depot: Some(depot),
             compliance: Some(Arc::new(compliance)),
+            images: Some(Arc::new(deployer_application::images::ImagesService::new(
+                repo.clone(),
+                Arc::new(NoRegistry),
+                Arc::new(deployer_application::images::MemoryImageCache::new()),
+                Arc::new(SystemClock),
+                Default::default(),
+            ))),
             ..Default::default()
         },
     };
@@ -192,6 +199,17 @@ async fn call_body(
     )
 }
 
+struct NoRegistry;
+#[async_trait::async_trait]
+impl deployer_application::DockerImageRegistry for NoRegistry {
+    async fn tags(&self, _: &str) -> Result<deployer_domain::docker_images::view::RepositoryTags, String> {
+        Err("registre non joignable dans ce test".into())
+    }
+    async fn resolve(&self, _: &str, _: &str, _: &str) -> Result<deployer_domain::docker_images::view::ResolvedImage, String> {
+        Err("registre non joignable dans ce test".into())
+    }
+}
+
 #[tokio::test]
 async fn inventaire_images_est_authentifie_et_lit_les_references_declarees() {
     let d = repo_fixture();
@@ -206,9 +224,29 @@ async fn inventaire_images_est_authentifie_et_lit_les_references_declarees() {
         body["images"][0]["reference"],
         "ghcr.io/immich-app/immich-server:v3"
     );
-    assert_eq!(body["images"][0]["current_tag"], "v3");
+    assert_eq!(body["images"][0]["declared_tag"], "v3");
     assert_eq!(body["images"][0]["update_policy"], "major");
-    assert_eq!(body["images"][0]["status"], "registry_unavailable");
+    // Aucun résultat en cache : tout est en attente, sans appel réseau ni état de réussite inventé.
+    assert_eq!(body["images"][0]["status"], "pending");
+    assert_eq!(body["images"][0]["versions"]["state"], "pending");
+    assert_eq!(body["images"][0]["min_age_seconds"], 172_800);
+    assert_eq!(body["cache"]["kind"], "memory");
+    assert_eq!(body["busy"], true);
+    let id = body["images"][0]["id"].as_str().unwrap().to_string();
+    let (status, entry) = call(
+        &app,
+        "GET",
+        &format!("/api/docker-images/entree?id={id}"),
+        Some(&op),
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{entry}");
+    assert_eq!(entry["entry"]["id"], id.as_str());
+    assert_eq!(
+        call(&app, "GET", "/api/docker-images/entree?id=inconnue/x", Some(&op), false).await.0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

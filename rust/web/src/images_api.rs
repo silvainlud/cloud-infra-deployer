@@ -1,0 +1,228 @@
+//! Page Images Docker : montage du service d'inventaire, des pipelines d'analyse et de la lecture de l'inventaire.
+//!
+//! Configuration (variables d'environnement du deployer) :
+//! * `DEPLOYER_DOCKER_IMAGES_INTERVAL` : fréquence commune des recherches et analyses (`30m`, `24h`, `2d`), 24 h par défaut ;
+//!   une valeur invalide arrête le démarrage au lieu d'être remplacée ;
+//! * `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` : pipelines enfants simultanées, 2 par défaut ;
+//! * `DEPLOYER_DOCKER_IMAGES_PLATFORM` : plateforme analysée, `linux/amd64` par défaut ;
+//! * `DEPLOYER_REDIS_URL` : cache Redis non durable (sinon cache mémoire du processus, perdu à chaque redémarrage) ;
+//! * `DEPLOYER_TRIVY_WORKER_URL`, `DEPLOYER_TRIVY_WORKER_TOKEN`, `DEPLOYER_TRIVY_WORKER_ALLOW_HTTP` : worker Trivy.
+
+use crate::routes::{ApiError, Authed, Shared};
+use async_trait::async_trait;
+use axum::extract::{Query, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use deployer_adapters::{CoolifyEnvs, HttpDockerImageRegistry, HttpTrivyWorker, RedisImageCache};
+use deployer_application::deploy::DeploymentService;
+use deployer_application::images::{
+    parse_scan_concurrency, ChildRunsHandle, ImageCache, ImageVariables, ImagesAnalysePipeline,
+    ImagesConfig, ImagesScanPipeline, ImagesService, ManagedApplication, MemoryImageCache,
+    RunServiceChildren, VariableLookup, PIPELINE_ANALYSE,
+};
+use deployer_application::{AppError, InfraRepo, PipelineRegistry, RunService, SystemClock};
+use deployer_domain::docker_images::duration::refresh_interval;
+use deployer_domain::Trigger;
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+pub struct ImagesRuntime {
+    pub service: Arc<ImagesService>,
+    pub interval: chrono::Duration,
+    pub children: ChildRunsHandle,
+    pub concurrency: usize,
+}
+
+/// Variables de tags : applications du deployer (`ressources.yaml`) puis variables de la ressource Coolify.
+struct WebImageVariables {
+    deployments: Arc<OnceLock<Arc<DeploymentService>>>,
+    envs: CoolifyEnvs,
+}
+
+#[async_trait]
+impl ImageVariables for WebImageVariables {
+    async fn managed_applications(&self, variable: &str) -> Result<Vec<ManagedApplication>, String> {
+        Ok(self
+            .deployments
+            .get()
+            .map(|d| d.aliases_for_variable(variable))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|alias| ManagedApplication { alias })
+            .collect())
+    }
+
+    async fn managed_value(&self, application: &str, _variable: &str) -> VariableLookup {
+        let Some(deployments) = self.deployments.get() else {
+            return VariableLookup::Unavailable("déploiements non configurés".into());
+        };
+        match deployments.current_value(application).await {
+            Ok(Some(value)) => VariableLookup::Value(value),
+            Ok(None) => VariableLookup::Absent,
+            Err(error) => VariableLookup::Unavailable(error),
+        }
+    }
+
+    async fn resource_value(&self, stack: &str, variable: &str) -> VariableLookup {
+        self.envs.resource_value(stack, variable).await
+    }
+}
+
+/// Doit être appelé avec le service de déploiement dès qu'il existe (il est monté après les pipelines).
+#[derive(Clone, Default)]
+pub struct DeploymentsHandle(Arc<OnceLock<Arc<DeploymentService>>>);
+
+impl DeploymentsHandle {
+    pub fn set(&self, deployments: Arc<DeploymentService>) {
+        let _ = self.0.set(deployments);
+    }
+}
+
+pub struct Built {
+    pub runtime: ImagesRuntime,
+    pub deployments: DeploymentsHandle,
+}
+
+pub fn build(
+    env: &(dyn Fn(&str) -> Option<String> + Send + Sync),
+    env_arc: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    repo: Arc<dyn InfraRepo>,
+) -> Result<Built, String> {
+    let interval = refresh_interval(env("DEPLOYER_DOCKER_IMAGES_INTERVAL").as_deref())?;
+    let concurrency = parse_scan_concurrency(env("DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY").as_deref())?;
+    let platform = env("DEPLOYER_DOCKER_IMAGES_PLATFORM").unwrap_or_else(|| "linux/amd64".into());
+    if platform.split('/').count() < 2 || platform.split('/').count() > 3 || !platform.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_')) {
+        return Err(format!("DEPLOYER_DOCKER_IMAGES_PLATFORM invalide : os/arch[/variante] attendu, reçu {platform:?}"));
+    }
+    let cache: Arc<dyn ImageCache> = match env("DEPLOYER_REDIS_URL") {
+        Some(url) => {
+            tracing::info!("images Docker : cache Redis non durable");
+            Arc::new(RedisImageCache::new(&url, "deployer:")?)
+        }
+        None => {
+            tracing::warn!("images Docker : DEPLOYER_REDIS_URL absent, cache mémoire du processus (perdu à chaque redémarrage)");
+            Arc::new(MemoryImageCache::new())
+        }
+    };
+    let deployments = DeploymentsHandle::default();
+    let variables = Arc::new(WebImageVariables {
+        deployments: deployments.0.clone(),
+        envs: CoolifyEnvs::new(
+            repo.clone(),
+            env_arc,
+            deployer_adapters::coolify_deployer::DEFAULT_ENVS_PATH,
+        ),
+    });
+    let mut service = ImagesService::new(
+        repo,
+        Arc::new(HttpDockerImageRegistry::new()),
+        cache,
+        Arc::new(SystemClock),
+        ImagesConfig { interval, platform },
+    )
+    .with_variables(variables);
+    match (env("DEPLOYER_TRIVY_WORKER_URL"), env("DEPLOYER_TRIVY_WORKER_TOKEN")) {
+        (Some(url), Some(token)) => {
+            let allow_http = env("DEPLOYER_TRIVY_WORKER_ALLOW_HTTP").is_some_and(|v| v == "true" || v == "1");
+            service = service.with_scanner(Arc::new(HttpTrivyWorker::new(&url, &token, allow_http)?));
+            tracing::info!("images Docker : worker Trivy configuré");
+        }
+        (None, None) => tracing::warn!("images Docker : worker Trivy non configuré, aucune analyse de vulnérabilités"),
+        _ => return Err("DEPLOYER_TRIVY_WORKER_URL et DEPLOYER_TRIVY_WORKER_TOKEN doivent être définis ensemble".into()),
+    }
+    Ok(Built {
+        runtime: ImagesRuntime {
+            service: Arc::new(service),
+            interval,
+            children: ChildRunsHandle::default(),
+            concurrency,
+        },
+        deployments,
+    })
+}
+
+pub fn register(pipelines: PipelineRegistry, runtime: &ImagesRuntime) -> PipelineRegistry {
+    pipelines
+        .with(Arc::new(ImagesAnalysePipeline {
+            service: runtime.service.clone(),
+            children: runtime.children.clone(),
+            concurrency: runtime.concurrency,
+        }))
+        .with(Arc::new(ImagesScanPipeline {
+            service: runtime.service.clone(),
+        }))
+}
+
+/// Relie les pipelines au répartiteur puis lance l'actualisation périodique : au démarrage puis quand elle est due, sans jamais
+/// rejouer en boucle un échec récent. Une exécution déjà en cours n'est pas doublée (clé d'exclusion de la pipeline).
+pub fn start(runtime: &ImagesRuntime, runs: Arc<RunService>) {
+    runtime.children.set(Arc::new(RunServiceChildren(runs.clone())));
+    let service = runtime.service.clone();
+    let check = Duration::from_secs(300).min(runtime.interval.to_std().unwrap_or(Duration::from_secs(300)));
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        loop {
+            match service.refresh_due().await {
+                Ok(true) => {
+                    let trigger = Trigger {
+                        kind: "schedule".into(),
+                        actor: "images-docker".into(),
+                    };
+                    if let Err(error) = runs.submit(PIPELINE_ANALYSE, trigger, serde_json::Value::Null).await {
+                        tracing::debug!(erreur = %error, "analyse périodique des images non lancée");
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => tracing::warn!(erreur = %error, "état des images illisible"),
+            }
+            tokio::time::sleep(check).await;
+        }
+    });
+}
+
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/docker-images", get(inventory))
+        .route("/api/docker-images/entree", get(entry))
+}
+
+fn service(st: &Shared) -> Result<Arc<ImagesService>, ApiError> {
+    st.operations.images.clone().ok_or_else(|| {
+        ApiError(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "images_indisponibles",
+            "l'inventaire des images Docker n'est pas monté".into(),
+        )
+    })
+}
+
+/// Inventaire instantané : aucun appel réseau, uniquement le dépôt et le cache. L'interface le relit tant qu'un traitement est en cours.
+async fn inventory(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(service(&st)?.view().await.map_err(ApiError::from)?)))
+}
+
+#[derive(Deserialize)]
+struct EntryQuery {
+    id: String,
+}
+
+async fn entry(
+    State(st): State<Shared>,
+    _a: Authed,
+    Query(query): Query<EntryQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let view = service(&st)?.view().await.map_err(ApiError::from)?;
+    let found = view
+        .images
+        .into_iter()
+        .find(|e| e.id == query.id)
+        .ok_or_else(|| ApiError::from(AppError::NotFound(format!("entrée d'image {}", query.id))))?;
+    Ok(Json(json!({
+        "generated_at": view.generated_at,
+        "interval_seconds": view.interval_seconds,
+        "cache": view.cache,
+        "entry": found,
+    })))
+}

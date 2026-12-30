@@ -26,6 +26,7 @@ pub mod redis_cache;
 pub mod repo_fs;
 pub mod repo_revision;
 pub mod sqlite;
+pub mod trivy_worker_http;
 pub mod store_mem;
 pub mod webhook_signature;
 pub mod writer_fs;
@@ -49,6 +50,7 @@ pub use journal_tracing::TracingJournal;
 pub use keycloak_fs::FsKeycloakConfig;
 pub use keycloak_http::HttpKeycloak;
 pub use redis_cache::RedisImageCache;
+pub use trivy_worker_http::HttpTrivyWorker;
 pub use repo_fs::FsInfraRepo;
 pub use sqlite::{
     import_json, SqliteDb, SqliteDeployStateStore, SqliteDraftStore, SqliteKcAudit, SqliteKcPlans,

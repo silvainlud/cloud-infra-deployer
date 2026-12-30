@@ -235,6 +235,53 @@ impl ImagesService {
         })
     }
 
+    /// Une actualisation périodique est due : un traitement n'a jamais été tenté, ou sa dernière tentative (réussie ou non) est plus
+    /// ancienne que la fréquence configurée. Un échec récent n'est donc pas réessayé en boucle.
+    pub async fn refresh_due(&self) -> Result<bool, AppError> {
+        let view = self.view().await?;
+        if !view.cache.available {
+            return Ok(false);
+        }
+        let now = view.generated_at;
+        let interval = self.config.interval;
+        let stale = |state: TreatmentState, computed: Option<DateTime<Utc>>, error: Option<DateTime<Utc>>| {
+            if state == TreatmentState::Running {
+                return false;
+            }
+            match computed.into_iter().chain(error).max() {
+                None => true,
+                Some(last) => now - last >= interval,
+            }
+        };
+        for entry in &view.images {
+            if entry.status != ImageUpdateStatus::PolicyDisabled
+                && !matches!(
+                    entry.status,
+                    ImageUpdateStatus::NotComparable | ImageUpdateStatus::VariableUnresolved
+                )
+                && stale(entry.versions.state, entry.versions.computed_at, entry.versions.error.as_ref().map(|e| e.at))
+            {
+                return Ok(true);
+            }
+            for slot in [Some(&entry.scan_current), entry.scan_suggested.as_ref()].into_iter().flatten() {
+                if !slot.enabled || slot.unavailable_reason.is_some() {
+                    continue;
+                }
+                let ident = &slot.identification;
+                if stale(ident.state, ident.computed_at, ident.error.as_ref().map(|e| e.at)) {
+                    return Ok(true);
+                }
+                let report = &slot.report;
+                if slot.image.is_some()
+                    && stale(report.state, report.computed_at, report.error.as_ref().map(|e| e.at))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     async fn record<T: DeserializeOwned>(&self, key: &str, available: bool) -> Option<CachedResult<T>> {
         if !available {
             return None;

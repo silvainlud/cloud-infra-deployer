@@ -513,3 +513,31 @@ async fn le_rapport_indique_digest_plateforme_et_methode() {
     assert_eq!(report.counts[&VulnSeverity::High], 1);
     assert_eq!(report.scanned_at, t0());
 }
+
+/// Service sans données, pour les tests des pipelines.
+pub(crate) fn bare_service() -> ImagesService {
+    let f = fixture(vec![]);
+    f.service
+}
+
+#[tokio::test]
+async fn l_actualisation_periodique_est_due_sans_resultat_puis_a_l_echeance_seulement() {
+    let f = fixture(vec![decl("a", "pg", "postgres:16.2")]);
+    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
+    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.2".into(), Ok(Registry::digest(1)));
+    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.4".into(), Ok(Registry::digest(2)));
+    assert!(f.service.refresh_due().await.unwrap(), "aucun résultat : due");
+    run_all(&f, None).await;
+    assert!(!f.service.refresh_due().await.unwrap(), "résultats frais : pas due");
+    f.clock.advance(Duration::hours(25));
+    assert!(f.service.refresh_due().await.unwrap(), "résultats plus anciens que la fréquence : due");
+    // Un échec récent n'est pas réessayé en boucle.
+    f.registry.tags.lock().unwrap().insert("docker.io/library/postgres".into(), Err("HS".into()));
+    f.service.prepare(None).await.unwrap();
+    for scan in f.service.prepare(None).await.unwrap().scans {
+        let _ = f.service.scan_target(&scan.target).await;
+    }
+    assert!(!f.service.refresh_due().await.unwrap(), "tentative récente, même en échec");
+    f.cache.fail_with(Some("redis HS"));
+    assert!(!f.service.refresh_due().await.unwrap(), "cache indisponible : rien à actualiser");
+}

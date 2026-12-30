@@ -1655,7 +1655,7 @@
         ],
         "operationId": "lireInventaireImagesDocker",
         "summary": "Inventaire des images Docker",
-        "description": "Références déclarées dans les Compose, derniers tags numériques repérés et suggestions filtrées selon la règle du dépôt. Lecture seule : aucune mise à jour ni aucun redéploiement.",
+        "description": "Une entrée par utilisation (stack/service) : référence déclarée et résolue, versions trouvées, suggestion selon la politique et l'âge minimal, analyses de vulnérabilités (référence courante et suggérée) avec l'état de chaque traitement (attente, en cours, disponible, périmé, erreur), dates et dernières erreurs. Lit uniquement le dépôt et le cache (aucun appel réseau) ; `busy` indique des traitements en cours. Les relances passent par la tâche `images-docker-analyse` (`POST /api/tasks`). Lecture seule : aucune mise à jour, aucun redéploiement, aucune pull request.",
         "responses": {
           "200": {
             "description": "Inventaire d'images avec état explicite de comparabilité ou d'indisponibilité des registres",
@@ -1669,6 +1669,45 @@
           },
           "401": {
             "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/docker-images/entree": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireEntreeImageDocker",
+        "summary": "Fiche d'une entrée d'image Docker",
+        "description": "Fiche d'une utilisation (`id` = stack/service) : mêmes champs que l'inventaire pour cette seule entrée.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Identifiant `stack/service` de l'entrée."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entrée, état du cache et fréquence d'actualisation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Entrée inconnue"
           }
         }
       }

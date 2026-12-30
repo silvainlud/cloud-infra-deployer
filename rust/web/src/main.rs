@@ -229,6 +229,7 @@ async fn start_gateway(
         compliance: None,
         deployments: None,
         keycloak: None,
+        images: None,
         clusters: None,
     };
     Ok(GatewayParts {
@@ -439,6 +440,14 @@ async fn serve() {
                 deployer_application::backups::overview::BackupsReadPipeline { ui: ui.clone() },
             ));
     }
+    // Images Docker : inventaire en cache, analyses Trivy par pipelines parent/enfants (spec IMAGES-DOCKER-EVOLUTION).
+    let images = deployer_web::images_api::build(
+        &process_env,
+        deployer_web::backups_ui::process_env_arc(),
+        repo.clone(),
+    )
+    .unwrap_or_else(|e| fail(&e));
+    pipelines = deployer_web::images_api::register(pipelines, &images.runtime);
     // Lecture des applications (page Applications) : toujours enregistrée ; sans `ressources.yaml` valide, elle dit pourquoi.
     pipelines = pipelines.with(Arc::new(
         deployer_application::deploy::ReadApplicationsPipeline {
@@ -488,6 +497,7 @@ async fn serve() {
         }
     }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
+    deployer_web::images_api::start(&images.runtime, runs.clone());
     clusters.service.observer_taches(&runs);
     clusters.service.demarrer_lectures();
     let gateway_runs = runs.clone();
@@ -520,8 +530,7 @@ async fn serve() {
         Err(e) => tracing::error!(erreur = %e, "reprise des tâches impossible"),
     }
     runs.spawn_snapshots(std::time::Duration::from_secs(20));
-    let queries = QueryService::new(repo.clone(), runs.clone())
-        .with_image_registry(Arc::new(deployer_adapters::HttpDockerImageRegistry::new()));
+    let queries = QueryService::new(repo.clone(), runs.clone());
     // Minuteur de secours : soumet la tâche de synchronisation au répartiteur (disponible seulement ici).
     if deployer_web::depot_api::spawn_fallback_timer(depot.clone(), runs.clone(), &process_env)
         .unwrap_or_else(|e| fail(&e))
@@ -594,6 +603,10 @@ async fn serve() {
                 tracing::error!(error = %e, "proxy de déploiement arrêté");
             }
         });
+    }
+    state.operations.images = Some(images.runtime.service.clone());
+    if let Some(deployments) = state.operations.deployments.clone() {
+        images.deployments.set(deployments);
     }
     state.operations.keycloak = Some(keycloak);
     state.operations.clusters = Some(clusters);

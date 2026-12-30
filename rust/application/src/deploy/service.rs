@@ -1169,6 +1169,38 @@ impl DeploymentService {
             .collect()
     }
 
+    /// Alias des applications dont la variable de version porte ce nom (rattachement d'un tag Compose piloté par une variable).
+    pub fn aliases_for_variable(&self, variable: &str) -> Vec<String> {
+        self.p
+            .config
+            .resources
+            .iter()
+            .filter(|(_, res)| res.variable.name == variable)
+            .map(|(alias, _)| alias.clone())
+            .collect()
+    }
+
+    /// Valeur courante de la variable de version d'une application, lue dans Coolify (lecture seule).
+    pub async fn current_value(&self, alias: &str) -> Result<Option<String>, String> {
+        let res = self
+            .p
+            .config
+            .resources
+            .get(alias)
+            .ok_or_else(|| format!("ressource inconnue : {alias}"))?;
+        let client = self.coolify_for(res);
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.get_env(&res.uuid, &res.variable.name),
+        )
+        .await
+        {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(error.summary().to_string()),
+            Err(_) => Err("délai dépassé en appelant Coolify".into()),
+        }
+    }
+
     /// Contrôle d'une demande venue de l'interface, sans effet : ressource connue et valeur conforme au motif.
     pub fn check_manual(&self, alias: &str, value: &str) -> Result<(), String> {
         let Some(res) = self.p.config.resources.get(alias) else {

@@ -159,6 +159,57 @@ impl CoolifyEnvs {
     }
 }
 
+/// Lecture de la valeur d'une variable de tag d'image dans le contexte Coolify de la ressource (jamais les variables partagées).
+/// Une variable masquée, sensible ou affichée une fois n'est jamais considérée comme résolue.
+#[async_trait]
+impl deployer_application::images::ImageVariables for CoolifyEnvs {
+    async fn managed_applications(
+        &self,
+        _variable: &str,
+    ) -> Result<Vec<deployer_application::images::ManagedApplication>, String> {
+        Ok(vec![])
+    }
+
+    async fn managed_value(
+        &self,
+        _application: &str,
+        _variable: &str,
+    ) -> deployer_application::images::VariableLookup {
+        deployer_application::images::VariableLookup::Absent
+    }
+
+    async fn resource_value(
+        &self,
+        stack: &str,
+        variable: &str,
+    ) -> deployer_application::images::VariableLookup {
+        use deployer_application::images::VariableLookup as L;
+        let cible = match self.cible(stack).await {
+            Ok(c) => c,
+            Err(e) => return L::Unavailable(e.to_string()),
+        };
+        let liste = match Self::lire(&cible).await {
+            Ok(l) => l,
+            Err(e) => return L::Unavailable(e.to_string()),
+        };
+        let found: Vec<&EnvVar> = liste
+            .iter()
+            .filter(|e| !e.is_preview && e.key == variable)
+            .collect();
+        if found.is_empty() {
+            return L::Absent;
+        }
+        match found
+            .iter()
+            .find(|e| !e.is_sensitive && !e.is_shown_once && e.value.as_deref().is_some_and(|v| !v.is_empty()))
+        {
+            Some(e) => L::Value(e.value.clone().unwrap_or_default()),
+            None if found.iter().any(|e| e.is_sensitive || e.is_shown_once || e.value.is_none()) => L::Masked,
+            None => L::Absent,
+        }
+    }
+}
+
 #[async_trait]
 impl CoolifyVariables for CoolifyEnvs {
     /// Constat sur la variable de la ressource. Une valeur absente de la réponse (`value` null) pour une variable présente = valeur masquée

@@ -39,6 +39,7 @@ impl Default for HttpDockerImageRegistry {
 }
 
 /// Dépôt découpé et contrôlé pour construire les URL du registre.
+#[derive(Debug)]
 struct Target<'a> {
     registry: &'a str,
     host: &'static str,
