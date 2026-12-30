@@ -2,26 +2,7 @@
 
 Documentation d'exploitation de la page **Images Docker** : fichier de règles, variables d'environnement, Redis, worker Trivy et registres. Le guide destiné aux utilisateurs de l'application est `docs/utilisateurs/parcours/images-docker.md`.
 
-## Règles : `docker-images.yaml`
-
-Fichier facultatif à la racine du dépôt lu. Un champ inconnu, une valeur invalide ou un doublon est refusé avec son chemin.
-
-```yaml
-version: 1
-defaults:
-  min_age: 2d          # âge minimal d'un tag avant suggestion (m, h, d ; 0d = pas d'attente)
-images:
-  postgres:
-    max_update: minor  # major | minor | patch | none
-    min_age: 7d
-  ghcr.io/immich-app/immich-server:
-    max_update: patch
-    scan: false        # désactive l'analyse de vulnérabilités
-```
-
-La clé est le dépôt d'image sans tag (`postgres` = `docker.io/library/postgres`). Sans `min_age`, 2 jours s'appliquent ; la page indique l'origine de la valeur (intégrée, `defaults` ou image).
-
-`max_update` borne la suggestion par rapport à la version déclarée : `major` (tout), `minor` (même majeure), `patch` (même majeure et mineure), `none` (pas de recherche).
+Les règles `docker-images.yaml` (propres au dépôt d'infrastructure) sont décrites dans le guide utilisateur.
 
 ## Variables d'environnement
 

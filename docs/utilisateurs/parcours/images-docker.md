@@ -14,6 +14,25 @@ La page s'affiche tout de suite avec les derniers résultats connus. Les recherc
 
 Le bouton **Actualiser** (opérateur) relance toutes les images ; le bouton de chaque ligne ne relance que celle-ci.
 
+## Règles par image : `docker-images.yaml`
+
+Un fichier facultatif `docker-images.yaml`, à la racine du dépôt d'infrastructure, règle la suggestion image par image. Un champ inconnu, une valeur invalide ou un doublon est refusé avec son chemin.
+
+```yaml
+version: 1
+defaults:
+  min_age: 2d          # âge minimal d'un tag avant suggestion (m, h, d ; 0d = pas d'attente)
+images:
+  postgres:
+    max_update: minor  # major | minor | patch | none
+    min_age: 7d
+  ghcr.io/immich-app/immich-server:
+    max_update: patch
+    scan: false        # désactive l'analyse de vulnérabilités
+```
+
+La clé est le dépôt d'image sans tag (`postgres` = `docker.io/library/postgres`). `max_update` borne la suggestion par rapport à la version déclarée : `major` (tout), `minor` (même majeure), `patch` (même majeure et mineure), `none` (pas de recherche). Sans `min_age`, 2 jours s'appliquent ; la page indique l'origine de la valeur (intégrée, `defaults` ou image).
+
 ## Choix de la version suggérée
 
 Seules les versions de la **même variante** sont comparées (par exemple `-alpine`). La suggestion respecte la règle d'évolution de l'image (tout, même majeure, même mineure, ou aucune recherche) et un âge minimal de publication, 2 jours par défaut. Une version moins précise n'est jamais suggérée si une version plus précise de la même série existe. `latest` est « à jour par convention » : cela ne prouve pas qu'une version précise soit à jour. Un identifiant de commit (`sha-…`) n'est pas une version et n'est jamais comparé. Quand la date de publication d'une version est inconnue, la suggestion le signale au lieu de l'exclure.
