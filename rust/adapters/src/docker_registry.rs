@@ -1,27 +1,24 @@
-//! Lecture anonyme de tags OCI publics ; aucune image n'est téléchargée ni modifiée.
+//! Lecture anonyme de registres OCI publics : tags, dates de publication et digests de plateforme.
+//! Aucune image n'est téléchargée ni modifiée ; aucun identifiant de registre n'est configuré ni demandé.
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use deployer_application::DockerImageRegistry;
+use deployer_domain::docker_images::versions::RegistryTag;
+use deployer_domain::docker_images::view::{RepositoryTags, ResolvedImage};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::Duration;
 use url::Url;
 
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
-const TAG_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
-const ERROR_CACHE_TTL: Duration = Duration::from_secs(60);
-const MAX_CACHE_ENTRIES: usize = 2048;
+/// Pages de dates lues par dépôt (100 tags la page, des plus récemment poussés aux plus anciens).
+const MAX_DATE_PAGES: usize = 10;
+const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
 pub struct HttpDockerImageRegistry {
     http: reqwest::Client,
     concurrent: std::sync::Arc<tokio::sync::Semaphore>,
-    cache: tokio::sync::Mutex<HashMap<String, CachedTags>>,
-    inflight: tokio::sync::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
-}
-
-struct CachedTags {
-    expires_at: tokio::time::Instant,
-    result: Result<Vec<String>, String>,
 }
 
 #[derive(Deserialize)]
@@ -41,55 +38,60 @@ impl Default for HttpDockerImageRegistry {
     }
 }
 
+/// Dépôt découpé et contrôlé pour construire les URL du registre.
+struct Target<'a> {
+    registry: &'a str,
+    host: &'static str,
+    path: &'a str,
+}
+
+fn target(repository: &str) -> Result<Target<'_>, String> {
+    let (registry, path) = repository
+        .split_once('/')
+        .ok_or_else(|| "référence de dépôt invalide".to_string())?;
+    let host = match registry {
+        "docker.io" => "registry-1.docker.io",
+        "ghcr.io" => "ghcr.io",
+        "quay.io" => "quay.io",
+        _ => {
+            return Err(format!(
+                "registre {registry} non pris en charge pour la consultation anonyme"
+            ))
+        }
+    };
+    if path.is_empty()
+        || path.split('/').any(|part| {
+            part.is_empty() || part == "." || part == ".." || !part.bytes().all(valid_repository_byte)
+        })
+    {
+        return Err("nom de dépôt OCI invalide".into());
+    }
+    Ok(Target { registry, host, path })
+}
+
 impl HttpDockerImageRegistry {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("client HTTP");
         Self {
             http,
             concurrent: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
-            cache: tokio::sync::Mutex::new(HashMap::new()),
-            inflight: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
-    async fn get_tags(&self, registry: &str, repository: &str) -> Result<Vec<String>, String> {
-        let host = match registry {
-            "docker.io" => "registry-1.docker.io",
-            "ghcr.io" | "quay.io" => registry,
-            _ => {
-                return Err(format!(
-                    "registre {registry} non pris en charge pour la consultation anonyme"
-                ))
-            }
-        };
-        let repository_path = repository
-            .strip_prefix(&format!("{registry}/"))
-            .ok_or_else(|| "référence de dépôt invalide".to_string())?;
-        if repository_path.is_empty()
-            || repository_path.split('/').any(|part| {
-                part.is_empty()
-                    || part == "."
-                    || part == ".."
-                    || !part.bytes().all(valid_repository_byte)
-            })
-        {
-            return Err("nom de dépôt OCI invalide".into());
-        }
+    async fn get_tags(&self, repository: &str) -> Result<Vec<String>, String> {
+        let t = target(repository)?;
         let mut next = Some(
-            Url::parse(&format!(
-                "https://{host}/v2/{repository_path}/tags/list?n=1000"
-            ))
-            .map_err(|_| "URL de registre invalide".to_string())?,
+            Url::parse(&format!("https://{}/v2/{}/tags/list?n=1000", t.host, t.path))
+                .map_err(|_| "URL de registre invalide".to_string())?,
         );
         let mut tags = Vec::new();
         for _ in 0..10 {
             let page = next.take().expect("page demandée");
-            let (mut current, following) =
-                self.get_tag_page(&page, host, registry, repository).await?;
+            let (mut current, following) = self.get_tag_page(&page, &t, repository).await?;
             tags.append(&mut current);
             next = following;
             if next.is_none() {
@@ -103,36 +105,49 @@ impl HttpDockerImageRegistry {
         Err("le registre contient trop de pages de tags (limite de 10)".into())
     }
 
-    async fn get_tag_page(
+    /// GET avec le jeton anonyme du registre si celui-ci le demande.
+    async fn authed_get(
         &self,
         url: &Url,
-        host: &str,
-        registry: &str,
+        t: &Target<'_>,
         repository: &str,
-    ) -> Result<(Vec<String>, Option<Url>), String> {
+        accept: &str,
+    ) -> Result<reqwest::Response, String> {
         let mut response = self
             .http
             .get(url.clone())
-            .header("Accept", "application/json")
+            .header("Accept", accept)
             .send()
             .await
-            .map_err(|e| format!("registre injoignable ({e})"))?;
+            .map_err(|e| format!("registre injoignable ({})", e.without_url()))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             let challenge = response
                 .headers()
                 .get(reqwest::header::WWW_AUTHENTICATE)
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| "registre privé ou accès anonyme refusé".to_string())?;
-            let token = self.bearer_token(challenge, registry, repository).await?;
+            let token = self.bearer_token(challenge, t.registry, repository).await?;
             response = self
                 .http
                 .get(url.clone())
                 .bearer_auth(token)
-                .header("Accept", "application/json")
+                .header("Accept", accept)
                 .send()
                 .await
-                .map_err(|e| format!("registre injoignable ({e})"))?;
+                .map_err(|e| format!("registre injoignable ({})", e.without_url()))?;
         }
+        Ok(response)
+    }
+
+    async fn get_tag_page(
+        &self,
+        url: &Url,
+        t: &Target<'_>,
+        repository: &str,
+    ) -> Result<(Vec<String>, Option<Url>), String> {
+        let response = self
+            .authed_get(url, t, repository, "application/json")
+            .await?;
         if !response.status().is_success() {
             return Err(format!("réponse HTTP {} du registre", response.status()));
         }
@@ -148,7 +163,7 @@ impl HttpDockerImageRegistry {
             .transpose()?;
         if let Some(next) = &following {
             if next.scheme() != "https"
-                || next.host_str() != Some(host)
+                || next.host_str() != Some(t.host)
                 || next.port_or_known_default() != url.port_or_known_default()
                 || next.path() != url.path()
                 || next.username() != ""
@@ -159,6 +174,204 @@ impl HttpDockerImageRegistry {
         }
         let tags: TagList = read_json(response).await?;
         Ok((tags.tags.unwrap_or_default(), following))
+    }
+
+    /// Dates de publication des tags les plus récemment publiés. Docker Hub et Quay les exposent ; GHCR non.
+    async fn publication_dates(&self, repository: &str) -> Result<HashMap<String, DateTime<Utc>>, String> {
+        let t = target(repository)?;
+        let mut dates = HashMap::new();
+        match t.registry {
+            "docker.io" => {
+                let mut next = Some(
+                    Url::parse(&format!(
+                        "https://hub.docker.com/v2/repositories/{}/tags?page_size=100&ordering=last_updated",
+                        t.path
+                    ))
+                    .map_err(|_| "URL Docker Hub invalide".to_string())?,
+                );
+                for _ in 0..MAX_DATE_PAGES {
+                    let Some(url) = next.take() else { break };
+                    let response = self
+                        .http
+                        .get(url.clone())
+                        .header("Accept", "application/json")
+                        .send()
+                        .await
+                        .map_err(|e| format!("Docker Hub injoignable ({})", e.without_url()))?;
+                    if !response.status().is_success() {
+                        return Err(format!("API Docker Hub : réponse HTTP {}", response.status()));
+                    }
+                    let page: HubPage = read_json(response).await?;
+                    for tag in page.results {
+                        if let Some(date) = tag.tag_last_pushed.or(tag.last_updated) {
+                            dates.insert(tag.name, date);
+                        }
+                    }
+                    next = page
+                        .next
+                        .and_then(|n| Url::parse(&n).ok())
+                        .filter(|n| n.scheme() == "https" && n.host_str() == Some("hub.docker.com"));
+                }
+            }
+            "quay.io" => {
+                for page in 1..=MAX_DATE_PAGES {
+                    let url = Url::parse(&format!(
+                        "https://quay.io/api/v1/repository/{}/tag/?limit=100&page={page}&onlyActiveTags=true",
+                        t.path
+                    ))
+                    .map_err(|_| "URL Quay invalide".to_string())?;
+                    let response = self
+                        .http
+                        .get(url)
+                        .header("Accept", "application/json")
+                        .send()
+                        .await
+                        .map_err(|e| format!("Quay injoignable ({})", e.without_url()))?;
+                    if !response.status().is_success() {
+                        return Err(format!("API Quay : réponse HTTP {}", response.status()));
+                    }
+                    let body: QuayPage = read_json(response).await?;
+                    for tag in body.tags {
+                        if let Some(date) = tag
+                            .start_ts
+                            .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0))
+                        {
+                            dates.insert(tag.name, date);
+                        }
+                    }
+                    if !body.has_additional {
+                        break;
+                    }
+                }
+            }
+            other => {
+                return Err(format!(
+                    "{other} n'expose pas la date de publication des tags en accès anonyme"
+                ))
+            }
+        }
+        Ok(dates)
+    }
+
+    async fn manifest(&self, t: &Target<'_>, repository: &str, reference: &str) -> Result<(String, serde_json::Value, Option<String>), String> {
+        let url = Url::parse(&format!("https://{}/v2/{}/manifests/{reference}", t.host, t.path))
+            .map_err(|_| "URL de manifeste invalide".to_string())?;
+        let response = self.authed_get(&url, t, repository, MANIFEST_ACCEPT).await?;
+        if !response.status().is_success() {
+            return Err(format!("manifeste {reference} : réponse HTTP {}", response.status()));
+        }
+        let header_digest = response
+            .headers()
+            .get("docker-content-digest")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        let body: serde_json::Value = read_json(response).await?;
+        Ok((content_type, body, header_digest))
+    }
+
+    async fn get_blob_json(&self, t: &Target<'_>, repository: &str, digest: &str) -> Result<serde_json::Value, String> {
+        if !is_digest(digest) {
+            return Err("digest de configuration invalide".into());
+        }
+        let url = Url::parse(&format!("https://{}/v2/{}/blobs/{digest}", t.host, t.path))
+            .map_err(|_| "URL de blob invalide".to_string())?;
+        // Les blobs sont servis par redirection vers un CDN : on suit une seule redirection HTTPS sans renvoyer le jeton.
+        let response = self.authed_get(&url, t, repository, "application/json").await?;
+        let response = if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| Url::parse(l).ok())
+                .filter(|l| l.scheme() == "https" && l.username().is_empty())
+                .ok_or_else(|| "redirection de blob refusée".to_string())?;
+            self.http
+                .get(location)
+                .send()
+                .await
+                .map_err(|e| format!("blob injoignable ({})", e.without_url()))?
+        } else {
+            response
+        };
+        if !response.status().is_success() {
+            return Err(format!("blob de configuration : réponse HTTP {}", response.status()));
+        }
+        read_json(response).await
+    }
+
+    async fn resolve_platform(&self, repository: &str, reference: &str, platform: &str) -> Result<ResolvedImage, String> {
+        let t = target(repository)?;
+        let reference = reference.strip_prefix('@').unwrap_or(reference);
+        if reference.is_empty()
+            || !reference
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
+        {
+            return Err("référence d'image invalide".into());
+        }
+        let wanted: Vec<&str> = platform.split('/').collect();
+        let (os, arch, variant) = (wanted[0], wanted.get(1).copied().unwrap_or(""), wanted.get(2).copied());
+        let (content_type, body, header_digest) = self.manifest(&t, repository, reference).await?;
+        let is_index = content_type.contains("index") || content_type.contains("manifest.list") || body.get("manifests").is_some();
+        if is_index {
+            let manifests = body["manifests"].as_array().cloned().unwrap_or_default();
+            let mut found: Vec<(String, String)> = Vec::new();
+            for manifest in &manifests {
+                let (m_os, m_arch, m_variant) = (
+                    manifest["platform"]["os"].as_str().unwrap_or(""),
+                    manifest["platform"]["architecture"].as_str().unwrap_or(""),
+                    manifest["platform"]["variant"].as_str(),
+                );
+                if m_os == os && m_arch == arch && variant.is_none_or(|v| m_variant == Some(v)) {
+                    if let Some(digest) = manifest["digest"].as_str().filter(|d| is_digest(d)) {
+                        found.push((digest.to_string(), m_variant.unwrap_or("").to_string()));
+                    }
+                }
+            }
+            return match found.first() {
+                Some((digest, _)) => Ok(ResolvedImage { digest: digest.clone(), platform: platform.to_string() }),
+                None => {
+                    let available: Vec<String> = manifests
+                        .iter()
+                        .filter_map(|m| {
+                            let p = &m["platform"];
+                            Some(format!("{}/{}", p["os"].as_str()?, p["architecture"].as_str()?))
+                        })
+                        .filter(|p| p != "unknown/unknown")
+                        .collect();
+                    Err(format!(
+                        "plateforme {platform} indisponible (publiées : {})",
+                        if available.is_empty() { "aucune identifiable".into() } else { available.join(", ") }
+                    ))
+                }
+            };
+        }
+        // Manifeste unique : la plateforme n'est connue que par la configuration de l'image.
+        let digest = header_digest
+            .filter(|d| is_digest(d))
+            .or_else(|| is_digest(reference).then(|| reference.to_string()))
+            .ok_or_else(|| "le registre n'a pas indiqué le digest du manifeste".to_string())?;
+        let config_digest = body["config"]["digest"].as_str().ok_or_else(|| "plateforme non identifiée : configuration d'image absente".to_string())?;
+        let config = self.get_blob_json(&t, repository, config_digest).await.map_err(|e| format!("plateforme non identifiée : {e}"))?;
+        let (c_os, c_arch, c_variant) = (
+            config["os"].as_str().unwrap_or(""),
+            config["architecture"].as_str().unwrap_or(""),
+            config["variant"].as_str(),
+        );
+        if c_os.is_empty() || c_arch.is_empty() {
+            return Err("plateforme non identifiée : la configuration de l'image n'indique pas son architecture".into());
+        }
+        if c_os == os && c_arch == arch && variant.is_none_or(|v| c_variant == Some(v)) {
+            Ok(ResolvedImage { digest, platform: platform.to_string() })
+        } else {
+            Err(format!("plateforme {platform} indisponible (l'image est publiée pour {c_os}/{c_arch})"))
+        }
     }
 
     async fn bearer_token(
@@ -260,72 +473,71 @@ async fn read_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_slice(&bytes).map_err(|_| "réponse JSON du registre invalide".into())
 }
 
+
+#[derive(Deserialize)]
+struct HubPage {
+    next: Option<String>,
+    #[serde(default)]
+    results: Vec<HubTag>,
+}
+
+#[derive(Deserialize)]
+struct HubTag {
+    name: String,
+    tag_last_pushed: Option<DateTime<Utc>>,
+    last_updated: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+struct QuayPage {
+    #[serde(default)]
+    tags: Vec<QuayTag>,
+    #[serde(default)]
+    has_additional: bool,
+}
+
+#[derive(Deserialize)]
+struct QuayTag {
+    name: String,
+    start_ts: Option<i64>,
+}
+
+fn is_digest(value: &str) -> bool {
+    value
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 #[async_trait]
 impl DockerImageRegistry for HttpDockerImageRegistry {
-    async fn tags(&self, repository: &str) -> Result<Vec<String>, String> {
-        if let Some(result) = self.cached(repository).await {
-            return result;
-        }
-        let request_lock = {
-            let mut inflight = self.inflight.lock().await;
-            inflight
-                .entry(repository.to_string())
-                .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
-                .clone()
-        };
-        let _request_guard = request_lock.lock().await;
-        if let Some(result) = self.cached(repository).await {
-            return result;
-        }
+    async fn tags(&self, repository: &str) -> Result<RepositoryTags, String> {
         let _permit = self
             .concurrent
             .acquire()
             .await
             .map_err(|_| "lecture des registres arrêtée".to_string())?;
-        let (registry, _) = repository
-            .split_once('/')
-            .ok_or_else(|| "référence de dépôt invalide".to_string())?;
-        let result = self.get_tags(registry, repository).await;
-        let ttl = if result.is_ok() {
-            TAG_CACHE_TTL
-        } else {
-            ERROR_CACHE_TTL
+        let names = self.get_tags(repository).await?;
+        let (dates, dates_unavailable) = match self.publication_dates(repository).await {
+            Ok(dates) => (dates, None),
+            Err(error) => (HashMap::new(), Some(error)),
         };
-        let mut cache = self.cache.lock().await;
-        let now = tokio::time::Instant::now();
-        cache.retain(|_, value| value.expires_at > now);
-        if cache.len() >= MAX_CACHE_ENTRIES {
-            if let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, value)| value.expires_at)
-                .map(|(key, _)| key.clone())
-            {
-                cache.remove(&oldest);
-            }
-        }
-        cache.insert(
-            repository.to_string(),
-            CachedTags {
-                expires_at: now + ttl,
-                result: result.clone(),
-            },
-        );
-        result
+        let tags = names
+            .into_iter()
+            .map(|name| RegistryTag {
+                published_at: dates.get(&name).copied(),
+                name,
+            })
+            .collect();
+        Ok(RepositoryTags { tags, dates_unavailable })
     }
-}
 
-impl HttpDockerImageRegistry {
-    async fn cached(&self, repository: &str) -> Option<Result<Vec<String>, String>> {
-        let now = tokio::time::Instant::now();
-        let mut cache = self.cache.lock().await;
-        match cache.get(repository) {
-            Some(entry) if entry.expires_at > now => Some(entry.result.clone()),
-            Some(_) => {
-                cache.remove(repository);
-                None
-            }
-            None => None,
-        }
+    async fn resolve(&self, repository: &str, reference: &str, platform: &str) -> Result<ResolvedImage, String> {
+        let _permit = self
+            .concurrent
+            .acquire()
+            .await
+            .map_err(|_| "lecture des registres arrêtée".to_string())?;
+        self.resolve_platform(repository, reference, platform).await
     }
 }
 
@@ -342,27 +554,27 @@ mod tests {
         assert_eq!(next_link("</page>; rel=\"last\""), None);
     }
 
-    #[tokio::test]
-    async fn reutilise_les_tags_en_cache_puis_les_invalide_a_expiration() {
-        let registry = HttpDockerImageRegistry::new();
-        let repository = "ghcr.io/example/image";
-        let result = Ok(vec!["1.2.3".to_string()]);
-        registry.cache.lock().await.insert(
-            repository.to_string(),
-            CachedTags {
-                expires_at: tokio::time::Instant::now() + Duration::from_secs(10),
-                result: result.clone(),
-            },
-        );
-        assert_eq!(registry.cached(repository).await, Some(result));
+    #[test]
+    fn controle_le_depot_avant_toute_requete() {
+        assert!(target("docker.io/library/postgres").is_ok());
+        assert!(target("ghcr.io/a/b").is_ok());
+        assert!(target("example.org/a/b").unwrap_err().contains("non pris en charge"));
+        assert!(target("docker.io/../etc").is_err());
+        assert!(target("docker.io/A/b").is_err());
+        assert!(target("docker.io").is_err());
+    }
 
-        registry.cache.lock().await.insert(
-            repository.to_string(),
-            CachedTags {
-                expires_at: tokio::time::Instant::now() - Duration::from_secs(1),
-                result: Ok(vec!["9.9.9".into()]),
-            },
-        );
-        assert_eq!(registry.cached(repository).await, None);
+    #[test]
+    fn reconnait_un_digest_oci() {
+        assert!(is_digest(&format!("sha256:{}", "0".repeat(64))));
+        assert!(!is_digest("sha256:abc"));
+        assert!(!is_digest("latest"));
+    }
+
+    #[tokio::test]
+    async fn ghcr_signale_l_absence_de_dates_sans_inventer_de_date() {
+        let registry = HttpDockerImageRegistry::new();
+        let error = registry.publication_dates("ghcr.io/a/b").await.unwrap_err();
+        assert!(error.contains("n'expose pas"), "{error}");
     }
 }

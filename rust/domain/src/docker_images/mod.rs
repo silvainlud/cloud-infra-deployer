@@ -1,5 +1,8 @@
 pub mod duration;
+pub mod references;
+pub mod scan;
 pub mod versions;
+pub mod view;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -22,12 +25,20 @@ impl Default for DockerImageUpdatePolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageUpdateStatus {
+    /// Recherche de versions pas encore disponible.
+    Pending,
     UpdateAvailable,
     UpToDate,
     PolicyBlocked,
     PolicyDisabled,
     NotComparable,
     RegistryUnavailable,
+    /// `latest` : à jour par convention, sans preuve qu'une version immuable soit à jour.
+    LatestByConvention,
+    /// Une version autorisée par la règle existe mais est trop récente (âge minimal).
+    AgeBlocked,
+    /// Tag piloté par une variable sans valeur exploitable.
+    VariableUnresolved,
 }
 
 /// Origine de l'âge minimal applicable à une image.
@@ -56,6 +67,10 @@ pub struct DockerImageDeclaration {
     pub reference: String,
     pub repository: String,
     pub current_tag: Option<String>,
+    /// Expression de variable occupant le tag (`${VERSION}`), sinon `None`.
+    pub tag_expression: Option<String>,
+    /// Digest déclaré (`image@sha256:…`), sinon `None`.
+    pub digest: Option<String>,
     pub update_policy: DockerImageUpdatePolicy,
 }
 

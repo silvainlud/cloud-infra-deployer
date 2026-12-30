@@ -1,0 +1,25 @@
+# Worker Trivy (API HTTP authentifiée appelée par le deployer) : binaire Rust statique (musl) posé sur l'image officielle de Trivy.
+# Aucune socket Docker : Trivy lit les couches dans le registre (--image-src remote). Build : docker build -f deploy/Dockerfile.trivy-worker -t trivy-worker .
+# Version de Trivy épinglée : la mettre à jour explicitement (le worker lit la version de la base à chaque analyse).
+ARG TRIVY_VERSION=0.77.0
+FROM lukemathwalker/cargo-chef:latest-rust-1-alpine AS chef
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+
+FROM chef AS planner
+COPY rust/ ./
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS build
+COPY --from=planner /src/recipe.json recipe.json
+RUN cargo chef cook --release --locked -p trivy-worker --recipe-path recipe.json
+COPY rust/ ./
+RUN cargo build --release --locked -p trivy-worker
+
+ARG TRIVY_VERSION
+FROM ghcr.io/aquasecurity/trivy:${TRIVY_VERSION}
+COPY --from=build /src/target/release/trivy-worker /usr/local/bin/trivy-worker
+# Cache technique de Trivy (base de vulnérabilités, couches) : à monter sur un volume dédié, nettoyé par le worker via Trivy.
+ENV TRIVY_CACHE_DIR=/var/cache/trivy TRIVY_BIN=/usr/local/bin/trivy TRIVY_WORKER_LISTEN=0.0.0.0:8090
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/trivy-worker"]

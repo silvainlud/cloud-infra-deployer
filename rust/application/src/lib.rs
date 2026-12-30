@@ -8,6 +8,7 @@ pub mod crons;
 pub mod deploy;
 pub mod depot;
 pub mod error;
+pub mod images;
 pub mod keycloak;
 pub mod operations;
 pub mod pipelines;
@@ -22,7 +23,8 @@ pub use pipelines::{
     ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext, StepOutcome, StepTimer,
 };
 pub use ports::{
-    Clock, CoolifyReader, DockerImageRegistry, InfraRepo, RepoSync, RunStore, SystemClock,
+    Clock, CoolifyReader, InfraRepo, RepoSync, RunStore, SystemClock,
 };
+pub use images::DockerImageRegistry;
 pub use runs::{RunPage, RunQuery, RunService, RunSort, TaskError};
 pub use views::{DiagramView, QueryService};

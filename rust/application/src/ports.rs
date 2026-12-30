@@ -24,12 +24,6 @@ pub trait InfraRepo: Send + Sync {
     }
 }
 
-/// Lecture des tags publiquement consultables d'un dépôt OCI, sans authentification ni écriture.
-#[async_trait]
-pub trait DockerImageRegistry: Send + Sync {
-    async fn tags(&self, repository: &str) -> Result<Vec<String>, String>;
-}
-
 /// Synchronise le clone lu avec le dépôt distant (git fetch en lecture seule). Aucun secret ne sort de l'adaptateur.
 #[async_trait]
 pub trait RepoSync: Send + Sync {

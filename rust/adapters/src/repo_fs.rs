@@ -240,7 +240,7 @@ fn read_image_settings(root: &Path) -> Result<ImageSettings, AppError> {
     }
     let mut by_repository = BTreeMap::new();
     for (reference, rule) in config.images {
-        let (repository, _) = image_reference(&reference);
+        let repository = image_repository(&reference);
         let mut setting = fallback;
         setting.policy = rule.max_update;
         if let Some(raw) = &rule.min_age {
@@ -263,43 +263,9 @@ fn read_image_settings(root: &Path) -> Result<ImageSettings, AppError> {
     })
 }
 
-fn image_reference(raw: &str) -> (String, Option<String>) {
-    if raw.contains('$') {
-        return (raw.to_string(), None);
-    }
-    let name = raw.split_once('@').map_or(raw, |(name, _)| name);
-    let (name, tag) = match name.rsplit_once('/') {
-        Some((prefix, last)) => match last.rsplit_once(':') {
-            Some((image, tag)) => (format!("{prefix}/{image}"), Some(tag.to_string())),
-            None => (name.to_string(), None),
-        },
-        None => match name.rsplit_once(':') {
-            Some((image, tag)) => (image.to_string(), Some(tag.to_string())),
-            None => (name.to_string(), None),
-        },
-    };
-    let mut parts = name.splitn(2, '/');
-    let first = parts.next().unwrap_or_default();
-    let has_registry = first.contains('.') || first.contains(':') || first == "localhost";
-    let (registry, path) = if has_registry {
-        (first, parts.next().unwrap_or_default())
-    } else {
-        ("docker.io", name.as_str())
-    };
-    let path = if registry == "docker.io" && !path.contains('/') {
-        format!("library/{path}")
-    } else {
-        path.to_string()
-    };
-    let registry = if registry == "index.docker.io" {
-        "docker.io"
-    } else {
-        registry
-    };
-    (
-        format!("{registry}/{path}"),
-        Some(tag.unwrap_or_else(|| "latest".into())),
-    )
+/// Dépôt normalisé d'une clé de `docker-images.yaml` (`postgres` désigne `docker.io/library/postgres`).
+fn image_repository(raw: &str) -> String {
+    deployer_domain::docker_images::references::parse_reference(raw).repository
 }
 
 fn walk_docker_images(
@@ -339,7 +305,8 @@ fn walk_docker_images(
                 let service = service.as_str().ok_or_else(|| {
                     AppError::Repo(format!("{} : nom de service invalide", p.display()))
                 })?;
-                let (repository, current_tag) = image_reference(image);
+                let parsed = deployer_domain::docker_images::references::parse_reference(image);
+                let (repository, current_tag) = (parsed.repository, parsed.tag);
                 let setting = rules.for_repository(&repository);
                 out.push(DockerImageDeclaration {
                     stack: rel.to_string(),
@@ -351,6 +318,8 @@ fn walk_docker_images(
                     reference: image.to_string(),
                     repository,
                     current_tag,
+                    tag_expression: parsed.tag_expression,
+                    digest: parsed.digest,
                     update_policy: setting.policy,
                 });
             }

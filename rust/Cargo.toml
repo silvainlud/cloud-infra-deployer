@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["domain", "application", "adapters", "web", "traefik-writer"]
+members = ["domain", "application", "adapters", "web", "traefik-writer", "trivy-worker"]
 
 [workspace.package]
 edition = "2021"
@@ -33,4 +33,6 @@ opt-level = 1
 [profile.release.package.deployer-web]
 opt-level = 1
 [profile.release.package.traefik-writer]
+opt-level = 1
+[profile.release.package.trivy-worker]
 opt-level = 1
