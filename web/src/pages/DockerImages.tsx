@@ -42,16 +42,16 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
         </div>
       </div>
      </div>
+      <div className="shrink-0 space-y-1 whitespace-nowrap" data-testid="colonne-analyses">
+        <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
+        {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
+      </div>
       <div className="shrink-0 flex items-center gap-2" data-testid="colonne-etat">
         <div className="text-right space-y-0.5">
           <StatutImage status={image.status} />
           <div><EtatBadge state={image.versions.state} /></div>
         </div>
         <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
-      </div>
-      <div className="shrink-0 space-y-1 whitespace-nowrap" data-testid="colonne-analyses">
-        <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
-        {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
       </div>
     </div>
   );
