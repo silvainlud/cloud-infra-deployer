@@ -43,14 +43,22 @@ struct Client {
 }
 
 impl Client {
-    async fn get(&self, url: &str, accept: &str, limit: usize) -> Result<Result<Vec<u8>, u16>, String> {
+    async fn get(
+        &self,
+        url: &str,
+        accept: &str,
+        limit: usize,
+    ) -> Result<Result<Vec<u8>, u16>, String> {
         let mut token = self.token.clone();
         for attempt in 0..2 {
             let mut request = self.http.get(url).header("Accept", accept);
             if let Some(t) = &token {
                 request = request.bearer_auth(t);
             }
-            let mut response = request.send().await.map_err(|e| format!("registre injoignable ({})", e.without_url()))?;
+            let mut response = request
+                .send()
+                .await
+                .map_err(|e| format!("registre injoignable ({})", e.without_url()))?;
             if response.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
                 let challenge = response
                     .headers()
@@ -65,7 +73,11 @@ impl Client {
                 return Ok(Err(response.status().as_u16()));
             }
             let mut bytes = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(|e| format!("lecture interrompue ({})", e.without_url()))? {
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| format!("lecture interrompue ({})", e.without_url()))?
+            {
                 if bytes.len() + chunk.len() > limit {
                     return Err("réponse du registre trop volumineuse".into());
                 }
@@ -94,9 +106,11 @@ impl Client {
                 }
             }
         }
-        let realm = url::Url::parse(&realm.ok_or("défi sans realm")?).map_err(|_| "realm invalide".to_string())?;
+        let realm = url::Url::parse(&realm.ok_or("défi sans realm")?)
+            .map_err(|_| "realm invalide".to_string())?;
         let host = realm.host_str().unwrap_or_default();
-        let allowed = matches!(host, "auth.docker.io" | "ghcr.io" | "quay.io") || self.registry == "test";
+        let allowed =
+            matches!(host, "auth.docker.io" | "ghcr.io" | "quay.io") || self.registry == "test";
         if !allowed || (realm.scheme() != "https" && self.registry != "test") {
             return Err("realm d'authentification non autorisé".into());
         }
@@ -106,10 +120,21 @@ impl Client {
             if let Some(s) = service {
                 q.append_pair("service", &s);
             }
-            q.append_pair("scope", &scope.unwrap_or_else(|| format!("repository:{}:pull", self.path)));
+            q.append_pair(
+                "scope",
+                &scope.unwrap_or_else(|| format!("repository:{}:pull", self.path)),
+            );
         }
-        let response = self.http.get(url).send().await.map_err(|e| format!("jeton injoignable ({})", e.without_url()))?;
-        let body: serde_json::Value = response.json().await.map_err(|_| "jeton illisible".to_string())?;
+        let response = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("jeton injoignable ({})", e.without_url()))?;
+        let body: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|_| "jeton illisible".to_string())?;
         body["token"]
             .as_str()
             .or_else(|| body["access_token"].as_str())
@@ -136,7 +161,10 @@ pub async fn find_sbom(config: &Config, target: &ScanTarget) -> Result<SbomLooku
         path: path.to_string(),
         token: None,
     };
-    let url = format!("{}/v2/{}/referrers/{}", client.base, client.path, target.digest);
+    let url = format!(
+        "{}/v2/{}/referrers/{}",
+        client.base, client.path, target.digest
+    );
     let index = match client
         .get(&url, "application/vnd.oci.image.index.v1+json", 1024 * 1024)
         .await?
@@ -145,37 +173,62 @@ pub async fn find_sbom(config: &Config, target: &ScanTarget) -> Result<SbomLooku
             .map_err(|_| "réponse referrers illisible".to_string())?,
         Err(404) => {
             return Ok(SbomLookup::Unusable(
-                "aucun SBOM rattaché : API referrers absente ou sans résultat pour ce digest".into(),
+                "aucun SBOM rattaché : API referrers absente ou sans résultat pour ce digest"
+                    .into(),
             ))
         }
-        Err(status) => return Ok(SbomLookup::Unusable(format!("API referrers indisponible (HTTP {status})"))),
+        Err(status) => {
+            return Ok(SbomLookup::Unusable(format!(
+                "API referrers indisponible (HTTP {status})"
+            )))
+        }
     };
     let candidate = index["manifests"].as_array().and_then(|manifests| {
         manifests.iter().find(|m| {
-            m["artifactType"].as_str().is_some_and(|t| SBOM_TYPES.contains(&t))
+            m["artifactType"]
+                .as_str()
+                .is_some_and(|t| SBOM_TYPES.contains(&t))
         })
     });
     let Some(candidate) = candidate else {
-        return Ok(SbomLookup::Unusable("aucun SBOM (CycloneDX ou SPDX) rattaché à ce digest".into()));
+        return Ok(SbomLookup::Unusable(
+            "aucun SBOM (CycloneDX ou SPDX) rattaché à ce digest".into(),
+        ));
     };
-    let artifact_type = candidate["artifactType"].as_str().unwrap_or_default().to_string();
+    let artifact_type = candidate["artifactType"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let manifest_digest = candidate["digest"].as_str().unwrap_or_default();
     if !is_sha256(manifest_digest) {
         return Ok(SbomLookup::Unusable("référence de SBOM invalide".into()));
     }
-    let manifest_url = format!("{}/v2/{}/manifests/{manifest_digest}", client.base, client.path);
+    let manifest_url = format!(
+        "{}/v2/{}/manifests/{manifest_digest}",
+        client.base, client.path
+    );
     let manifest_bytes = match client
-        .get(&manifest_url, "application/vnd.oci.image.manifest.v1+json", 1024 * 1024)
+        .get(
+            &manifest_url,
+            "application/vnd.oci.image.manifest.v1+json",
+            1024 * 1024,
+        )
         .await?
     {
         Ok(bytes) => bytes,
-        Err(status) => return Ok(SbomLookup::Unusable(format!("manifeste du SBOM illisible (HTTP {status})"))),
+        Err(status) => {
+            return Ok(SbomLookup::Unusable(format!(
+                "manifeste du SBOM illisible (HTTP {status})"
+            )))
+        }
     };
     if sha256_hex(&manifest_bytes) != manifest_digest.trim_start_matches("sha256:") {
-        return Ok(SbomLookup::Unusable("intégrité du manifeste du SBOM non vérifiée : digest différent".into()));
+        return Ok(SbomLookup::Unusable(
+            "intégrité du manifeste du SBOM non vérifiée : digest différent".into(),
+        ));
     }
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&manifest_bytes).map_err(|_| "manifeste du SBOM illisible".to_string())?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|_| "manifeste du SBOM illisible".to_string())?;
     // Correspondance avec le contenu analysé : le sujet du SBOM doit être exactement le digest de la plateforme demandée.
     if manifest["subject"]["digest"].as_str() != Some(target.digest.as_str()) {
         return Ok(SbomLookup::Unusable(
@@ -184,22 +237,42 @@ pub async fn find_sbom(config: &Config, target: &ScanTarget) -> Result<SbomLooku
     }
     let layers = manifest["layers"].as_array().cloned().unwrap_or_default();
     let [layer] = layers.as_slice() else {
-        return Ok(SbomLookup::Unusable("SBOM sans contenu unique exploitable".into()));
+        return Ok(SbomLookup::Unusable(
+            "SBOM sans contenu unique exploitable".into(),
+        ));
     };
     let blob_digest = layer["digest"].as_str().unwrap_or_default();
     if !is_sha256(blob_digest) {
-        return Ok(SbomLookup::Unusable("contenu du SBOM référencé de façon invalide".into()));
+        return Ok(SbomLookup::Unusable(
+            "contenu du SBOM référencé de façon invalide".into(),
+        ));
     }
     let blob_url = format!("{}/v2/{}/blobs/{blob_digest}", client.base, client.path);
-    let content = match client.get(&blob_url, "application/octet-stream", MAX_SBOM).await {
+    let content = match client
+        .get(&blob_url, "application/octet-stream", MAX_SBOM)
+        .await
+    {
         Ok(Ok(bytes)) => bytes,
-        Ok(Err(status)) => return Ok(SbomLookup::Unusable(format!("contenu du SBOM indisponible (HTTP {status})"))),
-        Err(error) => return Ok(SbomLookup::Unusable(format!("contenu du SBOM illisible : {error}"))),
+        Ok(Err(status)) => {
+            return Ok(SbomLookup::Unusable(format!(
+                "contenu du SBOM indisponible (HTTP {status})"
+            )))
+        }
+        Err(error) => {
+            return Ok(SbomLookup::Unusable(format!(
+                "contenu du SBOM illisible : {error}"
+            )))
+        }
     };
     if sha256_hex(&content) != blob_digest.trim_start_matches("sha256:") {
-        return Ok(SbomLookup::Unusable("intégrité du SBOM non vérifiée : digest différent".into()));
+        return Ok(SbomLookup::Unusable(
+            "intégrité du SBOM non vérifiée : digest différent".into(),
+        ));
     }
-    Ok(SbomLookup::Found(Sbom { content, artifact_type }))
+    Ok(SbomLookup::Found(Sbom {
+        content,
+        artifact_type,
+    }))
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -209,5 +282,8 @@ fn is_sha256(value: &str) -> bool {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

@@ -22,6 +22,7 @@ services:
     environment:
       TRIVY_WORKER_TOKEN: ${TRIVY_WORKER_TOKEN:-dev-local-token-change-me-0123456789abcdef}
       TRIVY_WORKER_SBOM_TRUST: ${TRIVY_WORKER_SBOM_TRUST:-off}
+      RUST_LOG: ${RUST_LOG:-debug}
     ports:
       - "127.0.0.1:8090:8090"
     volumes:

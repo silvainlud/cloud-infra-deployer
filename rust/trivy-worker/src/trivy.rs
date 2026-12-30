@@ -73,7 +73,9 @@ pub fn parse_output(raw: &[u8]) -> Result<Vec<Vulnerability>, String> {
                 fixed_version: v.fixed_version.filter(|f| !f.is_empty()),
                 severity: VulnSeverity::parse(&v.severity),
                 title: v.title.filter(|t| !t.is_empty()),
-                url: v.url.filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+                url: v
+                    .url
+                    .filter(|u| u.starts_with("https://") || u.starts_with("http://")),
             });
         }
     }
@@ -95,16 +97,37 @@ async fn run(config: &Config, args: &[String]) -> Result<Vec<u8>, String> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    // Arguments fixes construits par le worker (jamais d'entrée libre) : sans secret, journalisables.
+    tracing::debug!(commande = %args.join(" "), "exécution de Trivy");
+    let started = std::time::Instant::now();
     let child = command
         .spawn()
         .map_err(|e| format!("Trivy ne démarre pas : {e}"))?;
     let output = tokio::time::timeout(config.timeout, child.wait_with_output())
         .await
-        .map_err(|_| "Trivy a dépassé le délai imparti".to_string())?
+        .map_err(|_| {
+            tracing::warn!(sous_commande = %args.first().map(String::as_str).unwrap_or(""), delai_s = config.timeout.as_secs(), "Trivy : délai dépassé");
+            "Trivy a dépassé le délai imparti".to_string()
+        })?
         .map_err(|e| format!("Trivy interrompu : {e}"))?;
+    tracing::debug!(
+        sous_commande = %args.first().map(String::as_str).unwrap_or(""),
+        statut = %output.status,
+        octets = output.stdout.len(),
+        duree_ms = started.elapsed().as_millis() as u64,
+        "Trivy terminé"
+    );
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail: String = stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+        let tail: String = stderr
+            .lines()
+            .rev()
+            .take(3)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
         return Err(format!("Trivy a échoué ({}) : {tail}", output.status));
     }
     if output.stdout.len() > 64 * 1024 * 1024 {
@@ -118,9 +141,13 @@ async fn database_info(config: &Config) -> (Option<String>, Option<DateTime<Utc>
     let Ok(raw) = run(config, &args).await else {
         return (None, None);
     };
-    match serde_json::from_slice::<VersionOutput>(&raw).ok().and_then(|v| v.database) {
+    match serde_json::from_slice::<VersionOutput>(&raw)
+        .ok()
+        .and_then(|v| v.database)
+    {
         Some(db) => (
-            db.version.map(|v| v.to_string().trim_matches('"').to_string()),
+            db.version
+                .map(|v| v.to_string().trim_matches('"').to_string()),
             db.updated_at,
         ),
         None => (None, None),
@@ -168,14 +195,21 @@ pub async fn scan_image(config: &Config, target: &ScanTarget) -> Result<ScanRepo
     let raw = run(config, &args).await?;
     let vulnerabilities = parse_output(&raw)?;
     let db = database_info(config).await;
-    Ok(report(target, ScanMethod::Image, vulnerabilities, db, vec![]))
+    Ok(report(
+        target,
+        ScanMethod::Image,
+        vulnerabilities,
+        db,
+        vec![],
+    ))
 }
 
 /// SBOM rattaché au digest (API referrers), vérifié selon la politique de confiance, puis confronté à la base de Trivy.
 pub async fn scan_sbom(config: &Config, target: &ScanTarget) -> Result<SbomOutcome, String> {
     if config.sbom_trust == SbomTrust::Off {
         return Ok(SbomOutcome::Unusable {
-            reason: "politique de confiance des SBOM non configurée : provenance non vérifiable".into(),
+            reason: "politique de confiance des SBOM non configurée : provenance non vérifiable"
+                .into(),
         });
     }
     let sbom = match oci::find_sbom(config, target).await? {
@@ -184,7 +218,8 @@ pub async fn scan_sbom(config: &Config, target: &ScanTarget) -> Result<SbomOutco
     };
     let dir = tempdir(config)?;
     let path = dir.join("sbom.json");
-    std::fs::write(&path, &sbom.content).map_err(|e| format!("écriture du SBOM impossible : {e}"))?;
+    std::fs::write(&path, &sbom.content)
+        .map_err(|e| format!("écriture du SBOM impossible : {e}"))?;
     let result = scan_sbom_file(config, target, &path, &sbom).await;
     let _ = std::fs::remove_dir_all(&dir);
     result.map(|report| SbomOutcome::Scanned { report })

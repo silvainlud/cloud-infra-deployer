@@ -9,7 +9,11 @@ use trivy_worker::{router, Config};
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        // Niveau `info` par défaut (RUST_LOG l'ajuste, par exemple `debug` pour voir les commandes Trivy).
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
         .json()
         .init();
     let config = match Config::from_env(&|k| std::env::var(k).ok()) {
@@ -27,7 +31,18 @@ async fn main() {
             std::process::exit(2);
         }
     };
-    tracing::info!(listen = %listen, "worker Trivy démarré");
+    tracing::info!(configuration = %config.summary(), "worker Trivy démarré");
+    match tokio::process::Command::new(&config.trivy_bin)
+        .arg("--version")
+        .output()
+        .await
+    {
+        Ok(out) if out.status.success() => {
+            tracing::info!(version = %String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or(""), "Trivy disponible")
+        }
+        Ok(out) => tracing::warn!(statut = %out.status, "Trivy répond avec une erreur à --version"),
+        Err(e) => tracing::error!(erreur = %e, "Trivy introuvable : les analyses échoueront"),
+    }
     if let Err(error) = axum::serve(listener, router(config)).await {
         eprintln!("arrêt du serveur : {error}");
         std::process::exit(1);

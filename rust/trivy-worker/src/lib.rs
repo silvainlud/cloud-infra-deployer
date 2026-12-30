@@ -63,7 +63,9 @@ impl Config {
                 .parse::<usize>()
                 .ok()
                 .filter(|n| (1..=16).contains(n))
-                .ok_or_else(|| "TRIVY_WORKER_MAX_CONCURRENT : entier de 1 à 16 attendu".to_string())?,
+                .ok_or_else(|| {
+                    "TRIVY_WORKER_MAX_CONCURRENT : entier de 1 à 16 attendu".to_string()
+                })?,
         };
         let timeout = match env("TRIVY_WORKER_TIMEOUT") {
             None => Duration::from_secs(20 * 60),
@@ -110,6 +112,24 @@ impl Config {
     }
 }
 
+impl Config {
+    /// Résumé journalisable de la configuration : jamais le jeton ni son empreinte.
+    pub fn summary(&self) -> String {
+        format!(
+            "écoute={} trivy={} cache={} délai={}s concurrence={} confiance_sbom={}",
+            self.listen,
+            self.trivy_bin.display(),
+            self.cache_dir.display(),
+            self.timeout.as_secs(),
+            self.max_concurrent,
+            match self.sbom_trust {
+                SbomTrust::Off => "off",
+                SbomTrust::SubjectDigest => "subject-digest",
+            }
+        )
+    }
+}
+
 struct AppState {
     config: Config,
     permits: tokio::sync::Semaphore,
@@ -142,6 +162,11 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
     if constant_time_eq(&hash(presented), &state.config.token_hash) && !presented.is_empty() {
         Ok(())
     } else {
+        // Jamais la valeur présentée : seulement le fait qu'un en-tête était fourni ou non.
+        tracing::warn!(
+            jeton_fourni = !presented.is_empty(),
+            "appel refusé : authentification invalide"
+        );
         Err(error(StatusCode::UNAUTHORIZED, "authentification requise"))
     }
 }
@@ -152,18 +177,38 @@ async fn image_scan(
     body: Result<Json<WorkerScanRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<ScanReport>, ApiError> {
     authorize(&state, &headers)?;
-    let Json(request) = body.map_err(|_| error(StatusCode::UNPROCESSABLE_ENTITY, "corps invalide"))?;
-    validate_target(&request.target).map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    let Json(request) = body.map_err(|_| {
+        tracing::warn!("requête refusée : corps invalide");
+        error(StatusCode::UNPROCESSABLE_ENTITY, "corps invalide")
+    })?;
+    validate_target(&request.target).map_err(|e| {
+        tracing::warn!(erreur = %e, "requête refusée : cible invalide");
+        error(StatusCode::UNPROCESSABLE_ENTITY, &e)
+    })?;
+    if state.permits.available_permits() == 0 {
+        tracing::info!("worker saturé : requête en attente d'un emplacement");
+    }
     let _permit = state
         .permits
         .acquire()
         .await
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "worker en arrêt"))?;
+    let started = std::time::Instant::now();
+    tracing::info!(cible = %request.target.cache_key(), plateforme = %request.target.platform, "analyse de l'image : début");
     trivy::scan_image(&state.config, &request.target)
         .await
+        .inspect(|report| {
+            tracing::info!(
+                cible = %request.target.cache_key(),
+                vulnerabilites = report.vulnerabilities.len(),
+                base = report.db_version.as_deref().unwrap_or("inconnue"),
+                duree_ms = started.elapsed().as_millis() as u64,
+                "analyse de l'image : terminée"
+            );
+        })
         .map(Json)
         .map_err(|e| {
-            tracing::warn!(cible = %request.target.cache_key(), erreur = %e, "analyse de l'image en échec");
+            tracing::warn!(cible = %request.target.cache_key(), erreur = %e, duree_ms = started.elapsed().as_millis() as u64, "analyse de l'image en échec");
             error(StatusCode::BAD_GATEWAY, &e)
         })
 }
@@ -174,18 +219,42 @@ async fn sbom_scan(
     body: Result<Json<WorkerScanRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<SbomOutcome>, ApiError> {
     authorize(&state, &headers)?;
-    let Json(request) = body.map_err(|_| error(StatusCode::UNPROCESSABLE_ENTITY, "corps invalide"))?;
-    validate_target(&request.target).map_err(|e| error(StatusCode::UNPROCESSABLE_ENTITY, &e))?;
+    let Json(request) = body.map_err(|_| {
+        tracing::warn!("requête refusée : corps invalide");
+        error(StatusCode::UNPROCESSABLE_ENTITY, "corps invalide")
+    })?;
+    validate_target(&request.target).map_err(|e| {
+        tracing::warn!(erreur = %e, "requête refusée : cible invalide");
+        error(StatusCode::UNPROCESSABLE_ENTITY, &e)
+    })?;
+    if state.permits.available_permits() == 0 {
+        tracing::info!("worker saturé : requête en attente d'un emplacement");
+    }
     let _permit = state
         .permits
         .acquire()
         .await
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "worker en arrêt"))?;
+    let started = std::time::Instant::now();
+    tracing::info!(cible = %request.target.cache_key(), plateforme = %request.target.platform, "analyse du SBOM : début");
     trivy::scan_sbom(&state.config, &request.target)
         .await
+        .inspect(|outcome| match outcome {
+            SbomOutcome::Scanned { report } => tracing::info!(
+                cible = %request.target.cache_key(),
+                vulnerabilites = report.vulnerabilities.len(),
+                duree_ms = started.elapsed().as_millis() as u64,
+                "analyse du SBOM : terminée"
+            ),
+            SbomOutcome::Unusable { reason } => tracing::info!(
+                cible = %request.target.cache_key(),
+                motif = %reason,
+                "SBOM inutilisable : repli sur l'analyse de l'image"
+            ),
+        })
         .map(Json)
         .map_err(|e| {
-            tracing::warn!(cible = %request.target.cache_key(), erreur = %e, "analyse du SBOM en échec");
+            tracing::warn!(cible = %request.target.cache_key(), erreur = %e, duree_ms = started.elapsed().as_millis() as u64, "analyse du SBOM en échec");
             error(StatusCode::BAD_GATEWAY, &e)
         })
 }
