@@ -13,6 +13,9 @@ use url::Url;
 
 /// Pages de tags lues par dépôt (1000 tags la page) : les gros dépôts (postgres, node…) dépassent largement 10 000 tags.
 const MAX_TAG_PAGES: usize = 60;
+/// Nouvelles tentatives après une limitation de débit (429) et attente maximale entre deux essais (secondes).
+const RATE_LIMIT_RETRIES: u32 = 4;
+const RATE_LIMIT_MAX_WAIT: u64 = 30;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 /// Pages de dates lues par dépôt (100 tags la page, des plus récemment poussés aux plus anciens).
 const MAX_DATE_PAGES: usize = 10;
@@ -84,13 +87,13 @@ fn target(repository: &str) -> Result<Target<'_>, String> {
 impl HttpDockerImageRegistry {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("client HTTP");
         Self {
             http,
-            concurrent: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
+            concurrent: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
             ghcr_token: None,
         }
     }
@@ -127,8 +130,45 @@ impl HttpDockerImageRegistry {
         Err("le registre contient trop de tags (plus de 60 000) : liste tronquée par prudence, la version ne peut pas être choisie de façon fiable".into())
     }
 
-    /// GET avec le jeton anonyme du registre si celui-ci le demande.
+    /// GET avec le jeton anonyme du registre si celui-ci le demande. Une limitation de débit (HTTP 429) ou une indisponibilité
+    /// passagère (503) est retentée après l'attente demandée par le registre (`Retry-After`, plafonnée), puis abandonnée.
     async fn authed_get(
+        &self,
+        url: &Url,
+        t: &Target<'_>,
+        repository: &str,
+        accept: &str,
+    ) -> Result<reqwest::Response, String> {
+        let mut attempt = 0;
+        loop {
+            let response = self.authed_get_once(url, t, repository, accept).await?;
+            let status = response.status();
+            if (status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                || status == reqwest::StatusCode::SERVICE_UNAVAILABLE)
+                && attempt < RATE_LIMIT_RETRIES
+            {
+                let wait = response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(2u64 << attempt)
+                    .clamp(1, RATE_LIMIT_MAX_WAIT);
+                attempt += 1;
+                tracing::debug!(
+                    registre = t.registry,
+                    essai = attempt,
+                    attente_s = wait,
+                    "registre : limitation de débit, nouvel essai"
+                );
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                continue;
+            }
+            return Ok(response);
+        }
+    }
+
+    async fn authed_get_once(
         &self,
         url: &Url,
         t: &Target<'_>,
