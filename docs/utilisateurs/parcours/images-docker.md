@@ -73,4 +73,4 @@ Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY
 
 ## Registres pris en charge
 
-Pour l'instant, seules les images de **Docker Hub** (`docker.io`, y compris les références sans nom de registre) sont comparées et analysées. Les images d'un autre registre (`ghcr.io`, `quay.io`, registres privés) affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées par Trivy. Chacun demandera un jeton ou une configuration dédiée (pour `ghcr.io`, le jeton GitHub du deployer pourra servir), à ajouter plus tard.
+Pour l'instant, seules les images de **Docker Hub** (`docker.io`, y compris les références sans nom de registre) sont comparées et analysées. Les images d'un autre registre (`ghcr.io`, `quay.io`, registres privés) affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées par Trivy. Chacun demandera un jeton ou une configuration dédiée (par exemple un jeton propre à `ghcr.io`), à ajouter plus tard.
