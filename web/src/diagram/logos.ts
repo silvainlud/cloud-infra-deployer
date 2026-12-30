@@ -21,6 +21,7 @@ const PATTERNS: [RegExp, string][] = [
   [/^tailscale/, "tailscale"],
   [/^immich/, "immich"],
   [/^garage/, "garage"],
+  [/^zerobyte/, "zerobyte"],
   [/^headscale/, "headscale"],
   [/dozzle/, "dozzle"],
   [/healthcheck/, "healthchecks"],
