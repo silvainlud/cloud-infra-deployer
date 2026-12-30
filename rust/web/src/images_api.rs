@@ -37,6 +37,9 @@ pub struct ImagesRuntime {
     pub concurrency: usize,
 }
 
+/// L'inventaire ne doit jamais attendre longtemps une source externe : au-delà, la variable est « indisponible ».
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Variables de tags : applications du deployer (`ressources.yaml`) puis variables de la ressource Coolify.
 struct WebImageVariables {
     deployments: Arc<OnceLock<Arc<DeploymentService>>>,
@@ -63,15 +66,22 @@ impl ImageVariables for WebImageVariables {
         let Some(deployments) = self.deployments.get() else {
             return VariableLookup::Unavailable("déploiements non configurés".into());
         };
-        match deployments.current_value(application).await {
-            Ok(Some(value)) => VariableLookup::Value(value),
-            Ok(None) => VariableLookup::Absent,
-            Err(error) => VariableLookup::Unavailable(error),
+        match tokio::time::timeout(LOOKUP_TIMEOUT, deployments.current_value(application)).await {
+            Ok(Ok(Some(value))) => VariableLookup::Value(value),
+            Ok(Ok(None)) => VariableLookup::Absent,
+            Ok(Err(error)) => VariableLookup::Unavailable(error),
+            Err(_) => {
+                VariableLookup::Unavailable("délai dépassé en lisant la valeur déployée".into())
+            }
         }
     }
 
     async fn resource_value(&self, stack: &str, variable: &str) -> VariableLookup {
-        self.envs.resource_value(stack, variable).await
+        match tokio::time::timeout(LOOKUP_TIMEOUT, self.envs.resource_value(stack, variable)).await
+        {
+            Ok(lookup) => lookup,
+            Err(_) => VariableLookup::Unavailable("délai dépassé en interrogeant Coolify".into()),
+        }
     }
 }
 
