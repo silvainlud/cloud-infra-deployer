@@ -42,11 +42,11 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
         </div>
       </div>
      </div>
-      <div className="shrink-0 space-y-1 whitespace-nowrap" data-testid="colonne-analyses">
+      <div className="w-44 shrink-0 space-y-1 whitespace-nowrap" data-testid="colonne-analyses">
         <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
         {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
       </div>
-      <div className="shrink-0 flex items-center gap-2" data-testid="colonne-etat">
+      <div className="w-56 shrink-0 flex items-center justify-end gap-2" data-testid="colonne-etat">
         <div className="text-right space-y-0.5">
           <StatutImage status={image.status} />
           <div><EtatBadge state={image.versions.state} /></div>
