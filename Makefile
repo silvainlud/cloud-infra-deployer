@@ -69,11 +69,14 @@ else
 _LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN=
 endif
 
+# compose ne lit que `.env` : on lui donne `.env.local` (DEPLOYER_GHCR_TOKEN, TRIVY_WORKER_TOKEN…) quand il existe.
+COMPOSE_ENV := $(if $(wildcard .env.local),--env-file .env.local,)
+
 dev: ## Démarre Redis et le worker Trivy en local (compose.yaml, ports sur 127.0.0.1)
-	docker compose up -d --build
+	docker compose $(COMPOSE_ENV) up -d --build
 
 undev: ## Arrête Redis et le worker Trivy locaux (le cache Trivy est conservé)
-	docker compose down
+	docker compose $(COMPOSE_ENV) down
 
 rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080) ; mode serveur (clone git) automatique si .env.local définit DEPLOYER_REPO_GIT_URL, sinon lecture directe de ../cloud-infra
 ifndef SYNC

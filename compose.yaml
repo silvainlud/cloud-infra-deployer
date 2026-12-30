@@ -20,7 +20,7 @@ services:
       context: .
       dockerfile: deploy/Dockerfile.trivy-worker
     environment:
-      TRIVY_WORKER_TOKEN: ${TRIVY_WORKER_TOKEN:-dev-local-token-change-me-0123456789abcdef}
+      TRIVY_WORKER_TOKEN: ${TRIVY_WORKER_TOKEN:-${DEPLOYER_TRIVY_WORKER_TOKEN:-dev-local-token-change-me-0123456789abcdef}}
       TRIVY_WORKER_GHCR_TOKEN: ${DEPLOYER_GHCR_TOKEN:-}
       TRIVY_WORKER_SBOM_TRUST: ${TRIVY_WORKER_SBOM_TRUST:-off}
       RUST_LOG: ${RUST_LOG:-debug}
