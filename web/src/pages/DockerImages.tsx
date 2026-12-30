@@ -43,9 +43,8 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
         </div>
       </div>
      </div>
-      <div className="w-44 shrink-0 space-y-1 whitespace-nowrap" data-testid="colonne-analyses">
-        <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
-        {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
+      <div className="w-28 shrink-0 flex justify-center whitespace-nowrap" data-testid="colonne-analyses">
+        <ScanChips slot={image.scan_current} />
       </div>
       <div className="w-24 shrink-0 flex items-center justify-end gap-1" data-testid="colonne-etat">
         <StatutCompact status={image.status} state={image.versions.state} />

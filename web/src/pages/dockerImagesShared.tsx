@@ -1,12 +1,12 @@
 // Éléments communs à la liste des images Docker et à la page de détail : états, âges, logo selon l'image, résumé des analyses.
-import { AlertTriangle, Check, CircleHelp, Clock3, Hourglass, Package, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, CircleHelp, Clock3, Download, Hourglass, Package, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 import Avertissements from "../components/Avertissements";
 import { logoFor } from "../diagram/logos";
 import type { DockerImage, DockerImageUpdateStatus, ScanSlot, TreatmentState, VulnSeverity } from "../types";
 
 export const STATUT: Record<DockerImageUpdateStatus, { label: string; tone: string; icon: typeof Check }> = {
   pending: { label: "En attente", tone: "text-base-content/60", icon: Hourglass },
-  update_available: { label: "Mise à jour disponible", tone: "text-info", icon: Clock3 },
+  update_available: { label: "Mise à jour disponible", tone: "text-info", icon: Download },
   up_to_date: { label: "À jour", tone: "text-success", icon: Check },
   latest_by_convention: { label: "latest : à jour par convention", tone: "text-warning", icon: CircleHelp },
   age_blocked: { label: "Version trop récente", tone: "text-warning", icon: Clock3 },
@@ -73,13 +73,12 @@ export function StatutCompact({ status, state }: { status: DockerImageUpdateStat
 }
 
 /** Résumé compact d'une analyse : état puis comptes par gravité. */
-export function ScanChips({ slot, titre }: { slot: ScanSlot; titre: string }) {
-  if (!slot.enabled) return <span className="text-xs text-base-content/50">{titre} : scan désactivé</span>;
-  if (slot.unavailable_reason) return <span className="text-xs text-base-content/50" title={slot.unavailable_reason}>{titre} : non analysable</span>;
+export function ScanChips({ slot }: { slot: ScanSlot }) {
+  if (!slot.enabled) return <Avertissements messages={["Analyse désactivée pour cette image (scan: false)."]} titre="Non analysée" icon={ShieldOff} ton="neutre" />;
+  if (slot.unavailable_reason) return <Avertissements messages={[slot.unavailable_reason]} titre="Non analysable" icon={ShieldOff} ton="neutre" />;
   const report = slot.report.result;
   return (
     <span className="inline-flex flex-wrap items-center gap-1" data-testid="scan-slot">
-      <span className="text-xs font-medium">{titre}</span>
       {report ? (
         report.vulnerabilities.length === 0
           ? <span className="badge badge-xs badge-success gap-0.5"><ShieldCheck size={10} /> aucune</span>
