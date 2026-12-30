@@ -1,37 +1,68 @@
-# Inventorier les images Docker
+# Suivre les images Docker
 
-La page **Images Docker** inventorie les références `image:` des fichiers Compose du dépôt d'infrastructure, puis recherche les tags de version numérique plus récents dans les registres publics pris en charge. La référence Compose est déclarative : l'interface ne vérifie pas que l'image actuellement active dans Coolify lui correspond.
+La page **Images Docker** inventorie les références `image:` des fichiers Compose du dépôt d'infrastructure, cherche les versions plus récentes dans les registres publics, résout les tags pilotés par variable et analyse les vulnérabilités avec Trivy. La référence Compose est déclarative : l'interface ne vérifie pas que l'image active dans Coolify lui correspond.
 
-Cette fonctionnalité est strictement informative. Elle ne modifie ni les fichiers, ni les images, ni les ressources Coolify ; elle ne redéploie rien et ne crée pas de pull request.
+L'inventaire est informatif. Il ne déploie rien et ne modifie ni les ressources Coolify ni le dépôt. Seul l'assistant (voir plus bas) peut proposer une pull request, sur demande d'un opérateur.
 
-## Règles de mise à jour
+## Chargement et actualisation
 
-Les règles facultatives sont définies dans `docker-images.yaml`, à la racine du dépôt d'infrastructure lu :
+La page s'affiche immédiatement avec ce que le cache contient (aucun appel réseau à l'ouverture). Chaque traitement a son propre état : **en attente**, **en cours**, **disponible**, **périmé** (résultat conservé mais dernière actualisation en échec ou trop ancienne) ou **erreur**. Une erreur sur une image ou un registre n'empêche pas d'afficher les autres. Tant qu'un traitement est en cours, la page se relit toute seule.
+
+- Le bouton **Actualiser** (opérateur) relance toutes les images ; le bouton de chaque ligne ne relance que cette image.
+- Une actualisation périodique tourne au démarrage puis toutes les `DEPLOYER_DOCKER_IMAGES_INTERVAL` (24 h par défaut ; une valeur invalide empêche le démarrage). Un échec récent n'est pas rejoué en boucle.
+- Le cache est Redis (`DEPLOYER_REDIS_URL`), non durable : sa perte ne perd aucune donnée de référence. Sans Redis, un cache mémoire est utilisé et signalé dans la page.
+
+## Règles : `docker-images.yaml`
+
+Fichier facultatif à la racine du dépôt lu. Un champ inconnu, une valeur invalide ou un doublon est refusé avec son chemin.
 
 ```yaml
 version: 1
+defaults:
+  min_age: 2d          # âge minimal d'un tag avant suggestion (m, h, d ; 0d = pas d'attente)
 images:
   postgres:
-    max_update: minor
+    max_update: minor  # major | minor | patch | none
+    min_age: 7d
   ghcr.io/immich-app/immich-server:
     max_update: patch
+    scan: false        # désactive l'analyse de vulnérabilités
 ```
 
-La clé est le nom du dépôt d'image, sans tag. `postgres` désigne l'image officielle `docker.io/library/postgres`. Sans règle explicite, aucune restriction n'est appliquée : toute version numérique plus récente peut être suggérée, y compris une montée majeure.
+La clé est le dépôt d'image sans tag (`postgres` = `docker.io/library/postgres`). Sans `min_age`, 2 jours s'appliquent ; la page indique l'origine de la valeur (intégrée, `defaults` ou image).
 
-`max_update` indique le changement maximal autorisé par rapport à la version déclarée :
+`max_update` borne la suggestion par rapport à la version déclarée : `major` (tout), `minor` (même majeure), `patch` (même majeure et mineure), `none` (pas de recherche).
 
-- `major` : changements majeurs, mineurs et correctifs ;
-- `minor` : même version majeure, changements mineurs et correctifs ;
-- `patch` : même version majeure et mineure, correctifs seulement ;
-- `none` : ne pas consulter le registre pour cette image.
+## Choix de la version
 
-Par exemple, `postgres:16.2` avec `max_update: minor` peut suggérer une version plus récente de PostgreSQL 16, mais ne suggérera pas PostgreSQL 17. La colonne « Dernière version numérique » peut afficher une version hors règle ; seule la colonne « Suggestion selon la règle » propose une version autorisée. La règle filtre uniquement les suggestions : elle n'autorise ni ne déclenche une mise à jour.
+Les tags comptent un à trois composants numériques, avec ou sans `v` (`16`, `16.2`, `v16.2.1`), plus une variante éventuelle (préfixe ou suffixe, par exemple `-alpine`) : seules les versions de la **même variante** sont comparées. Le classement privilégie la précision (trois composants avant deux, etc.), puis la version, puis la forme avec ou sans `v` de la déclaration ; une version moins précise n'est jamais suggérée si une version plus précise de la même série existe. Le tag `latest` est « à jour par convention » : cela ne prouve pas qu'une version immuable soit à jour. Un tag opaque, un digest ou un dépôt piloté par variable n'est pas comparé.
 
-## Limites de comparaison
+Une version publiée depuis moins que l'âge minimal n'est pas suggérée (état « version trop récente »). Docker Hub et Quay fournissent les dates de publication ; GitHub Container Registry n'en fournit pas en accès anonyme : l'âge est alors signalé comme non vérifiable.
 
-Les tags distants ne sont retenus que s'ils correspondent à `X.Y.Z`, `vX.Y.Z`, `X.Y.Z-suffixe` ou `vX.Y.Z-suffixe`, avec trois composants numériques (par exemple `16.2.1`, `v16.2.1` ou `16.2.1-alpine`). La variante suffixée est déterminée par le tag déclaré dans Compose ; les tags suffixés différemment ne sont pas mélangés. Les tags à deux composants et les alias non numériques (`latest`) sont ignorés. Si le registre ne publie pas de tag de la variante attendue, ou si le tag déclaré lui-même est opaque, l'image est signalée comme non comparable. Les références utilisant une variable Compose et les références par digest sont également non comparables.
+## Tags pilotés par une variable
 
-La vérification anonyme prend en charge Docker Hub, GitHub Container Registry (`ghcr.io`) et Quay (`quay.io`). Les registres privés, les autres registres ou une réponse réseau indisponible sont indiqués comme indisponibles ; aucun identifiant de registre n'est configuré ni demandé par cette fonctionnalité.
+Pour `image: app:${VERSION}`, la valeur est cherchée dans cet ordre : application du deployer (`ressources.yaml`) dont la variable est sans ambiguïté, puis variable de la ressource Coolify de la stack, sinon l'entrée est ignorée avec un avertissement. Les valeurs masquées ou sensibles ne sont jamais affichées et rendent l'entrée « non résolue ». L'origine de la valeur est indiquée.
 
-Les tags de registre réussis sont mis en cache en mémoire pendant 15 minutes ; les erreurs pendant une minute. Les demandes simultanées pour un même dépôt sont regroupées. La date de génération de l'inventaire est affichée ; une erreur sur un registre n'empêche pas l'affichage des autres images.
+## Vulnérabilités
+
+Un worker Trivy distinct (`trivy-worker`, API HTTP authentifiée, sans accès à la socket Docker) analyse l'image identifiée par son **digest et sa plateforme** (`linux/amd64` par défaut). La référence courante et la version suggérée sont analysées séparément. Le SBOM est utilisé d'abord quand `TRIVY_WORKER_SBOM_TRUST=subject-digest` ; sinon, ou en cas d'échec, l'image est analysée (repli indiqué). Sans worker configuré (`DEPLOYER_TRIVY_WORKER_URL` et `DEPLOYER_TRIVY_WORKER_TOKEN`), l'inventaire fonctionne sans analyse.
+
+## Fiche de détail
+
+Cliquer sur une stack ouvre la fiche : ressource (serveur, stack, fichier, lien Coolify), référence, avertissements, analyses et **historique Git** des changements de la référence. Les dates sont celles des commits : elles ne prouvent ni un déploiement ni une mise en production. Un clone superficiel ou un fichier renommé limite l'historique, et la fiche l'affiche.
+
+## Assistant de pull request (opérateur)
+
+**Préciser des versions** propose les entrées en `latest` ou en tag numérique à moins de trois composants. Pour chacune : versions candidates, valeur pré-remplie et modifiable, aperçu de la ligne et du diff par fichier (commentaires et mise en forme conservés). Une version trop récente ou hors `max_update` demande une confirmation explicite ; une version absente du registre, d'une autre variante ou antérieure est refusée ; une référence pilotée par variable ou par digest n'est jamais modifiée. Avant publication, les fichiers sont relus : si une déclaration a changé depuis l'aperçu, rien n'est publié. Une seule pull request est créée (branche `images-docker/…`, mêmes variables `DEPLOY_GITHUB_*` que les confirmations) ; elle n'est ni fusionnée ni déployée.
+
+## Variables d'environnement
+
+| Variable | Rôle |
+| --- | --- |
+| `DEPLOYER_DOCKER_IMAGES_INTERVAL` | fréquence d'actualisation (`30m`, `24h`, `2d`), 24 h par défaut |
+| `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` | analyses simultanées, 2 par défaut (32 au plus) |
+| `DEPLOYER_DOCKER_IMAGES_PLATFORM` | plateforme analysée, `linux/amd64` |
+| `DEPLOYER_REDIS_URL` | cache Redis non durable |
+| `DEPLOYER_TRIVY_WORKER_URL` / `_TOKEN` / `_ALLOW_HTTP` | worker Trivy (jeton de 32 caractères au moins ; HTTP seulement en boucle locale ou avec `_ALLOW_HTTP`) |
+
+Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY_CACHE_DIR`, `TRIVY_WORKER_TIMEOUT`, `TRIVY_WORKER_MAX_CONCURRENT`, `TRIVY_WORKER_SBOM_TRUST` (`off` | `subject-digest`). L'image se construit avec `deploy/Dockerfile.trivy-worker`.

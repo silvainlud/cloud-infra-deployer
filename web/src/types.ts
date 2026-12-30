@@ -60,13 +60,55 @@ export interface DiagramView {
 }
 
 export type DockerImageUpdatePolicy = "major" | "minor" | "patch" | "none";
-export type DockerImageUpdateStatus = "update_available" | "up_to_date" | "policy_blocked" | "policy_disabled" | "not_comparable" | "registry_unavailable";
-export interface DockerImage {
-  stack: string; service: string; reference: string; repository: string;
-  current_tag: string | null; latest_tag: string | null; suggested_tag: string | null;
-  update_policy: DockerImageUpdatePolicy; status: DockerImageUpdateStatus; detail: string | null;
+export type DockerImageUpdateStatus = "pending" | "update_available" | "up_to_date" | "policy_blocked" | "policy_disabled" | "not_comparable" | "registry_unavailable" | "latest_by_convention" | "age_blocked" | "variable_unresolved";
+export type TreatmentState = "pending" | "running" | "available" | "stale" | "error";
+export interface Treatment<T> { state: TreatmentState; result: T | null; computed_at: string | null; error: { message: string; at: string } | null }
+export type Eligibility = { state: "eligible" } | { state: "policy_blocked" } | { state: "too_recent"; eligible_at: string } | { state: "age_unknown" };
+export interface VersionOption { tag: string; published_at: string | null; eligibility: Eligibility }
+export interface VersionSelection {
+  status: "update_available" | "up_to_date" | "policy_blocked" | "age_blocked" | "not_comparable";
+  best_overall: VersionOption | null; suggested: VersionOption | null; more_precise: VersionOption | null;
+  policy_unverifiable: boolean; variant_found: boolean;
 }
-export interface DockerImageInventory { generated_at: string; images: DockerImage[] }
+export interface VersionsResult { selection: VersionSelection; tags_count: number; dates_unavailable: string | null }
+export type VulnSeverity = "unknown" | "low" | "medium" | "high" | "critical";
+export interface Vulnerability { id: string; package: string; installed_version: string; fixed_version: string | null; severity: VulnSeverity; title: string | null; url: string | null }
+export interface ScanReport {
+  method: "sbom" | "image"; scanned_at: string; vulnerabilities: Vulnerability[]; counts: Partial<Record<VulnSeverity, number>>;
+  db_version: string | null; db_updated_at: string | null; warnings: string[]; fallback_reason: string | null;
+  target: { repository: string; digest: string; platform: string };
+}
+export interface ResolvedImage { digest: string; platform: string }
+export interface ScanSlot {
+  reference: string; enabled: boolean; unavailable_reason: string | null; image: ResolvedImage | null;
+  identification: Treatment<ResolvedImage>; report: Treatment<ScanReport>;
+}
+export interface ImageWarning { code: string; message: string }
+export interface ImageResolution { variable: string; tag: string | null; source: { kind: "deployer"; application: string } | { kind: "coolify"; resource: string } | null; detail: string | null }
+export interface DockerImage {
+  id: string; stack: string; service: string; file: string; reference: string; repository: string;
+  declared_tag: string | null; kind: "numeric" | "latest" | "opaque" | "digest" | "variable";
+  resolution: ImageResolution | null; effective_tag: string | null;
+  update_policy: DockerImageUpdatePolicy; min_age_seconds: number; min_age_source: "built_in" | "default" | "image";
+  scan_enabled: boolean; status: DockerImageUpdateStatus; warnings: ImageWarning[];
+  versions: Treatment<VersionsResult>; scan_current: ScanSlot; scan_suggested: ScanSlot | null;
+}
+export interface DockerImageInventory {
+  generated_at: string; interval_seconds: number; busy: boolean;
+  cache: { kind: string; available: boolean; error: string | null }; images: DockerImage[];
+}
+export interface ImageHistoryEntry { commit: string; date: string; author: string; subject: string; change: "added" | "changed" | "removed"; before: string | null; after: string | null }
+export interface DockerImageDetail {
+  entry: DockerImage; history: { entries: ImageHistoryEntry[]; limits: string[] }; history_notice: string;
+  resource: { server: string | null; stack: string; file: string; coolify: { coolify: string; server: string; uuid: string; kind: string; name: string } | null };
+}
+export interface WizardCandidate { tag: string; label: string; published_at: string | null; eligibility: Eligibility }
+export interface WizardEntry { id: string; reference: string; file: string; editable: boolean; reason: string | null; candidates: WizardCandidate[]; prefill: string | null }
+export interface WizardSelection { id: string; tag: string; confirm: boolean }
+export interface WizardPreview {
+  selections: { id: string; file: string; change: { line: number; before: string; after: string } | null; warnings: string[]; needs_confirmation: string | null; blocking: string[] }[];
+  files: { path: string; diff: string }[]; publishable: boolean; publisher_unavailable: string | null;
+}
 
 /** État agrégé d'une ressource Coolify (`GET /api/diagram/status`). */
 export type ResourceState = "running" | "stopped" | "degraded" | "unknown";

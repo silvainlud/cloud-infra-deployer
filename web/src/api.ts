@@ -1,4 +1,4 @@
-import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, DockerImageInventory, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
+import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, DockerImageInventory, DockerImageDetail, WizardEntry, WizardSelection, WizardPreview, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -97,6 +97,12 @@ export const api = {
   diagram: () => request<DiagramView>("/api/diagram"),
   diagramStatus: () => request<DiagramStatus>("/api/diagram/status"),
   dockerImages: () => request<DockerImageInventory>("/api/docker-images"),
+  dockerImageDetail: (id: string) => request<DockerImageDetail>(`/api/docker-images/entree?id=${encodeURIComponent(id)}`),
+  /** Relance ciblée (une entrée) ou globale : pipeline parent `images-docker-analyse`. */
+  refreshDockerImages: (entree?: string) => submitTask("images-docker-analyse", entree ? { entree } : {}),
+  dockerImagesWizard: () => request<{ entries: WizardEntry[] }>("/api/docker-images/assistant"),
+  dockerImagesPreview: (selections: WizardSelection[]) => request<WizardPreview>("/api/docker-images/assistant/apercu", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selections }) }),
+  dockerImagesPublish: (selections: WizardSelection[]) => request<{ url: string; number: number; branch: string }>("/api/docker-images/assistant/publier", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selections }) }),
   /** État courant des sauvegardes : tâche `sauvegardes-lecture` (ouverte au rôle lecteur). Volet inactif : `null`. */
   backupsRead: async (): Promise<BackupsRead | null> => {
     try { return await runTask<BackupsRead>("sauvegardes-lecture"); } catch (e) { if (inactive(e)) return null; throw e; }

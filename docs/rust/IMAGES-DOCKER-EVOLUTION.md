@@ -1,8 +1,9 @@
 # Évolution de la page Images Docker
 
-> **Statut : spécification de travail, non implémentée.** Les décisions ci-dessous
-> ont été précisées avec l'utilisateur ; les points à arbitrer ou à vérifier sont
-> regroupés à la fin du document.
+> **Statut : implémentée** (commits locaux sur `main`). Les décisions prises à
+> l'implémentation pour les points ouverts sont consignées en section 10. Le
+> parcours utilisateur à jour est
+> [images-docker.md](../utilisateurs/parcours/images-docker.md).
 
 ## 1. Objet et périmètre
 
@@ -586,3 +587,30 @@ workflows du dépôt après fusion restent hors du contrôle de l'assistant.
 - Arbitrer la saisie manuelle d'un tag indisponible ou non vérifiable, les
   éventuels écarts aux politiques vérifiables et le traitement des références
   pilotées par variable, sans modification implicite d'une valeur partagée.
+
+## 10. Décisions prises à l'implémentation
+
+- **Plateforme analysée** : `linux/amd64` par défaut (`DEPLOYER_DOCKER_IMAGES_PLATFORM`).
+- **Panne Redis** : l'inventaire affiche « cache indisponible » et aucun résultat ; au démarrage le deployer
+  démarre sans Redis (connexion paresseuse). Sans `DEPLOYER_REDIS_URL`, un cache mémoire de processus est
+  utilisé et signalé comme tel dans l'interface.
+- **Concurrence** : `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` (2 par défaut, 32 au plus) ; la coordination entre
+  instances repose sur des verrous de cache `SET NX PX` au mieux ; une exécution du parent déjà en cours n'est pas doublée.
+- **Zéros initiaux** : à version numérique égale, le tag le plus court est retenu.
+- **Dates de publication** : Docker Hub (`tag_last_pushed`, environ 1000 tags les plus récents) et Quay
+  (`start_ts`) ; GHCR n'expose pas de date anonyme, l'âge minimal y est signalé « non vérifiable » sans exclure la version.
+  Un tag modifiable a la date de son dernier push, pas de sa première publication.
+- **SBOM** : `TRIVY_WORKER_SBOM_TRUST=off` par défaut (le SBOM n'est jamais utilisé : analyse de l'image) ;
+  `subject-digest` utilise un SBOM référent après vérification du digest du sujet et du contenu, provenance non
+  vérifiée et signalée. HTTP vers le worker uniquement en boucle locale ou avec `DEPLOYER_TRIVY_WORKER_ALLOW_HTTP`
+  (réseau Headscale). Les registres privés ne sont pas pris en charge.
+- **Variables** : une valeur masquée ou sensible renvoyée par Coolify est « non résolue » ; la valeur par défaut
+  Compose (`${X:-d}`) n'est pas utilisée comme valeur résolue ; les variables partagées ne sont jamais lues.
+- **Historique Git** : commande `git log --follow` lecture seule sur le clone lu ; un clone superficiel
+  (git-sync en profondeur 1) ou un fichier renommé produit une limite affichée, jamais une erreur.
+- **Assistant** : candidats = `latest` et tags numériques à moins de trois composants ; version trop récente ou
+  hors `max_update` : confirmation explicite ; version absente du registre, variante différente ou régression :
+  refus ; référence pilotée par une variable ou un digest : refus ; une seule PR sur une branche
+  `images-docker/<horodatage>`, rôle opérateur, aucun brouillon conservé côté serveur.
+- **Non fait** : image du worker non ajoutée au workflow de release ; aucun test contre un Redis réel ni contre
+  un Trivy réel (fakes uniquement) ; pas de test Playwright de la nouvelle page.
