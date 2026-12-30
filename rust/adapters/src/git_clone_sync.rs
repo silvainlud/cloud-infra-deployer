@@ -156,20 +156,14 @@ impl GitCloneSync {
             .await?;
         }
         let refspec = format!("+refs/heads/{}:refs/sync/head", self.cfg.branch);
-        self.git(
-            &[
-                "fetch",
-                "--quiet",
-                "--depth",
-                "1",
-                "--no-tags",
-                "--",
-                &self.cfg.url,
-                &refspec,
-            ],
-            Some(&repo),
-        )
-        .await?;
+        // Historique complet (la page Images Docker lit l'historique Git des fichiers). Un dépôt devenu superficiel par une
+        // ancienne synchronisation (`--depth 1`) est complété une fois par `--unshallow`, puis les récupérations restent incrémentales.
+        let mut fetch = vec!["fetch", "--quiet", "--no-tags"];
+        if repo.join("shallow").exists() {
+            fetch.push("--unshallow");
+        }
+        fetch.extend(["--", self.cfg.url.as_str(), refspec.as_str()]);
+        self.git(&fetch, Some(&repo)).await?;
         let sha = self
             .git(
                 &["rev-parse", "--verify", "refs/sync/head^{commit}"],
