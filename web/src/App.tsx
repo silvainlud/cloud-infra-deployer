@@ -30,6 +30,7 @@ import { BandeauCluster } from "./components/BandeauCluster";
 import Pipelines from "./pages/Pipelines";
 import RunDetail from "./pages/RunDetail";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { genreDe, PageErreur } from "./components/PageErreur";
 import { BarreMobile, Sidebar } from "./components/Sidebar";
 import { FilArianeProvider } from "./components/FilAriane";
 import { DepotBandeau, useDepot } from "./components/DepotFraicheur";
@@ -87,6 +88,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/conformite" element={<Navigate to="/liens-coolify" replace />} />
           <Route path="/conformite/coolify" element={<Navigate to="/liens-coolify" replace />} />
           <Route path="/conformite/confirmations" element={<Navigate to="/confirmations" replace />} />
+          <Route path="*" element={<PageErreur genre="introuvable" detail={path} />} />
         </Routes>
         </ErrorBoundary>
       </main>
@@ -138,6 +140,6 @@ export default function App() {
         </div>
       </div>
     );
-  if (!me.data) return <div role="alert" className="alert alert-error m-6">{me.error?.message}</div>;
+  if (!me.data) return <PageErreur plein genre={me.error ? genreDe(me.error) : "serveur"} detail={me.error?.message} onReessayer={me.reload} />;
   return <ErrorBoundary><BrowserRouter><Shell me={me.data} /></BrowserRouter></ErrorBoundary>;
 }

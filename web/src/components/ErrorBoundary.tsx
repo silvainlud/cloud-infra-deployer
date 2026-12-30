@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { PageErreur } from "./PageErreur";
 
 /** Filet de sécurité : une page qui lève une exception affiche une erreur au lieu d'un écran blanc (la barre de navigation reste utilisable). */
 export class ErrorBoundary extends Component<{ children: ReactNode; /** Mode compact : une carte d'un tableau de bord qui plante n'emporte pas le reste de la page. */ inline?: string }, { error?: Error }> {
@@ -14,12 +15,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode; /** Mode com
           <button className="btn btn-xs" onClick={() => this.setState({ error: undefined })}>Réessayer</button>
         </div>
       );
-    return (
-      <div role="alert" data-testid="erreur-affichage" className="alert alert-error m-6 flex-col items-start">
-        <strong>Cette page a rencontré une erreur.</strong>
-        <span className="font-mono text-sm">{this.state.error.message}</span>
-        <button className="btn btn-sm" onClick={() => this.setState({ error: undefined })}>Réessayer</button>
-      </div>
-    );
+    return <PageErreur genre="affichage" testId="erreur-affichage" detail={this.state.error.message} onReessayer={() => this.setState({ error: undefined })} />;
   }
 }
