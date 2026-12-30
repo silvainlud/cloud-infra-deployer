@@ -89,10 +89,12 @@ function TraitementsEnCours() {
     () => 4000,
   );
   const liste = (taches.data ?? []).sort((a, b) => b.started_at.localeCompare(a.started_at));
+  // Source de vérité : les tâches réellement actives. Aucune tâche (liste chargée) = rien n'est en cours, quoi qu'en dise l'état du cache.
+  if (taches.data && liste.length === 0) return null;
   return (
     <Bulle titre={liste.length ? `${liste.length} tâche${liste.length > 1 ? "s" : ""} en cours` : "Tâches en cours"} testId="traitements-en-cours"
       declencheur={<span className="badge badge-ghost gap-1 cursor-pointer"><span className="loading loading-spinner loading-xs" /> traitements en cours</span>}>
-      {liste.length === 0 && <span className="block text-xs text-base-content/60">{taches.loading ? "Recherche des tâches…" : "Aucune tâche active : les traitements en attente démarrent au prochain passage."}</span>}
+      {liste.length === 0 && <span className="block text-xs text-base-content/60">Recherche des tâches…</span>}
       {liste.map((t) => (
         <Link key={t.id} to={`/runs/${encodeURIComponent(t.id)}`} className="flex items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-base-200">
           <span className="min-w-0"><span className="font-medium">{t.pipeline === "images-docker-analyse" ? "Analyse" : "Scan d'une image"}</span>{typeof t.params?.entree === "string" && <span className="text-base-content/60"> · {t.params.entree}</span>}</span>
