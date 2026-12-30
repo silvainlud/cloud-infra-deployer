@@ -179,7 +179,7 @@ export default function DockerImagesAssistant() {
             {preview.publisher_unavailable && <div className="alert alert-warning text-sm">{preview.publisher_unavailable}</div>}
           </div>
           <div className="sticky bottom-2 z-10 rounded-box border border-base-300 shadow bg-base-100/95 backdrop-blur px-4 py-3 flex flex-wrap items-center gap-3 justify-end">
-            <span className="text-sm text-base-content/70 mr-auto">{preview.publishable ? "Prête à publier" : "Des points bloquent la publication"}</span>
+            <span className="text-sm text-base-content/70 mr-auto">{preview.publishable ? "Prête à publier" : <>Publication bloquée : {raisonsBlocage(preview).join(" ; ")}</>}</span>
             <button className="btn btn-ghost btn-sm" onClick={() => setPreview(undefined)}><Pencil size={14} /> Modifier le choix</button>
             <button className="btn btn-primary btn-sm" disabled={busy || !preview.publishable} onClick={() => void publish()} data-testid="publier">{busy && <span className="loading loading-spinner loading-xs" />} Créer la pull request</button>
           </div>
@@ -187,4 +187,18 @@ export default function DockerImagesAssistant() {
       )}
     </div>
   );
+}
+
+/** Raisons concrètes d'une publication impossible (aucune ne doit rester implicite). */
+function raisonsBlocage(p: WizardPreview): string[] {
+  const r: string[] = [];
+  const bloquees = p.selections.filter((s) => s.blocking.length).length;
+  if (bloquees) r.push(`${bloquees} image${bloquees > 1 ? "s" : ""} en erreur (voir ci-dessus)`);
+  const sansChangement = p.selections.filter((s) => !s.blocking.length && !s.change).length;
+  if (sansChangement) r.push(`${sansChangement} image${sansChangement > 1 ? "s" : ""} sans modification à appliquer`);
+  const aConfirmer = p.selections.filter((s) => s.needs_confirmation).length;
+  if (aConfirmer) r.push(`${aConfirmer} confirmation${aConfirmer > 1 ? "s" : ""} à cocher`);
+  if (p.publisher_unavailable) r.push(p.publisher_unavailable);
+  if (!p.files.length && !r.length) r.push("aucun fichier à modifier");
+  return r.length ? r : ["raison inconnue"];
 }
