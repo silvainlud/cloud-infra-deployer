@@ -1,5 +1,5 @@
 # Services annexes de l'inventaire des images Docker, pour le développement local : Redis (cache non durable) et le worker Trivy.
-# Démarrage : make images-up   (ou docker compose -f compose.local.yaml up -d --build)
+# Démarrage : make images-up   (ou docker compose up -d --build)
 # Ports publiés sur 127.0.0.1 uniquement. Le jeton ci-dessous est un jeton de développement : ne jamais le réutiliser en production.
 name: deployer-images-local
 services:
