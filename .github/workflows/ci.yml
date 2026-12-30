@@ -96,6 +96,7 @@ jobs:
         include:
           - { nom: deployer, dockerfile: deploy/Dockerfile.prebuilt }
           - { nom: writer, dockerfile: deploy/Dockerfile.writer.prebuilt }
+          - { nom: trivy-worker, dockerfile: deploy/Dockerfile.trivy-worker.prebuilt }
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-rs

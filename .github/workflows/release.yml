@@ -231,7 +231,7 @@ jobs:
           [[ "$PRERELEASE" == true ]] && args+=(--prerelease) || args+=(--latest)
           gh release create "$VERSION" "${args[@]}"
 
-  # Images Rust (interface + proxy, et writer Traefik) : publiées sous des noms distincts, mêmes tags (vX.Y.Z et X.Y.Z). Aucun job ne les
+  # Images Rust (interface + proxy, writer Traefik et worker Trivy) : publiées sous des noms distincts, mêmes tags (vX.Y.Z et X.Y.Z). Aucun job ne les
   # déploie : le job `redeployer` ne touche que l'image Go, une image Rust défectueuse ne peut donc pas remplacer la passerelle en
   # production. Job séparé : son échec ne bloque ni la release ni le redéploiement de l'image Go.
   # Les binaires sont compilés sur le runner (cache cargo, action locale build-rs) puis copiés dans une image minimale : plus de compilation
@@ -251,6 +251,7 @@ jobs:
         include:
           - { nom: deployer, dockerfile: deploy/Dockerfile.prebuilt, image: cloud-infra-deployer-rs, version_arg: true }
           - { nom: writer, dockerfile: deploy/Dockerfile.writer.prebuilt, image: traefik-writer-rs, version_arg: false }
+          - { nom: trivy-worker, dockerfile: deploy/Dockerfile.trivy-worker.prebuilt, image: trivy-worker, version_arg: false }
     env:
       VERSION: ${{ needs.preparer.outputs.version }}
       SANS_V: ${{ needs.preparer.outputs.sans_v }}

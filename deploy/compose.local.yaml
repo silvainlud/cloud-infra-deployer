@@ -1,0 +1,42 @@
+# Services annexes de l'inventaire des images Docker, pour le développement local : Redis (cache non durable) et le worker Trivy.
+# Démarrage : make images-up   (ou docker compose -f deploy/compose.local.yaml up -d --build)
+# Ports publiés sur 127.0.0.1 uniquement. Le jeton ci-dessous est un jeton de développement : ne jamais le réutiliser en production.
+name: deployer-images-local
+services:
+  redis:
+    image: redis:8-alpine
+    # Cache non durable : ni sauvegarde RDB ni AOF, mémoire bornée, éviction des clés les moins utilisées.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  trivy-worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.trivy-worker
+    environment:
+      TRIVY_WORKER_TOKEN: ${TRIVY_WORKER_TOKEN:-dev-local-token-change-me-0123456789abcdef}
+      TRIVY_WORKER_SBOM_TRUST: ${TRIVY_WORKER_SBOM_TRUST:-off}
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - trivy-cache:/var/cache/trivy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8090/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  trivy-cache:

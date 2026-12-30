@@ -612,5 +612,6 @@ workflows du dépôt après fusion restent hors du contrôle de l'assistant.
   hors `max_update` : confirmation explicite ; version absente du registre, variante différente ou régression :
   refus ; référence pilotée par une variable ou un digest : refus ; une seule PR sur une branche
   `images-docker/<horodatage>`, rôle opérateur, aucun brouillon conservé côté serveur.
-- **Non fait** : image du worker non ajoutée au workflow de release ; aucun test contre un Redis réel ni contre
+- **Release** : l'image du worker (binaire musl + Trivy épinglé) est publiée par `release.yml` (`trivy-worker`) et construite en CI sur les PR ; `make images-up` lance Redis et le worker en local.
+- **Non fait** : aucun test contre un Redis réel ni contre
   un Trivy réel (fakes uniquement) ; pas de test Playwright de la nouvelle page.

@@ -66,3 +66,7 @@ Cliquer sur une stack ouvre la fiche : ressource (serveur, stack, fichier, lien 
 | `DEPLOYER_TRIVY_WORKER_URL` / `_TOKEN` / `_ALLOW_HTTP` | worker Trivy (jeton de 32 caractères au moins ; HTTP seulement en boucle locale ou avec `_ALLOW_HTTP`) |
 
 Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY_CACHE_DIR`, `TRIVY_WORKER_TIMEOUT`, `TRIVY_WORKER_MAX_CONCURRENT`, `TRIVY_WORKER_SBOM_TRUST` (`off` | `subject-digest`). L'image se construit avec `deploy/Dockerfile.trivy-worker`.
+
+## Redis et worker Trivy en local
+
+`make images-up` démarre Redis et le worker Trivy (`deploy/compose.local.yaml`, ports publiés sur `127.0.0.1` seulement) ; `make images-down` les arrête. Les variables correspondantes sont en commentaire dans `.env.local.example` (`DEPLOYER_REDIS_URL=redis://127.0.0.1:6379`, `DEPLOYER_TRIVY_WORKER_URL=http://127.0.0.1:8090` et le jeton de développement). En production, le workflow de release publie l'image du worker sous `ghcr.io/<propriétaire>/trivy-worker` (mêmes tags que les autres images, sans redéploiement automatique).

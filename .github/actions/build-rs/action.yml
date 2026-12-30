@@ -5,7 +5,7 @@ description: >
   runner doit rester <= celle de debian:trixie-slim).
 inputs:
   nom:
-    description: "deployer (interface + proxy, glibc) ou writer (traefik-writer, statique musl)"
+    description: "deployer (interface + proxy, glibc), writer (traefik-writer) ou trivy-worker (statiques musl)"
     required: true
   sauver-cache:
     description: "Écrire le cache cargo à la fin (true seulement sur main : les PR le lisent sans le réécrire)"
@@ -22,8 +22,8 @@ runs:
       shell: bash
       working-directory: web
       run: npm ci --no-audit --no-fund && npm run build
-    - name: Cible musl (writer)
-      if: inputs.nom == 'writer'
+    - name: Cible musl (writer, trivy-worker)
+      if: inputs.nom != 'deployer'
       shell: bash
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends musl-tools
@@ -47,6 +47,8 @@ runs:
           cp target/release/deployer-web "$GITHUB_WORKSPACE/dist-image/$NOM/"
           cp -r ../web/dist "$GITHUB_WORKSPACE/dist-image/$NOM/web"
         else
-          cargo build --release --locked --target x86_64-unknown-linux-musl -p traefik-writer
-          cp target/x86_64-unknown-linux-musl/release/traefik-writer "$GITHUB_WORKSPACE/dist-image/$NOM/"
+          # Binaire statique musl : le paquet porte le nom de l'image (traefik-writer, trivy-worker).
+          case "$NOM" in writer) PAQUET=traefik-writer ;; trivy-worker) PAQUET=trivy-worker ;; *) echo "nom inconnu : $NOM"; exit 1 ;; esac
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p "$PAQUET"
+          cp "target/x86_64-unknown-linux-musl/release/$PAQUET" "$GITHUB_WORKSPACE/dist-image/$NOM/"
         fi

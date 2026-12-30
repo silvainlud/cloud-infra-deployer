@@ -1,0 +1,9 @@
+# Worker Trivy, variante « binaire pré-compilé » utilisée par la CI (voir docs/rust/CI-PERF.md).
+# Contexte de build : le dossier préparé par l'action .github/actions/build-rs (trivy-worker, binaire statique musl).
+# Pour un build autonome en local, utiliser deploy/Dockerfile.trivy-worker. Version de Trivy épinglée, à mettre à jour explicitement.
+ARG TRIVY_VERSION=0.77.0
+FROM ghcr.io/aquasecurity/trivy:${TRIVY_VERSION}
+COPY trivy-worker /usr/local/bin/trivy-worker
+ENV TRIVY_CACHE_DIR=/var/cache/trivy TRIVY_BIN=/usr/local/bin/trivy TRIVY_WORKER_LISTEN=0.0.0.0:8090
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/trivy-worker"]
