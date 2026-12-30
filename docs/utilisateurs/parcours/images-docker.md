@@ -49,7 +49,7 @@ Un worker Trivy distinct (`trivy-worker`, API HTTP authentifiée, sans accès à
 
 ## Fiche de détail
 
-Cliquer sur une stack ouvre la fiche : ressource (serveur, stack, fichier, lien Coolify), référence, avertissements, analyses et **historique Git** des changements de la référence. Les dates sont celles des commits : elles ne prouvent ni un déploiement ni une mise en production. Un clone superficiel ou un fichier renommé limite l'historique, et la fiche l'affiche.
+Cliquer sur le nom d'un service ouvre sa page de détail (`/images-docker/<stack>/<service>`, hors modale), les images étant regroupées par stack avec un logo selon l'image : ressource (serveur, stack, fichier, lien Coolify), référence, avertissements, analyses et **historique Git** des changements de la référence. Les dates sont celles des commits : elles ne prouvent ni un déploiement ni une mise en production. Un clone superficiel ou un fichier renommé limite l'historique, et la fiche l'affiche.
 
 ## Assistant de pull request (opérateur)
 
