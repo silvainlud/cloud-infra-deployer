@@ -290,9 +290,108 @@ L'interface rend cette règle visible sans obliger à consulter la configuration
   de la référence déclarée ou résolue lorsqu'il est possible.
 
 Un scan porte sur la référence effectivement analysée et ne prouve pas quelle
-image est active dans Coolify. Les modalités d'accès aux registres, plateformes
-et images inaccessibles, ainsi que l'identification exacte de l'image analysée,
-restent à préciser.
+image est active dans Coolify. Identifier le digest et la plateforme analysés ;
+un tag mutable ne suffit pas à identifier le contenu. Si cette identification
+n'est pas possible, signaler l'analyse comme impossible ou incomplète plutôt
+que de réutiliser un résultat non vérifié.
+
+### 6.1 Ordre d'analyse : SBOM puis image
+
+Pour chaque image et plateforme à analyser :
+
+1. Résoudre la référence vers son digest et rechercher un SBOM associé à ce
+   contenu et à cette plateforme.
+2. Si un SBOM exploitable est disponible, vérifier sa correspondance avec le
+   digest et la plateforme, ainsi que sa provenance et son intégrité selon une
+   politique de confiance à définir. L'analyser avec Trivy sans télécharger les
+   couches de l'image uniquement pour produire cet inventaire.
+3. Si aucun SBOM exploitable n'est trouvé, ou si sa correspondance, sa provenance
+   ou son intégrité ne peuvent pas être vérifiées, ne pas l'utiliser. Indiquer
+   le motif et tenter un scan Trivy de l'image identifiée par son digest.
+4. Si l'analyse du SBOM échoue, signaler l'échec et tenter le scan de l'image.
+   Si le scan de repli échoue aussi, afficher une erreur ou une analyse
+   incomplète, jamais un résultat vide présenté comme réussi.
+
+Un SBOM n'est pas lui-même un rapport de vulnérabilités : Trivy confronte ses
+composants à une base de vulnérabilités. Sa couverture dépend de son contenu ;
+Trivy signale que les SBOM produits par d'autres outils peuvent conduire à des
+résultats imprécis. Ne pas supposer qu'un SBOM vérifié est exhaustif. L'interface
+indique la méthode utilisée, le digest, la plateforme, la date d'analyse et
+les limites ou avertissements connus ; la version et la date de la base de
+vulnérabilités sont indiquées lorsqu'elles sont disponibles. La réanalyse
+périodique tient compte des nouvelles données de vulnérabilité, même si le
+digest n'a pas changé.
+
+La recherche de SBOM, les formats et registres pris en charge, les critères de
+confiance et les règles de sélection de plateforme restent à définir et vérifier
+avant implémentation. En particulier, une architecture non identifiée ne doit
+pas être présentée comme effectivement analysée.
+
+### 6.2 Pipelines et traitement par lots
+
+L'ordonnanceur suit un découpage **reader / processor / writer** :
+
+- **Reader** : la pipeline parent reçoit ou construit la liste des références à
+  analyser, en tenant compte de la sélection, des versions déclarées ou
+  résolues et suggérées, ainsi que des réglages de scan. Elle résout les
+  identités nécessaires et regroupe les travaux identiques lorsque leur digest,
+  leur plateforme et leur contexte d'accès le permettent, tout en conservant
+  leurs liens vers les ressources concernées.
+- **Processor** : la parent découpe le travail en lots et soumet une pipeline
+  enfant par image à analyser. Chaque enfant traite **une seule image pour une
+  plateforme déterminée**, suivant l'ordre SBOM puis scan de repli en section
+  6.1. La parent gère un pool d'exécution limitant le nombre d'enfants actifs
+  simultanément ; cette limite ne multiplie pas implicitement les analyses dans
+  chaque enfant. La taille des lots et leurs règles de reprise restent à
+  préciser ; un lot n'est pas une pipeline enfant multi-images.
+- **Writer** : au retour de chaque enfant, enregistrer son résultat dans le
+  cache Redis non durable et le rendre visible progressivement pour les usages
+  concernés. L'état de la parent agrège la progression et les échecs sans
+  présenter une exécution partielle comme entièrement réussie.
+
+L'entrée de concurrence de la pipeline parent est alimentée par une variable
+d'environnement du deployer, dont le nom exact reste à définir ; **deux
+enfants simultanées par défaut**. Valider une valeur entière strictement
+positive et signaler explicitement toute valeur invalide. La sémantique exacte
+de cette entrée, ses bornes et la coordination entre exécutions parent ou
+instances concurrentes restent à définir : une limite locale ne doit pas être
+présentée à tort comme une limite globale.
+
+Une erreur d'un enfant ne bloque pas les autres images. Les tâches parent et
+enfants exposent leur association, leur progression et leurs états dans les
+mécanismes de tâches existants ; les références courante et suggérée restent
+distinctes dans l'interface, même lorsqu'un résultat peut être mutualisé. La
+relance ciblée limite le travail à la ressource demandée et ses références
+applicables. La reprise après interruption, les délais, les nouvelles tentatives
+et l'annulation restent à définir.
+
+### 6.3 Exécution de Trivy et sécurité
+
+Retenir un **worker dédié**, appelé par le deployer via une API HTTP
+authentifiée, pour exécuter Trivy sur un SBOM ou une image. Cette API de worker
+reste à concevoir : elle n'est pas supposée être l'API native de Trivy. Le mode
+client/serveur natif de Trivy centralise notamment la base de vulnérabilités,
+mais ne garantit pas à lui seul que toute acquisition et toute analyse des
+images ont lieu sur le serveur.
+
+Ne pas exposer ni monter de socket Docker auprès du deployer ou du worker pour
+cette fonctionnalité ; ne pas lancer de conteneur arbitraire par requête.
+L'API du worker accepte des opérations et paramètres strictement validés, sans
+commande ou argument libre, et exécute Trivy avec des privilèges minimaux. Les
+accès réseau, registres, stockage temporaire et ressources de calcul sont
+limités au nécessaire. Authentifier et autoriser les appels, protéger les
+communications en transit et ne pas exposer le worker publiquement.
+
+Le worker doit pouvoir disposer de la base Trivy et, pour le scan de repli,
+télécharger les couches nécessaires de l'image : prévoir capacité disque,
+réseau, cache technique et nettoyage borné. Ce cache est distinct du cache
+Redis des résultats ; son mode de stockage et sa persistance restent à définir.
+Ne pas enregistrer d'identifiants de registre ni de SBOM sensibles dans les
+traces ou résultats affichés. L'accès aux registres privés et la distribution
+éventuelle de leurs secrets restent à concevoir.
+
+Sources : [mode client/serveur Trivy](https://trivy.dev/latest/docs/references/modes/client-server/)
+et [analyse de SBOM par Trivy](https://trivy.dev/latest/docs/target/sbom/).
 
 ## 7. Fiche de détail et historique
 
@@ -450,20 +549,32 @@ workflows du dépôt après fusion restent hors du contrôle de l'assistant.
     l'avertissement de précision ; la seule présence de `1.3.4` ne le déclenche
     pas. Une éventuelle restriction d'âge ou de politique est indiquée
     séparément.
+20. Un SBOM utilisable est analysé en priorité ; un SBOM absent, non vérifiable
+    ou dont l'analyse échoue conduit à une tentative de scan de l'image, avec
+    indication de la raison. Si les deux échouent, aucun résultat ne prétend à
+    tort qu'il n'y a pas de vulnérabilité.
+21. Avec cinq images distinctes et la limite par défaut de deux, la pipeline
+    parent n'exécute jamais plus de deux enfants simultanément ; chaque enfant
+    analyse une image. L'échec d'une enfant laisse les autres progresser et
+    apparaît dans le bilan parent.
+22. Le résultat indique le digest, la plateforme et la méthode d'analyse. Le
+    worker refuse les appels non autorisés et n'a accès à aucune socket Docker.
 
 ## 9. Points ouverts avant implémentation
 
 - Définir les objectifs mesurables de chargement, les durées de fraîcheur du
   cache et le comportement exact en cas de panne Redis, y compris au démarrage.
-- Définir la coordination entre instances, les limites de concurrence et de
-  durée, ainsi que la gestion des erreurs et des quotas des registres.
+- Définir la coordination entre instances et parents concurrents, les bornes de
+  concurrence et de durée, la taille des lots, les reprises et l'annulation,
+  ainsi que la gestion des erreurs et des quotas des registres.
 - Préciser le départage d'éventuels tags encore distincts après application de
   la préférence avec ou sans `v`, par exemple en présence de zéros initiaux.
 - Vérifier la résolution des variables Compose et Coolify, les droits de
   lecture, les valeurs masquées et la protection des données sensibles.
-- Définir l'intégration et l'exploitation de Trivy : accès aux registres et
-  plateformes, identification de l'image analysée, mises à jour de la base de
-  vulnérabilités et signalement des analyses partielles ou impossibles.
+- Définir le contrat HTTP et l'authentification du worker, le choix des
+  plateformes, les sources et la confiance des SBOM, l'accès aux registres
+  privés, les mises à jour de la base Trivy, le stockage et le nettoyage du
+  cache technique.
 - Vérifier quels registres exposent une date fiable de publication du tag et
   comment signaler les dates indisponibles ou incertaines, notamment pour les
   tags modifiables.
