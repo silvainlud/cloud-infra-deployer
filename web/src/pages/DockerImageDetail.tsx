@@ -87,7 +87,7 @@ function Analyse({ slot, titre }: { slot: ScanSlot; titre: string }) {
                 {GRAVITE.map((g) => {
                   const items = visibles.filter((v) => v.severity === g);
                   return items.length ? (
-                    <details key={g} open={g === "critical" || g === "high"} className="group rounded-box border border-base-300 overflow-hidden">
+                    <details key={g} open={g === "critical"} className="group rounded-box border border-base-300 overflow-hidden">
                       <summary className="flex cursor-pointer items-center gap-2 bg-base-200/50 px-3 py-2 text-sm font-medium"><span className={`size-2.5 rounded-full ${TON[g].point}`} />{items.length} {GRAVITE_LABEL[g]}{items.length > 1 ? "s" : ""}</summary>
                       <ul className="divide-y divide-base-300">
                         {items.slice(0, 50).map((v) => (
