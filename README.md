@@ -384,7 +384,7 @@ Sans Coolify ni GitHub : un faux Coolify et un faux émetteur OIDC fournissent t
 
 ```bash
 # Terminal 1 : faux Coolify (:18081), faux OIDC (:18082) et jeton valide 1 h dans /tmp/deploy-dev.jeton
-make dev
+make dev-gateway
 ```
 
 ```bash

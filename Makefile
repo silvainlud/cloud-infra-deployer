@@ -125,8 +125,8 @@ docker: ## Image de développement
 
 # --- essai local : faux Coolify + faux OIDC (terminal 1), proxy (terminal 2) ---
 RESSOURCES ?= $(CURDIR)/legacy-go/internal/config/testdata/cloud-infra-pilote.yaml
-.PHONY: dev run
-dev:
+.PHONY: dev-gateway run
+dev-gateway:
 	cd legacy-go && go run ./cmd/dev $(RESSOURCES) /tmp/deploy-dev.jeton
 
 run:

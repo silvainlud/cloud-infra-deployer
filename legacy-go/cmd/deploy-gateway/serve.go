@@ -66,7 +66,7 @@ func cmdServe(args []string) error {
 	}
 	owners, err := proprietaires(os.Getenv("DEPLOY_OWNER_ID"), os.Getenv("DEPLOY_OWNER_IDS"))
 	if err != nil {
-		return fmt.Errorf("%w (en local : make dev puis make run)", err)
+		return fmt.Errorf("%w (en local : make dev-gateway puis make run)", err)
 	}
 	issuer := getenv("DEPLOY_OIDC_ISSUER", oidc.Issuer)
 	jwksURL := getenv("DEPLOY_OIDC_JWKS_URL", strings.TrimRight(issuer, "/")+"/.well-known/jwks")
