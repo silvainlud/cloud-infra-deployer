@@ -62,3 +62,16 @@ pub trait ImageVariables: Send + Sync {
     /// Valeur de la variable dans le contexte Coolify de la ressource de la stack (jamais les variables partagées).
     async fn resource_value(&self, stack: &str, variable: &str) -> VariableLookup;
 }
+
+/// Historique Git d'un service dans un fichier Compose (lecture seule).
+#[async_trait]
+pub trait ImageHistory: Send + Sync {
+    /// Les limites (clone superficiel, historique inaccessible) sont rapportées dans `limits`, jamais des erreurs.
+    async fn history(&self, file: &str, service: &str) -> deployer_domain::docker_images::history::HistoryReport;
+}
+
+/// Lecture d'un fichier du dépôt (chemin relatif à la racine), pour l'assistant de pull request.
+#[async_trait]
+pub trait ImageFiles: Send + Sync {
+    async fn read(&self, path: &str) -> Result<Option<String>, String>;
+}

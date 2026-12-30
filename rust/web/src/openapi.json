@@ -1680,7 +1680,7 @@
         ],
         "operationId": "lireEntreeImageDocker",
         "summary": "Fiche d'une entrée d'image Docker",
-        "description": "Fiche d'une utilisation (`id` = stack/service) : mêmes champs que l'inventaire pour cette seule entrée.",
+        "description": "Fiche de détail d'une utilisation (`id` = stack/service) : entrée de l'inventaire, historique Git de la référence, ressource (serveur, stack, fichier, lien Coolify) et limites de l'historique. Une date de commit n'est pas une preuve de déploiement.",
         "parameters": [
           {
             "name": "id",
@@ -1708,6 +1708,120 @@
           },
           "404": {
             "description": "Entrée inconnue"
+          }
+        }
+      }
+    },
+    "/api/docker-images/assistant": {
+      "get": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "lireAssistantImagesDocker",
+        "summary": "Entrées modifiables par l'assistant de pull request",
+        "description": "Entrées dont le tag est `latest` ou numérique imprécis (moins de trois composants), avec versions candidates et pré-remplissage. Les entrées pilotées par une variable, un digest ou un tag opaque sont listées comme non modifiables, avec le motif.",
+        "responses": {
+          "200": {
+            "description": "Entrées de l'assistant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/api/docker-images/assistant/apercu": {
+      "post": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "apercuAssistantImagesDocker",
+        "summary": "Aperçu de la pull request des versions d'images",
+        "description": "Corps : `{selections:[{id, tag, confirm}]}`. Calcule, sans rien publier, la modification de chaque ligne `image:` et le diff par fichier. Une version trop récente ou hors politique exige `confirm: true`. Rôle opérateur.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Libre"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Aperçu : lignes modifiées, avertissements, diff, publiable ou non",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          }
+        }
+      }
+    },
+    "/api/docker-images/assistant/publier": {
+      "post": {
+        "tags": [
+          "Conformité"
+        ],
+        "operationId": "publierAssistantImagesDocker",
+        "summary": "Publier la pull request des versions d'images",
+        "description": "Même corps que l'aperçu. Les fichiers sont relus et le plan recalculé : si une déclaration a changé (409), rien n'est publié. Une seule pull request ; aucune fusion, aucun déploiement, aucune action Coolify. Rôle opérateur.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Libre"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pull request créée",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "description": "Rôle opérateur requis"
+          },
+          "409": {
+            "description": "Sélection bloquée, confirmation manquante ou dépôt modifié"
           }
         }
       }

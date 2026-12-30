@@ -1,4 +1,6 @@
 pub mod duration;
+pub mod edit;
+pub mod history;
 pub mod references;
 pub mod scan;
 pub mod versions;

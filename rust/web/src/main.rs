@@ -445,6 +445,7 @@ async fn serve() {
         &process_env,
         deployer_web::backups_ui::process_env_arc(),
         repo.clone(),
+        &cfg.infra_dir,
     )
     .unwrap_or_else(|e| fail(&e));
     pipelines = deployer_web::images_api::register(pipelines, &images.runtime);

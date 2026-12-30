@@ -541,3 +541,111 @@ async fn l_actualisation_periodique_est_due_sans_resultat_puis_a_l_echeance_seul
     f.cache.fail_with(Some("redis HS"));
     assert!(!f.service.refresh_due().await.unwrap(), "cache indisponible : rien à actualiser");
 }
+
+// --- Assistant de pull request ------------------------------------------------------------------------------------
+
+mod wizard {
+    use super::*;
+    use crate::confirmations::{Proposal, ProposedPullRequest, PublishError, PublisherStatus, PullRequestPublisher};
+    use crate::images::wizard::{WizardRequest, WizardSelection};
+
+    struct Files(Mutex<HashMap<String, String>>);
+    #[async_trait]
+    impl ImageFiles for Files {
+        async fn read(&self, path: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(path).cloned())
+        }
+    }
+
+    #[derive(Default)]
+    struct Publisher {
+        proposals: Mutex<Vec<Proposal>>,
+    }
+    #[async_trait]
+    impl PullRequestPublisher for Publisher {
+        fn status(&self) -> PublisherStatus {
+            PublisherStatus { disponible: true, raison: None, depot: "o/r".into(), base: "main".into() }
+        }
+        async fn propose(&self, proposal: &Proposal) -> Result<ProposedPullRequest, PublishError> {
+            self.proposals.lock().unwrap().push(proposal.clone());
+            Ok(ProposedPullRequest { url: "https://example.test/pr/1".into(), number: 1, branch: proposal.branch.clone() })
+        }
+    }
+
+    const COMPOSE: &str = "# stack\nservices:\n  pg:\n    image: postgres:16  # base\n    restart: always\n  app:\n    image: ghcr.io/o/app:1.2.3\n";
+
+    async fn setup() -> (Fixture, Arc<Publisher>, Arc<Files>) {
+        let mut f = fixture(vec![
+            decl("a", "pg", "postgres:16"),
+            decl("a", "app", "ghcr.io/o/app:1.2.3"),
+            decl("a", "var", "ghcr.io/o/x:${V}"),
+        ]);
+        let files = Arc::new(Files(Mutex::new(HashMap::from([("src/a/compose.yaml".to_string(), COMPOSE.to_string())]))));
+        let publisher = Arc::new(Publisher::default());
+        f.service = ImagesService::new(f.repo.clone(), f.registry.clone(), f.cache.clone(), f.clock.clone(), ImagesConfig::default())
+            .with_files(files.clone())
+            .with_publisher(publisher.clone());
+        f.registry.set_tags("docker.io/library/postgres", &[("16", 400), ("16.2", 90), ("16.4", 30), ("16.5", 0), ("17", 10)]);
+        f.registry.set_tags("ghcr.io/o/app", &[("1.2.3", 90)]);
+        f.service.prepare(None).await.unwrap();
+        (f, publisher, files)
+    }
+
+    fn request(id: &str, tag: &str, confirm: bool) -> WizardRequest {
+        WizardRequest { selections: vec![WizardSelection { id: id.into(), tag: tag.into(), confirm }] }
+    }
+
+    #[tokio::test]
+    async fn seules_les_entrees_imprecises_sont_modifiables() {
+        let (f, _, _) = setup().await;
+        let entries = f.service.wizard_entries().await.unwrap();
+        let by = |id: &str| entries.iter().find(|e| e.id == id).unwrap();
+        assert!(by("a/pg").editable);
+        assert!(by("a/pg").candidates.iter().any(|c| c.tag == "16.4"));
+        assert!(!by("a/app").editable, "trois composants : exclu");
+        assert!(!by("a/var").editable, "variable : jamais remplacée");
+    }
+
+    #[tokio::test]
+    async fn publie_une_seule_pr_qui_ne_modifie_que_la_ligne_choisie() {
+        let (f, publisher, _) = setup().await;
+        let preview = f.service.preview(&request("a/pg", "16.4", false)).await.unwrap();
+        assert!(preview.publishable, "{preview:?}");
+        assert!(preview.files[0].diff.contains("-    image: postgres:16  # base"));
+        assert!(preview.files[0].diff.contains("+    image: postgres:16.4  # base"));
+        let pr = f.service.publish(&request("a/pg", "16.4", false)).await.unwrap();
+        assert_eq!(pr.number, 1);
+        let proposals = publisher.proposals.lock().unwrap();
+        assert_eq!(proposals.len(), 1);
+        assert!(proposals[0].branch.starts_with("images-docker/"));
+        assert_eq!(proposals[0].changes.len(), 1);
+        assert_eq!(proposals[0].changes[0].after, COMPOSE.replace("postgres:16  #", "postgres:16.4  #"));
+    }
+
+    #[tokio::test]
+    async fn une_version_trop_recente_exige_une_confirmation_explicite() {
+        let (f, publisher, _) = setup().await;
+        let preview = f.service.preview(&request("a/pg", "16.5", false)).await.unwrap();
+        assert!(!preview.publishable);
+        assert!(preview.selections[0].needs_confirmation.is_some());
+        assert!(f.service.publish(&request("a/pg", "16.5", false)).await.is_err());
+        assert!(publisher.proposals.lock().unwrap().is_empty());
+        f.service.publish(&request("a/pg", "16.5", true)).await.unwrap();
+        assert_eq!(publisher.proposals.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn refuse_version_inconnue_variable_et_fichier_modifie() {
+        let (f, publisher, files) = setup().await;
+        let unknown = f.service.preview(&request("a/pg", "16.99", false)).await.unwrap();
+        assert!(!unknown.publishable);
+        let variable = f.service.preview(&request("a/var", "2", false)).await.unwrap();
+        assert!(!variable.publishable);
+        files.0.lock().unwrap().insert("src/a/compose.yaml".into(), COMPOSE.replace("postgres:16", "postgres:15"));
+        let changed = f.service.preview(&request("a/pg", "16.4", false)).await.unwrap();
+        assert!(!changed.publishable);
+        assert!(changed.selections[0].blocking[0].contains("changé"));
+        assert!(f.service.publish(&request("a/pg", "16.4", false)).await.is_err());
+        assert!(publisher.proposals.lock().unwrap().is_empty());
+    }
+}

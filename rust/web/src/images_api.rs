@@ -8,10 +8,11 @@
 //! * `DEPLOYER_REDIS_URL` : cache Redis non durable (sinon cache mémoire du processus, perdu à chaque redémarrage) ;
 //! * `DEPLOYER_TRIVY_WORKER_URL`, `DEPLOYER_TRIVY_WORKER_TOKEN`, `DEPLOYER_TRIVY_WORKER_ALLOW_HTTP` : worker Trivy.
 
-use crate::routes::{ApiError, Authed, Shared};
+use crate::routes::{require_header, ApiError, Authed, Shared};
 use async_trait::async_trait;
 use axum::extract::{Query, State};
-use axum::routing::get;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_adapters::{CoolifyEnvs, HttpDockerImageRegistry, HttpTrivyWorker, RedisImageCache};
 use deployer_application::deploy::DeploymentService;
@@ -20,9 +21,10 @@ use deployer_application::images::{
     ImagesConfig, ImagesScanPipeline, ImagesService, ManagedApplication, MemoryImageCache,
     RunServiceChildren, VariableLookup, PIPELINE_ANALYSE,
 };
-use deployer_application::{AppError, InfraRepo, PipelineRegistry, RunService, SystemClock};
+use deployer_application::{InfraRepo, PipelineRegistry, RunService, SystemClock};
 use deployer_domain::docker_images::duration::refresh_interval;
-use deployer_domain::Trigger;
+use deployer_application::images::WizardRequest;
+use deployer_domain::{Action, Trigger};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
@@ -89,6 +91,7 @@ pub fn build(
     env: &(dyn Fn(&str) -> Option<String> + Send + Sync),
     env_arc: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
     repo: Arc<dyn InfraRepo>,
+    infra_dir: &std::path::Path,
 ) -> Result<Built, String> {
     let interval = refresh_interval(env("DEPLOYER_DOCKER_IMAGES_INTERVAL").as_deref())?;
     let concurrency = parse_scan_concurrency(env("DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY").as_deref())?;
@@ -123,6 +126,9 @@ pub fn build(
         ImagesConfig { interval, platform },
     )
     .with_variables(variables);
+    let git = Arc::new(deployer_adapters::GitRepoAccess::new(infra_dir));
+    service = service.with_history(git.clone()).with_files(git);
+    service = service.with_publisher(Arc::new(crate::confirmations_api::build_publisher(env)));
     match (env("DEPLOYER_TRIVY_WORKER_URL"), env("DEPLOYER_TRIVY_WORKER_TOKEN")) {
         (Some(url), Some(token)) => {
             let allow_http = env("DEPLOYER_TRIVY_WORKER_ALLOW_HTTP").is_some_and(|v| v == "true" || v == "1");
@@ -186,6 +192,9 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/docker-images", get(inventory))
         .route("/api/docker-images/entree", get(entry))
+        .route("/api/docker-images/assistant", get(wizard_entries))
+        .route("/api/docker-images/assistant/apercu", post(wizard_preview))
+        .route("/api/docker-images/assistant/publier", post(wizard_publish))
 }
 
 fn service(st: &Shared) -> Result<Arc<ImagesService>, ApiError> {
@@ -213,16 +222,61 @@ async fn entry(
     _a: Authed,
     Query(query): Query<EntryQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let view = service(&st)?.view().await.map_err(ApiError::from)?;
-    let found = view
-        .images
-        .into_iter()
-        .find(|e| e.id == query.id)
-        .ok_or_else(|| ApiError::from(AppError::NotFound(format!("entrée d'image {}", query.id))))?;
+    let service = service(&st)?;
+    let view = service.view().await.map_err(ApiError::from)?;
+    let detail = service.detail(&query.id).await.map_err(ApiError::from)?;
     Ok(Json(json!({
         "generated_at": view.generated_at,
         "interval_seconds": view.interval_seconds,
         "cache": view.cache,
-        "entry": found,
+        "entry": detail.entry,
+        "history": detail.history,
+        "resource": detail.resource,
+        "history_notice": detail.history_notice,
     })))
+}
+
+async fn wizard_entries(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
+    let service = service(&st)?;
+    let entries = service.wizard_entries().await.map_err(ApiError::from)?;
+    Ok(Json(json!({ "entries": entries })))
+}
+
+fn require_operator(s: &crate::auth::Session) -> Result<String, ApiError> {
+    if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "role_insuffisant",
+            "le rôle opérateur (admin) est requis pour proposer une pull request".into(),
+        ));
+    }
+    Ok(if s.identity.name.is_empty() {
+        s.identity.subject.clone()
+    } else {
+        s.identity.name.clone()
+    })
+}
+
+async fn wizard_preview(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    headers: HeaderMap,
+    Json(body): Json<WizardRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_header(&headers)?;
+    require_operator(&s)?;
+    Ok(Json(json!(service(&st)?.preview(&body).await.map_err(ApiError::from)?)))
+}
+
+async fn wizard_publish(
+    State(st): State<Shared>,
+    Authed(s): Authed,
+    headers: HeaderMap,
+    Json(body): Json<WizardRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_header(&headers)?;
+    let who = require_operator(&s)?;
+    let pr = service(&st)?.publish(&body).await.map_err(ApiError::from)?;
+    tracing::info!(acteur = %who, pr = pr.number, "images Docker : pull request proposée");
+    Ok(Json(json!(pr)))
 }

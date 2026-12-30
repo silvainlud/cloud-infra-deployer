@@ -15,7 +15,8 @@ use std::time::Duration;
 
 pub const DEFAULT_API: &str = "https://api.github.com";
 /// Préfixes autorisés : liens Coolify, confirmations, et `conformite/` (anciennes branches, compatibilité). Pas de joker.
-const BRANCH_PREFIXES: [&str; 4] = [
+const BRANCH_PREFIXES: [&str; 5] = [
+    "images-docker/",
     "liens-coolify/",
     "liens-keycloak/",
     "confirmations/",

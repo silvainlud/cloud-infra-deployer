@@ -82,19 +82,22 @@ pub struct Preparation {
 }
 
 pub struct ImagesService {
-    repo: Arc<dyn InfraRepo>,
+    pub(super) repo: Arc<dyn InfraRepo>,
     registry: Arc<dyn DockerImageRegistry>,
     cache: Arc<dyn ImageCache>,
     scanner: Option<Arc<dyn ImageScanner>>,
     variables: Option<Arc<dyn ImageVariables>>,
-    clock: Arc<dyn Clock>,
+    pub(super) history: Option<Arc<dyn super::ports::ImageHistory>>,
+    pub(super) files: Option<Arc<dyn super::ports::ImageFiles>>,
+    pub(super) publisher: Option<Arc<dyn crate::confirmations::PullRequestPublisher>>,
+    pub(super) clock: Arc<dyn Clock>,
     config: ImagesConfig,
     /// Traitements en cours dans ce processus (pour l'état « en cours »).
     running: Mutex<HashSet<String>>,
     instance: String,
 }
 
-fn versions_key(repository: &str) -> String {
+pub(super) fn versions_key(repository: &str) -> String {
     format!("images:versions:{repository}")
 }
 fn resolution_key(entry: &str) -> String {
@@ -139,6 +142,9 @@ impl ImagesService {
             cache,
             scanner: None,
             variables: None,
+            history: None,
+            files: None,
+            publisher: None,
             clock,
             config,
             running: Mutex::new(HashSet::new()),
@@ -156,6 +162,21 @@ impl ImagesService {
         self
     }
 
+    pub fn with_history(mut self, history: Arc<dyn super::ports::ImageHistory>) -> Self {
+        self.history = Some(history);
+        self
+    }
+
+    pub fn with_files(mut self, files: Arc<dyn super::ports::ImageFiles>) -> Self {
+        self.files = Some(files);
+        self
+    }
+
+    pub fn with_publisher(mut self, publisher: Arc<dyn crate::confirmations::PullRequestPublisher>) -> Self {
+        self.publisher = Some(publisher);
+        self
+    }
+
     pub fn config(&self) -> &ImagesConfig {
         &self.config
     }
@@ -164,7 +185,7 @@ impl ImagesService {
         self.scanner.is_some()
     }
 
-    async fn read<T: DeserializeOwned>(&self, key: &str) -> Result<Option<CachedResult<T>>, String> {
+    pub(super) async fn read<T: DeserializeOwned>(&self, key: &str) -> Result<Option<CachedResult<T>>, String> {
         match self.cache.get(key).await? {
             None => Ok(None),
             // Un enregistrement illisible (version antérieure) équivaut à une absence : il sera recalculé.
