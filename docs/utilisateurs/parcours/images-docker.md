@@ -69,4 +69,4 @@ Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY
 
 ## Redis et worker Trivy en local
 
-`make images-up` démarre Redis et le worker Trivy (`compose.yaml`, ports publiés sur `127.0.0.1` seulement) ; `make images-down` les arrête. Les variables correspondantes sont en commentaire dans `.env.local.example` (`DEPLOYER_REDIS_URL=redis://127.0.0.1:6379`, `DEPLOYER_TRIVY_WORKER_URL=http://127.0.0.1:8090` et le jeton de développement). En production, le workflow de release publie l'image du worker sous `ghcr.io/<propriétaire>/trivy-worker` (mêmes tags que les autres images, sans redéploiement automatique).
+`make dev` démarre Redis et le worker Trivy (`compose.yaml`, ports publiés sur `127.0.0.1` seulement) ; `make undev` les arrête. Les variables correspondantes sont en commentaire dans `.env.local.example` (`DEPLOYER_REDIS_URL=redis://127.0.0.1:6379`, `DEPLOYER_TRIVY_WORKER_URL=http://127.0.0.1:8090` et le jeton de développement). En production, le workflow de release publie l'image du worker sous `ghcr.io/<propriétaire>/trivy-worker` (mêmes tags que les autres images, sans redéploiement automatique).

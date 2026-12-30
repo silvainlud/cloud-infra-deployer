@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: images-up images-down help check legacy-test vet test bats lint dev run \
+.PHONY: dev undev help check legacy-test vet test bats lint run \
 	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev test-e2e e2e-rapport docker
 
 help: ## Liste les cibles
@@ -69,10 +69,10 @@ else
 _LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN=
 endif
 
-images-up: ## Démarre Redis et le worker Trivy en local (compose.yaml, ports sur 127.0.0.1)
+dev: ## Démarre Redis et le worker Trivy en local (compose.yaml, ports sur 127.0.0.1)
 	docker compose up -d --build
 
-images-down: ## Arrête Redis et le worker Trivy locaux (le cache Trivy est conservé)
+undev: ## Arrête Redis et le worker Trivy locaux (le cache Trivy est conservé)
 	docker compose down
 
 rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080) ; mode serveur (clone git) automatique si .env.local définit DEPLOYER_REPO_GIT_URL, sinon lecture directe de ../cloud-infra
