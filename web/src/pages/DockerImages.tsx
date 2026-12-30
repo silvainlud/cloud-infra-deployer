@@ -10,35 +10,47 @@ import { ageFr, EtatBadge, idPath, ImageLogo, imageLogo, POLITIQUE, ScanChips, S
 /** Ligne d'une image dans sa stack : logo, référence, versions, état, analyses. Tout est cliquable vers la page de détail. */
 function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerImage; operator: boolean; onRefresh: () => void; refreshing: boolean }) {
   const selection = image.versions.result?.selection;
+  // Les tags composés (`14-vectorchord0.4.3-pgvectors0.2.1`) peuvent être très longs : chaque bloc se replie (min-w-0, break-all)
+  // et la ligne se découpe en deux niveaux au lieu de s'étaler sur une seule rangée.
+  const tag = "badge badge-lg h-auto min-h-6 max-w-full whitespace-normal break-all py-1 font-mono text-xs";
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" data-testid="docker-image">
-      <ImageLogo image={image} />
-      <div className="min-w-0 flex-1 basis-56">
-        <Link to={`/images-docker/${idPath(image.id)}`} className="font-medium link link-hover" data-testid="ouvrir-image">{image.service}</Link>
-        <div><code className="break-all text-xs text-base-content/70" title={image.reference}>{image.reference}</code></div>
-        {image.resolution && (
-          <div className="text-[11px] text-base-content/60">
-            {image.resolution.variable} → {image.resolution.tag ?? "non résolue"}
-            {image.resolution.source && <> · {image.resolution.source.kind === "deployer" ? `application ${image.resolution.source.application}` : `Coolify ${image.resolution.source.resource}`}</>}
+    <div className="px-4 py-3 space-y-2.5" data-testid="docker-image">
+      <div className="flex items-start gap-3">
+        <ImageLogo image={image} />
+        <div className="min-w-0 flex-1">
+          <Link to={`/images-docker/${idPath(image.id)}`} className="font-medium link link-hover" data-testid="ouvrir-image">{image.service}</Link>
+          <div><code className="break-all text-xs text-base-content/70">{image.reference}</code></div>
+          {image.resolution && (
+            <div className="text-[11px] text-base-content/60 break-words">
+              {image.resolution.variable} → {image.resolution.tag ?? "non résolue"}
+              {image.resolution.source && <> · {image.resolution.source.kind === "deployer" ? `application ${image.resolution.source.application}` : `Coolify ${image.resolution.source.resource}`}</>}
+            </div>
+          )}
+          <div className="text-[11px] text-base-content/50">âge min. {ageFr(image.min_age_seconds)} ({SOURCE_AGE[image.min_age_source]}) · règle {POLITIQUE[image.update_policy]}</div>
+        </div>
+        <div className="shrink-0 flex items-start gap-1">
+          <div className="text-right space-y-0.5">
+            <StatutImage status={image.status} />
+            <div><EtatBadge state={image.versions.state} /></div>
           </div>
-        )}
-        <div className="text-[11px] text-base-content/50">âge min. {ageFr(image.min_age_seconds)} ({SOURCE_AGE[image.min_age_source]}) · règle {POLITIQUE[image.update_policy]}</div>
+          <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
+        </div>
       </div>
-      <div className="flex items-center gap-1.5 font-mono text-sm basis-40">
-        <span className="badge badge-ghost">{image.effective_tag ?? "—"}</span>
-        {selection?.suggested && <><span className="text-base-content/40">→</span><span className="badge badge-info badge-outline">{selection.suggested.tag}</span></>}
-        {selection?.more_precise && <span className="badge badge-ghost badge-sm" title="Version plus précise de la même série">{selection.more_precise.tag}</span>}
+      <div className="pl-[52px] grid gap-x-6 gap-y-2 md:grid-cols-2">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`${tag} badge-ghost`} title="Tag effectif">{image.effective_tag ?? "—"}</span>
+            {selection?.suggested && <><span className="text-base-content/40">→</span><span className={`${tag} badge-info badge-outline`} title="Version suggérée">{selection.suggested.tag}</span></>}
+          </div>
+          {selection?.more_precise && <div className="text-[11px] text-base-content/55 break-all">version plus précise de la série : <span className="font-mono">{selection.more_precise.tag}</span></div>}
+          {image.versions.error && <div className="text-xs text-error break-words">{image.versions.error.message}</div>}
+          {image.warnings.slice(0, 2).map((w) => <div key={w.code + w.message} className="text-[11px] text-warning break-words">{w.message}</div>)}
+        </div>
+        <div className="min-w-0 space-y-1">
+          <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
+          {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
+        </div>
       </div>
-      <div className="basis-48 space-y-0.5">
-        <StatutImage status={image.status} />
-        <div className="flex items-center gap-1"><EtatBadge state={image.versions.state} />{image.versions.error && <span className="text-xs text-error truncate" title={image.versions.error.message}>{image.versions.error.message}</span>}</div>
-        {image.warnings.slice(0, 1).map((w) => <div key={w.code + w.message} className="text-[11px] text-warning">{w.message}</div>)}
-      </div>
-      <div className="basis-48 space-y-1">
-        <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
-        {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
-      </div>
-      <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
     </div>
   );
 }

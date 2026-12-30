@@ -33,17 +33,17 @@ function EntryCard({ entry, choice, onPick }: { entry: WizardEntry; choice?: Cho
           <div className="font-medium">{split(entry.id).service}</div>
           <code className="text-xs text-base-content/60 break-all">{entry.reference}</code>
         </div>
-        <div className="flex items-center gap-1.5 font-mono text-sm">
-          <span className="badge badge-ghost">{tagOf(entry.reference)}</span>
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-sm min-w-0 max-w-full">
+          <span className="badge badge-ghost h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs">{tagOf(entry.reference)}</span>
           <span className="text-base-content/40">→</span>
-          <span className={`badge ${picked ? "badge-info" : "badge-ghost badge-outline"}`}>{picked || "inchangé"}</span>
+          <span className={`badge h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs ${picked ? "badge-info" : "badge-ghost badge-outline"}`}>{picked || "inchangé"}</span>
           {picked && <button className="btn btn-ghost btn-xs btn-square" aria-label="Ne pas modifier" onClick={() => onPick("")}><X size={13} /></button>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 pl-12">
         {entry.candidates.map((c) => (
           <button key={c.tag} onClick={() => onPick(picked === c.tag ? "" : c.tag)} title={`${c.label}${c.published_at ? ` · publiée le ${new Date(c.published_at).toLocaleDateString("fr-FR")}` : ""}`}
-            className={`btn btn-xs gap-1 font-mono ${picked === c.tag ? "btn-info" : "btn-outline"}`} aria-pressed={picked === c.tag}>
+            className={`btn btn-xs h-auto min-h-6 max-w-full whitespace-normal break-all py-1 gap-1 font-mono ${picked === c.tag ? "btn-info" : "btn-outline"}`} aria-pressed={picked === c.tag}>
             {c.tag}<Etiquette c={c} />
           </button>
         ))}
