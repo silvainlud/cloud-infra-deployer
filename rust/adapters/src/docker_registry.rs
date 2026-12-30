@@ -90,6 +90,8 @@ fn target(repository: &str) -> Result<Target<'_>, String> {
 impl HttpDockerImageRegistry {
     pub fn new() -> Self {
         let http = reqwest::Client::builder()
+            // L'API GitHub refuse (403) toute requête sans User-Agent.
+            .user_agent("deployer-images-docker")
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
             .build()
