@@ -30,6 +30,7 @@
     "8080": { "label": "deployer (API, Swagger : /api/docs)" },
     "5173": { "label": "interface web (vite)" }
   },
+  "postStartCommand": "sudo update-alternatives --set iptables /usr/sbin/iptables-nft; sudo update-alternatives --set ip6tables /usr/sbin/ip6tables-nft; docker info >/dev/null 2>&1 || sudo /usr/local/share/docker-init.sh true",
   "postCreateCommand": "sudo rm -f /etc/apt/sources.list.d/yarn.list && sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3 && (cd legacy-go && go mod download) && (cd web && npm ci && sudo env \"PATH=$PATH\" npx playwright-core install-deps chromium)",
   "customizations": {
     "vscode": {
