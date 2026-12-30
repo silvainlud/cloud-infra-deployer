@@ -21,6 +21,9 @@ fn locate_image_line(text: &str, service: &str) -> Result<(usize, usize), String
         .ok_or("bloc « services: » introuvable")?;
     let mut service_line = None;
     let mut service_indent = 0;
+    // Les services sont les enfants directs de `services:` (indentation du premier enfant) : un `nom:` plus profond
+    // (par exemple sous `depends_on:`) ne désigne pas le service.
+    let mut children_indent = None;
     for (i, l) in lines.iter().enumerate().skip(services_line + 1) {
         if !meaningful(l) {
             continue;
@@ -28,6 +31,10 @@ fn locate_image_line(text: &str, service: &str) -> Result<(usize, usize), String
         let indent = indent_of(l);
         if indent == 0 {
             break;
+        }
+        let children = *children_indent.get_or_insert(indent);
+        if indent != children {
+            continue;
         }
         let t = l.trim();
         let name = t
@@ -154,6 +161,12 @@ mod tests {
     use super::*;
 
     const FILE: &str = "# en-tête\nservices:\n  web:\n    # commentaire\n    image: \"nginx:1.27\"  # note\n    ports: [\"80:80\"]\n  db:\n    image: postgres:16\n    environment:\n      image: nope\n";
+
+    #[test]
+    fn un_nom_de_service_cite_plus_profond_n_est_pas_le_service() {
+        let f = "services:\n  bot:\n    image: a:1\n    depends_on:\n      cache:\n        condition: service_healthy\n  cache:\n    image: b:2\n";
+        assert_eq!(service_image(f, "cache").as_deref(), Some("b:2"));
+    }
 
     #[test]
     fn lit_l_image_du_service() {
