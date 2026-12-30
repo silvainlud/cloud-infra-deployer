@@ -6,6 +6,8 @@
 //! * `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` : pipelines enfants simultanées, 2 par défaut ;
 //! * `DEPLOYER_DOCKER_IMAGES_PLATFORM` : plateforme analysée, `linux/amd64` par défaut ;
 //! * `DEPLOYER_REDIS_URL` : cache Redis non durable (sinon cache mémoire du processus, perdu à chaque redémarrage) ;
+//! * `DEPLOYER_DOCKERHUB_USERNAME` et `DEPLOYER_DOCKERHUB_TOKEN` : compte Docker Hub (jeton d'accès en lecture seule) qui relève la limite de
+//!   requêtes anonymes ;
 //! * `DEPLOYER_GHCR_TOKEN` : jeton de lecture de ghcr.io (droit `read:packages`) ; sans lui, les images ghcr.io sont exclues ;
 //! * `DEPLOYER_TRIVY_WORKER_URL`, `DEPLOYER_TRIVY_WORKER_TOKEN`, `DEPLOYER_TRIVY_WORKER_ALLOW_HTTP` : worker Trivy.
 
@@ -143,6 +145,9 @@ pub fn build(
     });
     // ghcr.io : consulté seulement avec son jeton dédié (sinon les images ghcr.io restent exclues).
     let ghcr_token = env("DEPLOYER_GHCR_TOKEN").filter(|t| !t.is_empty());
+    let dockerhub = env("DEPLOYER_DOCKERHUB_USERNAME")
+        .filter(|u| !u.is_empty())
+        .zip(env("DEPLOYER_DOCKERHUB_TOKEN").filter(|t| !t.is_empty()));
     if ghcr_token.is_some() {
         tracing::info!(
             "images Docker : jeton ghcr.io configuré, les images ghcr.io sont consultées"
@@ -150,7 +155,11 @@ pub fn build(
     }
     let mut service = ImagesService::new(
         repo,
-        Arc::new(HttpDockerImageRegistry::new().with_ghcr_token(ghcr_token.clone())),
+        Arc::new(
+            HttpDockerImageRegistry::new()
+                .with_ghcr_token(ghcr_token.clone())
+                .with_dockerhub(dockerhub),
+        ),
         cache,
         Arc::new(SystemClock),
         ImagesConfig {

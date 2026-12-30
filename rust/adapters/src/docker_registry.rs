@@ -29,6 +29,8 @@ pub struct HttpDockerImageRegistry {
     concurrent: std::sync::Arc<tokio::sync::Semaphore>,
     /// Jeton de lecture de ghcr.io : envoyé uniquement au service de jetons de ghcr.io, jamais journalisé.
     ghcr_token: Option<String>,
+    /// Compte Docker Hub (identifiant, jeton) : relève la limite de requêtes anonymes ; envoyé uniquement à auth.docker.io.
+    dockerhub: Option<(String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -100,7 +102,14 @@ impl HttpDockerImageRegistry {
             http,
             concurrent: std::sync::Arc::new(tokio::sync::Semaphore::new(3)),
             ghcr_token: None,
+            dockerhub: None,
         }
+    }
+
+    /// Active la lecture authentifiée de Docker Hub (limite de requêtes plus haute qu'en anonyme).
+    pub fn with_dockerhub(mut self, account: Option<(String, String)>) -> Self {
+        self.dockerhub = account;
+        self
     }
 
     /// Active la lecture authentifiée de ghcr.io.
@@ -668,6 +677,11 @@ impl HttpDockerImageRegistry {
         if registry == "ghcr.io" && realm_host == "ghcr.io" {
             if let Some(token) = &self.ghcr_token {
                 request = request.basic_auth("token", Some(token));
+            }
+        }
+        if registry == "docker.io" && realm_host == "auth.docker.io" {
+            if let Some((user, secret)) = &self.dockerhub {
+                request = request.basic_auth(user, Some(secret));
             }
         }
         let response = request

@@ -84,7 +84,11 @@ pub fn parse_output(raw: &[u8]) -> Result<Vec<Vulnerability>, String> {
 }
 
 /// Processus Trivy : environnement vidé, arguments fixes, durée bornée, sortie bornée.
-async fn run(config: &Config, args: &[String], ghcr: bool) -> Result<Vec<u8>, String> {
+async fn run(
+    config: &Config,
+    args: &[String],
+    credentials: Option<(String, String)>,
+) -> Result<Vec<u8>, String> {
     let mut command = Command::new(&config.trivy_bin);
     command
         .args(args)
@@ -97,11 +101,12 @@ async fn run(config: &Config, args: &[String], ghcr: bool) -> Result<Vec<u8>, St
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    // Identifiants transmis par l'environnement du processus (jamais en argument, donc absents du journal) et seulement pour ghcr.io.
-    if let (true, Some(token)) = (ghcr, &config.ghcr_token) {
+    // Identifiants transmis par l'environnement du processus (jamais en argument, donc absents du journal), seulement pour le registre
+    // de l'image analysée (ghcr.io ou Docker Hub).
+    if let Some((user, secret)) = credentials {
         command
-            .env("TRIVY_USERNAME", "token")
-            .env("TRIVY_PASSWORD", token);
+            .env("TRIVY_USERNAME", user)
+            .env("TRIVY_PASSWORD", secret);
     }
     // Arguments fixes construits par le worker (jamais d'entrée libre) : sans secret, journalisables.
     tracing::debug!(commande = %args.join(" "), "exécution de Trivy");
@@ -144,7 +149,7 @@ async fn run(config: &Config, args: &[String], ghcr: bool) -> Result<Vec<u8>, St
 
 async fn database_info(config: &Config) -> (Option<String>, Option<DateTime<Utc>>) {
     let args = vec!["version".to_string(), "--format".into(), "json".into()];
-    let Ok(raw) = run(config, &args, false).await else {
+    let Ok(raw) = run(config, &args, None).await else {
         return (None, None);
     };
     match serde_json::from_slice::<VersionOutput>(&raw)
@@ -181,9 +186,33 @@ fn report(
     }
 }
 
+/// Identifiants du registre de l'image : jeton ghcr.io pour `ghcr.io/…`, compte Docker Hub pour `docker.io/…`.
+fn image_credentials(config: &Config, repository: &str) -> Option<(String, String)> {
+    if repository.starts_with("ghcr.io/") {
+        return config
+            .ghcr_token
+            .as_ref()
+            .map(|token| ("token".to_string(), token.clone()));
+    }
+    if repository.starts_with("docker.io/") {
+        return config.dockerhub.clone();
+    }
+    None
+}
+
 /// Analyse de l'image par son digest : les couches sont lues dans le registre par Trivy (`--image-src remote`).
 pub async fn scan_image(config: &Config, target: &ScanTarget) -> Result<ScanReport, String> {
-    let args = vec![
+    let credentials = image_credentials(config, &target.repository);
+    if credentials.is_some() {
+        // Base de vulnérabilités téléchargée sans identifiant (ils ne sont destinés qu'au registre de l'image), puis analyse sans mise à jour.
+        let args = vec![
+            "image".to_string(),
+            "--quiet".into(),
+            "--download-db-only".into(),
+        ];
+        run(config, &args, None).await?;
+    }
+    let mut args = vec![
         "image".to_string(),
         "--quiet".into(),
         "--format".into(),
@@ -198,7 +227,29 @@ pub async fn scan_image(config: &Config, target: &ScanTarget) -> Result<ScanRepo
         format!("{}s", config.timeout.as_secs()),
         format!("{}@{}", target.repository, target.digest),
     ];
-    let raw = run(config, &args, target.repository.starts_with("ghcr.io/")).await?;
+    if credentials.is_some() {
+        args.insert(2, "--skip-db-update".into());
+    }
+    // Limite de téléchargements du registre (TOOMANYREQUESTS) : nouvel essai après une pause plutôt qu'un échec immédiat.
+    let mut attempt = 0;
+    let raw = loop {
+        match run(config, &args, credentials.clone()).await {
+            Ok(raw) => break raw,
+            Err(error)
+                if attempt < 2 && (error.contains("TOOMANYREQUESTS") || error.contains("429")) =>
+            {
+                attempt += 1;
+                let pause = 20 * attempt;
+                tracing::warn!(
+                    essai = attempt,
+                    pause_s = pause,
+                    "Trivy : limite de téléchargements du registre, nouvel essai"
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    };
     let vulnerabilities = parse_output(&raw)?;
     let db = database_info(config).await;
     Ok(report(
@@ -246,7 +297,7 @@ async fn scan_sbom_file(
         format!("{}s", config.timeout.as_secs()),
         path.display().to_string(),
     ];
-    let raw = run(config, &args, false).await?;
+    let raw = run(config, &args, None).await?;
     let vulnerabilities = parse_output(&raw)?;
     let db = database_info(config).await;
     Ok(report(

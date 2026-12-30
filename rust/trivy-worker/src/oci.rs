@@ -42,6 +42,8 @@ struct Client {
     token: Option<String>,
     /// Jeton de lecture de ghcr.io (jamais envoyé à un autre hôte).
     ghcr_token: Option<String>,
+    /// Compte Docker Hub (jamais envoyé à un autre hôte que auth.docker.io).
+    dockerhub: Option<(String, String)>,
 }
 
 impl Client {
@@ -133,6 +135,11 @@ impl Client {
                 request = request.basic_auth("token", Some(token));
             }
         }
+        if self.registry == "docker.io" && host == "auth.docker.io" {
+            if let Some((user, secret)) = &self.dockerhub {
+                request = request.basic_auth(user, Some(secret));
+            }
+        }
         let response = request
             .send()
             .await
@@ -166,6 +173,7 @@ pub async fn find_sbom(config: &Config, target: &ScanTarget) -> Result<SbomLooku
         registry: registry_kind,
         path: path.to_string(),
         ghcr_token: config.ghcr_token.clone(),
+        dockerhub: config.dockerhub.clone(),
         token: None,
     };
     let url = format!(

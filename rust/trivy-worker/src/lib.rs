@@ -40,6 +40,9 @@ pub struct Config {
     pub sbom_trust: SbomTrust,
     /// Jeton de lecture de ghcr.io (`TRIVY_WORKER_GHCR_TOKEN`) : utilisé uniquement pour ghcr.io, jamais journalisé.
     pub ghcr_token: Option<String>,
+    /// Compte Docker Hub (`TRIVY_WORKER_DOCKERHUB_USERNAME` et `_TOKEN`) : relève la limite de téléchargements anonymes ; utilisé
+    /// uniquement pour les images Docker Hub, jamais journalisé.
+    pub dockerhub: Option<(String, String)>,
     /// Tests uniquement : base HTTP des registres, à la place de `https://<hôte>`.
     #[doc(hidden)]
     pub registry_base_override: Option<String>,
@@ -96,6 +99,9 @@ impl Config {
             max_concurrent,
             sbom_trust,
             ghcr_token: env("TRIVY_WORKER_GHCR_TOKEN").filter(|t| !t.is_empty()),
+            dockerhub: env("TRIVY_WORKER_DOCKERHUB_USERNAME")
+                .filter(|u| !u.is_empty())
+                .zip(env("TRIVY_WORKER_DOCKERHUB_TOKEN").filter(|t| !t.is_empty())),
             registry_base_override: None,
         })
     }
@@ -111,6 +117,7 @@ impl Config {
             max_concurrent: 2,
             sbom_trust: SbomTrust::Off,
             ghcr_token: None,
+            dockerhub: None,
             registry_base_override: None,
         }
     }
@@ -120,13 +127,18 @@ impl Config {
     /// Résumé journalisable de la configuration : jamais le jeton ni son empreinte.
     pub fn summary(&self) -> String {
         format!(
-            "écoute={} trivy={} cache={} délai={}s concurrence={} jeton_ghcr={} confiance_sbom={}",
+            "écoute={} trivy={} cache={} délai={}s concurrence={} jeton_ghcr={} compte_dockerhub={} confiance_sbom={}",
             self.listen,
             self.trivy_bin.display(),
             self.cache_dir.display(),
             self.timeout.as_secs(),
             self.max_concurrent,
             if self.ghcr_token.is_some() {
+                "oui"
+            } else {
+                "non"
+            },
+            if self.dockerhub.is_some() {
                 "oui"
             } else {
                 "non"
