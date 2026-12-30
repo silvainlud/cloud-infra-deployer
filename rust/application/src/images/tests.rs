@@ -272,7 +272,7 @@ async fn avant_tout_traitement_chaque_entree_est_en_attente_sans_appel_reseau() 
     assert_eq!(e.versions.state, TreatmentState::Pending);
     assert_eq!(e.status, ImageUpdateStatus::Pending);
     assert_eq!(e.scan_current.report.state, TreatmentState::Pending);
-    assert!(view.busy);
+    assert!(!view.busy, "en attente ne veut pas dire en cours");
 }
 
 #[tokio::test]

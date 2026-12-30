@@ -105,8 +105,8 @@ function TraitementsEnCours() {
 
 export default function DockerImages() {
   const me = useAsync(api.me, []);
-  // Tant qu'un traitement est en attente ou en cours, la vue est relue (aucun appel réseau côté serveur, cache seulement).
-  const result = useAsync<DockerImageInventory>(api.dockerImages, [], (value) => (value?.busy ? 4000 : null));
+  // La vue est relue toutes les 4 s pendant un traitement, sinon toutes les 20 s (aucun appel réseau côté serveur, cache seulement).
+  const result = useAsync<DockerImageInventory>(api.dockerImages, [], (value) => (value?.busy ? 4000 : 20000));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [refreshing, setRefreshing] = useState<string>();

@@ -244,9 +244,9 @@ impl ImagesService {
         for declaration in &declarations {
             images.push(self.entry_view(declaration, now, cache.available).await);
         }
-        let working = |state: &TreatmentState| {
-            matches!(state, TreatmentState::Pending | TreatmentState::Running)
-        };
+        // « En cours » = un traitement tourne réellement. Un état « en attente » (jamais calculé, rien ne le traite pour
+        // l'instant) n'allume pas l'indicateur : l'interface relit de toute façon la vue à intervalle régulier.
+        let working = |state: &TreatmentState| matches!(state, TreatmentState::Running);
         let busy = images.iter().any(|image| {
             // Seules les entrées dont la recherche de versions a lieu d'être attendent un résultat : une entrée non comparable,
             // exclue ou à variable non résolue garde un état « en attente » sans qu'aucun traitement ne la concerne.
@@ -257,7 +257,7 @@ impl ImagesService {
                     | ImageUpdateStatus::VariableUnresolved
                     | ImageUpdateStatus::RegistryExcluded
             );
-            // Analyse : tant que l'identification n'a pas échoué (sinon le rapport reste « en attente » pour toujours).
+            // Analyse : identification ou rapport en cours d'exécution.
             let scanning = [Some(&image.scan_current), image.scan_suggested.as_ref()]
                 .into_iter()
                 .flatten()
