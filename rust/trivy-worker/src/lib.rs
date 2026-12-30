@@ -133,11 +133,15 @@ impl Config {
 struct AppState {
     config: Config,
     permits: tokio::sync::Semaphore,
+    /// Le cache de Trivy (base BoltDB) n'admet qu'un processus à la fois : « cache may be in use by another process ».
+    /// Les analyses attendent donc leur tour ; `max_concurrent` borne seulement les requêtes admises en attente.
+    cache_lock: tokio::sync::Mutex<()>,
 }
 
 pub fn router(config: Config) -> Router {
     let state = Arc::new(AppState {
         permits: tokio::sync::Semaphore::new(config.max_concurrent),
+        cache_lock: tokio::sync::Mutex::new(()),
         config,
     });
     Router::new()
@@ -193,6 +197,7 @@ async fn image_scan(
         .acquire()
         .await
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "worker en arrêt"))?;
+    let _exclusive = state.cache_lock.lock().await;
     let started = std::time::Instant::now();
     tracing::info!(cible = %request.target.cache_key(), plateforme = %request.target.platform, "analyse de l'image : début");
     trivy::scan_image(&state.config, &request.target)
@@ -235,6 +240,7 @@ async fn sbom_scan(
         .acquire()
         .await
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "worker en arrêt"))?;
+    let _exclusive = state.cache_lock.lock().await;
     let started = std::time::Instant::now();
     tracing::info!(cible = %request.target.cache_key(), plateforme = %request.target.platform, "analyse du SBOM : début");
     trivy::scan_sbom(&state.config, &request.target)
