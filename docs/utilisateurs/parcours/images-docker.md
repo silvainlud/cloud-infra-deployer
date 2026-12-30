@@ -73,4 +73,6 @@ Côté worker : `TRIVY_WORKER_TOKEN`, `TRIVY_WORKER_LISTEN`, `TRIVY_BIN`, `TRIVY
 
 ## Registres pris en charge
 
-Pour l'instant, seules les images de **Docker Hub** (`docker.io`, y compris les références sans nom de registre) sont comparées et analysées. Les images d'un autre registre (`ghcr.io`, `quay.io`, registres privés) affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées par Trivy. Chacun demandera un jeton ou une configuration dédiée (par exemple un jeton propre à `ghcr.io`), à ajouter plus tard.
+Les images de **Docker Hub** (`docker.io`, y compris les références sans nom de registre) sont toujours comparées et analysées. `ghcr.io` l'est dès que `DEPLOYER_GHCR_TOKEN` est défini : un jeton GitHub avec le seul droit `read:packages`, en variable secrète de l'application deployer (dans `.env.local` en local). Le même jeton doit être donné au worker Trivy sous le nom `TRIVY_WORKER_GHCR_TOKEN` (le `compose.yaml` local le fait tout seul) ; il n'est utilisé que pour `ghcr.io` et n'apparaît jamais dans les journaux.
+
+Les images des autres registres (`quay.io`, registres privés) et celles de `ghcr.io` sans jeton affichent le statut « Registre exclu » : aucune requête n'est faite vers ce registre et elles ne sont pas analysées. GHCR n'expose pas de date de publication des tags : les versions suggérées portent l'avertissement « âge non vérifiable » et nécessitent une confirmation dans l'assistant.

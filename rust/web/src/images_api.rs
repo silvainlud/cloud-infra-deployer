@@ -6,6 +6,7 @@
 //! * `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` : pipelines enfants simultanées, 2 par défaut ;
 //! * `DEPLOYER_DOCKER_IMAGES_PLATFORM` : plateforme analysée, `linux/amd64` par défaut ;
 //! * `DEPLOYER_REDIS_URL` : cache Redis non durable (sinon cache mémoire du processus, perdu à chaque redémarrage) ;
+//! * `DEPLOYER_GHCR_TOKEN` : jeton de lecture de ghcr.io (droit `read:packages`) ; sans lui, les images ghcr.io sont exclues ;
 //! * `DEPLOYER_TRIVY_WORKER_URL`, `DEPLOYER_TRIVY_WORKER_TOKEN`, `DEPLOYER_TRIVY_WORKER_ALLOW_HTTP` : worker Trivy.
 
 use crate::routes::{require_header, ApiError, Authed, Shared};
@@ -140,12 +141,23 @@ pub fn build(
             deployer_adapters::coolify_deployer::DEFAULT_ENVS_PATH,
         ),
     });
+    // ghcr.io : consulté seulement avec son jeton dédié (sinon les images ghcr.io restent exclues).
+    let ghcr_token = env("DEPLOYER_GHCR_TOKEN").filter(|t| !t.is_empty());
+    if ghcr_token.is_some() {
+        tracing::info!(
+            "images Docker : jeton ghcr.io configuré, les images ghcr.io sont consultées"
+        );
+    }
     let mut service = ImagesService::new(
         repo,
-        Arc::new(HttpDockerImageRegistry::new()),
+        Arc::new(HttpDockerImageRegistry::new().with_ghcr_token(ghcr_token.clone())),
         cache,
         Arc::new(SystemClock),
-        ImagesConfig { interval, platform },
+        ImagesConfig {
+            interval,
+            platform,
+            registries: ghcr_token.iter().map(|_| "ghcr.io".to_string()).collect(),
+        },
     )
     .with_variables(variables);
     let git = Arc::new(deployer_adapters::GitRepoAccess::new(infra_dir));

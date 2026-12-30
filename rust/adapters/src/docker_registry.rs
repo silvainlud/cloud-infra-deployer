@@ -19,6 +19,8 @@ const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.index.v1+json, applicat
 pub struct HttpDockerImageRegistry {
     http: reqwest::Client,
     concurrent: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Jeton de lecture de ghcr.io : envoyé uniquement au service de jetons de ghcr.io, jamais journalisé.
+    ghcr_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -87,7 +89,14 @@ impl HttpDockerImageRegistry {
         Self {
             http,
             concurrent: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
+            ghcr_token: None,
         }
+    }
+
+    /// Active la lecture authentifiée de ghcr.io.
+    pub fn with_ghcr_token(mut self, token: Option<String>) -> Self {
+        self.ghcr_token = token.filter(|t| !t.is_empty());
+        self
     }
 
     async fn get_tags(&self, repository: &str) -> Result<Vec<String>, String> {
@@ -465,9 +474,12 @@ impl HttpDockerImageRegistry {
             .get("realm")
             .ok_or_else(|| "défi OCI sans realm".to_string())?;
         let mut url = Url::parse(realm).map_err(|_| "realm OCI invalide".to_string())?;
-        let realm_host = url.host_str().unwrap_or_default();
+        let realm_host = url.host_str().unwrap_or_default().to_string();
         let allowed_realm = realm_host == registry
-            || matches!(realm_host, "auth.docker.io" | "ghcr.io" | "quay.io");
+            || matches!(
+                realm_host.as_str(),
+                "auth.docker.io" | "ghcr.io" | "quay.io"
+            );
         if url.scheme() != "https"
             || !allowed_realm
             || url.port_or_known_default() != Some(443)
@@ -487,10 +499,13 @@ impl HttpDockerImageRegistry {
                 .unwrap_or_else(|| format!("repository:{repository}:pull"));
             query.append_pair("scope", &scope);
         }
-        let response = self
-            .http
-            .get(url)
-            .header("Accept", "application/json")
+        let mut request = self.http.get(url).header("Accept", "application/json");
+        if registry == "ghcr.io" && realm_host == "ghcr.io" {
+            if let Some(token) = &self.ghcr_token {
+                request = request.basic_auth("token", Some(token));
+            }
+        }
+        let response = request
             .send()
             .await
             .map_err(|e| format!("service de jetons injoignable ({e})"))?;

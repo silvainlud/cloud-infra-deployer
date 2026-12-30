@@ -40,6 +40,8 @@ struct Client {
     registry: &'static str,
     path: String,
     token: Option<String>,
+    /// Jeton de lecture de ghcr.io (jamais envoyé à un autre hôte).
+    ghcr_token: Option<String>,
 }
 
 impl Client {
@@ -108,9 +110,9 @@ impl Client {
         }
         let realm = url::Url::parse(&realm.ok_or("défi sans realm")?)
             .map_err(|_| "realm invalide".to_string())?;
-        let host = realm.host_str().unwrap_or_default();
-        let allowed =
-            matches!(host, "auth.docker.io" | "ghcr.io" | "quay.io") || self.registry == "test";
+        let host = realm.host_str().unwrap_or_default().to_string();
+        let allowed = matches!(host.as_str(), "auth.docker.io" | "ghcr.io" | "quay.io")
+            || self.registry == "test";
         if !allowed || (realm.scheme() != "https" && self.registry != "test") {
             return Err("realm d'authentification non autorisé".into());
         }
@@ -125,9 +127,13 @@ impl Client {
                 &scope.unwrap_or_else(|| format!("repository:{}:pull", self.path)),
             );
         }
-        let response = self
-            .http
-            .get(url)
+        let mut request = self.http.get(url);
+        if self.registry == "ghcr.io" && host == "ghcr.io" {
+            if let Some(token) = &self.ghcr_token {
+                request = request.basic_auth("token", Some(token));
+            }
+        }
+        let response = request
             .send()
             .await
             .map_err(|e| format!("jeton injoignable ({})", e.without_url()))?;
@@ -159,6 +165,7 @@ pub async fn find_sbom(config: &Config, target: &ScanTarget) -> Result<SbomLooku
         base,
         registry: registry_kind,
         path: path.to_string(),
+        ghcr_token: config.ghcr_token.clone(),
         token: None,
     };
     let url = format!(

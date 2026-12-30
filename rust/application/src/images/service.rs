@@ -37,6 +37,8 @@ pub struct ImagesConfig {
     pub interval: Duration,
     /// Plateforme analysée (`linux/amd64` par défaut) : une architecture non identifiée n'est jamais présentée comme analysée.
     pub platform: String,
+    /// Registres autres que Docker Hub consultés (jeton configuré) : `ghcr.io` quand `DEPLOYER_GHCR_TOKEN` est défini.
+    pub registries: Vec<String>,
 }
 
 impl Default for ImagesConfig {
@@ -44,6 +46,7 @@ impl Default for ImagesConfig {
         Self {
             interval: Duration::hours(24),
             platform: "linux/amd64".into(),
+            registries: Vec::new(),
         }
     }
 }
@@ -119,9 +122,13 @@ impl Drop for RunningGuard<'_> {
 }
 
 /// Politique de recherche de versions applicable à une entrée.
-fn needs_versions(declaration: &DockerImageDeclaration, effective_tag: Option<&str>) -> bool {
+fn needs_versions(
+    declaration: &DockerImageDeclaration,
+    effective_tag: Option<&str>,
+    registries: &[String],
+) -> bool {
     declaration.update_policy != DockerImageUpdatePolicy::None
-        && is_registry_supported(&declaration.repository)
+        && is_registry_supported(&declaration.repository, registries)
         && declaration.digest.is_none()
         && !declaration.repository.contains('$')
         && effective_tag.is_some_and(|tag| !matches!(classify_tag(tag), DeclaredTag::Opaque))
@@ -377,7 +384,11 @@ impl ImagesService {
                 _ => ReferenceKind::Opaque,
             }
         };
-        let searching = needs_versions(declaration, effective_tag.as_deref());
+        let searching = needs_versions(
+            declaration,
+            effective_tag.as_deref(),
+            &self.config.registries,
+        );
         let versions_key = versions_key(&declaration.repository);
         let tags_record = if searching {
             self.record::<RepositoryTags>(&versions_key, cache_available)
@@ -555,7 +566,7 @@ impl ImagesService {
             _ if declaration.update_policy == DockerImageUpdatePolicy::None => {
                 ImageUpdateStatus::PolicyDisabled
             }
-            _ if !is_registry_supported(&declaration.repository) => {
+            _ if !is_registry_supported(&declaration.repository, &self.config.registries) => {
                 warnings.push(Warning::new(
                     "registre_exclu",
                     "Registre autre que Docker Hub : exclu pour l'instant (un jeton ou une configuration dédiée sera nécessaire).",
@@ -705,7 +716,7 @@ impl ImagesService {
             .unwrap_or_else(|| declaration.reference.clone());
         let unavailable = if !declaration.scan {
             Some("scan désactivé pour cette image (scan: false)".to_string())
-        } else if !is_registry_supported(&declaration.repository) {
+        } else if !is_registry_supported(&declaration.repository, &self.config.registries) {
             Some("registre autre que Docker Hub : exclu pour l'instant".to_string())
         } else if self.scanner.is_none() {
             Some("worker Trivy non configuré".to_string())
@@ -1014,6 +1025,7 @@ impl ImagesService {
                     effective
                         .get(&format!("{}/{}", d.stack, d.service))
                         .and_then(|t| t.as_deref()),
+                    &self.config.registries,
                 )
             })
             .map(|d| d.repository.clone())
@@ -1043,7 +1055,7 @@ impl ImagesService {
             if !declaration.scan
                 || self.scanner.is_none()
                 || declaration.repository.contains('$')
-                || !is_registry_supported(&declaration.repository)
+                || !is_registry_supported(&declaration.repository, &self.config.registries)
             {
                 continue;
             }
@@ -1058,7 +1070,7 @@ impl ImagesService {
                     .push(id.clone());
             }
             if let Some(tag) = effective.get(&id).cloned().flatten() {
-                if needs_versions(declaration, Some(&tag)) {
+                if needs_versions(declaration, Some(&tag), &self.config.registries) {
                     let tags = self
                         .read::<RepositoryTags>(&versions_key(&declaration.repository))
                         .await

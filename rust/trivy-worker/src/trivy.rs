@@ -84,7 +84,7 @@ pub fn parse_output(raw: &[u8]) -> Result<Vec<Vulnerability>, String> {
 }
 
 /// Processus Trivy : environnement vidé, arguments fixes, durée bornée, sortie bornée.
-async fn run(config: &Config, args: &[String]) -> Result<Vec<u8>, String> {
+async fn run(config: &Config, args: &[String], ghcr: bool) -> Result<Vec<u8>, String> {
     let mut command = Command::new(&config.trivy_bin);
     command
         .args(args)
@@ -97,6 +97,12 @@ async fn run(config: &Config, args: &[String]) -> Result<Vec<u8>, String> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    // Identifiants transmis par l'environnement du processus (jamais en argument, donc absents du journal) et seulement pour ghcr.io.
+    if let (true, Some(token)) = (ghcr, &config.ghcr_token) {
+        command
+            .env("TRIVY_USERNAME", "token")
+            .env("TRIVY_PASSWORD", token);
+    }
     // Arguments fixes construits par le worker (jamais d'entrée libre) : sans secret, journalisables.
     tracing::debug!(commande = %args.join(" "), "exécution de Trivy");
     let started = std::time::Instant::now();
@@ -138,7 +144,7 @@ async fn run(config: &Config, args: &[String]) -> Result<Vec<u8>, String> {
 
 async fn database_info(config: &Config) -> (Option<String>, Option<DateTime<Utc>>) {
     let args = vec!["version".to_string(), "--format".into(), "json".into()];
-    let Ok(raw) = run(config, &args).await else {
+    let Ok(raw) = run(config, &args, false).await else {
         return (None, None);
     };
     match serde_json::from_slice::<VersionOutput>(&raw)
@@ -192,7 +198,7 @@ pub async fn scan_image(config: &Config, target: &ScanTarget) -> Result<ScanRepo
         format!("{}s", config.timeout.as_secs()),
         format!("{}@{}", target.repository, target.digest),
     ];
-    let raw = run(config, &args).await?;
+    let raw = run(config, &args, target.repository.starts_with("ghcr.io/")).await?;
     let vulnerabilities = parse_output(&raw)?;
     let db = database_info(config).await;
     Ok(report(
@@ -240,7 +246,7 @@ async fn scan_sbom_file(
         format!("{}s", config.timeout.as_secs()),
         path.display().to_string(),
     ];
-    let raw = run(config, &args).await?;
+    let raw = run(config, &args, false).await?;
     let vulnerabilities = parse_output(&raw)?;
     let db = database_info(config).await;
     Ok(report(

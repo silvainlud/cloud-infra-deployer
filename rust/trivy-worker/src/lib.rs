@@ -38,6 +38,8 @@ pub struct Config {
     pub timeout: Duration,
     pub max_concurrent: usize,
     pub sbom_trust: SbomTrust,
+    /// Jeton de lecture de ghcr.io (`TRIVY_WORKER_GHCR_TOKEN`) : utilisé uniquement pour ghcr.io, jamais journalisé.
+    pub ghcr_token: Option<String>,
     /// Tests uniquement : base HTTP des registres, à la place de `https://<hôte>`.
     #[doc(hidden)]
     pub registry_base_override: Option<String>,
@@ -93,6 +95,7 @@ impl Config {
             timeout,
             max_concurrent,
             sbom_trust,
+            ghcr_token: env("TRIVY_WORKER_GHCR_TOKEN").filter(|t| !t.is_empty()),
             registry_base_override: None,
         })
     }
@@ -107,6 +110,7 @@ impl Config {
             timeout: Duration::from_secs(30),
             max_concurrent: 2,
             sbom_trust: SbomTrust::Off,
+            ghcr_token: None,
             registry_base_override: None,
         }
     }
@@ -116,12 +120,17 @@ impl Config {
     /// Résumé journalisable de la configuration : jamais le jeton ni son empreinte.
     pub fn summary(&self) -> String {
         format!(
-            "écoute={} trivy={} cache={} délai={}s concurrence={} confiance_sbom={}",
+            "écoute={} trivy={} cache={} délai={}s concurrence={} jeton_ghcr={} confiance_sbom={}",
             self.listen,
             self.trivy_bin.display(),
             self.cache_dir.display(),
             self.timeout.as_secs(),
             self.max_concurrent,
+            if self.ghcr_token.is_some() {
+                "oui"
+            } else {
+                "non"
+            },
             match self.sbom_trust {
                 SbomTrust::Off => "off",
                 SbomTrust::SubjectDigest => "subject-digest",
