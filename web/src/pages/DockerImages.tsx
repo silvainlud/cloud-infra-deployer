@@ -82,15 +82,17 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
 }
 
 /** « Traitements en cours » : la bulle liste les tâches d'analyse actives avec un lien vers chacune. */
-function TraitementsEnCours() {
+function useTachesActives() {
   const taches = useAsync(
     () => Promise.all(["images-docker-analyse", "images-docker-scan"].map((pipeline) => api.search({ pipeline, statut: "running", limit: 20 }))).then((r) => r.flatMap((x) => x.taches)),
     [],
     () => 4000,
   );
-  const liste = (taches.data ?? []).sort((a, b) => b.started_at.localeCompare(a.started_at));
-  // Source de vérité : les tâches réellement actives. Aucune tâche (liste chargée) = rien n'est en cours, quoi qu'en dise l'état du cache.
-  if (taches.data && liste.length === 0) return null;
+  return [...(taches.data ?? [])].sort((a, b) => b.started_at.localeCompare(a.started_at));
+}
+
+function TraitementsEnCours({ liste }: { liste: ReturnType<typeof useTachesActives> }) {
+  if (liste.length === 0) return null;
   return (
     <Bulle titre={liste.length ? `${liste.length} tâche${liste.length > 1 ? "s" : ""} en cours` : "Tâches en cours"} testId="traitements-en-cours"
       declencheur={<span className="badge badge-ghost gap-1 cursor-pointer"><span className="loading loading-spinner loading-xs" /> traitements en cours</span>}>
@@ -108,6 +110,7 @@ function TraitementsEnCours() {
 export default function DockerImages() {
   const me = useAsync(api.me, []);
   // La vue est relue toutes les 4 s pendant un traitement, sinon toutes les 20 s (aucun appel réseau côté serveur, cache seulement).
+  const actives = useTachesActives();
   const result = useAsync<DockerImageInventory>(api.dockerImages, [], (value) => (value?.busy ? 4000 : 20000));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
@@ -144,7 +147,7 @@ export default function DockerImages() {
         sousTitre="Inventaire des images déclarées, versions disponibles et vulnérabilités."
         actions={<div className="flex gap-2">
           <Link to="/images-docker/assistant" className={`btn btn-outline btn-sm ${operator ? "" : "btn-disabled"}`} aria-disabled={!operator} title={operator ? undefined : "Rôle opérateur requis"} data-testid="ouvrir-assistant"><GitPullRequest size={15} /> Préciser des versions</Link>
-          <button className="btn btn-outline btn-sm" onClick={() => void refresh()} disabled={!operator || refreshing === "*"} title={operator ? "Actualiser toutes les images" : "Rôle opérateur requis"} data-testid="actualiser-images"><RefreshCw size={15} className={refreshing === "*" || result.data?.busy ? "animate-spin" : ""} /> Actualiser</button>
+          <button className="btn btn-outline btn-sm" onClick={() => void refresh()} disabled={!operator || refreshing === "*"} title={operator ? "Actualiser toutes les images" : "Rôle opérateur requis"} data-testid="actualiser-images"><RefreshCw size={15} className={refreshing === "*" || actives.length ? "animate-spin" : ""} /> Actualiser</button>
         </div>}
       />
 
@@ -168,7 +171,7 @@ export default function DockerImages() {
             <span className="badge badge-outline">{images.length} image{images.length === 1 ? "" : "s"}</span>
             <span className={`badge ${updates ? "badge-info" : "badge-success"}`}>{updates} mise{updates === 1 ? "" : "s"} à jour disponible{updates === 1 ? "" : "s"}</span>
             <span className="text-xs text-base-content/50">Cache {result.data.cache.kind} · actualisation toutes les {ageFr(result.data.interval_seconds)}</span>
-            {result.data.busy && <TraitementsEnCours />}
+            <TraitementsEnCours liste={actives} />
           </div>
           {!result.data.cache.available && <div role="alert" className="alert alert-warning text-sm">Cache indisponible : {result.data.cache.error}. Les résultats ne peuvent pas être affichés.</div>}
           {result.data.cache.kind === "memory" && <div className="text-xs text-base-content/55">Cache mémoire du processus : les résultats sont perdus à chaque redémarrage (configurez DEPLOYER_REDIS_URL).</div>}
