@@ -14,7 +14,8 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
   // et la ligne se découpe en deux niveaux au lieu de s'étaler sur une seule rangée.
   const tag = "badge badge-lg h-auto min-h-6 max-w-full whitespace-normal break-all py-1 font-mono text-xs";
   return (
-    <div className="px-4 py-3 space-y-2.5" data-testid="docker-image">
+    <div className="flex items-center gap-x-6 px-4 py-3" data-testid="docker-image">
+     <div className="min-w-0 flex-1 space-y-2.5">
       <div className="flex items-center gap-3">
         <ImageLogo image={image} />
         <div className="min-w-0 flex-1">
@@ -36,7 +37,7 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
           <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
         </div>
       </div>
-      <div className="pl-[52px] grid items-center gap-x-6 gap-y-2 md:grid-cols-2">
+      <div className="pl-[52px] min-w-0 space-y-1">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`${tag} badge-ghost`} title="Tag effectif">{image.effective_tag ?? "—"}</span>
@@ -46,10 +47,11 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
           {image.versions.error && <div className="text-xs text-error break-words">{image.versions.error.message}</div>}
           {image.warnings.slice(0, 2).map((w) => <div key={w.code + w.message} className="text-[11px] text-warning break-words">{w.message}</div>)}
         </div>
-        <div className="min-w-0 space-y-1">
-          <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
-          {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
-        </div>
+      </div>
+     </div>
+      <div className="shrink-0 space-y-1 whitespace-nowrap" data-testid="colonne-analyses">
+        <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
+        {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
       </div>
     </div>
   );
