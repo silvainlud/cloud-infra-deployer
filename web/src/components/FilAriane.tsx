@@ -14,7 +14,7 @@ const PAGES: Record<string, [string, string]> = {
   "/applications": [SECTION.deploiement, "Applications"], "/pipelines": [SECTION.deploiement, "Pipelines"], "/executions": [SECTION.deploiement, "Exécutions"],
   "/sauvegardes": [SECTION.infrastructure, "Sauvegardes"], "/traefik": [SECTION.infrastructure, "Traefik"], "/crons": [SECTION.infrastructure, "Crons"],
   "/diagramme": [SECTION.infrastructure, "Diagramme réseau"], "/keycloak": [SECTION.infrastructure, "Keycloak"], "/clusters": [SECTION.infrastructure, "Clusters"],
-  "/liens-coolify": [SECTION.conformite, "Liens Coolify"], "/confirmations": [SECTION.conformite, "Confirmations"],
+  "/liens-coolify": [SECTION.conformite, "Liens Coolify"], "/images-docker": [SECTION.conformite, "Images Docker"], "/confirmations": [SECTION.conformite, "Confirmations"],
   "/documentation": [SECTION.documentation, "Documentation"],
 };
 const VALIDER = "Valider le brouillon";
@@ -27,6 +27,7 @@ export function cheminDe(pathname: string, detail?: string): Maillon[] {
   if (p.startsWith("/documentation/lire/")) return [{ label: SECTION.documentation, to: "/documentation" }, { label: detail ?? "Lire la documentation" }];
   const flat = PAGES[p];
   if (flat) return detail ? [{ label: flat[0] }, { label: flat[1], to: p }, { label: detail }] : [{ label: flat[0] }, { label: flat[1] }];
+  if (p.startsWith("/images-docker/")) return [{ label: SECTION.conformite }, { label: "Images Docker", to: "/images-docker" }, { label: detail ?? decodeURIComponent(p.slice("/images-docker/".length)) }];
   const run = /^\/runs\/([^/]+)$/.exec(p);
   if (run) return [{ label: SECTION.deploiement }, { label: "Exécutions", to: "/executions" }, { label: detail ?? decodeURIComponent(run[1]) }];
   const [, racine, reste] = /^(\/[^/]+)\/([^/]+)$/.exec(p) ?? [];

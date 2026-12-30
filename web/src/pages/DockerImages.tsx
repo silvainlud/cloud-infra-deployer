@@ -1,71 +1,21 @@
-import { AlertTriangle, Check, CircleHelp, Clock3, GitPullRequest, History, Hourglass, PackageOpen, RefreshCw, Search, ShieldAlert, ShieldCheck, X } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, CircleHelp, GitPullRequest, PackageOpen, RefreshCw, Search, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
-import type { DockerImage, DockerImageDetail, DockerImageInventory, DockerImageUpdateStatus, ScanSlot, TreatmentState, VulnSeverity, WizardEntry, WizardPreview, WizardSelection } from "../types";
+import type { DockerImage, DockerImageInventory, WizardEntry, WizardPreview, WizardSelection } from "../types";
+import { ageFr, EtatBadge, idPath, ImageLogo, imageLogo, POLITIQUE, ScanChips, SOURCE_AGE, STATUT, StatutImage } from "./dockerImagesShared";
 
-const STATUT: Record<DockerImageUpdateStatus, { label: string; tone: string; icon: typeof Check }> = {
-  pending: { label: "En attente", tone: "text-base-content/60", icon: Hourglass },
-  update_available: { label: "Mise à jour disponible", tone: "text-info", icon: Clock3 },
-  up_to_date: { label: "À jour", tone: "text-success", icon: Check },
-  latest_by_convention: { label: "latest : à jour par convention", tone: "text-warning", icon: CircleHelp },
-  age_blocked: { label: "Version trop récente", tone: "text-warning", icon: Clock3 },
-  policy_blocked: { label: "Bloquée par la règle", tone: "text-warning", icon: ShieldAlert },
-  policy_disabled: { label: "Vérification désactivée", tone: "text-base-content/60", icon: CircleHelp },
-  not_comparable: { label: "Non comparable", tone: "text-base-content/60", icon: CircleHelp },
-  variable_unresolved: { label: "Variable non résolue", tone: "text-warning", icon: CircleHelp },
-  registry_unavailable: { label: "Registre indisponible", tone: "text-error", icon: AlertTriangle },
-};
-const ETAT: Record<TreatmentState, string> = { pending: "en attente", running: "en cours", available: "disponible", stale: "périmé", error: "erreur" };
-const POLITIQUE = { major: "majeure autorisée", minor: "mineure max.", patch: "correctif max.", none: "désactivée" };
-const GRAVITE: VulnSeverity[] = ["critical", "high", "medium", "low", "unknown"];
-const GRAVITE_LABEL: Record<VulnSeverity, string> = { critical: "critique", high: "haute", medium: "moyenne", low: "basse", unknown: "inconnue" };
-
-const dateFr = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("fr-FR") : "—");
-function ageFr(seconds: number) {
-  if (seconds === 0) return "aucune attente";
-  if (seconds % 86400 === 0) return `${seconds / 86400} j`;
-  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
-  return `${Math.round(seconds / 60)} min`;
-}
-const SOURCE_AGE = { built_in: "valeur intégrée", default: "defaults", image: "règle de l'image" };
-
-function EtatBadge({ state }: { state: TreatmentState }) {
-  const tone = state === "available" ? "badge-success" : state === "error" ? "badge-error" : state === "stale" ? "badge-warning" : "badge-ghost";
-  return <span className={`badge badge-sm ${tone}`}>{state === "running" && <span className="loading loading-spinner loading-xs mr-1" />}{ETAT[state]}</span>;
-}
-
-function Scan({ slot, titre }: { slot: ScanSlot; titre: string }) {
-  if (!slot.enabled) return <div className="text-xs text-base-content/55">{titre} : scan désactivé</div>;
-  if (slot.unavailable_reason) return <div className="text-xs text-base-content/55">{titre} : {slot.unavailable_reason}</div>;
-  const report = slot.report.result;
-  return (
-    <div className="text-xs" data-testid="scan-slot">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-medium">{titre}</span><EtatBadge state={slot.report.state} />
-        {report && GRAVITE.filter((g) => report.counts[g]).map((g) => <span key={g} className={`badge badge-xs ${g === "critical" || g === "high" ? "badge-error" : g === "medium" ? "badge-warning" : "badge-ghost"}`}>{report.counts[g]} {GRAVITE_LABEL[g]}</span>)}
-        {report && report.vulnerabilities.length === 0 && <span className="text-success inline-flex items-center gap-0.5"><ShieldCheck size={12} /> aucune</span>}
-      </div>
-      {report && <div className="text-base-content/50">{report.method === "sbom" ? "SBOM" : "image"} · {dateFr(report.scanned_at)}</div>}
-      {slot.identification.state === "error" && <div className="text-error">{slot.identification.error?.message}</div>}
-      {slot.report.state === "error" && <div className="text-error">{slot.report.error?.message}</div>}
-    </div>
-  );
-}
-
-function ImageRow({ image, operator, onOpen, onRefresh, refreshing }: { image: DockerImage; operator: boolean; onOpen: () => void; onRefresh: () => void; refreshing: boolean }) {
-  const state = STATUT[image.status];
-  const Icon = state.icon;
+/** Ligne d'une image dans sa stack : logo, référence, versions, état, analyses. Tout est cliquable vers la page de détail. */
+function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerImage; operator: boolean; onRefresh: () => void; refreshing: boolean }) {
   const selection = image.versions.result?.selection;
   return (
-    <tr data-testid="docker-image">
-      <td className="align-top">
-        <button className="link link-hover font-medium text-left" onClick={onOpen} data-testid="ouvrir-image">{image.stack}</button>
-        <div className="text-xs text-base-content/60">{image.service}</div>
-      </td>
-      <td className="align-top">
-        <code className="break-all text-xs" title={image.reference}>{image.reference}</code>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3" data-testid="docker-image">
+      <ImageLogo image={image} />
+      <div className="min-w-0 flex-1 basis-56">
+        <Link to={`/images-docker/${idPath(image.id)}`} className="font-medium link link-hover" data-testid="ouvrir-image">{image.service}</Link>
+        <div><code className="break-all text-xs text-base-content/70" title={image.reference}>{image.reference}</code></div>
         {image.resolution && (
           <div className="text-[11px] text-base-content/60">
             {image.resolution.variable} → {image.resolution.tag ?? "non résolue"}
@@ -73,76 +23,49 @@ function ImageRow({ image, operator, onOpen, onRefresh, refreshing }: { image: D
           </div>
         )}
         <div className="text-[11px] text-base-content/50">âge min. {ageFr(image.min_age_seconds)} ({SOURCE_AGE[image.min_age_source]}) · règle {POLITIQUE[image.update_policy]}</div>
-      </td>
-      <td className="font-mono text-sm align-top">{image.effective_tag ?? "—"}</td>
-      <td className="font-mono text-sm align-top">{selection?.suggested?.tag ?? "—"}{selection?.more_precise && <div className="text-[11px] text-base-content/55">précise : {selection.more_precise.tag}</div>}</td>
-      <td className="align-top">
-        <span className={`inline-flex items-start gap-1.5 text-sm ${state.tone}`}><Icon size={15} className="mt-0.5 shrink-0" />{state.label}</span>
-        <div className="mt-0.5"><EtatBadge state={image.versions.state} /></div>
-        {image.versions.error && <div className="text-xs text-error mt-0.5">{image.versions.error.message}</div>}
-        {image.warnings.slice(0, 2).map((w) => <div key={w.code + w.message} className="text-[11px] text-warning mt-0.5">{w.message}</div>)}
-      </td>
-      <td className="align-top space-y-1.5">
-        <Scan slot={image.scan_current} titre="Actuelle" />
-        {image.scan_suggested && <Scan slot={image.scan_suggested} titre="Suggérée" />}
-      </td>
-      <td className="align-top">
-        <button className="btn btn-ghost btn-xs" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} data-testid="actualiser-entree"><RefreshCw size={13} className={refreshing ? "animate-spin" : ""} /></button>
-      </td>
-    </tr>
+      </div>
+      <div className="flex items-center gap-1.5 font-mono text-sm basis-40">
+        <span className="badge badge-ghost">{image.effective_tag ?? "—"}</span>
+        {selection?.suggested && <><span className="text-base-content/40">→</span><span className="badge badge-info badge-outline">{selection.suggested.tag}</span></>}
+        {selection?.more_precise && <span className="badge badge-ghost badge-sm" title="Version plus précise de la même série">{selection.more_precise.tag}</span>}
+      </div>
+      <div className="basis-48 space-y-0.5">
+        <StatutImage status={image.status} />
+        <div className="flex items-center gap-1"><EtatBadge state={image.versions.state} />{image.versions.error && <span className="text-xs text-error truncate" title={image.versions.error.message}>{image.versions.error.message}</span>}</div>
+        {image.warnings.slice(0, 1).map((w) => <div key={w.code + w.message} className="text-[11px] text-warning">{w.message}</div>)}
+      </div>
+      <div className="basis-48 space-y-1">
+        <div><ScanChips slot={image.scan_current} titre="Actuelle" /></div>
+        {image.scan_suggested && <div><ScanChips slot={image.scan_suggested} titre="Suggérée" /></div>}
+      </div>
+      <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
+    </div>
   );
 }
 
-function Detail({ id, onClose }: { id: string; onClose: () => void }) {
-  const detail = useAsync<DockerImageDetail>(() => api.dockerImageDetail(id), [id]);
-  const d = detail.data;
+/** Regroupement par ressource (stack) : logos, serveur, nombre de mises à jour, puis les images de la stack. */
+function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: string; images: DockerImage[]; operator: boolean; onRefresh: (id: string) => void; refreshing?: string }) {
+  const updates = images.filter((i) => i.status === "update_available").length;
+  const [server, ...rest] = stack.split("/");
+  const logos = [...new Set(images.map(imageLogo).filter((l): l is string => !!l))];
   return (
-    <div className="modal modal-open" role="dialog" aria-label="Détail de l'image" data-testid="fiche-image">
-      <div className="modal-box max-w-3xl">
-        <button className="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" onClick={onClose} aria-label="Fermer"><X size={16} /></button>
-        <h3 className="font-semibold text-lg">{id}</h3>
-        {detail.error && <div role="alert" className="alert alert-error mt-3 text-sm">{detail.error.message}</div>}
-        {d && (
-          <div className="mt-3 space-y-4 text-sm">
-            <section>
-              <div className="font-medium">Ressource</div>
-              <div className="text-base-content/70">Serveur {d.resource.server ?? "inconnu"} · stack {d.resource.stack} · <code>{d.resource.file}</code></div>
-              {d.resource.coolify ? <div className="text-base-content/70">Coolify : {d.resource.coolify.coolify} / {d.resource.coolify.name} ({d.resource.coolify.kind})</div> : <div className="text-base-content/55">Aucun lien Coolify dans le catalogue.</div>}
-            </section>
-            <section>
-              <div className="font-medium">Référence</div>
-              <code className="text-xs break-all">{d.entry.reference}</code>
-              {d.entry.warnings.map((w) => <div key={w.code + w.message} className="text-xs text-warning">{w.message}</div>)}
-            </section>
-            <section>
-              <div className="font-medium flex items-center gap-1"><History size={15} /> Historique Git</div>
-              <p className="text-xs text-base-content/60">{d.history_notice}</p>
-              {d.history.limits.map((l) => <div key={l} className="alert alert-warning py-1 px-2 text-xs mt-1" data-testid="limite-historique">{l}</div>)}
-              {d.history.entries.length ? (
-                <ul className="mt-2 space-y-1.5">
-                  {d.history.entries.map((e) => (
-                    <li key={e.commit} className="text-xs">
-                      <span className="font-mono">{e.commit}</span> · {dateFr(e.date)} · {e.author}
-                      <div>{e.subject}</div>
-                      <div className="font-mono text-base-content/70">{e.before ?? "∅"} → {e.after ?? "∅"}</div>
-                    </li>
-                  ))}
-                </ul>
-              ) : <div className="text-xs text-base-content/55 mt-1">Aucun changement de référence connu.</div>}
-            </section>
-            <section className="space-y-1.5">
-              <Scan slot={d.entry.scan_current} titre="Analyse actuelle" />
-              {d.entry.scan_suggested && <Scan slot={d.entry.scan_suggested} titre="Analyse suggérée" />}
-              {d.entry.scan_current.report.result?.vulnerabilities.slice(0, 20).map((v) => (
-                <div key={v.id + v.package} className="text-xs"><span className="font-mono">{v.id}</span> · {v.package} {v.installed_version}{v.fixed_version && ` → ${v.fixed_version}`} · {GRAVITE_LABEL[v.severity]}</div>
-              ))}
-            </section>
-          </div>
-        )}
-        {detail.loading && !d && <span className="loading loading-spinner" />}
+    <section className="rounded-box border border-base-300 bg-base-100 overflow-hidden" data-testid="stack-images">
+      <header className="flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
+        <div className="flex items-center -space-x-1.5" aria-hidden>
+          {logos.slice(0, 4).map((l) => <span key={l} className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><img src={l} alt="" className="w-5 h-5 object-contain" /></span>)}
+          {!logos.length && <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><PackageOpen size={16} className="text-base-content/50" /></span>}
+        </div>
+        <div>
+          <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>
+          {rest.length > 0 && <div className="text-xs text-base-content/60">serveur {server}</div>}
+        </div>
+        <span className="badge badge-outline badge-sm">{images.length} image{images.length > 1 ? "s" : ""}</span>
+        {updates > 0 && <span className="badge badge-info badge-sm">{updates} mise{updates > 1 ? "s" : ""} à jour</span>}
+      </header>
+      <div className="divide-y divide-base-300">
+        {images.map((image) => <ImageCard key={image.id} image={image} operator={operator} onRefresh={() => onRefresh(image.id)} refreshing={refreshing === image.id} />)}
       </div>
-      <div className="modal-backdrop" onClick={onClose} />
-    </div>
+    </section>
   );
 }
 
@@ -229,25 +152,29 @@ export default function DockerImages() {
   const result = useAsync<DockerImageInventory>(api.dockerImages, [], (value) => (value?.busy ? 4000 : null));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
-  const [detail, setDetail] = useState<string>();
   const [assistant, setAssistant] = useState(false);
   const [refreshing, setRefreshing] = useState<string>();
   const [actionError, setActionError] = useState<string>();
   const operator = me.data?.role === "operator";
   const images = result.data?.images ?? [];
-  const pending = useRef(0);
   const refresh = async (entree?: string) => {
-    setActionError(undefined); setRefreshing(entree ?? "*"); pending.current += 1;
+    setActionError(undefined); setRefreshing(entree ?? "*");
     try { await api.refreshDockerImages(entree); setTimeout(() => void result.reload(), 800); }
     catch (e) { setActionError(e instanceof ApiError ? e.message : (e as Error).message); }
     finally { setRefreshing(undefined); }
   };
-  const filtered = useMemo(() => {
+  const groups = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
-    return images
-      .filter((image) => status === "all" || image.status === status)
-      .filter((image) => !q || `${image.stack} ${image.service} ${image.reference} ${image.repository}`.toLocaleLowerCase().includes(q))
-      .sort((a, b) => Number(b.status === "update_available") - Number(a.status === "update_available") || a.stack.localeCompare(b.stack) || a.service.localeCompare(b.service));
+    const byStack = new Map<string, DockerImage[]>();
+    for (const image of images) {
+      if (status !== "all" && image.status !== status) continue;
+      if (q && !`${image.stack} ${image.service} ${image.reference} ${image.repository}`.toLocaleLowerCase().includes(q)) continue;
+      byStack.set(image.stack, [...(byStack.get(image.stack) ?? []), image]);
+    }
+    const count = (l: DockerImage[]) => l.filter((i) => i.status === "update_available").length;
+    return [...byStack.entries()]
+      .map(([stack, list]) => [stack, [...list].sort((a, b) => a.service.localeCompare(b.service))] as [string, DockerImage[]])
+      .sort((a, b) => count(b[1]) - count(a[1]) || a[0].localeCompare(b[0]));
   }, [images, query, status]);
   const updates = images.filter((image) => image.status === "update_available").length;
 
@@ -299,12 +226,9 @@ export default function DockerImages() {
             </select>
           </div>
 
-          {filtered.length ? (
-            <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-              <table className="table table-zebra">
-                <thead><tr><th>Stack / service</th><th>Référence</th><th>Tag effectif</th><th>Suggestion</th><th>État</th><th>Vulnérabilités</th><th /></tr></thead>
-                <tbody>{filtered.map((image) => <ImageRow key={image.id} image={image} operator={operator} onOpen={() => setDetail(image.id)} onRefresh={() => void refresh(image.id)} refreshing={refreshing === image.id} />)}</tbody>
-              </table>
+          {groups.length ? (
+            <div className="space-y-4">
+              {groups.map(([stack, list]) => <StackCard key={stack} stack={stack} images={list} operator={operator} onRefresh={(id) => void refresh(id)} refreshing={refreshing} />)}
             </div>
           ) : (
             <div className="rounded-box border border-base-300 bg-base-100">
@@ -318,7 +242,6 @@ export default function DockerImages() {
         </>
       )}
       {result.loading && !result.data && <div className="grid place-items-center py-12"><span className="loading loading-spinner loading-lg" aria-label="Chargement de l’inventaire" /></div>}
-      {detail && <Detail id={detail} onClose={() => setDetail(undefined)} />}
       {assistant && <Assistant onClose={() => { setAssistant(false); void result.reload(); }} />}
     </div>
   );

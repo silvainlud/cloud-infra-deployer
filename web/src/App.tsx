@@ -21,6 +21,7 @@ import StepUp from "./pages/StepUp";
 import Executions from "./pages/Executions";
 import Keycloak from "./pages/Keycloak";
 import DockerImages from "./pages/DockerImages";
+import DockerImageDetail from "./pages/DockerImageDetail";
 import Clusters from "./pages/Clusters";
 import ClusterPage from "./pages/ClusterPage";
 import ClusterRedemarrage from "./pages/ClusterRedemarrage";
@@ -73,6 +74,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/clusters/:nom/redemarrage" element={<ClusterRedemarrage />} />
           <Route path="/liens-coolify" element={<CoolifyLiens me={me} />} />
           <Route path="/images-docker" element={<DockerImages />} />
+          <Route path="/images-docker/*" element={<DockerImageDetail />} />
           <Route path="/liens-coolify/valider" element={<ValiderLiens me={me} />} />
           <Route path="/liens-coolify/lier" element={<LierStacks me={me} />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
