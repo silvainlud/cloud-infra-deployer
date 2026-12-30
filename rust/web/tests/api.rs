@@ -28,7 +28,7 @@ fn repo_fixture() -> tempfile::TempDir {
     };
     w(
         "src/data2/immich/compose.yaml",
-        "services:\n  immich-server:\n    image: ghcr.io/immich-app/immich-server:v3\n",
+        "services:\n  immich-server:\n    image: docker.io/immich-app/immich-server:v3\n",
     );
     w("diagrammes/reseau.yaml", "serveurs: {data2: d}\nexternes: {utilisateurs: U}\nflux:\n  - {de: utilisateurs, vers: data2/immich, via: public, ports_internes: [\"immich-server 2283\"]}\n  - {de: data2/immich/nope, vers: data2/immich, via: local}\n");
     d
@@ -230,7 +230,7 @@ async fn inventaire_images_est_authentifie_et_lit_les_references_declarees() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body["images"][0]["reference"],
-        "ghcr.io/immich-app/immich-server:v3"
+        "docker.io/immich-app/immich-server:v3"
     );
     assert_eq!(body["images"][0]["declared_tag"], "v3");
     assert_eq!(body["images"][0]["update_policy"], "major");
@@ -239,7 +239,7 @@ async fn inventaire_images_est_authentifie_et_lit_les_references_declarees() {
     assert_eq!(body["images"][0]["versions"]["state"], "pending");
     assert_eq!(body["images"][0]["min_age_seconds"], 172_800);
     assert_eq!(body["cache"]["kind"], "memory");
-    assert_eq!(body["busy"], true);
+    assert_eq!(body["busy"], false, "en attente ne veut pas dire en cours");
     let id = body["images"][0]["id"].as_str().unwrap().to_string();
     let (status, entry) = call(
         &app,
