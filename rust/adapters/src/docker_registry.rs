@@ -742,11 +742,15 @@ impl DockerImageRegistry for HttpDockerImageRegistry {
         let ghcr = repository.starts_with("ghcr.io/") && self.ghcr_token.is_some();
         let (names, dates, dates_unavailable) = {
             let mut recent = None;
+            let mut recent_error = None;
             if ghcr {
-                if let Ok(dates) = self.publication_dates(repository).await {
-                    if !dates.is_empty() {
-                        recent = Some(by_date(dates));
+                match self.publication_dates(repository).await {
+                    Ok(dates) if !dates.is_empty() => recent = Some(by_date(dates)),
+                    Ok(_) => {
+                        recent_error =
+                            Some("l'API GitHub Packages ne renvoie aucun tag".to_string())
                     }
+                    Err(error) => recent_error = Some(error),
                 }
             }
             match recent {
@@ -757,6 +761,12 @@ impl DockerImageRegistry for HttpDockerImageRegistry {
                         Err(error) => (names, HashMap::new(), Some(error)),
                     },
                     Err(error) if error.contains("trop de tags") => {
+                        if repository.starts_with("ghcr.io/") && self.ghcr_token.is_none() {
+                            return Err(format!("{error} ; définir DEPLOYER_GHCR_TOKEN permet de lire les tags les plus récents par l'API GitHub"));
+                        }
+                        if let Some(reason) = recent_error {
+                            return Err(format!("{error} ; lecture par date (API GitHub Packages) impossible : {reason}"));
+                        }
                         match self.publication_dates(repository).await {
                             Ok(dates) if !dates.is_empty() => by_date(dates),
                             _ => return Err(error),
