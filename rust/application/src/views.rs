@@ -23,10 +23,7 @@ pub struct QueryService {
 
 impl QueryService {
     pub fn new(repo: Arc<dyn InfraRepo>, runs: Arc<RunService>) -> Self {
-        Self {
-            repo,
-            runs,
-        }
+        Self { repo, runs }
     }
 
     pub async fn diagram(&self) -> Result<DiagramView, AppError> {

@@ -62,12 +62,19 @@ fn target(repository: &str) -> Result<Target<'_>, String> {
     };
     if path.is_empty()
         || path.split('/').any(|part| {
-            part.is_empty() || part == "." || part == ".." || !part.bytes().all(valid_repository_byte)
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || !part.bytes().all(valid_repository_byte)
         })
     {
         return Err("nom de dépôt OCI invalide".into());
     }
-    Ok(Target { registry, host, path })
+    Ok(Target {
+        registry,
+        host,
+        path,
+    })
 }
 
 impl HttpDockerImageRegistry {
@@ -86,8 +93,11 @@ impl HttpDockerImageRegistry {
     async fn get_tags(&self, repository: &str) -> Result<Vec<String>, String> {
         let t = target(repository)?;
         let mut next = Some(
-            Url::parse(&format!("https://{}/v2/{}/tags/list?n=1000", t.host, t.path))
-                .map_err(|_| "URL de registre invalide".to_string())?,
+            Url::parse(&format!(
+                "https://{}/v2/{}/tags/list?n=1000",
+                t.host, t.path
+            ))
+            .map_err(|_| "URL de registre invalide".to_string())?,
         );
         let mut tags = Vec::new();
         for _ in 0..10 {
@@ -178,7 +188,10 @@ impl HttpDockerImageRegistry {
     }
 
     /// Dates de publication des tags les plus récemment publiés. Docker Hub et Quay les exposent ; GHCR non.
-    async fn publication_dates(&self, repository: &str) -> Result<HashMap<String, DateTime<Utc>>, String> {
+    async fn publication_dates(
+        &self,
+        repository: &str,
+    ) -> Result<HashMap<String, DateTime<Utc>>, String> {
         let t = target(repository)?;
         let mut dates = HashMap::new();
         match t.registry {
@@ -200,7 +213,10 @@ impl HttpDockerImageRegistry {
                         .await
                         .map_err(|e| format!("Docker Hub injoignable ({})", e.without_url()))?;
                     if !response.status().is_success() {
-                        return Err(format!("API Docker Hub : réponse HTTP {}", response.status()));
+                        return Err(format!(
+                            "API Docker Hub : réponse HTTP {}",
+                            response.status()
+                        ));
                     }
                     let page: HubPage = read_json(response).await?;
                     for tag in page.results {
@@ -208,10 +224,9 @@ impl HttpDockerImageRegistry {
                             dates.insert(tag.name, date);
                         }
                     }
-                    next = page
-                        .next
-                        .and_then(|n| Url::parse(&n).ok())
-                        .filter(|n| n.scheme() == "https" && n.host_str() == Some("hub.docker.com"));
+                    next = page.next.and_then(|n| Url::parse(&n).ok()).filter(|n| {
+                        n.scheme() == "https" && n.host_str() == Some("hub.docker.com")
+                    });
                 }
             }
             "quay.io" => {
@@ -254,12 +269,25 @@ impl HttpDockerImageRegistry {
         Ok(dates)
     }
 
-    async fn manifest(&self, t: &Target<'_>, repository: &str, reference: &str) -> Result<(String, serde_json::Value, Option<String>), String> {
-        let url = Url::parse(&format!("https://{}/v2/{}/manifests/{reference}", t.host, t.path))
-            .map_err(|_| "URL de manifeste invalide".to_string())?;
-        let response = self.authed_get(&url, t, repository, MANIFEST_ACCEPT).await?;
+    async fn manifest(
+        &self,
+        t: &Target<'_>,
+        repository: &str,
+        reference: &str,
+    ) -> Result<(String, serde_json::Value, Option<String>), String> {
+        let url = Url::parse(&format!(
+            "https://{}/v2/{}/manifests/{reference}",
+            t.host, t.path
+        ))
+        .map_err(|_| "URL de manifeste invalide".to_string())?;
+        let response = self
+            .authed_get(&url, t, repository, MANIFEST_ACCEPT)
+            .await?;
         if !response.status().is_success() {
-            return Err(format!("manifeste {reference} : réponse HTTP {}", response.status()));
+            return Err(format!(
+                "manifeste {reference} : réponse HTTP {}",
+                response.status()
+            ));
         }
         let header_digest = response
             .headers()
@@ -276,14 +304,21 @@ impl HttpDockerImageRegistry {
         Ok((content_type, body, header_digest))
     }
 
-    async fn get_blob_json(&self, t: &Target<'_>, repository: &str, digest: &str) -> Result<serde_json::Value, String> {
+    async fn get_blob_json(
+        &self,
+        t: &Target<'_>,
+        repository: &str,
+        digest: &str,
+    ) -> Result<serde_json::Value, String> {
         if !is_digest(digest) {
             return Err("digest de configuration invalide".into());
         }
         let url = Url::parse(&format!("https://{}/v2/{}/blobs/{digest}", t.host, t.path))
             .map_err(|_| "URL de blob invalide".to_string())?;
         // Les blobs sont servis par redirection vers un CDN : on suit une seule redirection HTTPS sans renvoyer le jeton.
-        let response = self.authed_get(&url, t, repository, "application/json").await?;
+        let response = self
+            .authed_get(&url, t, repository, "application/json")
+            .await?;
         let response = if response.status().is_redirection() {
             let location = response
                 .headers()
@@ -301,12 +336,20 @@ impl HttpDockerImageRegistry {
             response
         };
         if !response.status().is_success() {
-            return Err(format!("blob de configuration : réponse HTTP {}", response.status()));
+            return Err(format!(
+                "blob de configuration : réponse HTTP {}",
+                response.status()
+            ));
         }
         read_json(response).await
     }
 
-    async fn resolve_platform(&self, repository: &str, reference: &str, platform: &str) -> Result<ResolvedImage, String> {
+    async fn resolve_platform(
+        &self,
+        repository: &str,
+        reference: &str,
+        platform: &str,
+    ) -> Result<ResolvedImage, String> {
         let t = target(repository)?;
         let reference = reference.strip_prefix('@').unwrap_or(reference);
         if reference.is_empty()
@@ -317,9 +360,15 @@ impl HttpDockerImageRegistry {
             return Err("référence d'image invalide".into());
         }
         let wanted: Vec<&str> = platform.split('/').collect();
-        let (os, arch, variant) = (wanted[0], wanted.get(1).copied().unwrap_or(""), wanted.get(2).copied());
+        let (os, arch, variant) = (
+            wanted[0],
+            wanted.get(1).copied().unwrap_or(""),
+            wanted.get(2).copied(),
+        );
         let (content_type, body, header_digest) = self.manifest(&t, repository, reference).await?;
-        let is_index = content_type.contains("index") || content_type.contains("manifest.list") || body.get("manifests").is_some();
+        let is_index = content_type.contains("index")
+            || content_type.contains("manifest.list")
+            || body.get("manifests").is_some();
         if is_index {
             let manifests = body["manifests"].as_array().cloned().unwrap_or_default();
             let mut found: Vec<(String, String)> = Vec::new();
@@ -336,19 +385,30 @@ impl HttpDockerImageRegistry {
                 }
             }
             return match found.first() {
-                Some((digest, _)) => Ok(ResolvedImage { digest: digest.clone(), platform: platform.to_string() }),
+                Some((digest, _)) => Ok(ResolvedImage {
+                    digest: digest.clone(),
+                    platform: platform.to_string(),
+                }),
                 None => {
                     let available: Vec<String> = manifests
                         .iter()
                         .filter_map(|m| {
                             let p = &m["platform"];
-                            Some(format!("{}/{}", p["os"].as_str()?, p["architecture"].as_str()?))
+                            Some(format!(
+                                "{}/{}",
+                                p["os"].as_str()?,
+                                p["architecture"].as_str()?
+                            ))
                         })
                         .filter(|p| p != "unknown/unknown")
                         .collect();
                     Err(format!(
                         "plateforme {platform} indisponible (publiées : {})",
-                        if available.is_empty() { "aucune identifiable".into() } else { available.join(", ") }
+                        if available.is_empty() {
+                            "aucune identifiable".into()
+                        } else {
+                            available.join(", ")
+                        }
                     ))
                 }
             };
@@ -358,8 +418,13 @@ impl HttpDockerImageRegistry {
             .filter(|d| is_digest(d))
             .or_else(|| is_digest(reference).then(|| reference.to_string()))
             .ok_or_else(|| "le registre n'a pas indiqué le digest du manifeste".to_string())?;
-        let config_digest = body["config"]["digest"].as_str().ok_or_else(|| "plateforme non identifiée : configuration d'image absente".to_string())?;
-        let config = self.get_blob_json(&t, repository, config_digest).await.map_err(|e| format!("plateforme non identifiée : {e}"))?;
+        let config_digest = body["config"]["digest"].as_str().ok_or_else(|| {
+            "plateforme non identifiée : configuration d'image absente".to_string()
+        })?;
+        let config = self
+            .get_blob_json(&t, repository, config_digest)
+            .await
+            .map_err(|e| format!("plateforme non identifiée : {e}"))?;
         let (c_os, c_arch, c_variant) = (
             config["os"].as_str().unwrap_or(""),
             config["architecture"].as_str().unwrap_or(""),
@@ -369,9 +434,14 @@ impl HttpDockerImageRegistry {
             return Err("plateforme non identifiée : la configuration de l'image n'indique pas son architecture".into());
         }
         if c_os == os && c_arch == arch && variant.is_none_or(|v| c_variant == Some(v)) {
-            Ok(ResolvedImage { digest, platform: platform.to_string() })
+            Ok(ResolvedImage {
+                digest,
+                platform: platform.to_string(),
+            })
         } else {
-            Err(format!("plateforme {platform} indisponible (l'image est publiée pour {c_os}/{c_arch})"))
+            Err(format!(
+                "plateforme {platform} indisponible (l'image est publiée pour {c_os}/{c_arch})"
+            ))
         }
     }
 
@@ -474,7 +544,6 @@ async fn read_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_slice(&bytes).map_err(|_| "réponse JSON du registre invalide".into())
 }
 
-
 #[derive(Deserialize)]
 struct HubPage {
     next: Option<String>,
@@ -504,9 +573,9 @@ struct QuayTag {
 }
 
 fn is_digest(value: &str) -> bool {
-    value
-        .strip_prefix("sha256:")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 #[async_trait]
@@ -529,10 +598,18 @@ impl DockerImageRegistry for HttpDockerImageRegistry {
                 name,
             })
             .collect();
-        Ok(RepositoryTags { tags, dates_unavailable })
+        Ok(RepositoryTags {
+            tags,
+            dates_unavailable,
+        })
     }
 
-    async fn resolve(&self, repository: &str, reference: &str, platform: &str) -> Result<ResolvedImage, String> {
+    async fn resolve(
+        &self,
+        repository: &str,
+        reference: &str,
+        platform: &str,
+    ) -> Result<ResolvedImage, String> {
         let _permit = self
             .concurrent
             .acquire()
@@ -559,7 +636,9 @@ mod tests {
     fn controle_le_depot_avant_toute_requete() {
         assert!(target("docker.io/library/postgres").is_ok());
         assert!(target("ghcr.io/a/b").is_ok());
-        assert!(target("example.org/a/b").unwrap_err().contains("non pris en charge"));
+        assert!(target("example.org/a/b")
+            .unwrap_err()
+            .contains("non pris en charge"));
         assert!(target("docker.io/../etc").is_err());
         assert!(target("docker.io/A/b").is_err());
         assert!(target("docker.io").is_err());

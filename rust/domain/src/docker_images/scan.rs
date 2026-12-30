@@ -95,9 +95,13 @@ impl ScanReport {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum SbomOutcome {
-    Scanned { report: ScanReport },
+    Scanned {
+        report: ScanReport,
+    },
     /// Aucun SBOM exploitable (absent, non corrélé, non vérifiable, politique de confiance) : le motif est affiché.
-    Unusable { reason: String },
+    Unusable {
+        reason: String,
+    },
 }
 
 /// Corps des appels du worker : seuls des paramètres validés, jamais de commande ni d'argument libre.
@@ -109,19 +113,20 @@ pub struct WorkerScanRequest {
 
 /// Valide un digest OCI `sha256:` et une plateforme `os/arch[/variant]`, et un dépôt : bornes strictes du worker.
 pub fn validate_target(target: &ScanTarget) -> Result<(), String> {
-    let digest_ok = target
-        .digest
-        .strip_prefix("sha256:")
-        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    let digest_ok = target.digest.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    });
     if !digest_ok {
         return Err("digest invalide (sha256:<64 hexadécimaux> attendu)".into());
     }
     let platform_ok = {
         let parts: Vec<&str> = target.platform.split('/').collect();
         (2..=3).contains(&parts.len())
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            && parts.iter().all(|p| {
+                !p.is_empty()
+                    && p.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
     };
     if !platform_ok {
         return Err("plateforme invalide (os/arch[/variante] attendu)".into());
@@ -129,17 +134,18 @@ pub fn validate_target(target: &ScanTarget) -> Result<(), String> {
     let mut segments = target.repository.split('/');
     let registry = segments.next().unwrap_or_default();
     let registry_ok = registry.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && registry
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b':'));
+        && registry.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-' | b':')
+        });
     let path: Vec<&str> = segments.collect();
     let path_ok = !path.is_empty()
         && path.iter().all(|s| {
             !s.is_empty()
                 && *s != "."
                 && *s != ".."
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+                && s.bytes().all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+                })
         });
     if !registry_ok || !path_ok {
         return Err("dépôt d'image invalide".into());
@@ -162,18 +168,27 @@ mod tests {
     #[test]
     fn valide_les_parametres_du_worker_strictement() {
         let good = format!("sha256:{}", "a".repeat(64));
-        assert!(validate_target(&target(&good, "linux/amd64", "docker.io/library/postgres")).is_ok());
+        assert!(
+            validate_target(&target(&good, "linux/amd64", "docker.io/library/postgres")).is_ok()
+        );
         assert!(validate_target(&target(&good, "linux/arm/v7", "ghcr.io/a/b")).is_ok());
         for (digest, platform, repo) in [
             ("sha256:zz", "linux/amd64", "docker.io/library/postgres"),
             (good.as_str(), "linux", "docker.io/library/postgres"),
-            (good.as_str(), "linux/amd64; rm -rf /", "docker.io/library/postgres"),
+            (
+                good.as_str(),
+                "linux/amd64; rm -rf /",
+                "docker.io/library/postgres",
+            ),
             (good.as_str(), "linux/amd64", "docker.io/../x"),
             (good.as_str(), "linux/amd64", "docker.io/Library/Postgres"),
             (good.as_str(), "linux/amd64", "docker.io"),
             (good.as_str(), "linux/amd64", "--flag/x"),
         ] {
-            assert!(validate_target(&target(digest, platform, repo)).is_err(), "{digest} {platform} {repo}");
+            assert!(
+                validate_target(&target(digest, platform, repo)).is_err(),
+                "{digest} {platform} {repo}"
+            );
         }
     }
 
@@ -188,7 +203,11 @@ mod tests {
             title: None,
             url: None,
         };
-        let counts = ScanReport::count_by_severity(&[v(VulnSeverity::High), v(VulnSeverity::High), v(VulnSeverity::Low)]);
+        let counts = ScanReport::count_by_severity(&[
+            v(VulnSeverity::High),
+            v(VulnSeverity::High),
+            v(VulnSeverity::Low),
+        ]);
         assert_eq!(counts[&VulnSeverity::High], 2);
         assert_eq!(counts[&VulnSeverity::Low], 1);
     }

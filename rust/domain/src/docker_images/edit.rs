@@ -30,7 +30,9 @@ fn locate_image_line(text: &str, service: &str) -> Result<(usize, usize), String
             break;
         }
         let t = l.trim();
-        let name = t.strip_suffix(':').map(|n| n.trim_matches(|c| c == '"' || c == '\''));
+        let name = t
+            .strip_suffix(':')
+            .map(|n| n.trim_matches(|c| c == '"' || c == '\''));
         if service_line.is_none() && name == Some(service) {
             service_line = Some(i);
             service_indent = indent;
@@ -107,7 +109,9 @@ pub fn replace_service_image(
     new_reference: &str,
 ) -> Result<(String, LineChange), String> {
     if new_reference.is_empty()
-        || new_reference.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '#' | '\\'))
+        || new_reference
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '#' | '\\'))
     {
         return Err("nouvelle référence invalide".into());
     }
@@ -160,7 +164,8 @@ mod tests {
 
     #[test]
     fn remplace_en_gardant_guillemets_et_commentaires() {
-        let (out, change) = replace_service_image(FILE, "web", "nginx:1.27", "nginx:1.27.3").unwrap();
+        let (out, change) =
+            replace_service_image(FILE, "web", "nginx:1.27", "nginx:1.27.3").unwrap();
         assert!(out.contains("    image: \"nginx:1.27.3\"  # note\n"));
         assert!(out.contains("# commentaire"));
         assert!(out.contains("image: postgres:16"));

@@ -9,19 +9,14 @@ pub mod view;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DockerImageUpdatePolicy {
+    #[default]
     Major,
     Minor,
     Patch,
     None,
-}
-
-impl Default for DockerImageUpdatePolicy {
-    fn default() -> Self {
-        Self::Major
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

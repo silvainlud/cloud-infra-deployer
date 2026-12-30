@@ -19,12 +19,10 @@ pub mod traefik;
 pub mod views;
 
 pub use error::AppError;
+pub use images::DockerImageRegistry;
 pub use pipelines::{
     ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext, StepOutcome, StepTimer,
 };
-pub use ports::{
-    Clock, CoolifyReader, InfraRepo, RepoSync, RunStore, SystemClock,
-};
-pub use images::DockerImageRegistry;
+pub use ports::{Clock, CoolifyReader, InfraRepo, RepoSync, RunStore, SystemClock};
 pub use runs::{RunPage, RunQuery, RunService, RunSort, TaskError};
 pub use views::{DiagramView, QueryService};

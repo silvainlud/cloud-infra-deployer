@@ -30,7 +30,9 @@ pub fn parse_duration(raw: &str, allow_zero: bool) -> Result<Duration, String> {
         .parse()
         .map_err(|_| format!("durée {raw:?} non représentable"))?;
     if count == 0 && !allow_zero {
-        return Err(format!("durée {raw:?} nulle : une durée strictement positive est requise"));
+        return Err(format!(
+            "durée {raw:?} nulle : une durée strictement positive est requise"
+        ));
     }
     let seconds = count
         .checked_mul(seconds_per_unit)
@@ -80,8 +82,25 @@ mod tests {
 
     #[test]
     fn refuse_les_valeurs_invalides() {
-        for bad in ["", "-1d", "0d", "10", "d", "1.5h", "1 d", "+1d", "2w", "1D", " 1d", "9999999999999999999d", "9223372036854775807d"] {
-            assert!(parse_duration(bad, false).is_err(), "{bad:?} aurait dû être refusée");
+        for bad in [
+            "",
+            "-1d",
+            "0d",
+            "10",
+            "d",
+            "1.5h",
+            "1 d",
+            "+1d",
+            "2w",
+            "1D",
+            " 1d",
+            "9999999999999999999d",
+            "9223372036854775807d",
+        ] {
+            assert!(
+                parse_duration(bad, false).is_err(),
+                "{bad:?} aurait dû être refusée"
+            );
         }
         assert!(parse_duration("0d", true).is_ok());
         assert!(parse_duration("-0d", true).is_err());

@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use deployer_application::{AppError, InfraRepo};
 use deployer_domain::{
-    Catalog, CoolifyLink, DockerImageDeclaration, DockerImageUpdatePolicy, MinAgeSource, NetworkDiagram, Node,
+    Catalog, CoolifyLink, DockerImageDeclaration, DockerImageUpdatePolicy, MinAgeSource,
+    NetworkDiagram, Node,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -192,11 +193,7 @@ impl ImageSettings {
     }
 }
 
-fn parse_rule_duration(
-    path: &Path,
-    field: &str,
-    raw: &str,
-) -> Result<i64, AppError> {
+fn parse_rule_duration(path: &Path, field: &str, raw: &str) -> Result<i64, AppError> {
     deployer_domain::docker_images::duration::parse_duration(raw, true)
         .map(|d| d.num_seconds())
         .map_err(|e| AppError::Repo(format!("{} : {field} invalide : {e}", path.display())))
@@ -217,15 +214,17 @@ fn read_image_settings(root: &Path) -> Result<ImageSettings, AppError> {
         });
     }
     let text = std::fs::read_to_string(&rules_path).map_err(|e| io(e, &rules_path))?;
-    let config: DockerImageRules = serde_path_to_error::deserialize(serde_yaml::Deserializer::from_str(&text))
-        .map_err(|e| {
-            AppError::Repo(format!(
-                "{} : règles d'images invalides ({}) : {}",
-                rules_path.display(),
-                e.path(),
-                e.inner()
-            ))
-        })?;
+    let config: DockerImageRules = serde_path_to_error::deserialize(
+        serde_yaml::Deserializer::from_str(&text),
+    )
+    .map_err(|e| {
+        AppError::Repo(format!(
+            "{} : règles d'images invalides ({}) : {}",
+            rules_path.display(),
+            e.path(),
+            e.inner()
+        ))
+    })?;
     if config.version != 1 {
         return Err(AppError::Repo(format!(
             "{} : version {} inconnue (version 1 attendue)",
@@ -244,7 +243,8 @@ fn read_image_settings(root: &Path) -> Result<ImageSettings, AppError> {
         let mut setting = fallback;
         setting.policy = rule.max_update;
         if let Some(raw) = &rule.min_age {
-            setting.min_age = parse_rule_duration(&rules_path, &format!("images.{reference}.min_age"), raw)?;
+            setting.min_age =
+                parse_rule_duration(&rules_path, &format!("images.{reference}.min_age"), raw)?;
             setting.min_age_source = MinAgeSource::Image;
         }
         if let Some(scan) = rule.scan {
@@ -630,13 +630,25 @@ mod tests {
     async fn docker_images_default_min_age_is_two_days_without_file_or_fields() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
-        write(root, "src/data2/a/compose.yaml", "services:\n  s:\n    image: nginx:1.27\n");
+        write(
+            root,
+            "src/data2/a/compose.yaml",
+            "services:\n  s:\n    image: nginx:1.27\n",
+        );
         let images = FsInfraRepo::new(root).docker_images().await.unwrap();
         assert_eq!(images[0].min_age_seconds, 2 * 86_400);
         assert_eq!(images[0].min_age_source, MinAgeSource::BuiltIn);
-        write(root, "docker-images.yaml", "version: 1\nimages:\n  nginx:\n    max_update: minor\n");
+        write(
+            root,
+            "docker-images.yaml",
+            "version: 1\nimages:\n  nginx:\n    max_update: minor\n",
+        );
         let images = FsInfraRepo::new(root).docker_images().await.unwrap();
-        assert_eq!(images[0].min_age_seconds, 2 * 86_400, "fichier existant sans champs");
+        assert_eq!(
+            images[0].min_age_seconds,
+            2 * 86_400,
+            "fichier existant sans champs"
+        );
         assert!(images[0].scan);
     }
 
@@ -644,7 +656,11 @@ mod tests {
     async fn docker_images_config_rejects_invalid_values_without_fallback() {
         let d = tempfile::tempdir().unwrap();
         let root = d.path();
-        write(root, "src/data2/a/compose.yaml", "services:\n  s:\n    image: nginx:1.27\n");
+        write(
+            root,
+            "src/data2/a/compose.yaml",
+            "services:\n  s:\n    image: nginx:1.27\n",
+        );
         for bad in [
             "version: 1\ndefaults:\n  min_age: 2\n",
             "version: 1\ndefaults:\n  min_age: -1d\n",
@@ -656,7 +672,10 @@ mod tests {
         ] {
             write(root, "docker-images.yaml", bad);
             let error = FsInfraRepo::new(root).docker_images().await.unwrap_err();
-            assert!(error.to_string().contains("docker-images.yaml"), "{bad:?} -> {error}");
+            assert!(
+                error.to_string().contains("docker-images.yaml"),
+                "{bad:?} -> {error}"
+            );
         }
     }
 

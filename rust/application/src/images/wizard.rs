@@ -224,7 +224,12 @@ impl ImagesService {
         };
         match classify_tag(tag) {
             DeclaredTag::Numeric(version) if version.precision() >= 3 => {
-                return base(false, Some("Version déjà précise (trois composants) : mise à jour via la suggestion."))
+                return base(
+                    false,
+                    Some(
+                        "Version déjà précise (trois composants) : mise à jour via la suggestion.",
+                    ),
+                )
             }
             DeclaredTag::Opaque => return base(false, Some("Tag non numérique.")),
             _ => {}
@@ -261,7 +266,8 @@ impl ImagesService {
                 .map(|o| o.tag.clone())
                 .filter(|t| t != tag);
         } else {
-            result.reason = Some("Versions du registre pas encore disponibles : actualisez l'entrée.".into());
+            result.reason =
+                Some("Versions du registre pas encore disponibles : actualisez l'entrée.".into());
         }
         result
     }
@@ -274,7 +280,9 @@ impl ImagesService {
             return Err(AppError::Conflict("trop de sélections (50 au plus)".into()));
         }
         let Some(files) = self.files.as_ref() else {
-            return Err(AppError::Conflict("lecture des fichiers du dépôt non configurée".into()));
+            return Err(AppError::Conflict(
+                "lecture des fichiers du dépôt non configurée".into(),
+            ));
         };
         let now = self.clock.now();
         let mut texts: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -337,14 +345,16 @@ impl ImagesService {
         let status = self.publisher.as_ref().map(|p| p.status());
         let publisher_unavailable = match status {
             None => Some("publication par pull request non configurée".to_string()),
-            Some(s) if !s.disponible => Some(s.raison.unwrap_or_else(|| "publication indisponible".into())),
+            Some(s) if !s.disponible => Some(
+                s.raison
+                    .unwrap_or_else(|| "publication indisponible".into()),
+            ),
             Some(_) => None,
         };
-        let publishable = previews.iter().all(|p| {
-            p.blocking.is_empty()
-                && p.change.is_some()
-                && p.needs_confirmation.is_none()
-        }) && !file_changes.is_empty()
+        let publishable = previews
+            .iter()
+            .all(|p| p.blocking.is_empty() && p.change.is_some() && p.needs_confirmation.is_none())
+            && !file_changes.is_empty()
             && publisher_unavailable.is_none();
         let title = if lines.len() == 1 {
             format!("Images Docker : {}", lines[0])
@@ -384,8 +394,13 @@ impl ImagesService {
         change: &mut Option<LineChange>,
         lines: &mut Vec<String>,
     ) {
-        if declaration.digest.is_some() || declaration.tag_expression.is_some() || declaration.repository.contains('$') {
-            blocking.push("référence pilotée par une variable ou un digest : modification refusée".into());
+        if declaration.digest.is_some()
+            || declaration.tag_expression.is_some()
+            || declaration.repository.contains('$')
+        {
+            blocking.push(
+                "référence pilotée par une variable ou un digest : modification refusée".into(),
+            );
             return;
         }
         let Some(current) = declaration.current_tag.clone() else {
@@ -404,7 +419,11 @@ impl ImagesService {
             _ => {}
         }
         let target = selection.tag.trim().to_string();
-        if target.is_empty() || target.chars().any(|c| c.is_whitespace() || c.is_control() || "\"'#\\@".contains(c)) {
+        if target.is_empty()
+            || target
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || "\"'#\\@".contains(c))
+        {
             blocking.push("version cible invalide".into());
             return;
         }
@@ -444,9 +463,8 @@ impl ImagesService {
                 }
                 warnings.push(message);
             }
-            Eligibility::AgeUnknown => warnings.push(
-                "date de publication inconnue : l'âge minimal n'est pas vérifiable".into(),
-            ),
+            Eligibility::AgeUnknown => warnings
+                .push("date de publication inconnue : l'âge minimal n'est pas vérifiable".into()),
             _ => {}
         }
         // Politique `max_update` de l'image, vérifiée séparément.
@@ -457,7 +475,8 @@ impl ImagesService {
             now,
             tags: &only,
         });
-        if declaration.update_policy != deployer_domain::docker_images::DockerImageUpdatePolicy::None
+        if declaration.update_policy
+            != deployer_domain::docker_images::DockerImageUpdatePolicy::None
             && policy.suggested.is_none()
             && !matches!(classify_tag(&current), DeclaredTag::Latest(_))
         {
@@ -467,7 +486,11 @@ impl ImagesService {
             }
             warnings.push(message);
         }
-        let new_reference = format!("{}:{}", declaration_repository_as_written(declaration), target);
+        let new_reference = format!(
+            "{}:{}",
+            declaration_repository_as_written(declaration),
+            target
+        );
         if !safe_repo_path(&declaration.file) {
             blocking.push("chemin de fichier non admis".into());
             return;
@@ -503,7 +526,12 @@ impl ImagesService {
                 return;
             }
         }
-        match replace_service_image(&working, &declaration.service, &declaration.reference, &new_reference) {
+        match replace_service_image(
+            &working,
+            &declaration.service,
+            &declaration.reference,
+            &new_reference,
+        ) {
             Ok((after, edit)) => {
                 texts.insert(declaration.file.clone(), (original, after));
                 lines.push(format!(
@@ -528,7 +556,12 @@ impl ImagesService {
                 .preview
                 .selections
                 .iter()
-                .flat_map(|s| s.blocking.iter().cloned().chain(s.needs_confirmation.clone()))
+                .flat_map(|s| {
+                    s.blocking
+                        .iter()
+                        .cloned()
+                        .chain(s.needs_confirmation.clone())
+                })
                 .chain(planned.preview.publisher_unavailable.clone())
                 .collect::<Vec<_>>()
                 .join(" ; ");
@@ -538,7 +571,10 @@ impl ImagesService {
                 reason
             }));
         }
-        let publisher = self.publisher.as_ref().ok_or_else(|| AppError::Conflict("publication non configurée".into()))?;
+        let publisher = self
+            .publisher
+            .as_ref()
+            .ok_or_else(|| AppError::Conflict("publication non configurée".into()))?;
         let now = self.clock.now();
         let proposal = Proposal {
             branch: format!("images-docker/{}", now.format("%Y%m%d-%H%M%S")),
@@ -548,7 +584,9 @@ impl ImagesService {
             changes: planned.file_changes,
         };
         publisher.propose(&proposal).await.map_err(|e| match e {
-            PublishError::Diverged(m) => AppError::Conflict(format!("le dépôt a changé depuis l'aperçu : {m}")),
+            PublishError::Diverged(m) => {
+                AppError::Conflict(format!("le dépôt a changé depuis l'aperçu : {m}"))
+            }
             PublishError::Unavailable(m) | PublishError::Remote(m) => AppError::Conflict(m),
         })
     }

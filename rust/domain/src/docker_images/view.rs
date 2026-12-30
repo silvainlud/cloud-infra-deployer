@@ -260,11 +260,23 @@ mod tests {
     fn distingue_attente_cours_disponible_perime_et_erreur() {
         let max = Duration::hours(24);
         let none: Option<CachedResult<u8>> = None;
-        assert_eq!(CachedResult::treatment(none.clone(), false, at(0), max).state, TreatmentState::Pending);
-        assert_eq!(CachedResult::treatment(none, true, at(0), max).state, TreatmentState::Running);
+        assert_eq!(
+            CachedResult::treatment(none.clone(), false, at(0), max).state,
+            TreatmentState::Pending
+        );
+        assert_eq!(
+            CachedResult::treatment(none, true, at(0), max).state,
+            TreatmentState::Running
+        );
         let ok = CachedResult::success(1u8, at(0));
-        assert_eq!(CachedResult::treatment(Some(ok.clone()), false, at(1), max).state, TreatmentState::Available);
-        assert_eq!(CachedResult::treatment(Some(ok.clone()), false, at(30), max).state, TreatmentState::Stale);
+        assert_eq!(
+            CachedResult::treatment(Some(ok.clone()), false, at(1), max).state,
+            TreatmentState::Available
+        );
+        assert_eq!(
+            CachedResult::treatment(Some(ok.clone()), false, at(30), max).state,
+            TreatmentState::Stale
+        );
         let failed = CachedResult::<u8>::with_failure(None, "boom".into(), at(2));
         let t = CachedResult::treatment(Some(failed), false, at(3), max);
         assert_eq!(t.state, TreatmentState::Error);
@@ -282,6 +294,9 @@ mod tests {
         assert_eq!(t.error.unwrap().message, "registre HS");
         // Une réussite ultérieure efface l'erreur.
         let again = CachedResult::success(8u8, at(7));
-        assert_eq!(CachedResult::treatment(Some(again), false, at(8), Duration::hours(24)).state, TreatmentState::Available);
+        assert_eq!(
+            CachedResult::treatment(Some(again), false, at(8), Duration::hours(24)).state,
+            TreatmentState::Available
+        );
     }
 }

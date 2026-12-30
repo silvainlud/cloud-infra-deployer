@@ -24,8 +24,14 @@ impl HttpTrivyWorker {
             return Err("DEPLOYER_TRIVY_WORKER_TOKEN trop court (32 caractères au moins)".into());
         }
         let base = Url::parse(url).map_err(|_| "DEPLOYER_TRIVY_WORKER_URL invalide".to_string())?;
-        if base.username() != "" || base.password().is_some() || base.query().is_some() || base.fragment().is_some() {
-            return Err("DEPLOYER_TRIVY_WORKER_URL ne doit contenir ni identifiants, ni paramètres".into());
+        if base.username() != ""
+            || base.password().is_some()
+            || base.query().is_some()
+            || base.fragment().is_some()
+        {
+            return Err(
+                "DEPLOYER_TRIVY_WORKER_URL ne doit contenir ni identifiants, ni paramètres".into(),
+            );
         }
         let loopback = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         match base.scheme() {
@@ -54,12 +60,17 @@ impl HttpTrivyWorker {
         path: &str,
         target: &ScanTarget,
     ) -> Result<T, String> {
-        let url = self.base.join(path).map_err(|_| "URL du worker invalide".to_string())?;
+        let url = self
+            .base
+            .join(path)
+            .map_err(|_| "URL du worker invalide".to_string())?;
         let mut response = self
             .http
             .post(url)
             .bearer_auth(&self.token)
-            .json(&WorkerScanRequest { target: target.clone() })
+            .json(&WorkerScanRequest {
+                target: target.clone(),
+            })
             .send()
             .await
             .map_err(|e| format!("worker Trivy injoignable ({})", e.without_url()))?;
@@ -135,9 +146,15 @@ mod tests {
             platform: "linux/amd64".into(),
         };
         let error = client.scan_image(&target).await.unwrap_err();
-        assert!(error.contains("authentification refusée") && !error.contains(TOKEN), "{error}");
+        assert!(
+            error.contains("authentification refusée") && !error.contains(TOKEN),
+            "{error}"
+        );
         let unreachable = HttpTrivyWorker::new("http://127.0.0.1:1", TOKEN, false).unwrap();
         let error = unreachable.scan_sbom(&target).await.unwrap_err();
-        assert!(!error.contains(TOKEN) && !error.contains("127.0.0.1:1/"), "{error}");
+        assert!(
+            !error.contains(TOKEN) && !error.contains("127.0.0.1:1/"),
+            "{error}"
+        );
     }
 }

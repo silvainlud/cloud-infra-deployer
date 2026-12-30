@@ -43,7 +43,9 @@ impl RedisImageCache {
                 tokio::time::timeout(Duration::from_secs(3), self.client.get_connection_manager())
                     .await
                     .map_err(|_| format!("Redis : connexion à {url} expirée"))?
-                    .map_err(|e| format!("Redis : {}", e.detail().unwrap_or("connexion impossible")))
+                    .map_err(|e| {
+                        format!("Redis : {}", e.detail().unwrap_or("connexion impossible"))
+                    })
             })
             .await
             .cloned()
@@ -107,7 +109,12 @@ impl ImageCache for RedisImageCache {
             .invoke_async::<i64>(&mut connection)
             .await
             .map(|_| ())
-            .map_err(|e| format!("Redis : {}", e.detail().unwrap_or("déverrouillage impossible")))
+            .map_err(|e| {
+                format!(
+                    "Redis : {}",
+                    e.detail().unwrap_or("déverrouillage impossible")
+                )
+            })
     }
 }
 
@@ -117,14 +124,20 @@ mod tests {
 
     #[test]
     fn le_mot_de_passe_n_apparait_pas_dans_les_erreurs() {
-        let error = redis::RedisError::from((redis::ErrorKind::Io, "connexion", "secret123 refusé".to_string()));
+        let error = redis::RedisError::from((
+            redis::ErrorKind::Io,
+            "connexion",
+            "secret123 refusé".to_string(),
+        ));
         let message = scrub(error, "redis://:secret123@redis:6379/0");
         assert!(!message.contains("secret123"), "{message}");
     }
 
     #[test]
     fn refuse_une_url_invalide_sans_la_reproduire() {
-        let error = RedisImageCache::new("http://:secret123@host", "p:").err().unwrap();
+        let error = RedisImageCache::new("http://:secret123@host", "p:")
+            .err()
+            .unwrap();
         assert!(!error.contains("secret123"), "{error}");
     }
 

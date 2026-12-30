@@ -3,9 +3,7 @@
 //! Aucune méthode de lecture (`view`) n'interroge le réseau : elle ne montre que ce que le cache contient. Les traitements
 //! (`prepare`, `scan_target`) alimentent le cache entrée par entrée et ne se bloquent jamais mutuellement.
 
-use super::ports::{
-    DockerImageRegistry, ImageCache, ImageScanner, ImageVariables, VariableLookup,
-};
+use super::ports::{DockerImageRegistry, ImageCache, ImageScanner, ImageVariables, VariableLookup};
 use crate::ports::{Clock, InfraRepo};
 use crate::AppError;
 use chrono::{DateTime, Duration, Utc};
@@ -17,8 +15,8 @@ use deployer_domain::docker_images::versions::{
 };
 use deployer_domain::docker_images::view::{
     CacheInfo, CachedResult, ImageEntry, ImageInventoryView, ReferenceKind, RepositoryTags,
-    Resolution, ResolutionSource, ResolvedImage, ScanSlot, Treatment, TreatmentState, VersionsResult,
-    Warning,
+    Resolution, ResolutionSource, ResolvedImage, ScanSlot, Treatment, TreatmentState,
+    VersionsResult, Warning,
 };
 use deployer_domain::docker_images::{
     DockerImageDeclaration, DockerImageUpdatePolicy, ImageUpdateStatus,
@@ -172,7 +170,10 @@ impl ImagesService {
         self
     }
 
-    pub fn with_publisher(mut self, publisher: Arc<dyn crate::confirmations::PullRequestPublisher>) -> Self {
+    pub fn with_publisher(
+        mut self,
+        publisher: Arc<dyn crate::confirmations::PullRequestPublisher>,
+    ) -> Self {
         self.publisher = Some(publisher);
         self
     }
@@ -185,7 +186,10 @@ impl ImagesService {
         self.scanner.is_some()
     }
 
-    pub(super) async fn read<T: DeserializeOwned>(&self, key: &str) -> Result<Option<CachedResult<T>>, String> {
+    pub(super) async fn read<T: DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<CachedResult<T>>, String> {
         match self.cache.get(key).await? {
             None => Ok(None),
             // Un enregistrement illisible (version antérieure) équivaut à une absence : il sera recalculé.
@@ -265,7 +269,9 @@ impl ImagesService {
         }
         let now = view.generated_at;
         let interval = self.config.interval;
-        let stale = |state: TreatmentState, computed: Option<DateTime<Utc>>, error: Option<DateTime<Utc>>| {
+        let stale = |state: TreatmentState,
+                     computed: Option<DateTime<Utc>>,
+                     error: Option<DateTime<Utc>>| {
             if state == TreatmentState::Running {
                 return false;
             }
@@ -280,21 +286,36 @@ impl ImagesService {
                     entry.status,
                     ImageUpdateStatus::NotComparable | ImageUpdateStatus::VariableUnresolved
                 )
-                && stale(entry.versions.state, entry.versions.computed_at, entry.versions.error.as_ref().map(|e| e.at))
+                && stale(
+                    entry.versions.state,
+                    entry.versions.computed_at,
+                    entry.versions.error.as_ref().map(|e| e.at),
+                )
             {
                 return Ok(true);
             }
-            for slot in [Some(&entry.scan_current), entry.scan_suggested.as_ref()].into_iter().flatten() {
+            for slot in [Some(&entry.scan_current), entry.scan_suggested.as_ref()]
+                .into_iter()
+                .flatten()
+            {
                 if !slot.enabled || slot.unavailable_reason.is_some() {
                     continue;
                 }
                 let ident = &slot.identification;
-                if stale(ident.state, ident.computed_at, ident.error.as_ref().map(|e| e.at)) {
+                if stale(
+                    ident.state,
+                    ident.computed_at,
+                    ident.error.as_ref().map(|e| e.at),
+                ) {
                     return Ok(true);
                 }
                 let report = &slot.report;
                 if slot.image.is_some()
-                    && stale(report.state, report.computed_at, report.error.as_ref().map(|e| e.at))
+                    && stale(
+                        report.state,
+                        report.computed_at,
+                        report.error.as_ref().map(|e| e.at),
+                    )
                 {
                     return Ok(true);
                 }
@@ -303,7 +324,11 @@ impl ImagesService {
         Ok(false)
     }
 
-    async fn record<T: DeserializeOwned>(&self, key: &str, available: bool) -> Option<CachedResult<T>> {
+    async fn record<T: DeserializeOwned>(
+        &self,
+        key: &str,
+        available: bool,
+    ) -> Option<CachedResult<T>> {
         if !available {
             return None;
         }
@@ -358,15 +383,18 @@ impl ImagesService {
             None
         };
         let selection = match (&tags_record, effective_tag.as_deref()) {
-            (Some(CachedResult { value: Some(tags), .. }), Some(tag)) => Some(select_version(
-                &SelectionInput {
-                    declared_tag: tag,
-                    policy: declaration.update_policy,
-                    min_age: Duration::seconds(declaration.min_age_seconds),
-                    now,
-                    tags: &tags.tags,
-                },
-            )),
+            (
+                Some(CachedResult {
+                    value: Some(tags), ..
+                }),
+                Some(tag),
+            ) => Some(select_version(&SelectionInput {
+                declared_tag: tag,
+                policy: declaration.update_policy,
+                min_age: Duration::seconds(declaration.min_age_seconds),
+                now,
+                tags: &tags.tags,
+            })),
             _ => None,
         };
         let versions_treatment = if searching {
@@ -379,13 +407,16 @@ impl ImagesService {
             Treatment {
                 state: treatment.state,
                 result: match (&selection, &tags_record) {
-                    (Some(selection), Some(CachedResult { value: Some(tags), .. })) => {
-                        Some(VersionsResult {
-                            selection: selection.clone(),
-                            tags_count: tags.tags.len(),
-                            dates_unavailable: tags.dates_unavailable.clone(),
-                        })
-                    }
+                    (
+                        Some(selection),
+                        Some(CachedResult {
+                            value: Some(tags), ..
+                        }),
+                    ) => Some(VersionsResult {
+                        selection: selection.clone(),
+                        tags_count: tags.tags.len(),
+                        dates_unavailable: tags.dates_unavailable.clone(),
+                    }),
                     _ => None,
                 },
                 computed_at: treatment.computed_at,
@@ -429,7 +460,10 @@ impl ImagesService {
                 declaration,
                 current_reference.as_deref(),
                 if repository_variable {
-                    Some("référence dont le dépôt dépend d'une variable : analyse impossible".to_string())
+                    Some(
+                        "référence dont le dépôt dépend d'une variable : analyse impossible"
+                            .to_string(),
+                    )
                 } else if declaration.tag_expression.is_some() && effective_tag.is_none() {
                     Some("référence non résolue : analyse impossible".to_string())
                 } else {
@@ -521,7 +555,8 @@ impl ImagesService {
             _ if !searching => ImageUpdateStatus::NotComparable,
             _ => {
                 let latest = kind == ReferenceKind::Latest
-                    || effective_tag.is_some_and(|t| matches!(classify_tag(t), DeclaredTag::Latest(_)));
+                    || effective_tag
+                        .is_some_and(|t| matches!(classify_tag(t), DeclaredTag::Latest(_)));
                 if latest {
                     warnings.push(Warning::new(
                         "latest",
@@ -535,7 +570,9 @@ impl ImagesService {
                             ImageUpdateStatus::LatestByConvention
                         } else {
                             match selection.status {
-                                SelectionStatus::UpdateAvailable => ImageUpdateStatus::UpdateAvailable,
+                                SelectionStatus::UpdateAvailable => {
+                                    ImageUpdateStatus::UpdateAvailable
+                                }
                                 SelectionStatus::UpToDate => ImageUpdateStatus::UpToDate,
                                 SelectionStatus::PolicyBlocked => ImageUpdateStatus::PolicyBlocked,
                                 SelectionStatus::AgeBlocked => ImageUpdateStatus::AgeBlocked,
@@ -557,7 +594,12 @@ impl ImagesService {
         (status, warnings)
     }
 
-    fn selection_warnings(&self, selection: &Selection, min_age_seconds: i64, out: &mut Vec<Warning>) {
+    fn selection_warnings(
+        &self,
+        selection: &Selection,
+        min_age_seconds: i64,
+        out: &mut Vec<Warning>,
+    ) {
         if selection.policy_unverifiable {
             out.push(Warning::new(
                 "policy_unverifiable",
@@ -576,7 +618,9 @@ impl ImagesService {
                 Eligibility::TooRecent { eligible_at } => {
                     message.push_str(&format!(
                         " Il est trop récent pour l'âge minimal ({}) ; éligible le {}.",
-                        deployer_domain::docker_images::duration::format_duration(Duration::seconds(min_age_seconds)),
+                        deployer_domain::docker_images::duration::format_duration(
+                            Duration::seconds(min_age_seconds)
+                        ),
                         eligible_at.format("%Y-%m-%d %H:%M UTC")
                     ));
                 }
@@ -596,13 +640,18 @@ impl ImagesService {
                         format!(
                             "La version {} est trop récente (âge minimal {}) ; éligible le {}.",
                             best.tag,
-                            deployer_domain::docker_images::duration::format_duration(Duration::seconds(min_age_seconds)),
+                            deployer_domain::docker_images::duration::format_duration(
+                                Duration::seconds(min_age_seconds)
+                            ),
                             eligible_at.format("%Y-%m-%d %H:%M UTC")
                         ),
                     )),
                     Eligibility::PolicyBlocked => out.push(Warning::new(
                         "policy_blocked",
-                        format!("La version {} dépasse la règle de mise à jour configurée.", best.tag),
+                        format!(
+                            "La version {} dépasse la règle de mise à jour configurée.",
+                            best.tag
+                        ),
                     )),
                     _ => {}
                 }
@@ -658,8 +707,11 @@ impl ImagesService {
         let max_age = self.config.interval;
         let (identification, image, report) = match (reference, &unavailable) {
             (Some(reference), None) => {
-                let ident_key = identification_key(&declaration.repository, reference, &self.config.platform);
-                let ident_record = self.record::<ResolvedImage>(&ident_key, cache_available).await;
+                let ident_key =
+                    identification_key(&declaration.repository, reference, &self.config.platform);
+                let ident_record = self
+                    .record::<ResolvedImage>(&ident_key, cache_available)
+                    .await;
                 let ident = CachedResult::treatment(
                     ident_record,
                     self.is_running(&ident_key),
@@ -704,7 +756,11 @@ impl ImagesService {
         Fut: std::future::Future<Output = Result<T, String>>,
     {
         let lock_key = format!("lock:{key}");
-        if !self.cache.try_lock(&lock_key, &self.instance, LOCK_TTL).await? {
+        if !self
+            .cache
+            .try_lock(&lock_key, &self.instance, LOCK_TTL)
+            .await?
+        {
             return Ok(None);
         }
         let _guard = self.mark_running(key);
@@ -735,7 +791,10 @@ impl ImagesService {
     }
 
     /// Résout le tag piloté par une variable (section 4.2) : application du deployer sans ambiguïté, sinon valeur Coolify.
-    pub async fn refresh_resolution(&self, declaration: &DockerImageDeclaration) -> Result<(), String> {
+    pub async fn refresh_resolution(
+        &self,
+        declaration: &DockerImageDeclaration,
+    ) -> Result<(), String> {
         let Some(expression) = &declaration.tag_expression else {
             return Ok(());
         };
@@ -744,19 +803,27 @@ impl ImagesService {
         self.exclusive(&key, || async {
             let now = self.clock.now();
             let resolution = self.resolve_variable(declaration, expression).await;
-            self.write(&key, &CachedResult::success(resolution, now)).await
+            self.write(&key, &CachedResult::success(resolution, now))
+                .await
         })
         .await?;
         Ok(())
     }
 
-    async fn resolve_variable(&self, declaration: &DockerImageDeclaration, expression: &str) -> Resolution {
+    async fn resolve_variable(
+        &self,
+        declaration: &DockerImageDeclaration,
+        expression: &str,
+    ) -> Resolution {
         let Some((variable, default)) = tag_variable(expression) else {
             return Resolution {
                 variable: expression.to_string(),
                 tag: None,
                 source: None,
-                detail: Some("Expression de variable non prise en charge dans le tag : référence ignorée.".into()),
+                detail: Some(
+                    "Expression de variable non prise en charge dans le tag : référence ignorée."
+                        .into(),
+                ),
             };
         };
         let unresolved = |detail: String| Resolution {
@@ -834,7 +901,11 @@ impl ImagesService {
     }
 
     /// Identifie la référence par le digest de sa plateforme (un tag est mutable : le digest identifie le contenu).
-    pub async fn refresh_identification(&self, repository: &str, reference: &str) -> Result<(), String> {
+    pub async fn refresh_identification(
+        &self,
+        repository: &str,
+        reference: &str,
+    ) -> Result<(), String> {
         let platform = &self.config.platform;
         let key = identification_key(repository, reference, platform);
         self.exclusive(&key, || async {
@@ -882,7 +953,11 @@ impl ImagesService {
             if declaration.tag_expression.is_some() {
                 if let Err(error) = self.refresh_resolution(declaration).await {
                     preparation.failures += 1;
-                    note(&mut preparation, NoteLevel::Warn, format!("{id} : résolution de la variable impossible : {error}"));
+                    note(
+                        &mut preparation,
+                        NoteLevel::Warn,
+                        format!("{id} : résolution de la variable impossible : {error}"),
+                    );
                 }
                 let resolution = self
                     .read::<Resolution>(&resolution_key(&id))
@@ -894,12 +969,20 @@ impl ImagesService {
                     Some(r) if r.tag.is_some() => note(
                         &mut preparation,
                         NoteLevel::Info,
-                        format!("{id} : variable {} résolue ({})", r.variable, describe_source(r)),
+                        format!(
+                            "{id} : variable {} résolue ({})",
+                            r.variable,
+                            describe_source(r)
+                        ),
                     ),
                     Some(r) => note(
                         &mut preparation,
                         NoteLevel::Warn,
-                        format!("{id} : variable {} non résolue : {}", r.variable, r.detail.clone().unwrap_or_default()),
+                        format!(
+                            "{id} : variable {} non résolue : {}",
+                            r.variable,
+                            r.detail.clone().unwrap_or_default()
+                        ),
                     ),
                     None => {}
                 }
@@ -914,16 +997,29 @@ impl ImagesService {
         let repositories: BTreeSet<String> = declarations
             .iter()
             .filter(|d| {
-                needs_versions(d, effective.get(&format!("{}/{}", d.stack, d.service)).and_then(|t| t.as_deref()))
+                needs_versions(
+                    d,
+                    effective
+                        .get(&format!("{}/{}", d.stack, d.service))
+                        .and_then(|t| t.as_deref()),
+                )
             })
             .map(|d| d.repository.clone())
             .collect();
         for repository in &repositories {
             match self.refresh_versions(repository).await {
-                Ok(()) => note(&mut preparation, NoteLevel::Info, format!("{repository} : versions recherchées")),
+                Ok(()) => note(
+                    &mut preparation,
+                    NoteLevel::Info,
+                    format!("{repository} : versions recherchées"),
+                ),
                 Err(error) => {
                     preparation.failures += 1;
-                    note(&mut preparation, NoteLevel::Warn, format!("{repository} : recherche de versions en échec : {error}"));
+                    note(
+                        &mut preparation,
+                        NoteLevel::Warn,
+                        format!("{repository} : recherche de versions en échec : {error}"),
+                    );
                 }
             }
         }
@@ -940,7 +1036,10 @@ impl ImagesService {
                 None => effective.get(&id).cloned().flatten(),
             };
             if let Some(reference) = current.clone() {
-                wanted.entry((declaration.repository.clone(), reference)).or_default().push(id.clone());
+                wanted
+                    .entry((declaration.repository.clone(), reference))
+                    .or_default()
+                    .push(id.clone());
             }
             if let Some(tag) = effective.get(&id).cloned().flatten() {
                 if needs_versions(declaration, Some(&tag)) {
@@ -974,11 +1073,19 @@ impl ImagesService {
         for ((repository, reference), entries) in wanted {
             if let Err(error) = self.refresh_identification(&repository, &reference).await {
                 preparation.failures += 1;
-                note(&mut preparation, NoteLevel::Warn, format!("{repository}:{reference} : identification impossible : {error}"));
+                note(
+                    &mut preparation,
+                    NoteLevel::Warn,
+                    format!("{repository}:{reference} : identification impossible : {error}"),
+                );
                 continue;
             }
             let image = self
-                .read::<ResolvedImage>(&identification_key(&repository, &reference, &self.config.platform))
+                .read::<ResolvedImage>(&identification_key(
+                    &repository,
+                    &reference,
+                    &self.config.platform,
+                ))
                 .await
                 .ok()
                 .flatten()
@@ -989,11 +1096,13 @@ impl ImagesService {
                 digest: image.digest,
                 platform: image.platform,
             };
-            let planned = by_target.entry(target.cache_key()).or_insert_with(|| PlannedScan {
-                target,
-                entries: vec![],
-                references: vec![],
-            });
+            let planned = by_target
+                .entry(target.cache_key())
+                .or_insert_with(|| PlannedScan {
+                    target,
+                    entries: vec![],
+                    references: vec![],
+                });
             for entry in entries {
                 if !planned.entries.contains(&entry) {
                     planned.entries.push(entry);
@@ -1029,7 +1138,8 @@ impl ImagesService {
                     Ok(mut report) => {
                         report.scanned_at = now;
                         report.counts = ScanReport::count_by_severity(&report.vulnerabilities);
-                        self.write(&key, &CachedResult::success(report.clone(), now)).await?;
+                        self.write(&key, &CachedResult::success(report.clone(), now))
+                            .await?;
                         Ok(report)
                     }
                     Err(error) => {
@@ -1043,7 +1153,10 @@ impl ImagesService {
         report.ok_or_else(|| "analyse déjà en cours sur une autre instance".to_string())
     }
 
-    async fn run_scan(scanner: &dyn ImageScanner, target: &ScanTarget) -> Result<ScanReport, String> {
+    async fn run_scan(
+        scanner: &dyn ImageScanner,
+        target: &ScanTarget,
+    ) -> Result<ScanReport, String> {
         let fallback_reason = match scanner.scan_sbom(target).await {
             Ok(SbomOutcome::Scanned { report }) => {
                 check_report(&report, target)?;
@@ -1058,7 +1171,9 @@ impl ImagesService {
                 report.fallback_reason = Some(fallback_reason);
                 Ok(report)
             }
-            Err(error) => Err(format!("{fallback_reason} ; analyse de l'image en échec : {error}")),
+            Err(error) => Err(format!(
+                "{fallback_reason} ; analyse de l'image en échec : {error}"
+            )),
         }
     }
 }
@@ -1066,14 +1181,18 @@ impl ImagesService {
 /// Le worker ne peut pas répondre pour une autre image que celle demandée : un résultat non corrélé est rejeté.
 fn check_report(report: &ScanReport, target: &ScanTarget) -> Result<(), String> {
     if &report.target != target {
-        return Err("le worker a répondu pour une autre image ou plateforme : résultat rejeté".into());
+        return Err(
+            "le worker a répondu pour une autre image ou plateforme : résultat rejeté".into(),
+        );
     }
     Ok(())
 }
 
 fn describe_source(resolution: &Resolution) -> String {
     match &resolution.source {
-        Some(ResolutionSource::Deployer { application }) => format!("gérée par le deployer, application {application}"),
+        Some(ResolutionSource::Deployer { application }) => {
+            format!("gérée par le deployer, application {application}")
+        }
         Some(ResolutionSource::Coolify { resource }) => format!("valeur Coolify de {resource}"),
         None => "source inconnue".into(),
     }

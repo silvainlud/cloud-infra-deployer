@@ -141,7 +141,9 @@ impl Pipeline for ImagesAnalysePipeline {
         if let Some(entry) = value.get("entree").and_then(Value::as_str) {
             let ok = entry.len() <= 200
                 && entry.matches('/').count() >= 1
-                && entry.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+                && entry
+                    .split('/')
+                    .all(|part| !part.is_empty() && part != "." && part != "..")
                 && entry
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'.'));
@@ -166,9 +168,23 @@ impl Pipeline for ImagesAnalysePipeline {
                 for note in &preparation.notes {
                     elements.push(StepElement {
                         kind: "image".into(),
-                        key: note.message.split(" : ").next().unwrap_or_default().to_string(),
-                        action: if note.level == NoteLevel::Warn { "à vérifier" } else { "traitée" }.into(),
-                        status: if note.level == NoteLevel::Warn { StepStatus::Warning } else { StepStatus::Ok },
+                        key: note
+                            .message
+                            .split(" : ")
+                            .next()
+                            .unwrap_or_default()
+                            .to_string(),
+                        action: if note.level == NoteLevel::Warn {
+                            "à vérifier"
+                        } else {
+                            "traitée"
+                        }
+                        .into(),
+                        status: if note.level == NoteLevel::Warn {
+                            StepStatus::Warning
+                        } else {
+                            StepStatus::Ok
+                        },
                         detail: note.message.clone(),
                         ..Default::default()
                     });
@@ -202,10 +218,9 @@ impl Pipeline for ImagesAnalysePipeline {
             .await?;
             Vec::new()
         } else {
-            let children = self
-                .children
-                .get()
-                .ok_or_else(|| AppError::Other("répartiteur indisponible pour les analyses".into()))?;
+            let children = self.children.get().ok_or_else(|| {
+                AppError::Other("répartiteur indisponible pour les analyses".into())
+            })?;
             let parent = ctx.run_id();
             let scans = preparation.scans.clone();
             let concurrency = self.concurrency;
@@ -251,14 +266,21 @@ impl Pipeline for ImagesAnalysePipeline {
         // Writer : chaque enfant a déjà écrit son résultat dans le cache ; le parent agrège le bilan sans présenter une exécution
         // partielle comme entièrement réussie.
         let steps = ctx.steps.lock().unwrap().clone();
-        let failed: Vec<_> = outcomes.iter().filter(|o| matches!(o.status, ChildStatus::Failed(_))).collect();
+        let failed: Vec<_> = outcomes
+            .iter()
+            .filter(|o| matches!(o.status, ChildStatus::Failed(_)))
+            .collect();
         let findings: Vec<Finding> = failed
             .iter()
             .map(|o| {
                 Finding::new(
                     "images-analyse-echec",
                     Severity::Warning,
-                    format!("{}@{}", o.scan.target.repository, short(&o.scan.target.digest)),
+                    format!(
+                        "{}@{}",
+                        o.scan.target.repository,
+                        short(&o.scan.target.digest)
+                    ),
                     match &o.status {
                         ChildStatus::Failed(why) => why.clone(),
                         _ => String::new(),
@@ -266,11 +288,21 @@ impl Pipeline for ImagesAnalysePipeline {
                 )
             })
             .collect();
-        let done = outcomes.iter().filter(|o| o.status == ChildStatus::Succeeded).count();
+        let done = outcomes
+            .iter()
+            .filter(|o| o.status == ChildStatus::Succeeded)
+            .count();
         let summary = if outcomes.is_empty() && preparation.failures == 0 {
-            format!("{} entrée(s) actualisée(s), aucune analyse de vulnérabilités", preparation.entries)
+            format!(
+                "{} entrée(s) actualisée(s), aucune analyse de vulnérabilités",
+                preparation.entries
+            )
         } else if failed.is_empty() && preparation.failures == 0 {
-            format!("{} entrée(s) actualisée(s), {done}/{} analyse(s) réussie(s)", preparation.entries, outcomes.len())
+            format!(
+                "{} entrée(s) actualisée(s), {done}/{} analyse(s) réussie(s)",
+                preparation.entries,
+                outcomes.len()
+            )
         } else {
             format!(
                 "exécution partielle : {} échec(s) de lecture, {done}/{} analyse(s) réussie(s)",
@@ -330,16 +362,36 @@ async fn run_children(
             });
             let outcome = match children.submit(PIPELINE_SCAN, params).await {
                 Ok(id) => match children.wait(&id).await {
-                    Ok((RunStatus::Succeeded, _)) => ChildOutcome { scan, run_id: Some(id), status: ChildStatus::Succeeded },
+                    Ok((RunStatus::Succeeded, _)) => ChildOutcome {
+                        scan,
+                        run_id: Some(id),
+                        status: ChildStatus::Succeeded,
+                    },
                     Ok((status, summary)) => ChildOutcome {
                         scan,
                         run_id: Some(id),
-                        status: ChildStatus::Failed(if summary.is_empty() { format!("tâche enfant {status:?}") } else { summary }),
+                        status: ChildStatus::Failed(if summary.is_empty() {
+                            format!("tâche enfant {status:?}")
+                        } else {
+                            summary
+                        }),
                     },
-                    Err(error) => ChildOutcome { scan, run_id: Some(id), status: ChildStatus::Failed(error.to_string()) },
+                    Err(error) => ChildOutcome {
+                        scan,
+                        run_id: Some(id),
+                        status: ChildStatus::Failed(error.to_string()),
+                    },
                 },
-                Err(TaskError::Busy(_) | TaskError::Conflict(_)) => ChildOutcome { scan, run_id: None, status: ChildStatus::AlreadyRunning },
-                Err(error) => ChildOutcome { scan, run_id: None, status: ChildStatus::Failed(error.to_string()) },
+                Err(TaskError::Busy(_) | TaskError::Conflict(_)) => ChildOutcome {
+                    scan,
+                    run_id: None,
+                    status: ChildStatus::AlreadyRunning,
+                },
+                Err(error) => ChildOutcome {
+                    scan,
+                    run_id: None,
+                    status: ChildStatus::Failed(error.to_string()),
+                },
             };
             (index, outcome)
         });
@@ -361,7 +413,13 @@ pub struct ImagesScanPipeline {
 
 impl ImagesScanPipeline {
     fn target(params: &Value) -> Result<ScanTarget, Vec<String>> {
-        let get = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let get = |key: &str| {
+            params
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
         let target = ScanTarget {
             repository: get("depot"),
             digest: get("digest"),
@@ -407,13 +465,18 @@ impl Pipeline for ImagesScanPipeline {
         let target = Self::target(ctx.params()).map_err(|e| AppError::Other(e.join(" ; ")))?;
         let report = ctx
             .step("SBOM puis analyse de l'image", async {
-                let report = self.service.scan_target(&target).await.map_err(AppError::Other)?;
+                let report = self
+                    .service
+                    .scan_target(&target)
+                    .await
+                    .map_err(AppError::Other)?;
                 let detail = format!(
                     "{} vulnérabilité(s) par {} (digest {}, plateforme {})",
                     report.vulnerabilities.len(),
                     match report.method {
                         deployer_domain::docker_images::scan::ScanMethod::Sbom => "SBOM",
-                        deployer_domain::docker_images::scan::ScanMethod::Image => "analyse de l'image",
+                        deployer_domain::docker_images::scan::ScanMethod::Image =>
+                            "analyse de l'image",
                     },
                     short(&report.target.digest),
                     report.target.platform
@@ -492,14 +555,42 @@ mod tests {
     async fn cinq_images_deux_enfants_au_plus_et_un_echec_ne_bloque_pas_les_autres() {
         let fake = Arc::new(FakeChildren::default());
         *fake.fail_digest.lock().unwrap() = Some(planned(2).target.digest);
-        let outcomes = run_children(fake.clone(), "run-parent", (1..=5).map(planned).collect(), 2).await;
+        let outcomes = run_children(
+            fake.clone(),
+            "run-parent",
+            (1..=5).map(planned).collect(),
+            2,
+        )
+        .await;
         assert_eq!(outcomes.len(), 5);
-        assert_eq!(fake.max_active.load(Ordering::SeqCst), 2, "jamais plus de deux enfants simultanés");
-        assert_eq!(fake.submitted.lock().unwrap().len(), 5, "un enfant par image");
-        assert!(fake.submitted.lock().unwrap().iter().all(|p| p["parent"] == "run-parent"));
-        let failed: Vec<_> = outcomes.iter().filter(|o| matches!(o.status, ChildStatus::Failed(_))).collect();
+        assert_eq!(
+            fake.max_active.load(Ordering::SeqCst),
+            2,
+            "jamais plus de deux enfants simultanés"
+        );
+        assert_eq!(
+            fake.submitted.lock().unwrap().len(),
+            5,
+            "un enfant par image"
+        );
+        assert!(fake
+            .submitted
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| p["parent"] == "run-parent"));
+        let failed: Vec<_> = outcomes
+            .iter()
+            .filter(|o| matches!(o.status, ChildStatus::Failed(_)))
+            .collect();
         assert_eq!(failed.len(), 1);
-        assert_eq!(outcomes.iter().filter(|o| o.status == ChildStatus::Succeeded).count(), 4);
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|o| o.status == ChildStatus::Succeeded)
+                .count(),
+            4
+        );
         // L'ordre de la liste est conservé dans le bilan.
         assert_eq!(outcomes[0].scan.target.repository, "docker.io/library/img1");
     }
@@ -531,7 +622,10 @@ mod tests {
         assert!(pipeline.validate(&ok).is_ok());
         let mut other = ok.clone();
         other["digest"] = json!(format!("sha256:{}", "b".repeat(64)));
-        assert_ne!(pipeline.concurrency_key(&ok), pipeline.concurrency_key(&other));
+        assert_ne!(
+            pipeline.concurrency_key(&ok),
+            pipeline.concurrency_key(&other)
+        );
         let mut bad = ok.clone();
         bad["plateforme"] = json!("linux/amd64; id");
         assert!(pipeline.validate(&bad).is_err());
@@ -545,10 +639,14 @@ mod tests {
             children: ChildRunsHandle::default(),
             concurrency: 2,
         };
-        assert!(pipeline.validate(&json!({"entree": "data2/immich/server"})).is_ok());
+        assert!(pipeline
+            .validate(&json!({"entree": "data2/immich/server"}))
+            .is_ok());
         assert!(pipeline.validate(&json!(null)).is_ok());
         assert!(pipeline.validate(&json!({"entree": "../etc"})).is_err());
-        assert!(pipeline.validate(&json!({"entree": "pas-de-barre"})).is_err());
+        assert!(pipeline
+            .validate(&json!({"entree": "pas-de-barre"}))
+            .is_err());
         assert_ne!(
             pipeline.concurrency_key(&json!({"entree": "a/b"})),
             pipeline.concurrency_key(&json!(null))

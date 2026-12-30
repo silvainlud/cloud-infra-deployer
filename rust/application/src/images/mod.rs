@@ -7,15 +7,16 @@ pub mod service;
 pub mod wizard;
 
 pub use cache::MemoryImageCache;
-pub use ports::{
-    DockerImageRegistry, ImageCache, ImageFiles, ImageHistory, ImageScanner, ImageVariables, ManagedApplication, VariableLookup,
-};
 pub use pipelines::{
-    parse_scan_concurrency, ChildRuns, ChildRunsHandle, ImagesAnalysePipeline, ImagesScanPipeline, RunServiceChildren,
-    PIPELINE_ANALYSE, PIPELINE_SCAN,
+    parse_scan_concurrency, ChildRuns, ChildRunsHandle, ImagesAnalysePipeline, ImagesScanPipeline,
+    RunServiceChildren, PIPELINE_ANALYSE, PIPELINE_SCAN,
 };
-pub use wizard::{WizardCandidate, WizardEntry, WizardPreview, WizardRequest, WizardSelection};
+pub use ports::{
+    DockerImageRegistry, ImageCache, ImageFiles, ImageHistory, ImageScanner, ImageVariables,
+    ManagedApplication, VariableLookup,
+};
 pub use service::{ImagesConfig, ImagesService, Note, NoteLevel, PlannedScan, Preparation};
+pub use wizard::{WizardCandidate, WizardEntry, WizardPreview, WizardRequest, WizardSelection};
 
 #[cfg(test)]
 pub(crate) mod tests;

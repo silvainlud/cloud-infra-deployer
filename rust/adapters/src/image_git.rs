@@ -78,7 +78,9 @@ impl ImageFiles for GitRepoAccess {
             if !canonical.starts_with(&root) || !Path::new(&canonical).is_file() {
                 return Err("chemin hors du dépôt".into());
             }
-            std::fs::read_to_string(&canonical).map(Some).map_err(|e| e.to_string())
+            std::fs::read_to_string(&canonical)
+                .map(Some)
+                .map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -90,10 +92,13 @@ fn parse_log(log: &str) -> Vec<(String, DateTime<Utc>, String, String)> {
         .filter_map(|line| {
             let mut parts = line.splitn(4, '\u{1f}');
             let sha = parts.next()?.to_string();
-            let date = DateTime::parse_from_rfc3339(parts.next()?).ok()?.with_timezone(&Utc);
+            let date = DateTime::parse_from_rfc3339(parts.next()?)
+                .ok()?
+                .with_timezone(&Utc);
             let author = parts.next()?.to_string();
             let subject = parts.next()?.to_string();
-            (sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit())).then_some((sha, date, author, subject))
+            (sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit()))
+                .then_some((sha, date, author, subject))
         })
         .collect()
 }
@@ -118,22 +123,35 @@ impl ImageHistory for GitRepoAccess {
         }
         let limit = format!("--max-count={}", MAX_COMMITS + 1);
         let log = match self
-            .git(&["log", "--follow", &limit, "--format=%H%x1f%cI%x1f%an%x1f%s", "--", file])
+            .git(&[
+                "log",
+                "--follow",
+                &limit,
+                "--format=%H%x1f%cI%x1f%an%x1f%s",
+                "--",
+                file,
+            ])
             .await
         {
             Ok(log) => log,
             Err(error) => {
-                report.limits.push(format!("historique Git inaccessible ({error})"));
+                report
+                    .limits
+                    .push(format!("historique Git inaccessible ({error})"));
                 return report;
             }
         };
         let mut commits = parse_log(&log);
         if commits.len() > MAX_COMMITS {
             commits.truncate(MAX_COMMITS);
-            report.limits.push(format!("historique limité aux {MAX_COMMITS} derniers commits du fichier"));
+            report.limits.push(format!(
+                "historique limité aux {MAX_COMMITS} derniers commits du fichier"
+            ));
         }
         if commits.is_empty() {
-            report.limits.push("aucun commit connu pour ce fichier".into());
+            report
+                .limits
+                .push("aucun commit connu pour ce fichier".into());
             return report;
         }
         // Du plus ancien au plus récent pour détecter les changements ; le fichier a pu être renommé (--follow) :
@@ -190,7 +208,14 @@ mod tests {
     fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
             .args(["-C", &dir.to_string_lossy()])
-            .args(["-c", "user.name=T", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false"])
+            .args([
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.test",
+                "-c",
+                "commit.gpgsign=false",
+            ])
             .args(args)
             .stdout(Stdio::null())
             .status()
@@ -199,7 +224,8 @@ mod tests {
     }
 
     fn commit(dir: &Path, image: &str, message: &str) {
-        let text = format!("services:\n  web:\n    image: {image}\n  other:\n    image: busybox:1\n");
+        let text =
+            format!("services:\n  web:\n    image: {image}\n  other:\n    image: busybox:1\n");
         std::fs::create_dir_all(dir.join("src/a")).unwrap();
         std::fs::write(dir.join("src/a/compose.yaml"), text).unwrap();
         git(dir, &["add", "."]);
@@ -226,7 +252,9 @@ mod tests {
     #[tokio::test]
     async fn un_dossier_sans_git_donne_une_limite_et_pas_une_erreur() {
         let dir = tempfile::tempdir().unwrap();
-        let report = GitRepoAccess::new(dir.path()).history("src/a/compose.yaml", "web").await;
+        let report = GitRepoAccess::new(dir.path())
+            .history("src/a/compose.yaml", "web")
+            .await;
         assert!(report.entries.is_empty());
         assert!(!report.limits.is_empty());
     }
@@ -245,7 +273,12 @@ mod tests {
         git(dir.path(), &["init", "-q", "-b", "main"]);
         commit(dir.path(), "nginx:1", "x");
         let access = GitRepoAccess::new(dir.path());
-        assert!(access.read("src/a/compose.yaml").await.unwrap().unwrap().contains("nginx:1"));
+        assert!(access
+            .read("src/a/compose.yaml")
+            .await
+            .unwrap()
+            .unwrap()
+            .contains("nginx:1"));
         assert_eq!(access.read("src/a/absent.yaml").await.unwrap(), None);
     }
 }

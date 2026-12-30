@@ -56,7 +56,8 @@ pub struct ManagedApplication {
 #[async_trait]
 pub trait ImageVariables: Send + Sync {
     /// Applications du deployer dont la variable de version porte ce nom.
-    async fn managed_applications(&self, variable: &str) -> Result<Vec<ManagedApplication>, String>;
+    async fn managed_applications(&self, variable: &str)
+        -> Result<Vec<ManagedApplication>, String>;
     /// Valeur courante de la variable d'une application du deployer, lue dans Coolify.
     async fn managed_value(&self, application: &str, variable: &str) -> VariableLookup;
     /// Valeur de la variable dans le contexte Coolify de la ressource de la stack (jamais les variables partagées).
@@ -67,7 +68,11 @@ pub trait ImageVariables: Send + Sync {
 #[async_trait]
 pub trait ImageHistory: Send + Sync {
     /// Les limites (clone superficiel, historique inaccessible) sont rapportées dans `limits`, jamais des erreurs.
-    async fn history(&self, file: &str, service: &str) -> deployer_domain::docker_images::history::HistoryReport;
+    async fn history(
+        &self,
+        file: &str,
+        service: &str,
+    ) -> deployer_domain::docker_images::history::HistoryReport;
 }
 
 /// Lecture d'un fichier du dépôt (chemin relatif à la racine), pour l'assistant de pull request.

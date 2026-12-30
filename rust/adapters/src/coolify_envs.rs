@@ -199,12 +199,16 @@ impl deployer_application::images::ImageVariables for CoolifyEnvs {
         if found.is_empty() {
             return L::Absent;
         }
-        match found
-            .iter()
-            .find(|e| !e.is_sensitive && !e.is_shown_once && e.value.as_deref().is_some_and(|v| !v.is_empty()))
-        {
+        match found.iter().find(|e| {
+            !e.is_sensitive && !e.is_shown_once && e.value.as_deref().is_some_and(|v| !v.is_empty())
+        }) {
             Some(e) => L::Value(e.value.clone().unwrap_or_default()),
-            None if found.iter().any(|e| e.is_sensitive || e.is_shown_once || e.value.is_none()) => L::Masked,
+            None if found
+                .iter()
+                .any(|e| e.is_sensitive || e.is_shown_once || e.value.is_none()) =>
+            {
+                L::Masked
+            }
             None => L::Absent,
         }
     }

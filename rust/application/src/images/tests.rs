@@ -5,9 +5,13 @@ use crate::ports::InfraRepo;
 use crate::AppError;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
-use deployer_domain::docker_images::scan::{ScanMethod, ScanReport, ScanTarget, SbomOutcome, VulnSeverity, Vulnerability};
+use deployer_domain::docker_images::scan::{
+    SbomOutcome, ScanMethod, ScanReport, ScanTarget, VulnSeverity, Vulnerability,
+};
 use deployer_domain::docker_images::versions::RegistryTag;
-use deployer_domain::docker_images::view::{ReferenceKind, RepositoryTags, ResolvedImage, TreatmentState};
+use deployer_domain::docker_images::view::{
+    ReferenceKind, RepositoryTags, ResolvedImage, TreatmentState,
+};
 use deployer_domain::docker_images::{
     DockerImageDeclaration, DockerImageUpdatePolicy, ImageUpdateStatus, MinAgeSource,
 };
@@ -93,7 +97,12 @@ impl DockerImageRegistry for Registry {
             .cloned()
             .unwrap_or_else(|| Err("dépôt inconnu".into()))
     }
-    async fn resolve(&self, repository: &str, reference: &str, _platform: &str) -> Result<ResolvedImage, String> {
+    async fn resolve(
+        &self,
+        repository: &str,
+        reference: &str,
+        _platform: &str,
+    ) -> Result<ResolvedImage, String> {
         self.digests
             .lock()
             .unwrap()
@@ -153,7 +162,11 @@ impl ImageScanner for Scanner {
     }
     async fn scan_image(&self, target: &ScanTarget) -> Result<ScanReport, String> {
         self.calls.lock().unwrap().push("image");
-        self.image.lock().unwrap().clone().map(|()| Self::report(target, ScanMethod::Image))
+        self.image
+            .lock()
+            .unwrap()
+            .clone()
+            .map(|()| Self::report(target, ScanMethod::Image))
     }
 }
 
@@ -165,14 +178,33 @@ struct Vars {
 }
 #[async_trait]
 impl ImageVariables for Vars {
-    async fn managed_applications(&self, _variable: &str) -> Result<Vec<ManagedApplication>, String> {
-        Ok(self.managed.lock().unwrap().iter().map(|alias| ManagedApplication { alias: alias.clone() }).collect())
+    async fn managed_applications(
+        &self,
+        _variable: &str,
+    ) -> Result<Vec<ManagedApplication>, String> {
+        Ok(self
+            .managed
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|alias| ManagedApplication {
+                alias: alias.clone(),
+            })
+            .collect())
     }
     async fn managed_value(&self, _application: &str, _variable: &str) -> VariableLookup {
-        self.managed_value.lock().unwrap().clone().unwrap_or(VariableLookup::Absent)
+        self.managed_value
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(VariableLookup::Absent)
     }
     async fn resource_value(&self, _stack: &str, _variable: &str) -> VariableLookup {
-        self.resource.lock().unwrap().clone().unwrap_or(VariableLookup::Absent)
+        self.resource
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or(VariableLookup::Absent)
     }
 }
 
@@ -193,9 +225,15 @@ fn fixture(decls: Vec<DockerImageDeclaration>) -> Fixture {
     let vars = Arc::new(Vars::default());
     let cache = Arc::new(MemoryImageCache::new());
     let clock = Arc::new(ManualClock::new(t0()));
-    let service = ImagesService::new(repo.clone(), registry.clone(), cache.clone(), clock.clone(), ImagesConfig::default())
-        .with_scanner(scanner.clone())
-        .with_variables(vars.clone());
+    let service = ImagesService::new(
+        repo.clone(),
+        registry.clone(),
+        cache.clone(),
+        clock.clone(),
+        ImagesConfig::default(),
+    )
+    .with_scanner(scanner.clone())
+    .with_variables(vars.clone());
     Fixture {
         service,
         registry,
@@ -215,8 +253,14 @@ async fn run_all(f: &Fixture, only: Option<&str>) -> Preparation {
     preparation
 }
 
-fn entry<'a>(view: &'a deployer_domain::docker_images::view::ImageInventoryView, id: &str) -> &'a deployer_domain::docker_images::view::ImageEntry {
-    view.images.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("entrée {id}"))
+fn entry<'a>(
+    view: &'a deployer_domain::docker_images::view::ImageInventoryView,
+    id: &str,
+) -> &'a deployer_domain::docker_images::view::ImageEntry {
+    view.images
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap_or_else(|| panic!("entrée {id}"))
 }
 
 #[tokio::test]
@@ -233,20 +277,44 @@ async fn avant_tout_traitement_chaque_entree_est_en_attente_sans_appel_reseau() 
 
 #[tokio::test]
 async fn les_resultats_arrivent_entree_par_entree_et_une_erreur_n_en_bloque_pas_une_autre() {
-    let f = fixture(vec![decl("a", "pg", "postgres:16.2"), decl("b", "x", "ghcr.io/o/broken:1.0.0")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30), ("17.0", 30)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.2".into(), Ok(Registry::digest(1)));
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:17.0".into(), Ok(Registry::digest(2)));
+    let f = fixture(vec![
+        decl("a", "pg", "postgres:16.2"),
+        decl("b", "x", "ghcr.io/o/broken:1.0.0"),
+    ]);
+    f.registry.set_tags(
+        "docker.io/library/postgres",
+        &[("16.2", 90), ("16.4", 30), ("17.0", 30)],
+    );
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:16.2".into(),
+        Ok(Registry::digest(1)),
+    );
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:17.0".into(),
+        Ok(Registry::digest(2)),
+    );
     let preparation = run_all(&f, None).await;
     assert!(preparation.failures >= 1);
     let view = f.service.view().await.unwrap();
     let pg = entry(&view, "a/pg");
     assert_eq!(pg.versions.state, TreatmentState::Available);
     assert_eq!(pg.status, ImageUpdateStatus::UpdateAvailable);
-    let suggested = pg.versions.result.as_ref().unwrap().selection.suggested.as_ref().unwrap();
+    let suggested = pg
+        .versions
+        .result
+        .as_ref()
+        .unwrap()
+        .selection
+        .suggested
+        .as_ref()
+        .unwrap();
     assert_eq!(suggested.tag, "17.0");
     assert_eq!(pg.scan_current.report.state, TreatmentState::Available);
-    assert_eq!(pg.scan_suggested.as_ref().unwrap().report.state, TreatmentState::Available, "la suggestion est analysée séparément");
+    assert_eq!(
+        pg.scan_suggested.as_ref().unwrap().report.state,
+        TreatmentState::Available,
+        "la suggestion est analysée séparément"
+    );
     let broken = entry(&view, "b/x");
     assert_eq!(broken.versions.state, TreatmentState::Error);
     assert_eq!(broken.status, ImageUpdateStatus::RegistryUnavailable);
@@ -254,13 +322,31 @@ async fn les_resultats_arrivent_entree_par_entree_et_une_erreur_n_en_bloque_pas_
 
 #[tokio::test]
 async fn plusieurs_services_partagent_un_depot_mais_gardent_leur_entree_et_relance_ciblee() {
-    let f = fixture(vec![decl("a", "one", "postgres:16.2"), decl("b", "two", "postgres:16.2")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.3", 30)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.2".into(), Ok(Registry::digest(1)));
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.3".into(), Ok(Registry::digest(3)));
+    let f = fixture(vec![
+        decl("a", "one", "postgres:16.2"),
+        decl("b", "two", "postgres:16.2"),
+    ]);
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.3", 30)]);
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:16.2".into(),
+        Ok(Registry::digest(1)),
+    );
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:16.3".into(),
+        Ok(Registry::digest(3)),
+    );
     let preparation = run_all(&f, None).await;
-    assert_eq!(f.registry.tag_calls.load(Ordering::SeqCst), 1, "une recherche pour le dépôt partagé");
-    assert_eq!(preparation.scans.len(), 2, "deux images distinctes (courante, suggérée) mutualisées entre les deux entrées");
+    assert_eq!(
+        f.registry.tag_calls.load(Ordering::SeqCst),
+        1,
+        "une recherche pour le dépôt partagé"
+    );
+    assert_eq!(
+        preparation.scans.len(),
+        2,
+        "deux images distinctes (courante, suggérée) mutualisées entre les deux entrées"
+    );
     assert!(preparation.scans.iter().all(|s| s.entries.len() == 2));
     let view = f.service.view().await.unwrap();
     assert_eq!(view.images.len(), 2);
@@ -268,22 +354,32 @@ async fn plusieurs_services_partagent_un_depot_mais_gardent_leur_entree_et_relan
     f.registry.tag_calls.store(0, Ordering::SeqCst);
     let again = f.service.prepare(Some("a/one")).await.unwrap();
     assert_eq!(again.entries, 1);
-    assert!(again.scans.iter().all(|s| s.entries == vec!["a/one".to_string()]));
+    assert!(again
+        .scans
+        .iter()
+        .all(|s| s.entries == vec!["a/one".to_string()]));
     assert!(f.service.prepare(Some("zzz/none")).await.is_err());
 }
 
 #[tokio::test]
 async fn un_echec_de_reactualisation_conserve_l_ancien_resultat_signale_perime() {
     let f = fixture(vec![decl("a", "pg", "postgres:16.2")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
     run_all(&f, None).await;
     f.clock.advance(Duration::hours(2));
-    f.registry.tags.lock().unwrap().insert("docker.io/library/postgres".into(), Err("registre HS".into()));
+    f.registry.tags.lock().unwrap().insert(
+        "docker.io/library/postgres".into(),
+        Err("registre HS".into()),
+    );
     f.service.prepare(None).await.unwrap();
     let view = f.service.view().await.unwrap();
     let e = entry(&view, "a/pg");
     assert_eq!(e.versions.state, TreatmentState::Stale);
-    assert!(e.versions.result.is_some(), "l'ancien résultat reste affiché");
+    assert!(
+        e.versions.result.is_some(),
+        "l'ancien résultat reste affiché"
+    );
     assert_eq!(e.versions.computed_at, Some(t0()));
     assert_eq!(e.versions.error.as_ref().unwrap().message, "registre HS");
     assert!(e.warnings.iter().any(|w| w.code == "registry_error"));
@@ -292,7 +388,8 @@ async fn un_echec_de_reactualisation_conserve_l_ancien_resultat_signale_perime()
 #[tokio::test]
 async fn un_resultat_plus_ancien_que_la_frequence_est_perime() {
     let f = fixture(vec![decl("a", "pg", "postgres:16.2")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90)]);
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90)]);
     run_all(&f, None).await;
     f.clock.advance(Duration::hours(25));
     let view = f.service.view().await.unwrap();
@@ -302,7 +399,8 @@ async fn un_resultat_plus_ancien_que_la_frequence_est_perime() {
 #[tokio::test]
 async fn apres_vidage_du_cache_les_resultats_sont_absents_puis_reconstruits() {
     let f = fixture(vec![decl("a", "pg", "postgres:16.2")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
     run_all(&f, None).await;
     f.cache.flush();
     let view = f.service.view().await.unwrap();
@@ -310,13 +408,19 @@ async fn apres_vidage_du_cache_les_resultats_sont_absents_puis_reconstruits() {
     assert_eq!(e.versions.state, TreatmentState::Pending);
     assert!(e.versions.result.is_none());
     run_all(&f, None).await;
-    assert_eq!(entry(&f.service.view().await.unwrap(), "a/pg").versions.state, TreatmentState::Available);
+    assert_eq!(
+        entry(&f.service.view().await.unwrap(), "a/pg")
+            .versions
+            .state,
+        TreatmentState::Available
+    );
 }
 
 #[tokio::test]
 async fn un_cache_indisponible_n_est_jamais_presente_comme_un_resultat_valide() {
     let f = fixture(vec![decl("a", "pg", "postgres:16.2")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90)]);
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90)]);
     run_all(&f, None).await;
     f.cache.fail_with(Some("connexion refusée"));
     let view = f.service.view().await.unwrap();
@@ -334,10 +438,22 @@ async fn latest_est_a_jour_par_convention_avec_avertissement_et_suggestion_numer
         decl("a", "alp", "ghcr.io/o/app:alpine-latest"),
         decl("a", "arch", "ghcr.io/o/app:latest-amd64"),
     ]);
-    f.registry.set_tags("ghcr.io/o/app", &[("1.4.0", 20), ("alpine-1.5.2", 20), ("1.6.0-amd64", 20), ("1.9.9", 0)]);
+    f.registry.set_tags(
+        "ghcr.io/o/app",
+        &[
+            ("1.4.0", 20),
+            ("alpine-1.5.2", 20),
+            ("1.6.0-amd64", 20),
+            ("1.9.9", 0),
+        ],
+    );
     run_all(&f, None).await;
     let view = f.service.view().await.unwrap();
-    for (id, expected) in [("a/plain", "1.4.0"), ("a/alp", "alpine-1.5.2"), ("a/arch", "1.6.0-amd64")] {
+    for (id, expected) in [
+        ("a/plain", "1.4.0"),
+        ("a/alp", "alpine-1.5.2"),
+        ("a/arch", "1.6.0-amd64"),
+    ] {
         let e = entry(&view, id);
         assert_eq!(e.kind, ReferenceKind::Latest, "{id}");
         assert_eq!(e.status, ImageUpdateStatus::LatestByConvention, "{id}");
@@ -347,7 +463,15 @@ async fn latest_est_a_jour_par_convention_avec_avertissement_et_suggestion_numer
     }
     // 1.9.9 publié aujourd'hui est trop récent : jamais suggéré pour `latest` seul.
     let plain = entry(&view, "a/plain");
-    let best = plain.versions.result.as_ref().unwrap().selection.best_overall.as_ref().unwrap();
+    let best = plain
+        .versions
+        .result
+        .as_ref()
+        .unwrap()
+        .selection
+        .best_overall
+        .as_ref()
+        .unwrap();
     assert_eq!(best.tag, "1.9.9");
     assert!(plain.warnings.iter().any(|w| w.code == "too_recent"));
 }
@@ -357,7 +481,10 @@ async fn max_update_none_ne_cherche_pas_de_version_mais_le_scan_reste_actif() {
     let mut d = decl("a", "pg", "postgres:16.2");
     d.update_policy = DockerImageUpdatePolicy::None;
     let f = fixture(vec![d]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.2".into(), Ok(Registry::digest(1)));
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:16.2".into(),
+        Ok(Registry::digest(1)),
+    );
     run_all(&f, None).await;
     assert_eq!(f.registry.tag_calls.load(Ordering::SeqCst), 0);
     let view = f.service.view().await.unwrap();
@@ -372,37 +499,70 @@ async fn scan_false_desactive_uniquement_le_scan_de_cette_image() {
     off.scan = false;
     let on = decl("a", "on", "redis:7.2.4");
     let f = fixture(vec![off, on]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90)]);
-    f.registry.set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/redis:7.2.4".into(), Ok(Registry::digest(7)));
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90)]);
+    f.registry
+        .set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/redis:7.2.4".into(),
+        Ok(Registry::digest(7)),
+    );
     let preparation = run_all(&f, None).await;
     assert_eq!(preparation.scans.len(), 1);
     let view = f.service.view().await.unwrap();
     let off = entry(&view, "a/off");
     assert!(!off.scan_current.enabled);
-    assert!(off.scan_current.unavailable_reason.as_deref().unwrap().contains("scan: false"));
+    assert!(off
+        .scan_current
+        .unavailable_reason
+        .as_deref()
+        .unwrap()
+        .contains("scan: false"));
     assert!(entry(&view, "a/on").scan_current.enabled);
 }
 
 #[tokio::test]
 async fn le_sbom_est_analyse_en_priorite_puis_l_image_en_repli_avec_le_motif() {
     let f = fixture(vec![decl("a", "r", "redis:7.2.4")]);
-    f.registry.set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/redis:7.2.4".into(), Ok(Registry::digest(7)));
+    f.registry
+        .set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/redis:7.2.4".into(),
+        Ok(Registry::digest(7)),
+    );
     // 1. SBOM exploitable : l'image n'est pas analysée.
     *f.scanner.sbom.lock().unwrap() = Ok(SbomOutcome::Scanned {
-        report: Scanner::report(&ScanTarget { repository: "x".into(), digest: "d".into(), platform: "p".into() }, ScanMethod::Sbom),
+        report: Scanner::report(
+            &ScanTarget {
+                repository: "x".into(),
+                digest: "d".into(),
+                platform: "p".into(),
+            },
+            ScanMethod::Sbom,
+        ),
     });
     run_all(&f, None).await;
     assert_eq!(*f.scanner.calls.lock().unwrap(), vec!["sbom"]);
-    let report = entry(&f.service.view().await.unwrap(), "a/r").scan_current.report.result.clone().unwrap();
+    let report = entry(&f.service.view().await.unwrap(), "a/r")
+        .scan_current
+        .report
+        .result
+        .clone()
+        .unwrap();
     assert_eq!(report.method, ScanMethod::Sbom);
     // 2. SBOM absent : repli sur l'image, motif conservé.
     f.scanner.calls.lock().unwrap().clear();
-    *f.scanner.sbom.lock().unwrap() = Ok(SbomOutcome::Unusable { reason: "aucun SBOM".into() });
+    *f.scanner.sbom.lock().unwrap() = Ok(SbomOutcome::Unusable {
+        reason: "aucun SBOM".into(),
+    });
     run_all(&f, None).await;
     assert_eq!(*f.scanner.calls.lock().unwrap(), vec!["sbom", "image"]);
-    let report = entry(&f.service.view().await.unwrap(), "a/r").scan_current.report.result.clone().unwrap();
+    let report = entry(&f.service.view().await.unwrap(), "a/r")
+        .scan_current
+        .report
+        .result
+        .clone()
+        .unwrap();
     assert_eq!(report.method, ScanMethod::Image);
     assert!(report.fallback_reason.unwrap().contains("aucun SBOM"));
     // 3. Échec du SBOM : repli aussi.
@@ -415,8 +575,12 @@ async fn le_sbom_est_analyse_en_priorite_puis_l_image_en_repli_avec_le_motif() {
 #[tokio::test]
 async fn si_le_sbom_et_l_image_echouent_aucun_resultat_vide_n_est_presente() {
     let f = fixture(vec![decl("a", "r", "redis:7.2.4")]);
-    f.registry.set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/redis:7.2.4".into(), Ok(Registry::digest(7)));
+    f.registry
+        .set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/redis:7.2.4".into(),
+        Ok(Registry::digest(7)),
+    );
     *f.scanner.sbom.lock().unwrap() = Err("sbom KO".into());
     *f.scanner.image.lock().unwrap() = Err("image KO".into());
     run_all(&f, None).await;
@@ -425,7 +589,10 @@ async fn si_le_sbom_et_l_image_echouent_aucun_resultat_vide_n_est_presente() {
     assert_eq!(slot.report.state, TreatmentState::Error);
     assert!(slot.report.result.is_none());
     let message = slot.report.error.as_ref().unwrap().message.clone();
-    assert!(message.contains("sbom KO") && message.contains("image KO"), "{message}");
+    assert!(
+        message.contains("sbom KO") && message.contains("image KO"),
+        "{message}"
+    );
 }
 
 #[tokio::test]
@@ -445,21 +612,42 @@ async fn un_resultat_pour_une_autre_image_est_rejete() {
         }
     }
     let f = fixture(vec![]);
-    let service = ImagesService::new(f.repo.clone(), f.registry.clone(), f.cache.clone(), f.clock.clone(), ImagesConfig::default())
-        .with_scanner(Arc::new(Liar));
+    let service = ImagesService::new(
+        f.repo.clone(),
+        f.registry.clone(),
+        f.cache.clone(),
+        f.clock.clone(),
+        ImagesConfig::default(),
+    )
+    .with_scanner(Arc::new(Liar));
     let target = ScanTarget {
         repository: "docker.io/library/redis".into(),
         digest: Registry::digest(1).digest,
         platform: "linux/amd64".into(),
     };
-    assert!(service.scan_target(&target).await.unwrap_err().contains("autre image"));
-    assert!(service.scan_target(&ScanTarget { digest: "latest".into(), ..target }).await.is_err());
+    assert!(service
+        .scan_target(&target)
+        .await
+        .unwrap_err()
+        .contains("autre image"));
+    assert!(service
+        .scan_target(&ScanTarget {
+            digest: "latest".into(),
+            ..target
+        })
+        .await
+        .is_err());
 }
 
 #[tokio::test]
 async fn variable_geree_par_le_deployer_sinon_valeur_coolify_sinon_ignoree() {
-    let f = fixture(vec![decl("project/app", "web", "ghcr.io/o/app:${TAG_VERSION_APP}")]);
-    f.registry.set_tags("ghcr.io/o/app", &[("1.2.3", 40), ("1.3.0", 20)]);
+    let f = fixture(vec![decl(
+        "project/app",
+        "web",
+        "ghcr.io/o/app:${TAG_VERSION_APP}",
+    )]);
+    f.registry
+        .set_tags("ghcr.io/o/app", &[("1.2.3", 40), ("1.3.0", 20)]);
     // 1. une application du deployer, sans ambiguïté
     *f.vars.managed.lock().unwrap() = vec!["app".into()];
     *f.vars.managed_value.lock().unwrap() = Some(VariableLookup::Value("1.2.3".into()));
@@ -468,14 +656,20 @@ async fn variable_geree_par_le_deployer_sinon_valeur_coolify_sinon_ignoree() {
     let e = entry(&view, "project/app/web");
     assert_eq!(e.effective_tag.as_deref(), Some("1.2.3"));
     assert_eq!(e.status, ImageUpdateStatus::UpdateAvailable);
-    assert!(matches!(e.resolution.as_ref().unwrap().source, Some(deployer_domain::docker_images::view::ResolutionSource::Deployer { .. })));
+    assert!(matches!(
+        e.resolution.as_ref().unwrap().source,
+        Some(deployer_domain::docker_images::view::ResolutionSource::Deployer { .. })
+    ));
     // 2. ambiguïté : aucune application choisie, valeur Coolify essayée
     *f.vars.managed.lock().unwrap() = vec!["app".into(), "app-bis".into()];
     *f.vars.resource.lock().unwrap() = Some(VariableLookup::Value("1.3.0".into()));
     run_all(&f, None).await;
     let e = entry(&f.service.view().await.unwrap(), "project/app/web").clone();
     assert_eq!(e.effective_tag.as_deref(), Some("1.3.0"));
-    assert!(matches!(e.resolution.as_ref().unwrap().source, Some(deployer_domain::docker_images::view::ResolutionSource::Coolify { .. })));
+    assert!(matches!(
+        e.resolution.as_ref().unwrap().source,
+        Some(deployer_domain::docker_images::view::ResolutionSource::Coolify { .. })
+    ));
     assert!(e.resolution.unwrap().detail.unwrap().contains("Ambiguïté"));
     // 3. valeur masquée : jamais considérée comme résolue
     *f.vars.resource.lock().unwrap() = Some(VariableLookup::Masked);
@@ -483,7 +677,10 @@ async fn variable_geree_par_le_deployer_sinon_valeur_coolify_sinon_ignoree() {
     let e = entry(&f.service.view().await.unwrap(), "project/app/web").clone();
     assert_eq!(e.status, ImageUpdateStatus::VariableUnresolved);
     assert_eq!(e.effective_tag, None);
-    assert!(e.warnings.iter().any(|w| w.code == "variable_unresolved" || w.code == "variable"));
+    assert!(e
+        .warnings
+        .iter()
+        .any(|w| w.code == "variable_unresolved" || w.code == "variable"));
     assert!(e.scan_current.unavailable_reason.is_some());
 }
 
@@ -491,7 +688,10 @@ async fn variable_geree_par_le_deployer_sinon_valeur_coolify_sinon_ignoree() {
 async fn une_reference_par_digest_n_est_pas_comparee_mais_reste_analysable() {
     let digest = format!("sha256:{}", "a".repeat(64));
     let f = fixture(vec![decl("a", "pinned", &format!("redis@{digest}"))]);
-    f.registry.digests.lock().unwrap().insert(format!("docker.io/library/redis:@{digest}"), Ok(Registry::digest(9)));
+    f.registry.digests.lock().unwrap().insert(
+        format!("docker.io/library/redis:@{digest}"),
+        Ok(Registry::digest(9)),
+    );
     run_all(&f, None).await;
     let view = f.service.view().await.unwrap();
     let e = entry(&view, "a/pinned");
@@ -503,11 +703,20 @@ async fn une_reference_par_digest_n_est_pas_comparee_mais_reste_analysable() {
 #[tokio::test]
 async fn le_rapport_indique_digest_plateforme_et_methode() {
     let f = fixture(vec![decl("a", "r", "redis:7.2.4")]);
-    f.registry.set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/redis:7.2.4".into(), Ok(Registry::digest(7)));
+    f.registry
+        .set_tags("docker.io/library/redis", &[("7.2.4", 90)]);
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/redis:7.2.4".into(),
+        Ok(Registry::digest(7)),
+    );
     run_all(&f, None).await;
     let view = f.service.view().await.unwrap();
-    let report = entry(&view, "a/r").scan_current.report.result.clone().unwrap();
+    let report = entry(&view, "a/r")
+        .scan_current
+        .report
+        .result
+        .clone()
+        .unwrap();
     assert_eq!(report.target.digest, Registry::digest(7).digest);
     assert_eq!(report.target.platform, "linux/amd64");
     assert_eq!(report.counts[&VulnSeverity::High], 1);
@@ -523,30 +732,58 @@ pub(crate) fn bare_service() -> ImagesService {
 #[tokio::test]
 async fn l_actualisation_periodique_est_due_sans_resultat_puis_a_l_echeance_seulement() {
     let f = fixture(vec![decl("a", "pg", "postgres:16.2")]);
-    f.registry.set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.2".into(), Ok(Registry::digest(1)));
-    f.registry.digests.lock().unwrap().insert("docker.io/library/postgres:16.4".into(), Ok(Registry::digest(2)));
-    assert!(f.service.refresh_due().await.unwrap(), "aucun résultat : due");
+    f.registry
+        .set_tags("docker.io/library/postgres", &[("16.2", 90), ("16.4", 30)]);
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:16.2".into(),
+        Ok(Registry::digest(1)),
+    );
+    f.registry.digests.lock().unwrap().insert(
+        "docker.io/library/postgres:16.4".into(),
+        Ok(Registry::digest(2)),
+    );
+    assert!(
+        f.service.refresh_due().await.unwrap(),
+        "aucun résultat : due"
+    );
     run_all(&f, None).await;
-    assert!(!f.service.refresh_due().await.unwrap(), "résultats frais : pas due");
+    assert!(
+        !f.service.refresh_due().await.unwrap(),
+        "résultats frais : pas due"
+    );
     f.clock.advance(Duration::hours(25));
-    assert!(f.service.refresh_due().await.unwrap(), "résultats plus anciens que la fréquence : due");
+    assert!(
+        f.service.refresh_due().await.unwrap(),
+        "résultats plus anciens que la fréquence : due"
+    );
     // Un échec récent n'est pas réessayé en boucle.
-    f.registry.tags.lock().unwrap().insert("docker.io/library/postgres".into(), Err("HS".into()));
+    f.registry
+        .tags
+        .lock()
+        .unwrap()
+        .insert("docker.io/library/postgres".into(), Err("HS".into()));
     f.service.prepare(None).await.unwrap();
     for scan in f.service.prepare(None).await.unwrap().scans {
         let _ = f.service.scan_target(&scan.target).await;
     }
-    assert!(!f.service.refresh_due().await.unwrap(), "tentative récente, même en échec");
+    assert!(
+        !f.service.refresh_due().await.unwrap(),
+        "tentative récente, même en échec"
+    );
     f.cache.fail_with(Some("redis HS"));
-    assert!(!f.service.refresh_due().await.unwrap(), "cache indisponible : rien à actualiser");
+    assert!(
+        !f.service.refresh_due().await.unwrap(),
+        "cache indisponible : rien à actualiser"
+    );
 }
 
 // --- Assistant de pull request ------------------------------------------------------------------------------------
 
 mod wizard {
     use super::*;
-    use crate::confirmations::{Proposal, ProposedPullRequest, PublishError, PublisherStatus, PullRequestPublisher};
+    use crate::confirmations::{
+        Proposal, ProposedPullRequest, PublishError, PublisherStatus, PullRequestPublisher,
+    };
     use crate::images::wizard::{WizardRequest, WizardSelection};
 
     struct Files(Mutex<HashMap<String, String>>);
@@ -564,11 +801,20 @@ mod wizard {
     #[async_trait]
     impl PullRequestPublisher for Publisher {
         fn status(&self) -> PublisherStatus {
-            PublisherStatus { disponible: true, raison: None, depot: "o/r".into(), base: "main".into() }
+            PublisherStatus {
+                disponible: true,
+                raison: None,
+                depot: "o/r".into(),
+                base: "main".into(),
+            }
         }
         async fn propose(&self, proposal: &Proposal) -> Result<ProposedPullRequest, PublishError> {
             self.proposals.lock().unwrap().push(proposal.clone());
-            Ok(ProposedPullRequest { url: "https://example.test/pr/1".into(), number: 1, branch: proposal.branch.clone() })
+            Ok(ProposedPullRequest {
+                url: "https://example.test/pr/1".into(),
+                number: 1,
+                branch: proposal.branch.clone(),
+            })
         }
     }
 
@@ -580,19 +826,43 @@ mod wizard {
             decl("a", "app", "ghcr.io/o/app:1.2.3"),
             decl("a", "var", "ghcr.io/o/x:${V}"),
         ]);
-        let files = Arc::new(Files(Mutex::new(HashMap::from([("src/a/compose.yaml".to_string(), COMPOSE.to_string())]))));
+        let files = Arc::new(Files(Mutex::new(HashMap::from([(
+            "src/a/compose.yaml".to_string(),
+            COMPOSE.to_string(),
+        )]))));
         let publisher = Arc::new(Publisher::default());
-        f.service = ImagesService::new(f.repo.clone(), f.registry.clone(), f.cache.clone(), f.clock.clone(), ImagesConfig::default())
-            .with_files(files.clone())
-            .with_publisher(publisher.clone());
-        f.registry.set_tags("docker.io/library/postgres", &[("16", 400), ("16.2", 90), ("16.4", 30), ("16.5", 0), ("17", 10)]);
+        f.service = ImagesService::new(
+            f.repo.clone(),
+            f.registry.clone(),
+            f.cache.clone(),
+            f.clock.clone(),
+            ImagesConfig::default(),
+        )
+        .with_files(files.clone())
+        .with_publisher(publisher.clone());
+        f.registry.set_tags(
+            "docker.io/library/postgres",
+            &[
+                ("16", 400),
+                ("16.2", 90),
+                ("16.4", 30),
+                ("16.5", 0),
+                ("17", 10),
+            ],
+        );
         f.registry.set_tags("ghcr.io/o/app", &[("1.2.3", 90)]);
         f.service.prepare(None).await.unwrap();
         (f, publisher, files)
     }
 
     fn request(id: &str, tag: &str, confirm: bool) -> WizardRequest {
-        WizardRequest { selections: vec![WizardSelection { id: id.into(), tag: tag.into(), confirm }] }
+        WizardRequest {
+            selections: vec![WizardSelection {
+                id: id.into(),
+                tag: tag.into(),
+                confirm,
+            }],
+        }
     }
 
     #[tokio::test]
@@ -609,43 +879,88 @@ mod wizard {
     #[tokio::test]
     async fn publie_une_seule_pr_qui_ne_modifie_que_la_ligne_choisie() {
         let (f, publisher, _) = setup().await;
-        let preview = f.service.preview(&request("a/pg", "16.4", false)).await.unwrap();
+        let preview = f
+            .service
+            .preview(&request("a/pg", "16.4", false))
+            .await
+            .unwrap();
         assert!(preview.publishable, "{preview:?}");
-        assert!(preview.files[0].diff.contains("-    image: postgres:16  # base"));
-        assert!(preview.files[0].diff.contains("+    image: postgres:16.4  # base"));
-        let pr = f.service.publish(&request("a/pg", "16.4", false)).await.unwrap();
+        assert!(preview.files[0]
+            .diff
+            .contains("-    image: postgres:16  # base"));
+        assert!(preview.files[0]
+            .diff
+            .contains("+    image: postgres:16.4  # base"));
+        let pr = f
+            .service
+            .publish(&request("a/pg", "16.4", false))
+            .await
+            .unwrap();
         assert_eq!(pr.number, 1);
         let proposals = publisher.proposals.lock().unwrap();
         assert_eq!(proposals.len(), 1);
         assert!(proposals[0].branch.starts_with("images-docker/"));
         assert_eq!(proposals[0].changes.len(), 1);
-        assert_eq!(proposals[0].changes[0].after, COMPOSE.replace("postgres:16  #", "postgres:16.4  #"));
+        assert_eq!(
+            proposals[0].changes[0].after,
+            COMPOSE.replace("postgres:16  #", "postgres:16.4  #")
+        );
     }
 
     #[tokio::test]
     async fn une_version_trop_recente_exige_une_confirmation_explicite() {
         let (f, publisher, _) = setup().await;
-        let preview = f.service.preview(&request("a/pg", "16.5", false)).await.unwrap();
+        let preview = f
+            .service
+            .preview(&request("a/pg", "16.5", false))
+            .await
+            .unwrap();
         assert!(!preview.publishable);
         assert!(preview.selections[0].needs_confirmation.is_some());
-        assert!(f.service.publish(&request("a/pg", "16.5", false)).await.is_err());
+        assert!(f
+            .service
+            .publish(&request("a/pg", "16.5", false))
+            .await
+            .is_err());
         assert!(publisher.proposals.lock().unwrap().is_empty());
-        f.service.publish(&request("a/pg", "16.5", true)).await.unwrap();
+        f.service
+            .publish(&request("a/pg", "16.5", true))
+            .await
+            .unwrap();
         assert_eq!(publisher.proposals.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
     async fn refuse_version_inconnue_variable_et_fichier_modifie() {
         let (f, publisher, files) = setup().await;
-        let unknown = f.service.preview(&request("a/pg", "16.99", false)).await.unwrap();
+        let unknown = f
+            .service
+            .preview(&request("a/pg", "16.99", false))
+            .await
+            .unwrap();
         assert!(!unknown.publishable);
-        let variable = f.service.preview(&request("a/var", "2", false)).await.unwrap();
+        let variable = f
+            .service
+            .preview(&request("a/var", "2", false))
+            .await
+            .unwrap();
         assert!(!variable.publishable);
-        files.0.lock().unwrap().insert("src/a/compose.yaml".into(), COMPOSE.replace("postgres:16", "postgres:15"));
-        let changed = f.service.preview(&request("a/pg", "16.4", false)).await.unwrap();
+        files.0.lock().unwrap().insert(
+            "src/a/compose.yaml".into(),
+            COMPOSE.replace("postgres:16", "postgres:15"),
+        );
+        let changed = f
+            .service
+            .preview(&request("a/pg", "16.4", false))
+            .await
+            .unwrap();
         assert!(!changed.publishable);
         assert!(changed.selections[0].blocking[0].contains("changé"));
-        assert!(f.service.publish(&request("a/pg", "16.4", false)).await.is_err());
+        assert!(f
+            .service
+            .publish(&request("a/pg", "16.4", false))
+            .await
+            .is_err());
         assert!(publisher.proposals.lock().unwrap().is_empty());
     }
 }

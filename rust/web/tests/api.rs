@@ -202,10 +202,18 @@ async fn call_body(
 struct NoRegistry;
 #[async_trait::async_trait]
 impl deployer_application::DockerImageRegistry for NoRegistry {
-    async fn tags(&self, _: &str) -> Result<deployer_domain::docker_images::view::RepositoryTags, String> {
+    async fn tags(
+        &self,
+        _: &str,
+    ) -> Result<deployer_domain::docker_images::view::RepositoryTags, String> {
         Err("registre non joignable dans ce test".into())
     }
-    async fn resolve(&self, _: &str, _: &str, _: &str) -> Result<deployer_domain::docker_images::view::ResolvedImage, String> {
+    async fn resolve(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<deployer_domain::docker_images::view::ResolvedImage, String> {
         Err("registre non joignable dans ce test".into())
     }
 }
@@ -244,7 +252,15 @@ async fn inventaire_images_est_authentifie_et_lit_les_references_declarees() {
     assert_eq!(status, StatusCode::OK, "{entry}");
     assert_eq!(entry["entry"]["id"], id.as_str());
     assert_eq!(
-        call(&app, "GET", "/api/docker-images/entree?id=inconnue/x", Some(&op), false).await.0,
+        call(
+            &app,
+            "GET",
+            "/api/docker-images/entree?id=inconnue/x",
+            Some(&op),
+            false
+        )
+        .await
+        .0,
         StatusCode::NOT_FOUND
     );
 }

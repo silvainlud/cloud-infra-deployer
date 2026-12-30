@@ -115,9 +115,8 @@ fn scan_version(rest: &str) -> Option<(bool, Vec<u64>, &str)> {
             return None;
         }
         parts.push(body[start..index].parse::<u64>().ok()?);
-        let continues = index + 1 < bytes.len()
-            && bytes[index] == b'.'
-            && bytes[index + 1].is_ascii_digit();
+        let continues =
+            index + 1 < bytes.len() && bytes[index] == b'.' && bytes[index + 1].is_ascii_digit();
         if !continues {
             break;
         }
@@ -258,7 +257,10 @@ fn age_eligibility(
 }
 
 /// Clé de classement : précision, puis version numérique, puis forme (`v`) préférée, puis tag le plus court.
-fn rank_key(candidate: &Candidate, prefer_v: bool) -> (usize, [u64; 3], bool, Reverse<(usize, String)>) {
+fn rank_key(
+    candidate: &Candidate,
+    prefer_v: bool,
+) -> (usize, [u64; 3], bool, Reverse<(usize, String)>) {
     (
         candidate.version.precision(),
         candidate.version.padded(),
@@ -428,14 +430,28 @@ mod tests {
         ] {
             let tag = parse_tag(raw).unwrap_or_else(|| panic!("{raw} devrait être reconnu"));
             assert_eq!(tag.parts, parts, "{raw}");
-            assert_eq!((tag.prefix.as_str(), tag.suffix.as_str(), tag.has_v), (prefix, suffix, has_v), "{raw}");
+            assert_eq!(
+                (tag.prefix.as_str(), tag.suffix.as_str(), tag.has_v),
+                (prefix, suffix, has_v),
+                "{raw}"
+            );
             assert_eq!(tag.raw, raw);
         }
     }
 
     #[test]
     fn refuse_les_tags_opaques_ou_a_plus_de_trois_composants() {
-        for raw in ["stable", "latest", "1.2.3.4", "rc1", "1.2.3rc1", "", "v", "1.", "99999999999999999999999"] {
+        for raw in [
+            "stable",
+            "latest",
+            "1.2.3.4",
+            "rc1",
+            "1.2.3rc1",
+            "",
+            "v",
+            "1.",
+            "99999999999999999999999",
+        ] {
             assert!(parse_tag(raw).is_none() || raw == "latest", "{raw}");
         }
         assert!(parse_tag("latest").is_none());
@@ -443,9 +459,15 @@ mod tests {
 
     #[test]
     fn reconnait_latest_et_ses_variantes() {
-        assert!(matches!(classify_tag("latest"), DeclaredTag::Latest(l) if l.prefix.is_empty() && l.suffix.is_empty()));
-        assert!(matches!(classify_tag("alpine-latest"), DeclaredTag::Latest(l) if l.prefix == "alpine-" && l.suffix.is_empty()));
-        assert!(matches!(classify_tag("latest-amd64"), DeclaredTag::Latest(l) if l.suffix == "-amd64" && l.prefix.is_empty()));
+        assert!(
+            matches!(classify_tag("latest"), DeclaredTag::Latest(l) if l.prefix.is_empty() && l.suffix.is_empty())
+        );
+        assert!(
+            matches!(classify_tag("alpine-latest"), DeclaredTag::Latest(l) if l.prefix == "alpine-" && l.suffix.is_empty())
+        );
+        assert!(
+            matches!(classify_tag("latest-amd64"), DeclaredTag::Latest(l) if l.suffix == "-amd64" && l.prefix.is_empty())
+        );
         assert_eq!(classify_tag("stable"), DeclaredTag::Opaque);
         assert_eq!(classify_tag("notlatest"), DeclaredTag::Opaque);
     }
@@ -468,17 +490,29 @@ mod tests {
             &tags(&["alpine-1.3.4", "slim-1.9.9", "1.8.0", "alpine-1.2"]),
         );
         assert_eq!(result.suggested.unwrap().tag, "alpine-1.3.4");
-        let other = select("alpine-v1.2", DockerImageUpdatePolicy::Major, &tags(&["slim-1.9.9", "1.8.0"]));
+        let other = select(
+            "alpine-v1.2",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["slim-1.9.9", "1.8.0"]),
+        );
         assert_eq!(other.status, SelectionStatus::NotComparable);
         assert!(!other.variant_found);
     }
 
     #[test]
     fn prefere_la_precision_puis_la_version_sans_regression() {
-        let result = select("16.1", DockerImageUpdatePolicy::Major, &tags(&["16.2.9", "16.3", "16.1"]));
+        let result = select(
+            "16.1",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["16.2.9", "16.3", "16.1"]),
+        );
         assert_eq!(result.suggested.unwrap().tag, "16.2.9");
         // Pas de régression : une version plus ancienne n'est jamais proposée.
-        let none = select("16.3.1", DockerImageUpdatePolicy::Major, &tags(&["16.2.9", "16.3.1"]));
+        let none = select(
+            "16.3.1",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["16.2.9", "16.3.1"]),
+        );
         assert_eq!(none.status, SelectionStatus::UpToDate);
         assert!(none.suggested.is_none() && none.best_overall.is_none());
     }
@@ -491,11 +525,23 @@ mod tests {
         let best = result.best_overall.unwrap();
         assert_eq!(best.tag, "17.1.0");
         assert_eq!(best.eligibility, Eligibility::PolicyBlocked);
-        let patch = select("16.2.1", DockerImageUpdatePolicy::Patch, &tags(&["16.2.1", "16.2.5", "16.3.0"]));
+        let patch = select(
+            "16.2.1",
+            DockerImageUpdatePolicy::Patch,
+            &tags(&["16.2.1", "16.2.5", "16.3.0"]),
+        );
         assert_eq!(patch.suggested.unwrap().tag, "16.2.5");
-        let blocked = select("16.4.1", DockerImageUpdatePolicy::Minor, &tags(&["16.4.1", "17.0.0"]));
+        let blocked = select(
+            "16.4.1",
+            DockerImageUpdatePolicy::Minor,
+            &tags(&["16.4.1", "17.0.0"]),
+        );
         assert_eq!(blocked.status, SelectionStatus::PolicyBlocked);
-        let none = select("16.4.1", DockerImageUpdatePolicy::None, &tags(&["16.4.1", "16.5.0"]));
+        let none = select(
+            "16.4.1",
+            DockerImageUpdatePolicy::None,
+            &tags(&["16.4.1", "16.5.0"]),
+        );
         assert!(none.suggested.is_none());
     }
 
@@ -562,24 +608,70 @@ mod tests {
     #[test]
     fn prefere_la_forme_avec_ou_sans_v_de_la_declaration() {
         let registry = tags(&["v1.3.4", "1.3.4", "v1.0"]);
-        assert_eq!(select("v1.2", DockerImageUpdatePolicy::Major, &registry).suggested.unwrap().tag, "v1.3.4");
-        assert_eq!(select("1.2", DockerImageUpdatePolicy::Major, &registry).suggested.unwrap().tag, "1.3.4");
+        assert_eq!(
+            select("v1.2", DockerImageUpdatePolicy::Major, &registry)
+                .suggested
+                .unwrap()
+                .tag,
+            "v1.3.4"
+        );
+        assert_eq!(
+            select("1.2", DockerImageUpdatePolicy::Major, &registry)
+                .suggested
+                .unwrap()
+                .tag,
+            "1.3.4"
+        );
         // Pour `latest`, la forme sans v est préférée.
-        assert_eq!(select("latest", DockerImageUpdatePolicy::Major, &registry).suggested.unwrap().tag, "1.3.4");
+        assert_eq!(
+            select("latest", DockerImageUpdatePolicy::Major, &registry)
+                .suggested
+                .unwrap()
+                .tag,
+            "1.3.4"
+        );
         // Une forme non préférée reste proposable si elle est la seule.
-        assert_eq!(select("latest", DockerImageUpdatePolicy::Major, &tags(&["v1.3.4"])).suggested.unwrap().tag, "v1.3.4");
-        assert_eq!(select("1.2", DockerImageUpdatePolicy::Major, &tags(&["v1.3.4"])).suggested.unwrap().tag, "v1.3.4");
+        assert_eq!(
+            select("latest", DockerImageUpdatePolicy::Major, &tags(&["v1.3.4"]))
+                .suggested
+                .unwrap()
+                .tag,
+            "v1.3.4"
+        );
+        assert_eq!(
+            select("1.2", DockerImageUpdatePolicy::Major, &tags(&["v1.3.4"]))
+                .suggested
+                .unwrap()
+                .tag,
+            "v1.3.4"
+        );
     }
 
     #[test]
     fn avertit_d_une_precision_possible_seulement_si_un_tag_prolonge_la_declaration() {
-        let with = select("1.2", DockerImageUpdatePolicy::Major, &tags(&["1.2", "1.2.7", "1.3.4"]));
+        let with = select(
+            "1.2",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["1.2", "1.2.7", "1.3.4"]),
+        );
         assert_eq!(with.more_precise.unwrap().tag, "1.2.7");
-        let without = select("1.2", DockerImageUpdatePolicy::Major, &tags(&["1.2", "1.3.4"]));
+        let without = select(
+            "1.2",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["1.2", "1.3.4"]),
+        );
         assert!(without.more_precise.is_none());
-        let major = select("1", DockerImageUpdatePolicy::Major, &tags(&["1", "1.2", "1.2.7", "2.0.0"]));
+        let major = select(
+            "1",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["1", "1.2", "1.2.7", "2.0.0"]),
+        );
         assert_eq!(major.more_precise.unwrap().tag, "1.2.7");
-        let full = select("1.2.3", DockerImageUpdatePolicy::Major, &tags(&["1.2.3", "1.2.4"]));
+        let full = select(
+            "1.2.3",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["1.2.3", "1.2.4"]),
+        );
         assert!(full.more_precise.is_none());
     }
 
@@ -598,11 +690,39 @@ mod tests {
 
     #[test]
     fn latest_conserve_la_variante_et_signale_la_politique_non_verifiable() {
-        let registry = tags(&["1.4.0", "alpine-1.4.0", "alpine-1.5.2", "1.5.0-amd64", "1.3.0-amd64"]);
-        assert_eq!(select("latest", DockerImageUpdatePolicy::Major, &registry).suggested.unwrap().tag, "1.4.0");
-        assert_eq!(select("alpine-latest", DockerImageUpdatePolicy::Major, &registry).suggested.unwrap().tag, "alpine-1.5.2");
-        assert_eq!(select("latest-amd64", DockerImageUpdatePolicy::Major, &registry).suggested.unwrap().tag, "1.5.0-amd64");
-        let postgres = select("latest", DockerImageUpdatePolicy::Minor, &tags(&["16.4", "17.2"]));
+        let registry = tags(&[
+            "1.4.0",
+            "alpine-1.4.0",
+            "alpine-1.5.2",
+            "1.5.0-amd64",
+            "1.3.0-amd64",
+        ]);
+        assert_eq!(
+            select("latest", DockerImageUpdatePolicy::Major, &registry)
+                .suggested
+                .unwrap()
+                .tag,
+            "1.4.0"
+        );
+        assert_eq!(
+            select("alpine-latest", DockerImageUpdatePolicy::Major, &registry)
+                .suggested
+                .unwrap()
+                .tag,
+            "alpine-1.5.2"
+        );
+        assert_eq!(
+            select("latest-amd64", DockerImageUpdatePolicy::Major, &registry)
+                .suggested
+                .unwrap()
+                .tag,
+            "1.5.0-amd64"
+        );
+        let postgres = select(
+            "latest",
+            DockerImageUpdatePolicy::Minor,
+            &tags(&["16.4", "17.2"]),
+        );
         assert!(postgres.policy_unverifiable);
         assert_eq!(postgres.suggested.unwrap().tag, "17.2");
         assert!(!select("latest", DockerImageUpdatePolicy::Major, &registry).policy_unverifiable);
@@ -616,7 +736,11 @@ mod tests {
 
     #[test]
     fn departage_deterministe_des_zeros_initiaux() {
-        let result = select("1.0.0", DockerImageUpdatePolicy::Major, &tags(&["1.02.0", "1.2.0"]));
+        let result = select(
+            "1.0.0",
+            DockerImageUpdatePolicy::Major,
+            &tags(&["1.02.0", "1.2.0"]),
+        );
         assert_eq!(result.suggested.unwrap().tag, "1.2.0");
     }
 }

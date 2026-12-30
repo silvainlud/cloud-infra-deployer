@@ -16,6 +16,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_adapters::{CoolifyEnvs, HttpDockerImageRegistry, HttpTrivyWorker, RedisImageCache};
 use deployer_application::deploy::DeploymentService;
+use deployer_application::images::WizardRequest;
 use deployer_application::images::{
     parse_scan_concurrency, ChildRunsHandle, ImageCache, ImageVariables, ImagesAnalysePipeline,
     ImagesConfig, ImagesScanPipeline, ImagesService, ManagedApplication, MemoryImageCache,
@@ -23,7 +24,6 @@ use deployer_application::images::{
 };
 use deployer_application::{InfraRepo, PipelineRegistry, RunService, SystemClock};
 use deployer_domain::docker_images::duration::refresh_interval;
-use deployer_application::images::WizardRequest;
 use deployer_domain::{Action, Trigger};
 use serde::Deserialize;
 use serde_json::json;
@@ -45,7 +45,10 @@ struct WebImageVariables {
 
 #[async_trait]
 impl ImageVariables for WebImageVariables {
-    async fn managed_applications(&self, variable: &str) -> Result<Vec<ManagedApplication>, String> {
+    async fn managed_applications(
+        &self,
+        variable: &str,
+    ) -> Result<Vec<ManagedApplication>, String> {
         Ok(self
             .deployments
             .get()
@@ -87,16 +90,25 @@ pub struct Built {
     pub deployments: DeploymentsHandle,
 }
 
+/// Lecture d'une variable d'environnement, partageable entre les adaptateurs.
+type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
 pub fn build(
     env: &(dyn Fn(&str) -> Option<String> + Send + Sync),
-    env_arc: Arc<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    env_arc: EnvFn,
     repo: Arc<dyn InfraRepo>,
     infra_dir: &std::path::Path,
 ) -> Result<Built, String> {
     let interval = refresh_interval(env("DEPLOYER_DOCKER_IMAGES_INTERVAL").as_deref())?;
-    let concurrency = parse_scan_concurrency(env("DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY").as_deref())?;
+    let concurrency =
+        parse_scan_concurrency(env("DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY").as_deref())?;
     let platform = env("DEPLOYER_DOCKER_IMAGES_PLATFORM").unwrap_or_else(|| "linux/amd64".into());
-    if platform.split('/').count() < 2 || platform.split('/').count() > 3 || !platform.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_')) {
+    if platform.split('/').count() < 2
+        || platform.split('/').count() > 3
+        || !platform
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_'))
+    {
         return Err(format!("DEPLOYER_DOCKER_IMAGES_PLATFORM invalide : os/arch[/variante] attendu, reçu {platform:?}"));
     }
     let cache: Arc<dyn ImageCache> = match env("DEPLOYER_REDIS_URL") {
@@ -164,9 +176,16 @@ pub fn register(pipelines: PipelineRegistry, runtime: &ImagesRuntime) -> Pipelin
 /// Relie les pipelines au répartiteur puis lance l'actualisation périodique : au démarrage puis quand elle est due, sans jamais
 /// rejouer en boucle un échec récent. Une exécution déjà en cours n'est pas doublée (clé d'exclusion de la pipeline).
 pub fn start(runtime: &ImagesRuntime, runs: Arc<RunService>) {
-    runtime.children.set(Arc::new(RunServiceChildren(runs.clone())));
+    runtime
+        .children
+        .set(Arc::new(RunServiceChildren(runs.clone())));
     let service = runtime.service.clone();
-    let check = Duration::from_secs(300).min(runtime.interval.to_std().unwrap_or(Duration::from_secs(300)));
+    let check = Duration::from_secs(300).min(
+        runtime
+            .interval
+            .to_std()
+            .unwrap_or(Duration::from_secs(300)),
+    );
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(10)).await;
         loop {
@@ -176,7 +195,10 @@ pub fn start(runtime: &ImagesRuntime, runs: Arc<RunService>) {
                         kind: "schedule".into(),
                         actor: "images-docker".into(),
                     };
-                    if let Err(error) = runs.submit(PIPELINE_ANALYSE, trigger, serde_json::Value::Null).await {
+                    if let Err(error) = runs
+                        .submit(PIPELINE_ANALYSE, trigger, serde_json::Value::Null)
+                        .await
+                    {
                         tracing::debug!(erreur = %error, "analyse périodique des images non lancée");
                     }
                 }
@@ -208,8 +230,14 @@ fn service(st: &Shared) -> Result<Arc<ImagesService>, ApiError> {
 }
 
 /// Inventaire instantané : aucun appel réseau, uniquement le dépôt et le cache. L'interface le relit tant qu'un traitement est en cours.
-async fn inventory(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(json!(service(&st)?.view().await.map_err(ApiError::from)?)))
+async fn inventory(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    Ok(Json(json!(service(&st)?
+        .view()
+        .await
+        .map_err(ApiError::from)?)))
 }
 
 #[derive(Deserialize)]
@@ -236,7 +264,10 @@ async fn entry(
     })))
 }
 
-async fn wizard_entries(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
+async fn wizard_entries(
+    State(st): State<Shared>,
+    _a: Authed,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let service = service(&st)?;
     let entries = service.wizard_entries().await.map_err(ApiError::from)?;
     Ok(Json(json!({ "entries": entries })))
@@ -265,7 +296,10 @@ async fn wizard_preview(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
     require_operator(&s)?;
-    Ok(Json(json!(service(&st)?.preview(&body).await.map_err(ApiError::from)?)))
+    Ok(Json(json!(service(&st)?
+        .preview(&body)
+        .await
+        .map_err(ApiError::from)?)))
 }
 
 async fn wizard_publish(

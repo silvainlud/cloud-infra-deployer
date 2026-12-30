@@ -102,7 +102,10 @@ fn split_tag(segment: &str) -> Option<(String, String)> {
         }
     }
     let index = separator?;
-    Some((segment[..index].to_string(), segment[index + 1..].to_string()))
+    Some((
+        segment[..index].to_string(),
+        segment[index + 1..].to_string(),
+    ))
 }
 
 /// Variable gouvernant tout le tag : `${NOM}`, `${NOM:-défaut}`, `${NOM-défaut}` ou `$NOM`. Autre forme : `None`.
@@ -112,7 +115,10 @@ pub fn tag_variable(expression: &str) -> Option<(String, Option<String>)> {
             && !name.starts_with(|c: char| c.is_ascii_digit())
             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     };
-    if let Some(inner) = expression.strip_prefix("${").and_then(|e| e.strip_suffix('}')) {
+    if let Some(inner) = expression
+        .strip_prefix("${")
+        .and_then(|e| e.strip_suffix('}'))
+    {
         let end = inner
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .unwrap_or(inner.len());
@@ -122,14 +128,15 @@ pub fn tag_variable(expression: &str) -> Option<(String, Option<String>)> {
         }
         let default = if modifier.is_empty() {
             None
-        } else if let Some(d) = modifier.strip_prefix(":-").or_else(|| modifier.strip_prefix('-')) {
+        } else {
+            // `:?`, `:+` et autres : non gérés
+            let d = modifier
+                .strip_prefix(":-")
+                .or_else(|| modifier.strip_prefix('-'))?;
             if d.contains('$') {
                 return None;
             }
             Some(d.to_string())
-        } else {
-            // `:?`, `:+` et autres : non gérés
-            return None;
         };
         return Some((name.to_string(), default));
     }
@@ -144,7 +151,10 @@ mod tests {
     #[test]
     fn decompose_les_references_usuelles() {
         let p = parse_reference("postgres:16.2");
-        assert_eq!((p.repository.as_str(), p.tag.as_deref()), ("docker.io/library/postgres", Some("16.2")));
+        assert_eq!(
+            (p.repository.as_str(), p.tag.as_deref()),
+            ("docker.io/library/postgres", Some("16.2"))
+        );
         let p = parse_reference("ghcr.io/immich-app/immich-server:v1.106.6");
         assert_eq!(p.repository, "ghcr.io/immich-app/immich-server");
         assert_eq!(p.tag.as_deref(), Some("v1.106.6"));
@@ -175,10 +185,23 @@ mod tests {
     #[test]
     fn lit_les_variables_de_tag() {
         assert_eq!(tag_variable("${TAG}"), Some(("TAG".into(), None)));
-        assert_eq!(tag_variable("${TAG:-1.2}"), Some(("TAG".into(), Some("1.2".into()))));
-        assert_eq!(tag_variable("${TAG-1.2}"), Some(("TAG".into(), Some("1.2".into()))));
+        assert_eq!(
+            tag_variable("${TAG:-1.2}"),
+            Some(("TAG".into(), Some("1.2".into())))
+        );
+        assert_eq!(
+            tag_variable("${TAG-1.2}"),
+            Some(("TAG".into(), Some("1.2".into())))
+        );
         assert_eq!(tag_variable("$TAG"), Some(("TAG".into(), None)));
-        for bad in ["v${TAG}", "${TAG:?erreur}", "${1X}", "${}", "${TAG:-${OTHER}}", "$"] {
+        for bad in [
+            "v${TAG}",
+            "${TAG:?erreur}",
+            "${1X}",
+            "${}",
+            "${TAG:-${OTHER}}",
+            "$",
+        ] {
             assert_eq!(tag_variable(bad), None, "{bad}");
         }
     }
