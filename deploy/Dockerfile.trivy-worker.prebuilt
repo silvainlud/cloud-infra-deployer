@@ -5,5 +5,7 @@ ARG TRIVY_VERSION=0.77.0
 FROM ghcr.io/aquasecurity/trivy:${TRIVY_VERSION}
 COPY trivy-worker /usr/local/bin/trivy-worker
 ENV TRIVY_CACHE_DIR=/var/cache/trivy TRIVY_BIN=/usr/local/bin/trivy TRIVY_WORKER_LISTEN=0.0.0.0:8090
+# Le dossier doit appartenir à l'utilisateur non-root : un volume nommé neuf en hérite (sinon « mkdir /var/cache/trivy/db: permission denied »).
+RUN mkdir -p /var/cache/trivy && chown -R 65532:65532 /var/cache/trivy
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/trivy-worker"]
