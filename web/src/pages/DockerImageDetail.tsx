@@ -1,10 +1,11 @@
 import { AlertTriangle, ArrowRight, FolderGit2, GitCommitHorizontal, History, RefreshCw, ShieldAlert, ShieldCheck, Tag } from "lucide-react";
+import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { useFilAriane } from "../components/FilAriane";
 import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
-import type { DockerImageDetail as Detail, ScanSlot } from "../types";
+import type { DockerImageDetail as Detail, ScanSlot, VulnSeverity } from "../types";
 import { ageFr, dateFr, EtatBadge, GRAVITE, GRAVITE_LABEL, ImageLogo, POLITIQUE, SOURCE_AGE, StatutImage } from "./dockerImagesShared";
 
 function Bloc({ titre, icon: Icon, children, testId }: { titre: string; icon: typeof Tag; children: React.ReactNode; testId?: string }) {
@@ -28,37 +29,85 @@ function Tuile({ titre, children, pied }: { titre: string; children: React.React
 
 const tag = "badge badge-lg h-auto min-h-6 max-w-full whitespace-normal break-all py-1 font-mono text-xs";
 
+const TON: Record<VulnSeverity, { barre: string; point: string; bord: string }> = {
+  critical: { barre: "bg-error", point: "bg-error", bord: "border-l-error" },
+  high: { barre: "bg-error/60", point: "bg-error/60", bord: "border-l-error/60" },
+  medium: { barre: "bg-warning", point: "bg-warning", bord: "border-l-warning" },
+  low: { barre: "bg-info", point: "bg-info", bord: "border-l-info" },
+  unknown: { barre: "bg-base-300", point: "bg-base-300", bord: "border-l-base-300" },
+};
+
+function Puce({ children }: { children: React.ReactNode }) {
+  return <span className="inline-flex items-center gap-1 rounded-full bg-base-200 px-2 py-0.5 text-xs text-base-content/70">{children}</span>;
+}
+
 function Analyse({ slot, titre }: { slot: ScanSlot; titre: string }) {
+  const [seulementCorrigees, setSeulementCorrigees] = useState(false);
   const report = slot.report.result;
+  const toutes = report?.vulnerabilities ?? [];
+  const visibles = seulementCorrigees ? toutes.filter((v) => v.fixed_version) : toutes;
+  const total = toutes.length;
+  const corrigeables = toutes.filter((v) => v.fixed_version).length;
   return (
-    <div className="space-y-1.5" data-testid="analyse">
-      <div className="flex flex-wrap items-center gap-2"><span className="font-medium text-sm">{titre}</span><code className="text-xs">{slot.reference}</code><EtatBadge state={slot.report.state} /></div>
-      {!slot.enabled && <div className="text-xs text-base-content/60">Analyse désactivée pour cette image.</div>}
-      {slot.unavailable_reason && <div className="text-xs text-base-content/60">{slot.unavailable_reason}</div>}
-      {slot.image && <div className="text-xs text-base-content/60 font-mono break-all">{slot.image.platform} · {slot.image.digest}</div>}
-      {slot.identification.error && <div className="text-xs text-error">Identification : {slot.identification.error.message}</div>}
-      {slot.report.error && <div className="text-xs text-error">Analyse : {slot.report.error.message}</div>}
+    <div className="space-y-3" data-testid="analyse">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold">{titre}</span>
+        <code className="text-xs text-base-content/70 break-all">{slot.reference}</code>
+        <EtatBadge state={slot.report.state} />
+      </div>
+      {!slot.enabled && <div className="text-sm text-base-content/60">Analyse désactivée pour cette image.</div>}
+      {slot.unavailable_reason && <div role="alert" className="alert text-sm py-2"><AlertTriangle size={15} />{slot.unavailable_reason}</div>}
+      {slot.identification.error && <div role="alert" className="alert alert-error text-sm py-2">Identification : {slot.identification.error.message}</div>}
+      {slot.report.error && <div role="alert" className="alert alert-error text-sm py-2">Analyse : {slot.report.error.message}</div>}
+      {slot.image && <div className="flex flex-wrap gap-1.5"><Puce>{slot.image.platform}</Puce><Puce><span className="font-mono">{slot.image.digest.slice(0, 19)}…</span></Puce></div>}
       {report && (
         <>
-          <div className="text-xs text-base-content/60">Méthode {report.method === "sbom" ? "SBOM" : "image"} · {dateFr(report.scanned_at)}{report.db_version && ` · base Trivy ${report.db_version}`}</div>
-          {report.fallback_reason && <div className="text-xs text-warning">Repli sur l'image : {report.fallback_reason}</div>}
+          <div className="flex flex-wrap gap-1.5">
+            <Puce>Méthode {report.method === "sbom" ? "SBOM" : "image"}</Puce>
+            <Puce>{dateFr(report.scanned_at)}</Puce>
+            {report.db_version && <Puce>base Trivy v{report.db_version}</Puce>}
+          </div>
+          {report.fallback_reason && <div role="alert" className="alert alert-warning text-xs py-2">Repli sur l'image : {report.fallback_reason}</div>}
           {report.warnings.map((w) => <div key={w} className="text-xs text-warning">{w}</div>)}
-          {report.vulnerabilities.length === 0
-            ? <div className="text-xs text-success inline-flex items-center gap-1"><ShieldCheck size={13} /> Aucune vulnérabilité connue</div>
-            : GRAVITE.map((g) => {
-              const items = report.vulnerabilities.filter((v) => v.severity === g);
-              return items.length ? (
-                <details key={g} open={g === "critical" || g === "high"} className="rounded border border-base-300 px-2 py-1">
-                  <summary className="cursor-pointer text-sm">{items.length} {GRAVITE_LABEL[g]}{items.length > 1 ? "s" : ""}</summary>
-                  <ul className="mt-1 space-y-0.5">
-                    {items.slice(0, 50).map((v) => (
-                      <li key={v.id + v.package} className="text-xs"><span className="font-mono">{v.url ? <a className="link" href={v.url} target="_blank" rel="noreferrer">{v.id}</a> : v.id}</span> · {v.package} {v.installed_version}{v.fixed_version ? ` → corrigé en ${v.fixed_version}` : " (pas de correctif)"}</li>
-                    ))}
-                    {items.length > 50 && <li className="text-xs text-base-content/60">… et {items.length - 50} autres</li>}
-                  </ul>
-                </details>
-              ) : null;
-            })}
+          {total === 0 ? (
+            <div className="flex items-center gap-3 rounded-box bg-success/10 px-4 py-3 text-success"><ShieldCheck size={22} /><div><div className="font-semibold">Aucune vulnérabilité connue</div><div className="text-xs opacity-80">au moment de l'analyse</div></div></div>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-base-200" role="img" aria-label="Répartition par gravité">
+                  {GRAVITE.map((g) => { const n = toutes.filter((v) => v.severity === g).length; return n ? <div key={g} className={TON[g].barre} style={{ width: `${(n / total) * 100}%` }} title={`${n} ${GRAVITE_LABEL[g]}`} /> : null; })}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                  {GRAVITE.map((g) => { const n = toutes.filter((v) => v.severity === g).length; return n ? <span key={g} className="inline-flex items-center gap-1.5"><span className={`size-2.5 rounded-full ${TON[g].point}`} /><b>{n}</b> {GRAVITE_LABEL[g]}{n > 1 ? "s" : ""}</span> : null; })}
+                  <span className="ml-auto text-xs text-base-content/60">{corrigeables} sur {total} avec un correctif</span>
+                </div>
+              </div>
+              <label className="label cursor-pointer justify-start gap-2 py-0 w-fit"><input type="checkbox" className="toggle toggle-xs" checked={seulementCorrigees} onChange={(ev) => setSeulementCorrigees(ev.target.checked)} /><span className="text-xs">Seulement celles avec un correctif</span></label>
+              <div className="space-y-2">
+                {GRAVITE.map((g) => {
+                  const items = visibles.filter((v) => v.severity === g);
+                  return items.length ? (
+                    <details key={g} open={g === "critical" || g === "high"} className="group rounded-box border border-base-300 overflow-hidden">
+                      <summary className="flex cursor-pointer items-center gap-2 bg-base-200/50 px-3 py-2 text-sm font-medium"><span className={`size-2.5 rounded-full ${TON[g].point}`} />{items.length} {GRAVITE_LABEL[g]}{items.length > 1 ? "s" : ""}</summary>
+                      <ul className="divide-y divide-base-300">
+                        {items.slice(0, 50).map((v) => (
+                          <li key={v.id + v.package} className={`border-l-4 ${TON[g].bord} px-3 py-2 space-y-0.5`}>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              {v.url ? <a className="link font-mono text-sm font-medium" href={v.url} target="_blank" rel="noreferrer">{v.id}</a> : <span className="font-mono text-sm font-medium">{v.id}</span>}
+                              <span className="text-sm">{v.package} <span className="font-mono text-xs text-base-content/60">{v.installed_version}</span></span>
+                              <span className="ml-auto">{v.fixed_version ? <span className="badge badge-success badge-outline badge-sm font-mono">corrigé en {v.fixed_version}</span> : <span className="badge badge-ghost badge-sm">pas de correctif</span>}</span>
+                            </div>
+                            {v.title && <div className="text-xs text-base-content/65 line-clamp-2">{v.title}</div>}
+                          </li>
+                        ))}
+                        {items.length > 50 && <li className="px-3 py-2 text-xs text-base-content/60">… et {items.length - 50} autres</li>}
+                      </ul>
+                    </details>
+                  ) : null;
+                })}
+              </div>
+            </>
+          )}
         </>
       )}
     </div>
