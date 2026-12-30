@@ -79,6 +79,8 @@ le code HTTP historique, et le rapport un constat d'erreur. Le front suit `POST 
 
 Une pipeline de lecture (`Pipeline::open_to_viewers`) est ouverte au rôle lecteur, n'écrit rien et peut tourner en plusieurs exemplaires (`parallel_key`). Chaque lecture laisse une ligne dans les tâches : les historiques l'écartent avec `exclure=applications-lecture,sauvegardes-lecture`. La recherche parcourt en mémoire les 10 000 exécutions les plus récentes (rétention de 90 jours).
 
+**Tâches parentes et enfants.** Une tâche lancée par une autre (l'analyse des images lance un scan par image) porte `parent_id` (colonne `runs.parent_id`, migration 15, posée par `RunService::submit_child`). `GET /api/tasks` masque les tâches enfants par défaut ; `enfants=oui` les inclut, un filtre `pipeline` aussi, et `parent=<id>` liste les enfants d'une tâche. L'interface les montre dans le flow du parent (sous-flux « Tâches enfants »), dans sa synthèse (liste) et, côté enfant, par un lien vers le parent dans l'en-tête.
+
 Le contrat complet (création, lecture, résultat, entrées de chaque pipeline, exemples) est dans `rust/web/src/openapi.json`, servi sur `/api/openapi.json` et
 `/api/docs`.
 

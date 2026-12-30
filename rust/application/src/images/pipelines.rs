@@ -45,7 +45,12 @@ pub fn parse_scan_concurrency(raw: Option<&str>) -> Result<usize, String> {
 /// Lancement et suivi des pipelines enfants (le répartiteur réel, ou une doublure de test).
 #[async_trait]
 pub trait ChildRuns: Send + Sync {
-    async fn submit(&self, pipeline: &str, params: Value) -> Result<String, TaskError>;
+    async fn submit(
+        &self,
+        parent: &str,
+        pipeline: &str,
+        params: Value,
+    ) -> Result<String, TaskError>;
     /// Attend la fin de la tâche et renvoie son statut et son résumé.
     async fn wait(&self, id: &str) -> Result<(RunStatus, String), AppError>;
 }
@@ -54,9 +59,15 @@ pub struct RunServiceChildren(pub Arc<RunService>);
 
 #[async_trait]
 impl ChildRuns for RunServiceChildren {
-    async fn submit(&self, pipeline: &str, params: Value) -> Result<String, TaskError> {
+    async fn submit(
+        &self,
+        parent: &str,
+        pipeline: &str,
+        params: Value,
+    ) -> Result<String, TaskError> {
         self.0
-            .submit(
+            .submit_child(
+                parent,
                 pipeline,
                 Trigger {
                     kind: "schedule".into(),
@@ -360,7 +371,7 @@ async fn run_children(
                 "plateforme": scan.target.platform,
                 "parent": parent,
             });
-            let outcome = match children.submit(PIPELINE_SCAN, params).await {
+            let outcome = match children.submit(&parent, PIPELINE_SCAN, params).await {
                 Ok(id) => match children.wait(&id).await {
                     Ok((RunStatus::Succeeded, _)) => ChildOutcome {
                         scan,
@@ -517,7 +528,12 @@ mod tests {
 
     #[async_trait]
     impl ChildRuns for FakeChildren {
-        async fn submit(&self, pipeline: &str, params: Value) -> Result<String, TaskError> {
+        async fn submit(
+            &self,
+            _parent: &str,
+            pipeline: &str,
+            params: Value,
+        ) -> Result<String, TaskError> {
             assert_eq!(pipeline, PIPELINE_SCAN);
             let digest = params["digest"].as_str().unwrap().to_string();
             if self.busy_digest.lock().unwrap().as_deref() == Some(digest.as_str()) {

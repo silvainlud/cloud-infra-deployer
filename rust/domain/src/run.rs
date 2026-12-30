@@ -131,6 +131,9 @@ pub struct Run {
     /// Point de reprise : présent tant que la tâche attend d'être reprise après un redémarrage voulu du service.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,
+    /// Tâche parente quand celle-ci est une tâche enfant (lancée par une autre tâche) ; `None` pour une tâche racine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 impl Run {
@@ -146,7 +149,13 @@ impl Run {
             report: None,
             params: serde_json::Value::Null,
             resume: None,
+            parent_id: None,
         }
+    }
+
+    pub fn with_parent(mut self, parent_id: Option<String>) -> Self {
+        self.parent_id = parent_id;
+        self
     }
 
     pub fn with_params(mut self, params: serde_json::Value) -> Self {

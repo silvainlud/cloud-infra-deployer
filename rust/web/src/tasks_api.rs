@@ -338,6 +338,10 @@ struct ListQuery {
     /// Origine : `manual`, `github`, `webhook`…
     origine: Option<String>,
     acteur: Option<String>,
+    /// Tâches enfants de la tâche indiquée (son identifiant).
+    parent: Option<String>,
+    /// `oui` : inclut les tâches enfants dans la liste (masquées par défaut, sauf filtre explicite par type de tâche).
+    enfants: Option<String>,
     /// Recherche texte (sans casse) : identifiant, type, auteur, ressource, résumé.
     q: Option<String>,
     /// Début de la tâche, RFC 3339 : `depuis` inclus, `avant` exclu.
@@ -429,6 +433,9 @@ impl ListQuery {
                 resource: non_empty(&self.ressource),
                 origin: non_empty(&self.origine),
                 actor: non_empty(&self.acteur),
+                parent: non_empty(&self.parent),
+                include_children: self.enfants.as_deref() == Some("oui")
+                    || !csv(&self.pipeline).is_empty(),
                 text: non_empty(&self.q),
                 since: instant("depuis", &self.depuis)?,
                 until: instant("avant", &self.avant)?,
@@ -455,7 +462,7 @@ async fn list(
         .iter()
         .map(|r| {
             let mut v = json!({"id": r.id, "pipeline": r.pipeline, "trigger": r.trigger, "status": r.status, "started_at": r.started_at,
-                   "finished_at": r.finished_at, "summary": r.report.as_ref().map(|x| x.summary.clone()), "params": r.params});
+                   "finished_at": r.finished_at, "parent_id": r.parent_id, "summary": r.report.as_ref().map(|x| x.summary.clone()), "params": r.params});
             if with_result {
                 v["resultat"] = r.report.as_ref().map_or(Value::Null, |x| x.result.clone());
             }

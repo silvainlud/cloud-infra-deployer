@@ -2,6 +2,7 @@ import { Handle, type Edge, type Node, type NodeProps, Position } from "@xyflow/
 import { CircleAlert, CircleCheck, Loader2, TriangleAlert } from "lucide-react";
 import { layoutDag } from "./layout";
 import type { LiveStatus, StepView } from "./liveSteps";
+import type { RunSummary } from "../types";
 
 export const STEP_TONE: Record<LiveStatus, { label: string; border: string; text: string; bg: string; stroke: string }> = {
   ok: { label: "réussi", border: "border-success/60", text: "text-success", bg: "bg-success/10", stroke: "var(--color-success)" },
@@ -45,7 +46,28 @@ function GroupNode({ data }: NodeProps) {
     </div>
   );
 }
-export const stepNodeTypes = { step: StepNode, group: GroupNode };
+
+const KID_H = 52, KID_MAX = 12;
+const kidStatus = (s: RunSummary["status"]): LiveStatus => (s === "running" ? "running" : s === "succeeded" ? "ok" : "failed");
+/** Identifiant de nœud d'une tâche enfant (`enfant:<id>`) : un clic ouvre la tâche. */
+export const KID_PREFIX = "enfant:";
+
+function KidNode({ data }: NodeProps) {
+  const c = (data as { child: RunSummary }).child;
+  const st = kidStatus(c.status);
+  const t = STEP_TONE[st];
+  return (
+    <div data-testid="noeud-enfant" data-status={st} className={`h-full w-full cursor-pointer rounded-lg border-2 px-3 py-1.5 shadow-sm bg-base-100 ${t.border} ${st === "running" ? "ui-etape-vive" : ""}`}>
+      <Handle type="target" position={Position.Top} style={{ opacity: 0 }} isConnectable={false} />
+      <div className="flex items-center gap-2"><StatusIcon s={st} size={14} /><span className="font-medium text-xs truncate" title={c.id}>{c.pipeline}</span></div>
+      <div className="text-[11px] text-base-content/60 truncate" title={c.summary ?? c.id}>{typeof c.params?.depot === "string" ? c.params.depot : c.summary ?? c.id}</div>
+    </div>
+  );
+}
+function MoreNode({ data }: NodeProps) {
+  return <div className="h-full w-full rounded-lg border border-dashed border-base-300 grid place-items-center text-xs text-base-content/60"><Handle type="target" position={Position.Top} style={{ opacity: 0 }} isConnectable={false} />{(data as { label: string }).label}</div>;
+}
+export const stepNodeTypes = { step: StepNode, group: GroupNode, enfant: KidNode, plus: MoreNode };
 
 const worstOf = (l: LiveStatus[]): LiveStatus => (l.includes("failed") ? "failed" : l.includes("running") ? "running" : l.includes("warning") ? "warning" : "ok");
 /** Durée courte : « 850 ms » sous la seconde, « 12.4 s » ensuite, « 2 min 05 s » au-delà. */
@@ -57,7 +79,7 @@ export const groupOf = (name: string): string | null => (name.includes(" · ") ?
  * Graphe des étapes : les étapes se suivent ; celles d'un même namespace (« Healthchecks · ns », « Databasus · ns ») forment un sous-flux
  * et les namespaces sont des branches parallèles entre l'étape qui précède et celle qui suit.
  */
-export function buildStepGraph(steps: StepView[], picked: number | null): { nodes: Node[]; edges: Edge[]; height: number } {
+export function buildStepGraph(steps: StepView[], picked: number | null, children: RunSummary[] = []): { nodes: Node[]; edges: Edge[]; height: number } {
   type Col = { kind: "step"; i: number } | { kind: "par"; groups: { ns: string; idx: number[] }[] };
   const cols: Col[] = [];
   steps.forEach((s, i) => {
@@ -86,6 +108,14 @@ export function buildStepGraph(steps: StepView[], picked: number | null): { node
       prev = ids;
     }
   });
+  // Tâches enfants : un sous-flux après la dernière colonne (les premières seulement, le reste est résumé).
+  const shown = children.slice(0, KID_MAX);
+  const extra = children.length - shown.length;
+  const kidSlots = shown.length + (extra > 0 ? 1 : 0);
+  if (kidSlots > 0) {
+    items.push({ id: "kids", w: W + GROUP_PAD * 2, h: GROUP_HEAD + kidSlots * (KID_H + 8) + GROUP_PAD });
+    prev.forEach((p) => links.push([p, "kids"]));
+  }
   const lay = layoutDag(items, links, { nodesep: 28, ranksep: 34, rankdir: "TB" });
 
   const nodes: Node[] = [];
@@ -112,6 +142,16 @@ export function buildStepGraph(steps: StepView[], picked: number | null): { node
   const lastOf = (c: Col): { id: string; st: LiveStatus }[] => (c.kind === "step" ? [{ id: `s${c.i}`, st: steps[c.i].status }] : c.groups.map((g) => ({ id: `g${cols.indexOf(c)}-${g.ns}`, st: worstOf(g.idx.map((i) => steps[i].status)) })));
   for (let ci = 1; ci < cols.length; ci++) {
     for (const a of lastOf(cols[ci - 1])) for (const b of firstOf(cols[ci])) edges.push(edge(a.id, b, a.st));
+  }
+  if (kidSlots > 0) {
+    const p = lay.pos.get("kids")!;
+    const gh = GROUP_HEAD + kidSlots * (KID_H + 8) + GROUP_PAD;
+    const worst = worstOf(children.map((c) => kidStatus(c.status)));
+    nodes.push({ id: "kids", type: "group", position: p, width: W + GROUP_PAD * 2, height: gh, data: { label: `Tâches enfants (${children.length})`, worst }, selectable: false, draggable: false });
+    shown.forEach((c, k) => nodes.push({ id: `${KID_PREFIX}${c.id}`, type: "enfant", parentId: "kids", extent: "parent", position: { x: GROUP_PAD, y: GROUP_HEAD + k * (KID_H + 8) }, width: W, height: KID_H, data: { child: c } }));
+    if (extra > 0) nodes.push({ id: "enfants-plus", type: "plus", parentId: "kids", extent: "parent", position: { x: GROUP_PAD, y: GROUP_HEAD + shown.length * (KID_H + 8) }, width: W, height: KID_H, data: { label: `+ ${extra} autre${extra > 1 ? "s" : ""} (voir la liste)` }, selectable: false });
+    const tail = cols.length ? lastOf(cols[cols.length - 1]) : [];
+    for (const a of tail) edges.push(edge(a.id, "kids", a.st));
   }
   // Le lien qui mène à l'étape en cours s'anime : on voit où en est la tâche.
   const live = new Set(nodes.filter((n) => (n.type === "step" ? (n.data as StepNodeData).step.status === "running" : (n.data as { worst: LiveStatus }).worst === "running")).map((n) => n.id));

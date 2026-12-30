@@ -1,7 +1,7 @@
-import { Activity, ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
+import { Activity, CornerLeftUp, GitFork, ListTree, Lock, OctagonX, RotateCw, ScrollText, Workflow, X } from "lucide-react";
 import { PageHero } from "../components/PageHero";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { SeverityBadge, StatusBadge } from "../components/Badges";
 import { Debloquer } from "../components/Debloquer";
@@ -9,11 +9,11 @@ import { EntreesRun } from "../components/Entrees";
 import { fmtDate, fmtDuration, fmtTime } from "../format";
 import { useAsync } from "../hooks";
 import FlowCanvas from "../flow/FlowCanvas";
-import { buildStepGraph, fmtMs, StatusIcon, stepNodeTypes, STEP_TONE } from "../flow/stepGraph";
+import { buildStepGraph, fmtMs, KID_PREFIX, StatusIcon, stepNodeTypes, STEP_TONE } from "../flow/stepGraph";
 import { type StepView, stepViews } from "../flow/liveSteps";
 import { ConsoleLogs } from "../components/ConsoleLogs";
 import { ElementCards, hint, LinkChip, rowsOf, Tally } from "../report/Summary";
-import type { Me, Run } from "../types";
+import type { Me, Run, RunSummary } from "../types";
 
 type Tab = "supervision" | "synthese" | "flow" | "logs";
 
@@ -75,15 +75,37 @@ function Direct({ r, views, now }: { r: Run; views: StepView[]; now: number }) {
   );
 }
 
-function ReportTabs({ r, views, tab, setTab, picked, setPicked, now }: { r: Run; views: StepView[]; tab: Tab; setTab: (t: Tab) => void; picked: string | null; setPicked: (n: string | null) => void; now: number }) {
+/** Tâches enfants d'une tâche : une ligne par enfant (état, type, résumé) avec un lien vers chacune. */
+function Enfants({ liste }: { liste: RunSummary[] }) {
+  if (!liste.length) return null;
+  return (
+    <section className="space-y-2" data-testid="liste-enfants">
+      <h3 className="font-semibold flex items-center gap-2"><GitFork size={16} />Tâches enfants ({liste.length})</h3>
+      <div className="rounded-box border border-base-300 bg-base-100 divide-y divide-base-300">
+        {liste.map((c) => (
+          <Link key={c.id} to={`/runs/${encodeURIComponent(c.id)}`} className="flex flex-wrap items-center gap-3 px-3 py-2 hover:bg-base-200" data-testid="enfant">
+            <StatusBadge status={c.status} />
+            <span className="font-medium text-sm">{c.pipeline}</span>
+            <span className="font-mono text-xs text-base-content/60">{c.id}</span>
+            <span className="text-xs text-base-content/70 min-w-0 truncate flex-1">{typeof c.params?.depot === "string" ? `${c.params.depot} · ` : ""}{c.summary}</span>
+            <span className="text-xs text-base-content/50 tabular-nums">{fmtDuration(c.started_at, c.finished_at)}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ReportTabs({ r, views, tab, setTab, picked, setPicked, now, enfants }: { r: Run; views: StepView[]; tab: Tab; setTab: (t: Tab) => void; picked: string | null; setPicked: (n: string | null) => void; now: number; enfants: RunSummary[] }) {
+  const navigate = useNavigate();
   const report = r.report ?? { summary: "", steps: [], findings: [] };
   const running = r.status === "running";
   const pickedIdx = picked === null ? -1 : views.findIndex((s) => s.name === picked);
-  const g = useMemo(() => buildStepGraph(views, pickedIdx >= 0 ? pickedIdx : null), [views, pickedIdx]);
+  const g = useMemo(() => buildStepGraph(views, pickedIdx >= 0 ? pickedIdx : null, enfants), [views, pickedIdx, enfants]);
   const rows = useMemo(() => rowsOf(report.steps), [report.steps]);
   const step = pickedIdx >= 0 ? views[pickedIdx] : null;
   const toggle = (name: string | null) => setPicked(name === picked ? null : name);
-  const onNode = (id: string) => { const m = /^s(\d+)$/.exec(id); if (m && views[Number(m[1])]) toggle(views[Number(m[1])].name); };
+  const onNode = (id: string) => { if (id.startsWith(KID_PREFIX)) { navigate(`/runs/${encodeURIComponent(id.slice(KID_PREFIX.length))}`); return; } const m = /^s(\d+)$/.exec(id); if (m && views[Number(m[1])]) toggle(views[Number(m[1])].name); };
   const fitKey = g.nodes.length;
   const tabs: [Tab, string, typeof ListTree][] = [["supervision", "Supervision", Activity], ["synthese", "Synthèse", ListTree], ["flow", "Flow", Workflow], ["logs", "Logs", ScrollText]];
   return (
@@ -107,6 +129,7 @@ function ReportTabs({ r, views, tab, setTab, picked, setPicked, now }: { r: Run;
       {tab === "synthese" && (
         <div className="space-y-5" data-testid="synthese">
           <Tally run={r} />
+          <Enfants liste={enfants} />
           <ElementCards rows={rows} />
           {report.findings.length > 0 && (
             <div className="space-y-2">
@@ -176,6 +199,10 @@ export default function RunDetail({ me }: { me: Me }) {
   const run = useAsync(() => api.run(id), [id], (v) => (v?.status === "running" ? 1000 : null));
   const r = run.data;
   const pipelines = useAsync(api.pipelines, []);
+  // Tâches enfants (lancées par celle-ci) et tâche parente (si celle-ci est un enfant) : relues tant que l'une d'elles tourne.
+  const enfantsRes = useAsync(() => api.search({ parent: id, limit: 200, tri: "debut", ordre: "asc" }), [id], (v) => (r?.status === "running" || v?.taches.some((t) => t.status === "running") ? 2000 : null));
+  const enfants = useMemo(() => enfantsRes.data?.taches ?? [], [enfantsRes.data]);
+  const parent = useAsync(() => (r?.parent_id ? api.run(r.parent_id) : Promise.resolve(null)), [r?.parent_id]);
   // Une tâche qui tourne s'ouvre sur la supervision (flow + logs côte à côte), une tâche finie sur la synthèse ; ensuite l'onglet choisi est conservé.
   if (r && initial.current === null) initial.current = r.status === "running" ? "supervision" : "synthese";
   const [now, setNow] = useState(() => Date.now());
@@ -190,7 +217,10 @@ export default function RunDetail({ me }: { me: Me }) {
   if (!r) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-6">
-      <PageHero icon={Workflow} titre={<span className="font-mono">{r.id}</span>}><StatusBadge status={r.status} reprise={!!r.resume} /></PageHero>
+      <PageHero icon={Workflow} titre={<span className="font-mono">{r.id}</span>}
+        sousTitre={r.parent_id ? <Link className="link link-primary inline-flex items-center gap-1" to={`/runs/${encodeURIComponent(r.parent_id)}`} data-testid="lien-parent"><CornerLeftUp size={13} />Tâche enfant de {parent.data ? `${parent.data.pipeline} · ` : ""}<span className="font-mono">{r.parent_id}</span></Link> : undefined}>
+        <StatusBadge status={r.status} reprise={!!r.resume} />
+      </PageHero>
       <Notices r={r} me={me} />
       {r.pipeline === "cluster-redemarrage" && (r.status === "failed" || r.status === "interrupted") && r.params?.apercu !== true && typeof r.params?.cluster === "string" && (
         <div role="status" className="alert alert-warning" data-testid="reprendre-cluster">
@@ -205,7 +235,7 @@ export default function RunDetail({ me }: { me: Me }) {
         <div className="stat"><div className="stat-title">Durée</div><div className="stat-value text-lg tabular-nums">{fmtDuration(r.started_at, r.finished_at)}</div></div>
       </div>
 
-      <ReportTabs r={r} views={views} tab={tab ?? initial.current ?? "synthese"} setTab={setTab} picked={picked} setPicked={setPicked} now={now} />
+      <ReportTabs r={r} views={views} tab={tab ?? initial.current ?? "synthese"} setTab={setTab} picked={picked} setPicked={setPicked} now={now} enfants={enfants} />
 
       <EntreesRun run={r} spec={pipelines.data?.find((p) => p.id === r.pipeline)} />
     </div>

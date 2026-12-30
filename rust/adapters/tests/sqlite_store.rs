@@ -79,6 +79,23 @@ async fn a_full_run_round_trips_with_events_report_and_nanoseconds() {
 }
 
 #[tokio::test]
+async fn the_parent_of_a_child_run_is_stored() {
+    let store = SqliteRunStore::new(SqliteDb::open_in_memory().unwrap());
+    let child = full_run("enfant", "p", t(1)).with_parent(Some("parent".into()));
+    store.save(&child).await.unwrap();
+    assert_eq!(
+        store
+            .get("enfant")
+            .await
+            .unwrap()
+            .unwrap()
+            .parent_id
+            .as_deref(),
+        Some("parent")
+    );
+}
+
+#[tokio::test]
 async fn list_is_newest_first_and_limited() {
     let store = SqliteRunStore::new(SqliteDb::open_in_memory().unwrap());
     for (i, id) in ["a", "b", "c"].iter().enumerate() {
@@ -120,13 +137,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 14);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 14);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 15);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 15);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 14);
+    assert_eq!(n, 15);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -154,7 +171,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 14);
+    assert_eq!(db.schema_version().unwrap(), 15);
     let store = SqliteRunStore::new(db);
     // Fusion des pipelines de déploiement : l'historique de la page Applications passe sous `deploiement`.
     let fusionne = store.get("ancien-deploiement").await.unwrap().unwrap();
@@ -329,7 +346,7 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 14);
+    assert_eq!(db.schema_version().unwrap(), 15);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }

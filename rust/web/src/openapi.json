@@ -1026,6 +1026,26 @@
             "example": "silvainlud/api"
           },
           {
+            "name": "parent",
+            "in": "query",
+            "description": "Tâches enfants de la tâche indiquée (son identifiant).",
+            "schema": {
+              "type": "string"
+            },
+            "example": "run-20261231-000000-001"
+          },
+          {
+            "name": "enfants",
+            "in": "query",
+            "description": "oui : inclut les tâches enfants (lancées par une autre tâche). Elles sont masquées par défaut, sauf quand le filtre pipeline est renseigné.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "oui"
+              ]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Recherche texte, sans casse : sous-chaîne de l'identifiant, du type, de l'auteur, de la ressource ou du résumé de la tâche.",

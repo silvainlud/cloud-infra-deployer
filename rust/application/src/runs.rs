@@ -83,6 +83,10 @@ pub struct RunQuery {
     /// Type de déclencheur : `manual`, `github`, `webhook`…
     pub origin: Option<String>,
     pub actor: Option<String>,
+    /// Tâches enfants d'une tâche donnée (son identifiant) ; sans ce critère, les tâches enfants sont masquées sauf `include_children`.
+    pub parent: Option<String>,
+    /// Inclut les tâches enfants dans la liste (masquées par défaut : seules les tâches racines apparaissent).
+    pub include_children: bool,
     /// Recherche texte (sans casse) dans l'identifiant, le type, l'auteur, la ressource et le résumé de la tâche.
     pub text: Option<String>,
     pub since: Option<chrono::DateTime<chrono::Utc>>,
@@ -108,7 +112,13 @@ impl RunQuery {
                 .or_else(|| r.params.pointer("/plan/ressource"))
                 .and_then(|v| v.as_str())
         };
-        (self.pipelines.is_empty() || self.pipelines.contains(&r.pipeline))
+        let family = match (&self.parent, self.include_children) {
+            (Some(parent), _) => r.parent_id.as_deref() == Some(parent.as_str()),
+            (None, true) => true,
+            (None, false) => r.parent_id.is_none(),
+        };
+        family
+            && (self.pipelines.is_empty() || self.pipelines.contains(&r.pipeline))
             && !self.exclude_pipelines.contains(&r.pipeline)
             && (self.statuses.is_empty() || self.statuses.contains(&r.status))
             && self
@@ -264,8 +274,27 @@ impl RunService {
         trigger: Trigger,
         params: serde_json::Value,
     ) -> Result<String, TaskError> {
-        self.dispatch(pipeline_id, trigger, None, params, None)
+        self.dispatch(pipeline_id, trigger, None, params, None, None)
             .await
+    }
+
+    /// Lance une tâche enfant d'une tâche en cours : elle porte l'identifiant de son parent (liste, flux et en-tête de la tâche).
+    pub async fn submit_child(
+        self: &Arc<Self>,
+        parent_id: &str,
+        pipeline_id: &str,
+        trigger: Trigger,
+        params: serde_json::Value,
+    ) -> Result<String, TaskError> {
+        self.dispatch(
+            pipeline_id,
+            trigger,
+            None,
+            params,
+            None,
+            Some(parent_id.to_string()),
+        )
+        .await
     }
 
     /// Soumet un redémarrage d'interface avec un instantané conservé côté serveur.
@@ -282,6 +311,7 @@ impl RunService {
             None,
             params,
             Some(snapshot),
+            None,
         )
         .await
     }
@@ -298,7 +328,7 @@ impl RunService {
             kind: "github".into(),
             actor: claims.repository.clone(),
         };
-        self.dispatch(pipeline_id, trigger, Some(claims), params, None)
+        self.dispatch(pipeline_id, trigger, Some(claims), params, None, None)
             .await
     }
 
@@ -309,6 +339,7 @@ impl RunService {
         claims: Option<Claims>,
         params: serde_json::Value,
         cluster_snapshot: Option<crate::cluster::SnapshotRedemarrage>,
+        parent_id: Option<String>,
     ) -> Result<String, TaskError> {
         // 1. répartition
         let pipeline = self
@@ -355,7 +386,8 @@ impl RunService {
         );
         let run = Arc::new(Mutex::new(
             Run::new(id.clone(), pipeline_id, trigger, now)
-                .with_params(pipeline.stored_params(&params)),
+                .with_params(pipeline.stored_params(&params))
+                .with_parent(parent_id),
         ));
         {
             let mut live = self.live.lock().unwrap();
@@ -781,5 +813,47 @@ impl crate::pipelines::RunControl for RunService {
         }
         self.released(&snapshot);
         true
+    }
+}
+
+#[cfg(test)]
+mod parent_tests {
+    use super::*;
+    use deployer_domain::Trigger;
+
+    fn run(id: &str, parent: Option<&str>) -> Run {
+        Run::new(
+            id.into(),
+            "p",
+            Trigger {
+                kind: "manual".into(),
+                actor: "a".into(),
+            },
+            chrono::Utc::now(),
+        )
+        .with_parent(parent.map(String::from))
+    }
+
+    #[test]
+    fn les_taches_enfants_sont_masquees_par_defaut() {
+        let q = RunQuery::default();
+        assert!(q.matches(&run("racine", None)));
+        assert!(!q.matches(&run("enfant", Some("racine"))));
+    }
+
+    #[test]
+    fn les_enfants_sont_listes_par_leur_parent_ou_sur_demande() {
+        let par_parent = RunQuery {
+            parent: Some("racine".into()),
+            ..Default::default()
+        };
+        assert!(par_parent.matches(&run("e1", Some("racine"))));
+        assert!(!par_parent.matches(&run("e2", Some("autre"))));
+        assert!(!par_parent.matches(&run("racine", None)));
+        let tout = RunQuery {
+            include_children: true,
+            ..Default::default()
+        };
+        assert!(tout.matches(&run("e1", Some("racine"))) && tout.matches(&run("racine", None)));
     }
 }

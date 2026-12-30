@@ -20,6 +20,8 @@ export interface ApplicationsView { actif: boolean; peut_deployer: boolean; appl
 export interface RunSummary {
   id: string; pipeline: string; trigger: { kind: string; actor: string }; status: RunStatus;
   started_at: string; finished_at: string | null; summary: string | null;
+  /** Tâche parente quand celle-ci est une tâche enfant (lancée par une autre tâche). */
+  parent_id?: string | null;
   /** Entrées enregistrées de la tâche (jamais de secret). */
   params?: Record<string, any>;
 }
@@ -29,6 +31,8 @@ export interface TaskSearch<R = unknown> { total: number; limit: number; offset:
 /** Critères de `GET /api/tasks` (voir openapi.json). Les listes sont séparées par des virgules. */
 export interface TaskQuery {
   pipeline?: string; exclure?: string; statut?: string; ressource?: string; origine?: string; acteur?: string; q?: string;
+  /** Tâches enfants de cette tâche ; `enfants: "oui"` inclut les tâches enfants dans la liste (masquées par défaut). */
+  parent?: string; enfants?: "oui";
   depuis?: string; avant?: string; tri?: "debut" | "fin" | "pipeline" | "statut"; ordre?: "asc" | "desc"; limit?: number; offset?: number; avec?: "resultat";
 }
 export interface TraceEvent { at: string; level: "debug" | "info" | "warn" | "error"; step: string; message: string }

@@ -1,7 +1,7 @@
 // Page « Exécutions » : la liste des tâches (GET /api/tasks) avec ses filtres. Tout l'état (filtres, tri, page) vit dans l'URL :
 // copier l'adresse suffit à partager la vue. Les lectures périodiques de l'état courant sont écartées sauf demande.
 import { PageHero } from "../components/PageHero";
-import { Check, History, Link2, RefreshCw, Search, X } from "lucide-react";
+import { Check, CornerDownRight, History, Link2, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, READ_TASKS, searchTasks } from "../api";
@@ -18,7 +18,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** Filtres lus de l'URL (valeurs inconnues ignorées, jamais d'erreur). */
 export interface Filtres {
   pipeline: string; statuts: RunStatus[]; origine: string; acteur: string; ressource: string; q: string;
-  periode: string; depuis: string; avant: string; tri: string; ordre: "asc" | "desc"; page: number; taille: number; lectures: boolean;
+  periode: string; depuis: string; avant: string; tri: string; ordre: "asc" | "desc"; page: number; taille: number; lectures: boolean; enfants: boolean;
 }
 export function lireFiltres(sp: URLSearchParams): Filtres {
   const g = (k: string) => sp.get(k) ?? "";
@@ -30,7 +30,7 @@ export function lireFiltres(sp: URLSearchParams): Filtres {
     periode: custom ? "perso" : PERIODES.some((p) => p.id === g("periode")) ? g("periode") : "tout",
     depuis: DAY_RE.test(g("depuis")) ? g("depuis") : "", avant: DAY_RE.test(g("avant")) ? g("avant") : "",
     tri: TRIS.some((t) => t.id === g("tri")) ? g("tri") : "debut", ordre: g("ordre") === "asc" ? "asc" : "desc",
-    page: page > 0 ? page : 1, taille: SIZES.includes(taille) ? taille : 25, lectures: g("lectures") === "1",
+    page: page > 0 ? page : 1, taille: SIZES.includes(taille) ? taille : 25, lectures: g("lectures") === "1", enfants: g("enfants") === "1",
   };
 }
 
@@ -43,6 +43,7 @@ export function requete(f: Filtres, now = Date.now()): TaskQuery {
   if (f.acteur) q.acteur = f.acteur;
   if (f.ressource) q.ressource = f.ressource;
   if (f.q) q.q = f.q;
+  if (f.enfants) q.enfants = "oui";
   if (f.periode === "perso") {
     if (f.depuis) q.depuis = new Date(`${f.depuis}T00:00:00`).toISOString();
     if (f.avant) { const d = new Date(`${f.avant}T00:00:00`); d.setDate(d.getDate() + 1); q.avant = d.toISOString(); } // jour inclus
@@ -104,7 +105,7 @@ export default function Executions() {
 
   const total = res.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / f.taille));
-  const actifs = [f.pipeline, f.statuts.length ? "s" : "", f.origine, f.acteur, f.ressource, f.q, f.periode !== "tout" ? "p" : "", f.lectures ? "l" : ""].filter(Boolean).length;
+  const actifs = [f.pipeline, f.statuts.length ? "s" : "", f.origine, f.acteur, f.ressource, f.q, f.periode !== "tout" ? "p" : "", f.lectures ? "l" : "", f.enfants ? "e" : ""].filter(Boolean).length;
   const pipelineIds = useMemo(() => { const ids = (pipelines.data ?? []).map((p) => p.id); return f.pipeline && !ids.includes(f.pipeline) ? [f.pipeline, ...ids] : ids; }, [pipelines.data, f.pipeline]);
   const titre = (id: string) => pipelines.data?.find((p) => p.id === id)?.title;
 
@@ -167,6 +168,10 @@ export default function Executions() {
               <input type="checkbox" className="checkbox checkbox-xs" checked={f.lectures} onChange={(e) => set({ lectures: e.target.checked ? "1" : null })} data-testid="filtre-lectures" />
               Lectures d'état
             </label>
+            <label className="label cursor-pointer gap-2 text-xs" title="Les tâches enfants (lancées par une autre tâche) sont masquées par défaut">
+              <input type="checkbox" className="checkbox checkbox-xs" checked={f.enfants} onChange={(e) => set({ enfants: e.target.checked ? "1" : null })} data-testid="filtre-enfants" />
+              Tâches enfants
+            </label>
             <div className="flex-1" />
             <label className="flex items-center gap-1 text-xs text-base-content/70 whitespace-nowrap">Trier par
               <select className="select select-xs" value={f.tri} onChange={(e) => set({ tri: e.target.value })} data-testid="filtre-tri">{TRIS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
@@ -184,7 +189,7 @@ export default function Executions() {
           <tbody>
             {res.data?.taches.map((r) => (
               <tr key={r.id} className="hover:bg-base-200" data-testid="ligne-execution">
-                <td><Link className="link link-primary font-mono text-sm" to={`/runs/${r.id}`}>{r.id}</Link></td>
+                <td><Link className="link link-primary font-mono text-sm" to={`/runs/${r.id}`}>{r.id}</Link>{r.parent_id && <Link className="badge badge-ghost badge-sm ml-2 gap-1" to={`/runs/${r.parent_id}`} title={`Tâche enfant de ${r.parent_id}`} data-testid="badge-enfant"><CornerDownRight size={11} />enfant</Link>}</td>
                 <td><button className="link link-hover" title="Filtrer sur cette pipeline" onClick={() => set({ pipeline: r.pipeline })}>{r.pipeline}</button></td>
                 <td><StatusBadge status={r.status} /></td>
                 <td className="text-sm"><button className="link link-hover" title="Filtrer sur cet acteur" onClick={() => set({ acteur: r.trigger.actor })}>{r.trigger.actor || "—"}</button><span className="text-base-content/50"> · {r.trigger.kind}</span></td>
