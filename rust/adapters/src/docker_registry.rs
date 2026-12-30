@@ -21,6 +21,9 @@ const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_DATE_PAGES: usize = 10;
 const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json";
 
+/// Prédicat d'appartenance d'un tag à une plage alphabétique lue.
+type TagRange = fn(&str) -> bool;
+
 pub struct HttpDockerImageRegistry {
     http: reqwest::Client,
     concurrent: std::sync::Arc<tokio::sync::Semaphore>,
@@ -128,6 +131,42 @@ impl HttpDockerImageRegistry {
             }
         }
         Err("le registre contient trop de tags (plus de 60 000) : liste tronquée par prudence, la version ne peut pas être choisie de façon fiable".into())
+    }
+
+    /// Dépôt énorme sans classement par date : le registre liste les tags par ordre alphabétique, mais permet de reprendre après un tag
+    /// donné (`last=`). Seules les plages utiles aux versions sont lues : les tags qui commencent par un chiffre, puis ceux qui
+    /// commencent par `v`. Chaque plage est bornée à `MAX_TAG_PAGES` pages.
+    async fn get_version_tags(&self, repository: &str) -> Result<Vec<String>, String> {
+        let t = target(repository)?;
+        let mut tags = Vec::new();
+        // (tag après lequel reprendre, tag appartenant à la plage). `/` précède `0` ; `u~` suit tout tag en `u…` et précède `v…`.
+        let ranges: [(&str, TagRange); 2] = [
+            ("/", |n| n.starts_with(|c: char| c.is_ascii_digit())),
+            ("u~", |n| n.starts_with('v')),
+        ];
+        for (after, in_range) in ranges {
+            let mut next = Some(
+                Url::parse_with_params(
+                    &format!("https://{}/v2/{}/tags/list", t.host, t.path),
+                    [("n", "1000"), ("last", after)],
+                )
+                .map_err(|_| "URL de registre invalide".to_string())?,
+            );
+            for _ in 0..MAX_TAG_PAGES {
+                let Some(page) = next.take() else { break };
+                let (current, following) = self.get_tag_page(&page, &t, repository).await?;
+                let past = current.iter().any(|name| !in_range(name));
+                tags.extend(current.into_iter().filter(|name| in_range(name)));
+                if past {
+                    break;
+                }
+                next = following;
+            }
+        }
+        if tags.is_empty() {
+            return Err("aucun tag de version trouvé dans le registre".into());
+        }
+        Ok(tags)
     }
 
     /// GET avec le jeton anonyme du registre si celui-ci le demande. Une limitation de débit (HTTP 429) ou une indisponibilité
@@ -365,7 +404,18 @@ impl HttpDockerImageRegistry {
                 if status == reqwest::StatusCode::UNAUTHORIZED
                     || status == reqwest::StatusCode::FORBIDDEN
                 {
-                    return Err(format!("API GitHub Packages : accès refusé (HTTP {status}) : le jeton doit avoir la permission read:packages et accéder au paquet"));
+                    let detail = response
+                        .json::<serde_json::Value>()
+                        .await
+                        .ok()
+                        .and_then(|v| {
+                            v["message"]
+                                .as_str()
+                                .map(|m| m.chars().take(160).collect::<String>())
+                        })
+                        .map(|m| format!(" : « {m} »"))
+                        .unwrap_or_default();
+                    return Err(format!("API GitHub Packages : accès refusé (HTTP {status}){detail} ; le jeton doit avoir read:packages et le droit de lire ce paquet (paquet d'une organisation : membre de l'organisation, jeton autorisé pour son SSO)"));
                 }
                 if !status.is_success() {
                     return Err(format!("API GitHub Packages : réponse HTTP {status}"));
@@ -765,11 +815,27 @@ impl DockerImageRegistry for HttpDockerImageRegistry {
                             return Err(format!("{error} ; définir DEPLOYER_GHCR_TOKEN permet de lire les tags les plus récents par l'API GitHub"));
                         }
                         if let Some(reason) = recent_error {
-                            return Err(format!("{error} ; lecture par date (API GitHub Packages) impossible : {reason}"));
+                            return match self.get_version_tags(repository).await {
+                                Ok(names) => Ok(RepositoryTags {
+                                    tags: names
+                                        .into_iter()
+                                        .map(|name| RegistryTag { name, published_at: None })
+                                        .collect(),
+                                    dates_unavailable: Some(format!("lecture par date impossible ({reason}) : liste partielle limitée aux tags de version, sans dates")),
+                                }),
+                                Err(_) => Err(format!("{error} ; lecture par date (API GitHub Packages) impossible : {reason}")),
+                            };
                         }
                         match self.publication_dates(repository).await {
                             Ok(dates) if !dates.is_empty() => by_date(dates),
-                            _ => return Err(error),
+                            _ => match self.get_version_tags(repository).await {
+                                Ok(names) => (
+                                    names,
+                                    HashMap::new(),
+                                    Some(format!("{error} : lecture partielle limitée aux tags de version (chiffres ou « v » en tête), sans dates")),
+                                ),
+                                Err(_) => return Err(error),
+                            },
                         }
                     }
                     Err(error) => return Err(error),
