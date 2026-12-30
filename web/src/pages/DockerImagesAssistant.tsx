@@ -1,7 +1,7 @@
 // Assistant « Préciser des versions » : étape 1, choisir une version par image (groupées par stack) ; étape 2, relire l'aperçu
 // (lignes modifiées, avertissements, confirmations, diff) puis créer une seule pull request. Rien n'est fusionné ni déployé.
 import Avertissements from "../components/Avertissements";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, Clock3, GitPullRequest, Pencil, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Clock3, GitPullRequest, Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -10,7 +10,7 @@ import { useAsync } from "../hooks";
 import type { WizardCandidate, WizardEntry, WizardPreview, WizardSelection } from "../types";
 import { ImageLogo } from "./dockerImagesShared";
 
-type Choice = { tag: string; confirm: boolean };
+type Choice = { enabled: boolean; tag: string; confirm: boolean };
 
 const split = (id: string) => { const i = id.lastIndexOf("/"); return { stack: id.slice(0, i), service: id.slice(i + 1) }; };
 const repositoryOf = (reference: string) => { const i = reference.lastIndexOf(":"); return i > reference.lastIndexOf("/") ? reference.slice(0, i) : reference; };
@@ -24,33 +24,37 @@ function Etiquette({ c }: { c: WizardCandidate }) {
   return null;
 }
 
-function EntryCard({ entry, choice, onPick }: { entry: WizardEntry; choice?: Choice; onPick: (tag: string) => void }) {
-  const picked = choice?.tag ?? "";
+function EntryCard({ entry, state, onToggle, onTag }: { entry: WizardEntry; state: Choice; onToggle: () => void; onTag: (tag: string) => void }) {
+  const { enabled, tag } = state;
+  const hasTag = tag.trim() !== "";
   return (
-    <div className="px-4 py-3 space-y-2" data-testid="assistant-entree">
-      <div className="flex flex-wrap items-center gap-3">
-        <ImageLogo image={asImage(entry)} size={36} />
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">{split(entry.id).service}</div>
-          <code className="text-xs text-base-content/60 break-all">{entry.reference}</code>
+    <div className="flex items-start gap-3 px-4 py-3" data-testid="assistant-entree" data-active={enabled}>
+      <input type="checkbox" className="checkbox checkbox-primary mt-2" checked={enabled} onChange={onToggle} aria-label={`Mettre à jour ${entry.id}`} data-testid="activer-entree" />
+      <div className={`min-w-0 flex-1 space-y-2.5 transition-opacity ${enabled ? "" : "opacity-45"}`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <ImageLogo image={asImage(entry)} size={36} />
+          <div className="min-w-0 flex-1 basis-56">
+            <div className="font-medium">{split(entry.id).service}</div>
+            <code className="text-xs text-base-content/60 break-all">{entry.reference}</code>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-sm min-w-0 max-w-full">
+            <span className="badge badge-ghost h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs">{tagOf(entry.reference)}</span>
+            <ArrowRight size={14} className="text-base-content/40" />
+            <span className={`badge h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs ${hasTag ? "badge-info" : "badge-ghost badge-outline"}`}>{hasTag ? tag : "à choisir"}</span>
+            {entry.reason && <Avertissements messages={[entry.reason]} />}
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 font-mono text-sm min-w-0 max-w-full">
-          <span className="badge badge-ghost h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs">{tagOf(entry.reference)}</span>
-          <span className="text-base-content/40">→</span>
-          <span className={`badge h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs ${picked ? "badge-info" : "badge-ghost badge-outline"}`}>{picked || "inchangé"}</span>
-          {entry.reason && <Avertissements messages={[entry.reason]} />}
-          {picked && <button className="btn btn-ghost btn-xs btn-square" aria-label="Ne pas modifier" onClick={() => onPick("")}><X size={13} /></button>}
+        <div className="flex flex-wrap items-center gap-1.5 sm:pl-12">
+          {entry.candidates.map((c) => (
+            <button key={c.tag} type="button" disabled={!enabled} onClick={() => onTag(c.tag)}
+              title={`${c.label}${c.published_at ? ` · publiée le ${new Date(c.published_at).toLocaleDateString("fr-FR")}` : ""}`}
+              className={`btn btn-xs h-auto min-h-6 max-w-full whitespace-normal break-all py-1 gap-1 font-mono ${tag === c.tag ? "btn-info" : "btn-outline"} ${c.tag === entry.prefill ? "ring-1 ring-info/40" : ""}`} aria-pressed={tag === c.tag}>
+              {c.tag}{c.tag === entry.prefill && <span className="badge badge-info badge-xs">suggérée</span>}<Etiquette c={c} />
+            </button>
+          ))}
+          <input className="input input-bordered input-xs w-40 font-mono" placeholder="autre version" disabled={!enabled} aria-label={`Version cible de ${entry.id}`} value={entry.candidates.some((c) => c.tag === tag) ? "" : tag} onChange={(ev) => onTag(ev.target.value)} />
+          {entry.prefill && tag !== entry.prefill && enabled && <button type="button" className="btn btn-ghost btn-xs" onClick={() => onTag(entry.prefill!)}>Revenir à la suggestion</button>}
         </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 pl-12">
-        {entry.candidates.map((c) => (
-          <button key={c.tag} onClick={() => onPick(picked === c.tag ? "" : c.tag)} title={`${c.label}${c.published_at ? ` · publiée le ${new Date(c.published_at).toLocaleDateString("fr-FR")}` : ""}`}
-            className={`btn btn-xs h-auto min-h-6 max-w-full whitespace-normal break-all py-1 gap-1 font-mono ${picked === c.tag ? "btn-info" : "btn-outline"}`} aria-pressed={picked === c.tag}>
-            {c.tag}<Etiquette c={c} />
-          </button>
-        ))}
-        {entry.prefill && !picked && <span className="text-xs text-base-content/55">suggéré : <b className="font-mono">{entry.prefill}</b></span>}
-        <input className="input input-bordered input-xs w-36 font-mono" placeholder="autre version" aria-label={`Version cible de ${entry.id}`} value={entry.candidates.some((c) => c.tag === picked) ? "" : picked} onChange={(ev) => onPick(ev.target.value)} />
       </div>
     </div>
   );
@@ -59,6 +63,8 @@ function EntryCard({ entry, choice, onPick }: { entry: WizardEntry; choice?: Cho
 export default function DockerImagesAssistant() {
   const wizard = useAsync(api.dockerImagesWizard, []);
   const [choice, setChoice] = useState<Record<string, Choice>>({});
+  /** Par défaut : mise à jour désactivée, version cible = version suggérée (si elle existe). */
+  const stateOf = (e: WizardEntry, c: Record<string, Choice> = choice): Choice => c[e.id] ?? { enabled: false, tag: e.prefill ?? "", confirm: false };
   const [preview, setPreview] = useState<WizardPreview>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -66,8 +72,9 @@ export default function DockerImagesAssistant() {
   const entries = wizard.data?.entries ?? [];
   const editable = entries.filter((e) => e.editable);
   const others = entries.filter((e) => !e.editable);
-  const toList = (c: Record<string, Choice>): WizardSelection[] => Object.entries(c).filter(([, v]) => v.tag.trim()).map(([id, v]) => ({ id, tag: v.tag.trim(), confirm: v.confirm }));
-  const selections = useMemo(() => toList(choice), [choice]);
+  const toList = (c: Record<string, Choice>): WizardSelection[] => editable.map((e) => ({ e, v: stateOf(e, c) })).filter(({ v }) => v.enabled && v.tag.trim()).map(({ e, v }) => ({ id: e.id, tag: v.tag.trim(), confirm: v.confirm }));
+  const selections = useMemo(() => toList(choice), [choice, editable]);
+  const incompletes = editable.filter((e) => { const v = stateOf(e); return v.enabled && !v.tag.trim(); }).length;
   const groups = useMemo(() => {
     const m = new Map<string, WizardEntry[]>();
     for (const e of editable) m.set(split(e.id).stack, [...(m.get(split(e.id).stack) ?? []), e]);
@@ -75,13 +82,20 @@ export default function DockerImagesAssistant() {
   }, [editable]);
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : (e as Error).message);
 
-  const pick = (id: string, tag: string) => { setPreview(undefined); setChoice((c) => { const n = { ...c }; if (tag) n[id] = { tag, confirm: false }; else delete n[id]; return n; }); };
+  const update = (e: WizardEntry, patch: Partial<Choice>) => { setPreview(undefined); setChoice((c) => ({ ...c, [e.id]: { ...stateOf(e, c), confirm: false, ...patch } })); };
+  const setMany = (list: WizardEntry[], enabled: boolean) => { setPreview(undefined); setChoice((c) => { const n = { ...c }; for (const e of list) { const v = stateOf(e, c); n[e.id] = { ...v, enabled: enabled && !!v.tag.trim(), confirm: false }; } return n; }); };
   const showPreview = async (next = choice) => {
     setBusy(true); setError(undefined);
     try { setPreview(await api.dockerImagesPreview(toList(next))); } catch (e) { fail(e); } finally { setBusy(false); }
   };
   /** Cocher une confirmation recalcule l'aperçu : « publiable » en dépend. */
-  const confirm = (id: string, value: boolean) => { const next = { ...choice, [id]: { ...choice[id], confirm: value } }; setChoice(next); void showPreview(next); };
+  const confirm = (id: string, value: boolean) => {
+    const e = editable.find((x) => x.id === id);
+    if (!e) return;
+    const next = { ...choice, [id]: { ...stateOf(e), confirm: value } };
+    setChoice(next);
+    void showPreview(next);
+  };
   const publish = async () => {
     setBusy(true); setError(undefined);
     try { setPr(await api.dockerImagesPublish(selections)); } catch (e) { fail(e); } finally { setBusy(false); }
@@ -102,12 +116,21 @@ export default function DockerImagesAssistant() {
           {wizard.loading && !wizard.data && <span className="loading loading-spinner" />}
           {wizard.error && <div role="alert" className="alert alert-error text-sm">{wizard.error.message}</div>}
           <div className="space-y-4">
-            {groups.map(([stack, list]) => (
-              <section key={stack} className="rounded-box border border-base-300 bg-base-100">
-                <header className="rounded-t-box px-4 py-2 bg-base-200/50 border-b border-base-300 font-semibold">{stack}</header>
-                <div className="divide-y divide-base-300">{list.map((e) => <EntryCard key={e.id} entry={e} choice={choice[e.id]} onPick={(tag) => pick(e.id, tag)} />)}</div>
-              </section>
-            ))}
+            {groups.map(([stack, list]) => {
+              const actives = list.filter((e) => stateOf(e).enabled).length;
+              return (
+                <section key={stack} className="rounded-box border border-base-300 bg-base-100">
+                  <header className="rounded-t-box flex items-center gap-3 px-4 py-2 bg-base-200/50 border-b border-base-300">
+                    <input type="checkbox" className="checkbox checkbox-sm" aria-label={`Tout activer dans ${stack}`} checked={actives === list.length} ref={(el) => { if (el) el.indeterminate = actives > 0 && actives < list.length; }} onChange={(ev) => setMany(list, ev.target.checked)} />
+                    <span className="font-semibold">{stack}</span>
+                    <span className="text-xs text-base-content/55">{actives} sur {list.length} activée{actives > 1 ? "s" : ""}</span>
+                  </header>
+                  <div className="divide-y divide-base-300">
+                    {list.map((e) => <EntryCard key={e.id} entry={e} state={stateOf(e)} onToggle={() => update(e, { enabled: !stateOf(e).enabled })} onTag={(tag) => update(e, { tag, enabled: tag.trim() ? true : stateOf(e).enabled })} />)}
+                  </div>
+                </section>
+              );
+            })}
             {!editable.length && wizard.data && <div className="rounded-box border border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/65">Aucune image à préciser : seuls <code>latest</code> et les tags numériques à moins de trois composants sont proposés.</div>}
             {others.length > 0 && (
               <details className="rounded-box border border-base-300 bg-base-100 px-4 py-2 text-sm">
@@ -117,7 +140,9 @@ export default function DockerImagesAssistant() {
             )}
           </div>
           <div className="sticky bottom-2 z-10 rounded-box border border-base-300 shadow bg-base-100/95 backdrop-blur px-4 py-3 flex flex-wrap items-center gap-3 justify-end">
-            <span className="text-sm text-base-content/70 mr-auto">{selections.length} modification{selections.length > 1 ? "s" : ""} choisie{selections.length > 1 ? "s" : ""}</span>
+            <span className="text-sm text-base-content/70 mr-auto">{selections.length} mise{selections.length > 1 ? "s" : ""} à jour activée{selections.length > 1 ? "s" : ""}{incompletes > 0 && <span className="text-warning"> · {incompletes} sans version</span>}</span>
+            <button className="btn btn-ghost btn-sm" onClick={() => setMany(editable.filter((e) => e.prefill), true)}>Activer toutes les suggestions</button>
+            <button className="btn btn-ghost btn-sm" disabled={!selections.length} onClick={() => setMany(editable, false)}>Tout désactiver</button>
             <Link to="/images-docker" className="btn btn-ghost btn-sm">Annuler</Link>
             <button className="btn btn-primary btn-sm" disabled={busy || !selections.length} onClick={() => void showPreview()} data-testid="apercu">{busy && <span className="loading loading-spinner loading-xs" />} Voir l'aperçu <ArrowRight size={15} /></button>
           </div>
