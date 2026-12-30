@@ -69,11 +69,11 @@ else
 _LOCAL_ENV := CLOUD_INFRA_DIR='$(CLOUD_INFRA_DIR)' DEPLOYER_REPO_GIT_URL= DEPLOYER_REPO_GIT_TOKEN=
 endif
 
-images-up: ## Démarre Redis et le worker Trivy en local (deploy/compose.local.yaml, ports sur 127.0.0.1)
-	docker compose -f deploy/compose.local.yaml up -d --build
+images-up: ## Démarre Redis et le worker Trivy en local (compose.local.yaml, ports sur 127.0.0.1)
+	docker compose -f compose.local.yaml up -d --build
 
 images-down: ## Arrête Redis et le worker Trivy locaux (le cache Trivy est conservé)
-	docker compose -f deploy/compose.local.yaml down
+	docker compose -f compose.local.yaml down
 
 rust-run: ## Lance l'API en local (mode DEV, sans authentification, port 8080) ; mode serveur (clone git) automatique si .env.local définit DEPLOYER_REPO_GIT_URL, sinon lecture directe de ../cloud-infra
 ifndef SYNC
