@@ -1,3 +1,6 @@
+pub mod duration;
+pub mod versions;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
