@@ -3,10 +3,10 @@ import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { FilArianeHero } from "./FilAriane";
 
-export function PageHero({ icon: Icon, titre, sousTitre, children, actions, testId }: { icon: LucideIcon; titre: ReactNode; sousTitre?: ReactNode; children?: ReactNode; actions?: ReactNode; testId?: string }) {
+export function PageHero({ icon: Icon, visuel, titre, sousTitre, children, actions, testId }: { icon?: LucideIcon; visuel?: ReactNode; titre: ReactNode; sousTitre?: ReactNode; children?: ReactNode; actions?: ReactNode; testId?: string }) {
   return (
     <header className="ui-hero flex flex-wrap items-center gap-4" data-testid={testId}>
-      <div className="ui-hero-icone" aria-hidden><Icon size={30} strokeWidth={1.75} /></div>
+      {visuel ?? (Icon && <div className="ui-hero-icone" aria-hidden><Icon size={30} strokeWidth={1.75} /></div>)}
       <div className="min-w-0">
         <FilArianeHero />
         <h1 className="text-2xl font-bold tracking-tight leading-tight">{titre}</h1>
