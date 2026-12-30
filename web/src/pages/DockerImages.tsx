@@ -1,4 +1,5 @@
 import Avertissements from "../components/Avertissements";
+import Bulle from "../components/Bulle";
 import { AlertTriangle, CircleHelp, GitPullRequest, PackageOpen, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -80,6 +81,28 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
   );
 }
 
+/** « Traitements en cours » : la bulle liste les tâches d'analyse actives avec un lien vers chacune. */
+function TraitementsEnCours() {
+  const taches = useAsync(
+    () => Promise.all(["images-docker-analyse", "images-docker-scan"].map((pipeline) => api.search({ pipeline, statut: "running", limit: 20 }))).then((r) => r.flatMap((x) => x.taches)),
+    [],
+    () => 4000,
+  );
+  const liste = (taches.data ?? []).sort((a, b) => b.started_at.localeCompare(a.started_at));
+  return (
+    <Bulle titre={liste.length ? `${liste.length} tâche${liste.length > 1 ? "s" : ""} en cours` : "Tâches en cours"} testId="traitements-en-cours"
+      declencheur={<span className="badge badge-ghost gap-1 cursor-pointer"><span className="loading loading-spinner loading-xs" /> traitements en cours</span>}>
+      {liste.length === 0 && <span className="block text-xs text-base-content/60">{taches.loading ? "Recherche des tâches…" : "Aucune tâche active : les traitements en attente démarrent au prochain passage."}</span>}
+      {liste.map((t) => (
+        <Link key={t.id} to={`/runs/${encodeURIComponent(t.id)}`} className="flex items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-base-200">
+          <span className="min-w-0"><span className="font-medium">{t.pipeline === "images-docker-analyse" ? "Analyse" : "Scan d'une image"}</span>{typeof t.params?.entree === "string" && <span className="text-base-content/60"> · {t.params.entree}</span>}</span>
+          <span className="shrink-0 text-base-content/50">{new Date(t.started_at).toLocaleTimeString("fr-FR")} →</span>
+        </Link>
+      ))}
+    </Bulle>
+  );
+}
+
 export default function DockerImages() {
   const me = useAsync(api.me, []);
   // Tant qu'un traitement est en attente ou en cours, la vue est relue (aucun appel réseau côté serveur, cache seulement).
@@ -143,7 +166,7 @@ export default function DockerImages() {
             <span className="badge badge-outline">{images.length} image{images.length === 1 ? "" : "s"}</span>
             <span className={`badge ${updates ? "badge-info" : "badge-success"}`}>{updates} mise{updates === 1 ? "" : "s"} à jour disponible{updates === 1 ? "" : "s"}</span>
             <span className="text-xs text-base-content/50">Cache {result.data.cache.kind} · actualisation toutes les {ageFr(result.data.interval_seconds)}</span>
-            {result.data.busy && <span className="badge badge-ghost gap-1"><span className="loading loading-spinner loading-xs" /> traitements en cours</span>}
+            {result.data.busy && <TraitementsEnCours />}
           </div>
           {!result.data.cache.available && <div role="alert" className="alert alert-warning text-sm">Cache indisponible : {result.data.cache.error}. Les résultats ne peuvent pas être affichés.</div>}
           {result.data.cache.kind === "memory" && <div className="text-xs text-base-content/55">Cache mémoire du processus : les résultats sont perdus à chaque redémarrage (configurez DEPLOYER_REDIS_URL).</div>}
