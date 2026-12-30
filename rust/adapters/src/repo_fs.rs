@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use deployer_application::{AppError, InfraRepo};
 use deployer_domain::{
-    Catalog, CoolifyLink, DockerImageDeclaration, DockerImageUpdatePolicy, NetworkDiagram, Node,
+    Catalog, CoolifyLink, DockerImageDeclaration, DockerImageUpdatePolicy, MinAgeSource, NetworkDiagram, Node,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -149,13 +149,118 @@ fn build_catalog(src: &Path) -> Result<Catalog, AppError> {
 struct DockerImageRules {
     version: u8,
     #[serde(default)]
+    defaults: DockerImageDefaults,
+    #[serde(default)]
     images: BTreeMap<String, DockerImageRule>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct DockerImageDefaults {
+    min_age: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DockerImageRule {
+    #[serde(default)]
     max_update: DockerImageUpdatePolicy,
+    min_age: Option<String>,
+    scan: Option<bool>,
+}
+
+/// Réglage résolu d'une image (dépôt OCI).
+#[derive(Clone, Copy)]
+struct ImageSetting {
+    policy: DockerImageUpdatePolicy,
+    min_age: i64,
+    min_age_source: MinAgeSource,
+    scan: bool,
+}
+
+struct ImageSettings {
+    by_repository: BTreeMap<String, ImageSetting>,
+    fallback: ImageSetting,
+}
+
+impl ImageSettings {
+    fn for_repository(&self, repository: &str) -> ImageSetting {
+        self.by_repository
+            .get(repository)
+            .copied()
+            .unwrap_or(self.fallback)
+    }
+}
+
+fn parse_rule_duration(
+    path: &Path,
+    field: &str,
+    raw: &str,
+) -> Result<i64, AppError> {
+    deployer_domain::docker_images::duration::parse_duration(raw, true)
+        .map(|d| d.num_seconds())
+        .map_err(|e| AppError::Repo(format!("{} : {field} invalide : {e}", path.display())))
+}
+
+fn read_image_settings(root: &Path) -> Result<ImageSettings, AppError> {
+    let rules_path = root.join("docker-images.yaml");
+    let builtin = ImageSetting {
+        policy: DockerImageUpdatePolicy::default(),
+        min_age: deployer_domain::docker_images::duration::DEFAULT_MIN_AGE_SECONDS,
+        min_age_source: MinAgeSource::BuiltIn,
+        scan: true,
+    };
+    if !rules_path.is_file() {
+        return Ok(ImageSettings {
+            by_repository: BTreeMap::new(),
+            fallback: builtin,
+        });
+    }
+    let text = std::fs::read_to_string(&rules_path).map_err(|e| io(e, &rules_path))?;
+    let config: DockerImageRules = serde_path_to_error::deserialize(serde_yaml::Deserializer::from_str(&text))
+        .map_err(|e| {
+            AppError::Repo(format!(
+                "{} : règles d'images invalides ({}) : {}",
+                rules_path.display(),
+                e.path(),
+                e.inner()
+            ))
+        })?;
+    if config.version != 1 {
+        return Err(AppError::Repo(format!(
+            "{} : version {} inconnue (version 1 attendue)",
+            rules_path.display(),
+            config.version
+        )));
+    }
+    let mut fallback = builtin;
+    if let Some(raw) = &config.defaults.min_age {
+        fallback.min_age = parse_rule_duration(&rules_path, "defaults.min_age", raw)?;
+        fallback.min_age_source = MinAgeSource::Default;
+    }
+    let mut by_repository = BTreeMap::new();
+    for (reference, rule) in config.images {
+        let (repository, _) = image_reference(&reference);
+        let mut setting = fallback;
+        setting.policy = rule.max_update;
+        if let Some(raw) = &rule.min_age {
+            setting.min_age = parse_rule_duration(&rules_path, &format!("images.{reference}.min_age"), raw)?;
+            setting.min_age_source = MinAgeSource::Image;
+        }
+        if let Some(scan) = rule.scan {
+            setting.scan = scan;
+        }
+        if by_repository.insert(repository.clone(), setting).is_some() {
+            return Err(AppError::Repo(format!(
+                "{} : l'image {repository} est déclarée plusieurs fois",
+                rules_path.display()
+            )));
+        }
+    }
+    Ok(ImageSettings {
+        by_repository,
+        fallback,
+    })
 }
 
 fn image_reference(raw: &str) -> (String, Option<String>) {
@@ -200,7 +305,7 @@ fn image_reference(raw: &str) -> (String, Option<String>) {
 fn walk_docker_images(
     dir: &Path,
     rel: &str,
-    rules: &BTreeMap<String, DockerImageUpdatePolicy>,
+    rules: &ImageSettings,
     out: &mut Vec<DockerImageDeclaration>,
 ) -> Result<(), AppError> {
     for name in [
@@ -235,14 +340,18 @@ fn walk_docker_images(
                     AppError::Repo(format!("{} : nom de service invalide", p.display()))
                 })?;
                 let (repository, current_tag) = image_reference(image);
-                let update_policy = rules.get(&repository).copied().unwrap_or_default();
+                let setting = rules.for_repository(&repository);
                 out.push(DockerImageDeclaration {
                     stack: rel.to_string(),
                     service: service.to_string(),
+                    file: format!("src/{rel}/{name}"),
+                    min_age_seconds: setting.min_age,
+                    min_age_source: setting.min_age_source,
+                    scan: setting.scan,
                     reference: image.to_string(),
                     repository,
                     current_tag,
-                    update_policy,
+                    update_policy: setting.policy,
                 });
             }
         }
@@ -265,33 +374,7 @@ fn walk_docker_images(
 }
 
 fn read_docker_images(root: &Path) -> Result<Vec<DockerImageDeclaration>, AppError> {
-    let rules_path = root.join("docker-images.yaml");
-    let rules: BTreeMap<String, DockerImageUpdatePolicy> = if rules_path.is_file() {
-        let text = std::fs::read_to_string(&rules_path).map_err(|e| io(e, &rules_path))?;
-        let config: DockerImageRules = serde_yaml::from_str(&text).map_err(|e| {
-            AppError::Repo(format!(
-                "{} : règles d'images illisibles : {e}",
-                rules_path.display()
-            ))
-        })?;
-        if config.version != 1 {
-            return Err(AppError::Repo(format!(
-                "{} : version {} inconnue (version 1 attendue)",
-                rules_path.display(),
-                config.version
-            )));
-        }
-        config
-            .images
-            .into_iter()
-            .map(|(reference, rule)| {
-                let (repository, _) = image_reference(&reference);
-                (repository, rule.max_update)
-            })
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
+    let rules = read_image_settings(root)?;
     let src = root.join("src");
     let mut servers: Vec<_> = std::fs::read_dir(&src)
         .map_err(|e| io(e, &src))?
@@ -545,6 +628,67 @@ mod tests {
             DockerImageUpdatePolicy::Major,
             "sans règle explicite, aucune restriction ne s'applique"
         );
+    }
+
+    #[tokio::test]
+    async fn docker_images_config_applies_min_age_and_scan_with_overrides() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(
+            root,
+            "src/data2/immich/compose.yaml",
+            "services:\n  db:\n    image: postgres:16.2\n  mongo:\n    image: mongo:7\n  cache:\n    image: redis:7\n",
+        );
+        write(
+            root,
+            "docker-images.yaml",
+            "version: 1\ndefaults:\n  min_age: 3d\nimages:\n  postgres:\n    max_update: minor\n    min_age: 7d\n    scan: true\n  mongo:\n    scan: false\n    min_age: 0d\n",
+        );
+        let images = FsInfraRepo::new(root).docker_images().await.unwrap();
+        let by = |service: &str| images.iter().find(|i| i.service == service).unwrap();
+        assert_eq!(by("db").min_age_seconds, 7 * 86_400);
+        assert_eq!(by("db").min_age_source, MinAgeSource::Image);
+        assert!(by("db").scan);
+        assert_eq!(by("db").file, "src/data2/immich/compose.yaml");
+        assert_eq!(by("mongo").min_age_seconds, 0);
+        assert!(!by("mongo").scan);
+        assert_eq!(by("cache").min_age_seconds, 3 * 86_400);
+        assert_eq!(by("cache").min_age_source, MinAgeSource::Default);
+        assert!(by("cache").scan, "scan activé par défaut");
+    }
+
+    #[tokio::test]
+    async fn docker_images_default_min_age_is_two_days_without_file_or_fields() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "src/data2/a/compose.yaml", "services:\n  s:\n    image: nginx:1.27\n");
+        let images = FsInfraRepo::new(root).docker_images().await.unwrap();
+        assert_eq!(images[0].min_age_seconds, 2 * 86_400);
+        assert_eq!(images[0].min_age_source, MinAgeSource::BuiltIn);
+        write(root, "docker-images.yaml", "version: 1\nimages:\n  nginx:\n    max_update: minor\n");
+        let images = FsInfraRepo::new(root).docker_images().await.unwrap();
+        assert_eq!(images[0].min_age_seconds, 2 * 86_400, "fichier existant sans champs");
+        assert!(images[0].scan);
+    }
+
+    #[tokio::test]
+    async fn docker_images_config_rejects_invalid_values_without_fallback() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "src/data2/a/compose.yaml", "services:\n  s:\n    image: nginx:1.27\n");
+        for bad in [
+            "version: 1\ndefaults:\n  min_age: 2\n",
+            "version: 1\ndefaults:\n  min_age: -1d\n",
+            "version: 1\ndefaults:\n  min_age: 2d\n  extra: 1\n",
+            "version: 1\nimages:\n  nginx:\n    scan: \"oui\"\n",
+            "version: 1\nimages:\n  nginx:\n    min_age: 1h30\n",
+            "version: 1\nimages:\n  nginx:\n    unknown: true\n",
+            "version: 1\nimages:\n  nginx:\n    max_update: sometimes\n",
+        ] {
+            write(root, "docker-images.yaml", bad);
+            let error = FsInfraRepo::new(root).docker_images().await.unwrap_err();
+            assert!(error.to_string().contains("docker-images.yaml"), "{bad:?} -> {error}");
+        }
     }
 
     /// Les `.coolify.yaml` réels du dépôt voisin (lecture seule, sans objet s'il est absent) se relisent et se réécrivent à l'identique (commentaires conservés).

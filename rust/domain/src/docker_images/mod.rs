@@ -30,10 +30,29 @@ pub enum ImageUpdateStatus {
     RegistryUnavailable,
 }
 
+/// Origine de l'âge minimal applicable à une image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MinAgeSource {
+    /// Valeur intégrée (2 jours), sans réglage dans `docker-images.yaml`.
+    BuiltIn,
+    /// `defaults.min_age`.
+    Default,
+    /// `images.<image>.min_age`.
+    Image,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DockerImageDeclaration {
     pub stack: String,
     pub service: String,
+    /// Fichier Compose relatif à la racine du dépôt (`src/data2/immich/compose.yaml`).
+    pub file: String,
+    /// Âge minimal de publication d'un tag avant suggestion, en secondes (0 : pas d'attente).
+    pub min_age_seconds: i64,
+    pub min_age_source: MinAgeSource,
+    /// Scan de vulnérabilités activé pour cette image (`scan`, vrai par défaut).
+    pub scan: bool,
     pub reference: String,
     pub repository: String,
     pub current_tag: Option<String>,
