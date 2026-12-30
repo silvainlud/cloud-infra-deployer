@@ -67,7 +67,6 @@ function Analyse({ slot, titre }: { slot: ScanSlot; titre: string }) {
             <Puce>{dateFr(report.scanned_at)}</Puce>
             {report.db_version && <Puce>base Trivy v{report.db_version}</Puce>}
           </div>
-          {report.fallback_reason && <div className="text-xs text-base-content/55" title={report.fallback_reason}>Analyse de l'image elle-même (repli : {report.fallback_reason})</div>}
           {report.warnings.map((w) => <div key={w} className="text-xs text-warning">{w}</div>)}
           {total === 0 ? (
             <div className="flex items-center gap-3 rounded-box bg-success/10 px-4 py-3 text-success"><ShieldCheck size={22} /><div><div className="font-semibold">Aucune vulnérabilité connue</div><div className="text-xs opacity-80">au moment de l'analyse</div></div></div>
@@ -108,6 +107,7 @@ function Analyse({ slot, titre }: { slot: ScanSlot; titre: string }) {
               </div>
             </>
           )}
+          {report.fallback_reason && <p className="text-[11px] italic text-base-content/45" title={report.fallback_reason}>Analyse faite sur l'image (SBOM non utilisé : {report.fallback_reason.replace(/^SBOM non utilisé : /, "")})</p>}
         </>
       )}
     </div>
