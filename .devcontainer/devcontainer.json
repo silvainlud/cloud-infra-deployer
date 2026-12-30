@@ -1,11 +1,18 @@
 {
   "name": "cloud-infra-deployer",
-  "image": "mcr.microsoft.com/devcontainers/go:1-1.23-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
   "features": {
+    "ghcr.io/devcontainers/features/go:1": { "version": "1.23" },
     "ghcr.io/devcontainers/features/rust:1": { "profile": "default", "components": "clippy,rustfmt" },
     "ghcr.io/devcontainers/features/node:1": { "version": "22" },
     "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": true, "dockerDashComposeVersion": "v2" }
   },
+  "overrideFeatureInstallOrder": [
+    "ghcr.io/devcontainers/features/docker-in-docker",
+    "ghcr.io/devcontainers/features/go",
+    "ghcr.io/devcontainers/features/rust",
+    "ghcr.io/devcontainers/features/node"
+  ],
   "runArgs": ["--dns=100.100.100.100", "--dns=192.168.1.1"],
   "containerEnv": {
     "DEPLOYER_AUTH_DEV": "1",
