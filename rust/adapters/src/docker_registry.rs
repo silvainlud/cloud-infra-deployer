@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 use url::Url;
 
+/// Pages de tags lues par dépôt (1000 tags la page) : les gros dépôts (postgres, node…) dépassent largement 10 000 tags.
+const MAX_TAG_PAGES: usize = 60;
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 /// Pages de dates lues par dépôt (100 tags la page, des plus récemment poussés aux plus anciens).
 const MAX_DATE_PAGES: usize = 10;
@@ -109,7 +111,7 @@ impl HttpDockerImageRegistry {
             .map_err(|_| "URL de registre invalide".to_string())?,
         );
         let mut tags = Vec::new();
-        for _ in 0..10 {
+        for _ in 0..MAX_TAG_PAGES {
             let page = next.take().expect("page demandée");
             let (mut current, following) = self.get_tag_page(&page, &t, repository).await?;
             tags.append(&mut current);
@@ -122,7 +124,7 @@ impl HttpDockerImageRegistry {
                 };
             }
         }
-        Err("le registre contient trop de pages de tags (limite de 10)".into())
+        Err("le registre contient trop de tags (plus de 60 000) : liste tronquée par prudence, la version ne peut pas être choisie de façon fiable".into())
     }
 
     /// GET avec le jeton anonyme du registre si celui-ci le demande.
