@@ -1,5 +1,6 @@
 // Assistant « Préciser des versions » : étape 1, choisir une version par image (groupées par stack) ; étape 2, relire l'aperçu
 // (lignes modifiées, avertissements, confirmations, diff) puis créer une seule pull request. Rien n'est fusionné ni déployé.
+import Avertissements from "../components/Avertissements";
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Clock3, GitPullRequest, Pencil, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -37,6 +38,7 @@ function EntryCard({ entry, choice, onPick }: { entry: WizardEntry; choice?: Cho
           <span className="badge badge-ghost h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs">{tagOf(entry.reference)}</span>
           <span className="text-base-content/40">→</span>
           <span className={`badge h-auto min-h-6 max-w-full whitespace-normal break-all py-1 text-xs ${picked ? "badge-info" : "badge-ghost badge-outline"}`}>{picked || "inchangé"}</span>
+          {entry.reason && <Avertissements messages={[entry.reason]} />}
           {picked && <button className="btn btn-ghost btn-xs btn-square" aria-label="Ne pas modifier" onClick={() => onPick("")}><X size={13} /></button>}
         </div>
       </div>
@@ -50,7 +52,6 @@ function EntryCard({ entry, choice, onPick }: { entry: WizardEntry; choice?: Cho
         {entry.prefill && !picked && <span className="text-xs text-base-content/55">suggéré : <b className="font-mono">{entry.prefill}</b></span>}
         <input className="input input-bordered input-xs w-36 font-mono" placeholder="autre version" aria-label={`Version cible de ${entry.id}`} value={entry.candidates.some((c) => c.tag === picked) ? "" : picked} onChange={(ev) => onPick(ev.target.value)} />
       </div>
-      {entry.reason && <div className="pl-12 text-xs text-warning">{entry.reason}</div>}
     </div>
   );
 }
@@ -134,10 +135,10 @@ export default function DockerImagesAssistant() {
                   <div className="flex items-center gap-3">
                     {entry && <ImageLogo image={asImage(entry)} size={32} />}
                     <div><div className="font-medium">{service}</div><div className="text-xs text-base-content/60">{stack}</div></div>
+                    <Avertissements messages={s.warnings} />
                   </div>
                   {s.change && <div className="font-mono text-xs rounded bg-base-200 p-2"><div className="text-error">- {s.change.before.trim()}</div><div className="text-success">+ {s.change.after.trim()}</div></div>}
                   {s.blocking.map((b) => <div key={b} className="text-xs text-error flex items-center gap-1"><AlertTriangle size={12} />{b}</div>)}
-                  {s.warnings.map((w) => <div key={w} className="text-xs text-warning">{w}</div>)}
                   {s.needs_confirmation && (
                     <label className="label cursor-pointer justify-start gap-2 py-0"><input type="checkbox" className="checkbox checkbox-xs" checked={choice[s.id]?.confirm ?? false} onChange={(ev) => confirm(s.id, ev.target.checked)} /><span className="text-xs text-warning">Je confirme : {s.needs_confirmation}</span></label>
                   )}

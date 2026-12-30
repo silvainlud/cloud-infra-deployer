@@ -1,3 +1,4 @@
+import Avertissements from "../components/Avertissements";
 import { AlertTriangle, CircleHelp, GitPullRequest, PackageOpen, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -35,10 +36,10 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`${tag} badge-ghost`} title="Tag effectif">{image.effective_tag ?? "—"}</span>
             {selection?.suggested && <><span className="text-base-content/40">→</span><span className={`${tag} badge-info badge-outline`} title="Version suggérée">{selection.suggested.tag}</span></>}
+            <Avertissements messages={image.warnings.map((w) => w.message)} />
           </div>
           {selection?.more_precise && <div className="text-[11px] text-base-content/55 break-all">version plus précise de la série : <span className="font-mono">{selection.more_precise.tag}</span></div>}
           {image.versions.error && <div className="text-xs text-error break-words">{image.versions.error.message}</div>}
-          {image.warnings.slice(0, 2).map((w) => <div key={w.code + w.message} className="text-[11px] text-warning break-words">{w.message}</div>)}
         </div>
       </div>
      </div>

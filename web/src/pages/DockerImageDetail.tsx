@@ -1,3 +1,4 @@
+import Avertissements from "../components/Avertissements";
 import { AlertTriangle, ArrowRight, FolderGit2, GitCommitHorizontal, History, RefreshCw, ShieldAlert, ShieldCheck, Tag } from "lucide-react";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
@@ -66,8 +67,8 @@ function Analyse({ slot, titre }: { slot: ScanSlot; titre: string }) {
             <Puce>Méthode {report.method === "sbom" ? "SBOM" : "image"}</Puce>
             <Puce>{dateFr(report.scanned_at)}</Puce>
             {report.db_version && <Puce>base Trivy v{report.db_version}</Puce>}
+            <Avertissements messages={report.warnings} titre="Réserve sur l'analyse" />
           </div>
-          {report.warnings.map((w) => <div key={w} className="text-xs text-warning">{w}</div>)}
           {total === 0 ? (
             <div className="flex items-center gap-3 rounded-box bg-success/10 px-4 py-3 text-success"><ShieldCheck size={22} /><div><div className="font-semibold">Aucune vulnérabilité connue</div><div className="text-xs opacity-80">au moment de l'analyse</div></div></div>
           ) : (
@@ -135,7 +136,7 @@ export default function DockerImageDetail() {
             visuel={<div className="grid place-items-center size-16 shrink-0 rounded-2xl bg-base-100 shadow-sm border border-base-300"><ImageLogo image={e} size={44} /></div>}
             titre={e.service}
             sousTitre={<>{e.stack}{d.resource.server && <> · serveur {d.resource.server}</>}<br /><code className="text-xs break-all">{e.reference}</code></>}
-            actions={<><StatutImage status={e.status} /><button className="btn btn-sm btn-outline gap-1" onClick={() => void detail.reload()}><RefreshCw size={14} /> Relire</button></>}
+            actions={<><Avertissements messages={e.warnings.map((w) => w.message)} /><StatutImage status={e.status} /><button className="btn btn-sm btn-outline gap-1" onClick={() => void detail.reload()}><RefreshCw size={14} /> Relire</button></>}
           />
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="tuiles-image">
@@ -164,7 +165,7 @@ export default function DockerImageDetail() {
 
               <Bloc titre="Historique Git" icon={History}>
                 <p className="text-xs text-base-content/60">{d.history_notice}</p>
-                {d.history.limits.map((l) => <div key={l} className="alert alert-warning py-1 px-3 text-xs" data-testid="limite-historique">{l}</div>)}
+                {d.history.limits.length > 0 && <div className="flex items-center gap-1 text-xs text-warning"><Avertissements messages={d.history.limits} titre="Limite de l'historique" testId="limite-historique" />Historique partiel</div>}
                 {d.history.entries.length ? (
                   <ol className="space-y-3 border-l-2 border-base-300 pl-5 ml-1">
                     {d.history.entries.map((h) => (
@@ -185,8 +186,7 @@ export default function DockerImageDetail() {
                 {selection?.more_precise && <div className="text-sm">Version plus précise de la série <span className={`${tag} badge-ghost`}>{selection.more_precise.tag}</span></div>}
                 {e.versions.error && <div className="text-xs text-error">{e.versions.error.message}</div>}
                 {e.resolution && <div className="text-xs">Variable <code>{e.resolution.variable}</code> → {e.resolution.tag ?? "non résolue"}{e.resolution.source && <> ({e.resolution.source.kind === "deployer" ? `application ${e.resolution.source.application}` : `Coolify ${e.resolution.source.resource}`})</>}</div>}
-                {e.warnings.map((w) => <div key={w.code + w.message} className="text-xs text-warning">{w.message}</div>)}
-                {!selection?.more_precise && !e.versions.error && !e.resolution && !e.warnings.length && <div className="text-sm text-base-content/60">Rien de particulier.</div>}
+                {!selection?.more_precise && !e.versions.error && !e.resolution && <div className="text-sm text-base-content/60">Rien de particulier.</div>}
               </Bloc>
 
               <Bloc titre="Ressource" icon={FolderGit2}>
