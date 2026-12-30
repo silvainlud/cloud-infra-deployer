@@ -53,7 +53,7 @@ Cliquer sur le nom d'un service ouvre sa page de détail (`/images-docker/<stack
 
 ## Assistant de pull request (opérateur)
 
-**Préciser des versions** propose les entrées en `latest` ou en tag numérique à moins de trois composants. Pour chacune : versions candidates, valeur pré-remplie et modifiable, aperçu de la ligne et du diff par fichier (commentaires et mise en forme conservés). Une version trop récente ou hors `max_update` demande une confirmation explicite ; une version absente du registre, d'une autre variante ou antérieure est refusée ; une référence pilotée par variable ou par digest n'est jamais modifiée. Avant publication, les fichiers sont relus : si une déclaration a changé depuis l'aperçu, rien n'est publié. Une seule pull request est créée (branche `images-docker/…`, mêmes variables `DEPLOY_GITHUB_*` que les confirmations) ; elle n'est ni fusionnée ni déployée.
+**Préciser des versions** ouvre une page dédiée (`/images-docker/assistant`) qui propose les entrées en `latest` ou en tag numérique à moins de trois composants. Pour chacune : versions candidates, valeur pré-remplie et modifiable, aperçu de la ligne et du diff par fichier (commentaires et mise en forme conservés). Une version trop récente ou hors `max_update` demande une confirmation explicite ; une version absente du registre, d'une autre variante ou antérieure est refusée ; une référence pilotée par variable ou par digest n'est jamais modifiée. Avant publication, les fichiers sont relus : si une déclaration a changé depuis l'aperçu, rien n'est publié. Une seule pull request est créée (branche `images-docker/…`, mêmes variables `DEPLOY_GITHUB_*` que les confirmations) ; elle n'est ni fusionnée ni déployée.
 
 ## Variables d'environnement
 

@@ -1,10 +1,10 @@
-import { AlertTriangle, Check, CircleHelp, GitPullRequest, PackageOpen, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, CircleHelp, GitPullRequest, PackageOpen, RefreshCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
-import type { DockerImage, DockerImageInventory, WizardEntry, WizardPreview, WizardSelection } from "../types";
+import type { DockerImage, DockerImageInventory } from "../types";
 import { ageFr, EtatBadge, idPath, ImageLogo, imageLogo, POLITIQUE, ScanChips, SOURCE_AGE, STATUT, StatutImage } from "./dockerImagesShared";
 
 /** Ligne d'une image dans sa stack : logo, référence, versions, état, analyses. Tout est cliquable vers la page de détail. */
@@ -69,90 +69,12 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
   );
 }
 
-function Assistant({ onClose }: { onClose: () => void }) {
-  const wizard = useAsync(api.dockerImagesWizard, []);
-  const [choice, setChoice] = useState<Record<string, { tag: string; confirm: boolean }>>({});
-  const [preview, setPreview] = useState<WizardPreview>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [pr, setPr] = useState<{ url: string; number: number }>();
-  const editable = (wizard.data?.entries ?? []).filter((e) => e.editable);
-  const others = (wizard.data?.entries ?? []).filter((e) => !e.editable);
-  const selections = useMemo<WizardSelection[]>(() => Object.entries(choice).filter(([, c]) => c.tag.trim()).map(([id, c]) => ({ id, tag: c.tag.trim(), confirm: c.confirm })), [choice]);
-  const run = async (publish: boolean) => {
-    setBusy(true); setError(undefined);
-    try {
-      if (publish) setPr(await api.dockerImagesPublish(selections));
-      else setPreview(await api.dockerImagesPreview(selections));
-    } catch (e) { setError(e instanceof ApiError ? e.message : (e as Error).message); }
-    finally { setBusy(false); }
-  };
-  const set = (id: string, patch: Partial<{ tag: string; confirm: boolean }>) => { setPreview(undefined); setChoice((c) => ({ ...c, [id]: { ...(c[id] ?? { tag: "", confirm: false }), ...patch } })); };
-  const row = (e: WizardEntry) => (
-    <div key={e.id} className="rounded-box border border-base-300 p-3 space-y-1.5" data-testid="assistant-entree">
-      <div className="font-medium text-sm">{e.id} <code className="text-xs text-base-content/60">{e.reference}</code></div>
-      <div className="flex flex-wrap gap-1.5">
-        {e.candidates.map((c) => <button key={c.tag} className="btn btn-xs btn-outline" title={c.label} onClick={() => set(e.id, { tag: c.tag })}>{c.tag}</button>)}
-        {e.prefill && !choice[e.id] && <button className="btn btn-xs btn-primary" onClick={() => set(e.id, { tag: e.prefill! })}>Pré-remplir {e.prefill}</button>}
-      </div>
-      <input className="input input-bordered input-sm w-full max-w-xs font-mono" placeholder="Version cible" aria-label={`Version cible de ${e.id}`} value={choice[e.id]?.tag ?? ""} onChange={(ev) => set(e.id, { tag: ev.target.value })} />
-      {e.reason && <div className="text-xs text-warning">{e.reason}</div>}
-    </div>
-  );
-  return (
-    <div className="modal modal-open" role="dialog" aria-label="Assistant de pull request" data-testid="assistant-images">
-      <div className="modal-box max-w-4xl">
-        <button className="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" onClick={onClose} aria-label="Fermer"><X size={16} /></button>
-        <h3 className="font-semibold text-lg flex items-center gap-2"><GitPullRequest size={18} /> Préciser des versions par pull request</h3>
-        <p className="text-sm text-base-content/70 mt-1">Une seule pull request est créée : rien n'est fusionné, déployé ni modifié dans Coolify. Les entrées pilotées par une variable ne sont jamais remplacées.</p>
-        {pr ? (
-          <div role="status" className="alert alert-success mt-4"><Check size={18} /><a className="link" href={pr.url} target="_blank" rel="noreferrer">Pull request #{pr.number} créée</a></div>
-        ) : (
-          <>
-            {error && <div role="alert" className="alert alert-error mt-3 text-sm">{error}</div>}
-            <div className="mt-3 space-y-2 max-h-[40vh] overflow-y-auto">
-              {wizard.loading && !wizard.data && <span className="loading loading-spinner" />}
-              {editable.map(row)}
-              {!editable.length && wizard.data && <div className="text-sm text-base-content/60">Aucune entrée modifiable : `latest` et tags numériques à moins de trois composants uniquement.</div>}
-              {others.length > 0 && <details className="text-xs text-base-content/60"><summary>{others.length} entrée(s) non modifiable(s)</summary>{others.map((e) => <div key={e.id}>{e.id} : {e.reason}</div>)}</details>}
-            </div>
-            {preview && (
-              <div className="mt-4 space-y-2" data-testid="apercu-assistant">
-                {preview.selections.map((s) => (
-                  <div key={s.id} className="text-xs">
-                    <span className="font-medium">{s.id}</span>
-                    {s.change && <div className="font-mono">- {s.change.before.trim()}<br />+ {s.change.after.trim()}</div>}
-                    {s.blocking.map((b) => <div key={b} className="text-error">{b}</div>)}
-                    {s.warnings.map((w) => <div key={w} className="text-warning">{w}</div>)}
-                    {s.needs_confirmation && (
-                      <label className="label cursor-pointer justify-start gap-2"><input type="checkbox" className="checkbox checkbox-xs" checked={choice[s.id]?.confirm ?? false} onChange={(ev) => set(s.id, { confirm: ev.target.checked })} /><span className="text-warning">Je confirme : {s.needs_confirmation}</span></label>
-                    )}
-                  </div>
-                ))}
-                {preview.files.map((f) => <pre key={f.path} className="bg-base-200 rounded p-2 text-xs overflow-x-auto">{f.diff}</pre>)}
-                {preview.publisher_unavailable && <div className="text-xs text-warning">{preview.publisher_unavailable}</div>}
-              </div>
-            )}
-            <div className="modal-action">
-              <button className="btn btn-ghost" onClick={onClose}>Fermer</button>
-              <button className="btn btn-outline" disabled={busy || !selections.length} onClick={() => void run(false)} data-testid="apercu">Aperçu</button>
-              <button className="btn btn-primary" disabled={busy || !preview?.publishable} onClick={() => void run(true)} data-testid="publier">{busy && <span className="loading loading-spinner loading-sm" />} Créer la pull request</button>
-            </div>
-          </>
-        )}
-      </div>
-      <div className="modal-backdrop" onClick={onClose} />
-    </div>
-  );
-}
-
 export default function DockerImages() {
   const me = useAsync(api.me, []);
   // Tant qu'un traitement est en attente ou en cours, la vue est relue (aucun appel réseau côté serveur, cache seulement).
   const result = useAsync<DockerImageInventory>(api.dockerImages, [], (value) => (value?.busy ? 4000 : null));
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
-  const [assistant, setAssistant] = useState(false);
   const [refreshing, setRefreshing] = useState<string>();
   const [actionError, setActionError] = useState<string>();
   const operator = me.data?.role === "operator";
@@ -185,7 +107,7 @@ export default function DockerImages() {
         titre="Images Docker"
         sousTitre="Inventaire des images déclarées, versions disponibles et vulnérabilités."
         actions={<div className="flex gap-2">
-          <button className="btn btn-outline btn-sm" onClick={() => setAssistant(true)} disabled={!operator} title={operator ? undefined : "Rôle opérateur requis"} data-testid="ouvrir-assistant"><GitPullRequest size={15} /> Préciser des versions</button>
+          <Link to="/images-docker/assistant" className={`btn btn-outline btn-sm ${operator ? "" : "btn-disabled"}`} aria-disabled={!operator} title={operator ? undefined : "Rôle opérateur requis"} data-testid="ouvrir-assistant"><GitPullRequest size={15} /> Préciser des versions</Link>
           <button className="btn btn-outline btn-sm" onClick={() => void refresh()} disabled={!operator || refreshing === "*"} title={operator ? "Actualiser toutes les images" : "Rôle opérateur requis"} data-testid="actualiser-images"><RefreshCw size={15} className={refreshing === "*" || result.data?.busy ? "animate-spin" : ""} /> Actualiser</button>
         </div>}
       />
@@ -242,7 +164,6 @@ export default function DockerImages() {
         </>
       )}
       {result.loading && !result.data && <div className="grid place-items-center py-12"><span className="loading loading-spinner loading-lg" aria-label="Chargement de l’inventaire" /></div>}
-      {assistant && <Assistant onClose={() => { setAssistant(false); void result.reload(); }} />}
     </div>
   );
 }

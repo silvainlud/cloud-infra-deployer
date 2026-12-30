@@ -27,6 +27,7 @@ export function cheminDe(pathname: string, detail?: string): Maillon[] {
   if (p.startsWith("/documentation/lire/")) return [{ label: SECTION.documentation, to: "/documentation" }, { label: detail ?? "Lire la documentation" }];
   const flat = PAGES[p];
   if (flat) return detail ? [{ label: flat[0] }, { label: flat[1], to: p }, { label: detail }] : [{ label: flat[0] }, { label: flat[1] }];
+  if (p === "/images-docker/assistant") return [{ label: SECTION.conformite }, { label: "Images Docker", to: "/images-docker" }, { label: "Préciser des versions" }];
   if (p.startsWith("/images-docker/")) return [{ label: SECTION.conformite }, { label: "Images Docker", to: "/images-docker" }, { label: detail ?? decodeURIComponent(p.slice("/images-docker/".length)) }];
   const run = /^\/runs\/([^/]+)$/.exec(p);
   if (run) return [{ label: SECTION.deploiement }, { label: "Exécutions", to: "/executions" }, { label: detail ?? decodeURIComponent(run[1]) }];
