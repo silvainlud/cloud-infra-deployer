@@ -3,7 +3,8 @@ import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
 import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Search, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import DrawerRoute from "./traefik/DrawerRoute";
-import { accentRoute, type Route_ } from "./traefik/route";
+import CarteStack from "../components/CarteStack";
+import { accentRoute, type Accent, type Route_ } from "./traefik/route";
 import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
 import { ApiError } from "../api";
 import FlowCanvas from "../flow/FlowCanvas";
@@ -81,20 +82,38 @@ const correspond = (r: Route_, f: Filtre) =>
     : f === "inconnu" ? r.acces === "inconnu" || r.etat === "non_verifiable"
     : accentRoute(r) === "ui-examiner";
 
-/** Ligne d'une route dans sa stack : domaine, service, port, accès. Cliquable vers le tiroir de détail. */
-function LigneRoute({ r, stack, serveur, ouvrir }: { r: Route_; stack: string; serveur: string; ouvrir: () => void }) {
+/** Routes d'une stack fusionnées quand elles ont le même accès : une ligne par profil d'accès, avec tous ses domaines. */
+interface Fusion { cle: string; routes: Route_[] }
+const cleAcces = (r: Route_) => [r.etat, r.acces, r.reseau, r.auth, r.dns_headscale, r.middlewares.join(","), r.middlewares_inconnus.join(","), r.acces_cause ?? ""].join("|");
+const fusionner = (routes: Route_[]): Fusion[] => {
+  const m = new Map<string, Route_[]>();
+  routes.forEach((r) => m.set(cleAcces(r), [...(m.get(cleAcces(r)) ?? []), r]));
+  return [...m.entries()].map(([cle, rs]) => ({ cle, routes: rs }));
+};
+const GRAVITE: Accent[] = ["ui-neutre", "ui-info", "ui-ok", "ui-examiner"];
+const pire = (routes: Route_[]): Accent => routes.map(accentRoute).reduce((a, b) => (GRAVITE.indexOf(b) > GRAVITE.indexOf(a) ? b : a), "ui-neutre" as Accent);
+
+/** Bloc d'une stack : ses routes de même accès réunies (domaines, services, ports), l'accès affiché une seule fois. */
+function BlocRoutes({ f, stack, serveur, ouvrir }: { f: Fusion; stack: string; serveur: string; ouvrir: (r: Route_) => void }) {
+  const [premiere] = f.routes;
+  const services = [...new Set(f.routes.flatMap((r) => (r.service ? [r.service] : [])))];
+  const ports = [...new Set(f.routes.flatMap((r) => (r.port ? [r.port] : [])))];
   return (
-    <div className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-3 ${accentRoute(r)} ui-carte ui-statique`} data-testid="carte-route">
-      <div className="min-w-0 flex-1 space-y-1">
-        {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover font-medium break-all">{r.domaine}</a>
-          : <span className="font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
-          {r.service && <span className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={r.service} server={serveur} size={12} />{r.service}</span>}
-          {r.port && <span className="ui-pastille" data-ton="neutre">port {r.port}</span>}
-          <Acces r={r} />
-        </div>
+    <div className="space-y-1.5" data-testid="carte-route">
+      <ul className="space-y-0.5">
+        {f.routes.map((r, i) => (
+          <li key={i} className="flex items-center gap-2 min-w-0">
+            {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover text-sm font-medium break-all min-w-0 flex-1">{r.domaine}</a>
+              : <span className="text-sm font-medium flex-1" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
+            <button type="button" className="btn btn-ghost btn-xs relative z-10" onClick={() => ouvrir(r)} aria-haspopup="dialog" aria-label={`Détails de la route ${r.domaine ?? r.stack}`}>Détails</button>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
+        {services.map((sv) => <span key={sv} className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={sv} server={serveur} size={12} />{sv}</span>)}
+        {ports.map((p) => <span key={p} className="ui-pastille" data-ton="neutre">port {p}</span>)}
+        <Acces r={premiere} />
       </div>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={ouvrir} aria-haspopup="dialog" aria-label={`Détails de la route ${r.domaine ?? r.stack}`}>Détails</button>
     </div>
   );
 }
@@ -120,17 +139,22 @@ function Routes({ d }: { d: Depot }) {
   const toutes = useMemo(() => d.serveurs.flatMap((s) => s.routes.map((r) => ({ r, serveur: s.serveur }))), [d.serveurs]);
   const groupes = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
-    const par = new Map<string, { serveur: string; routes: Route_[] }>();
+    // Comme la page Images Docker : une stack `serveur/parent/enfant` rejoint le groupe `serveur/parent` ; les autres forment leur groupe.
+    const parentOf = (stack: string) => { const p = stack.split("/"); return p.length >= 3 ? p.slice(0, -1).join("/") : stack; };
+    const par = new Map<string, { serveur: string; subs: Map<string, Route_[]> }>();
     for (const { r, serveur: sv } of toutes) {
       if (serveur !== "tous" && sv !== serveur) continue;
       if (!correspond(r, filtre)) continue;
       if (q && !`${r.stack} ${r.service ?? ""} ${r.domaine ?? ""} ${r.ressource ?? ""}`.toLocaleLowerCase().includes(q)) continue;
-      const g = par.get(r.stack) ?? { serveur: sv, routes: [] };
-      g.routes.push(r);
-      par.set(r.stack, g);
+      const cle = parentOf(r.stack);
+      const g = par.get(cle) ?? { serveur: sv, subs: new Map() };
+      g.subs.set(r.stack, [...(g.subs.get(r.stack) ?? []), r]);
+      par.set(cle, g);
     }
-    const examiner = (g: { routes: Route_[] }) => g.routes.filter((r) => accentRoute(r) === "ui-examiner").length;
-    return [...par.entries()].sort((a, b) => examiner(b[1]) - examiner(a[1]) || a[0].localeCompare(b[0]));
+    const examiner = (g: { subs: Map<string, Route_[]> }) => [...g.subs.values()].flat().filter((r) => accentRoute(r) === "ui-examiner").length;
+    return [...par.entries()]
+      .map(([cle, g]) => [cle, { serveur: g.serveur, sections: [...g.subs.entries()].sort((x, y) => x[0].localeCompare(y[0])), routes: [...g.subs.values()].flat() }] as const)
+      .sort((x, y) => examiner({ subs: new Map(y[1].sections) }) - examiner({ subs: new Map(x[1].sections) }) || x[0].localeCompare(y[0]));
   }, [toutes, query, filtre, serveur]);
   const nExaminer = toutes.filter(({ r }) => accentRoute(r) === "ui-examiner").length;
   const nVpn = toutes.filter(({ r }) => correspond(r, "vpn")).length;
@@ -156,18 +180,17 @@ function Routes({ d }: { d: Depot }) {
         </select>
       </div>
       {groupes.length ? (
-        <div className="space-y-4">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-start">
           {groupes.map(([stack, g]) => (
-            <section key={stack} className="rounded-box border border-base-300 bg-base-100" data-testid="carte-stack">
-              <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
-                <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300" aria-hidden><StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={g.serveur} size={20} /></span>
-                <div><h2 className="font-semibold leading-tight font-mono text-sm">{stack}</h2><div className="text-xs text-base-content/60">serveur {g.serveur}</div></div>
-                <span className="badge badge-ghost badge-sm">{g.routes.length} route{g.routes.length > 1 ? "s" : ""}</span>
-              </header>
-              <div className="divide-y divide-base-300">
-                {g.routes.map((r, i) => <LigneRoute key={i} r={r} stack={stack} serveur={g.serveur} ouvrir={() => setOuverte({ r, serveur: g.serveur })} />)}
-              </div>
-            </section>
+            <CarteStack key={stack} id={stack} testId="carte-stack" diagramme={stack}
+              icone={<StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={g.serveur} size={26} />}
+              titre={stack.split("/").slice(1).join("/") || stack} sousTitre={`serveur ${g.serveur} · ${g.routes.length} route${g.routes.length > 1 ? "s" : ""}`}
+              alerte={pire(g.routes) === "ui-examiner"}
+              corps={<div className="space-y-3">{g.sections.map(([sub, rs]) => (
+                <div key={sub} data-testid="sous-stack" className="space-y-2">
+                  {sub !== stack && <div className="text-sm font-medium" data-testid="intertitre-sous-stack">{sub.slice(stack.length + 1)}</div>}
+                  <div className="space-y-3 divide-y divide-base-300/70">{fusionner(rs).map((f) => <div key={f.cle} className="pt-3 first:pt-0"><BlocRoutes f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}</div>
+                </div>))}</div>} />
           ))}
         </div>
       ) : (
