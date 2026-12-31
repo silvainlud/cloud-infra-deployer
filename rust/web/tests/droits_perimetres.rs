@@ -323,7 +323,7 @@ async fn routes_not_yet_classified_are_refused_in_the_new_model() {
         ]),
         5,
     );
-    let (st, body) = get(&e, "/api/docker-images", Some(&all)).await;
+    let (st, body) = get(&e, "/api/clusters", Some(&all)).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "non_classee");
 }
