@@ -342,6 +342,18 @@ impl RunService {
         params: serde_json::Value,
         snapshot: crate::cluster::SnapshotRedemarrage,
     ) -> Result<String, TaskError> {
+        self.submit_cluster_scoped(trigger, params, snapshot, None)
+            .await
+    }
+
+    /// Comme `submit_cluster_avec_snapshot`, en enregistrant l'impact (stacks du cluster) pour le filtrage des exécutions par périmètre.
+    pub async fn submit_cluster_scoped(
+        self: &Arc<Self>,
+        trigger: Trigger,
+        params: serde_json::Value,
+        snapshot: crate::cluster::SnapshotRedemarrage,
+        impact: Option<Vec<String>>,
+    ) -> Result<String, TaskError> {
         self.dispatch(
             deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE,
             trigger,
@@ -349,7 +361,7 @@ impl RunService {
             params,
             Some(snapshot),
             None,
-            None,
+            impact,
         )
         .await
     }

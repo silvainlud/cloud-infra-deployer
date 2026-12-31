@@ -469,9 +469,8 @@ fn authenticated_session_id(st: &Shared, headers: &HeaderMap) -> Result<String, 
     ))
 }
 
-/// Droit de préparer l'action d'une intention step-up : en modèle périmétré, classement de la tâche et droit sur chaque stack touchée (le
-/// redémarrage de cluster reste refusé tant qu'il n'est pas classé) ; sinon contrôles historiques.
-async fn authorize_intention(
+/// Droit de préparer l'action d'une intention step-up : en modèle périmétré, classement de la tâche et droit sur chaque stack touchée (redémarrage de cluster : `clusters.operate` sur ses stacks, plus ses gardes propres) ; sinon contrôles historiques.
+pub(crate) async fn authorize_intention(
     st: &Shared,
     a: &crate::access::Access,
     headers: &HeaderMap,
@@ -481,12 +480,10 @@ async fn authorize_intention(
         crate::tasks_api::authorize_task(st, &a.session, headers, req).await?;
         return Ok(());
     }
-    if req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "non_classee",
-            "cette tâche n'est pas encore disponible avec les droits par périmètre".into(),
-        ));
+    if let Some(need) = deployer_domain::cluster::exigence(&req.pipeline) {
+        crate::cluster_api::admettre_perimetres(st, a, headers, &req.pipeline, &req.params, need)
+            .await?;
+        return Ok(());
     }
     crate::access::admit_pipeline(st, a, &req.pipeline, &req.params).await?;
     crate::keycloak_api::exiger_reauth(st, headers, &req.pipeline)

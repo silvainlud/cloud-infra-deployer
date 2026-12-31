@@ -168,7 +168,19 @@ async fn submit(
     let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
     // Droits par périmètre : classement, impact résolu et permission sur chaque stack touchée ; sinon rôle historique.
     let impact = if perimetres {
-        crate::access::admit_pipeline(&st, &a, &req.pipeline, &req.params).await?
+        if let Some(need) = deployer_domain::cluster::exigence(&req.pipeline) {
+            crate::cluster_api::admettre_perimetres(
+                &st,
+                &a,
+                &headers,
+                &req.pipeline,
+                &req.params,
+                need,
+            )
+            .await?
+        } else {
+            crate::access::admit_pipeline(&st, &a, &req.pipeline, &req.params).await?
+        }
     } else {
         None
     };
@@ -182,17 +194,6 @@ async fn submit(
     let critique = req.pipeline == deployer_domain::keycloak::PIPELINE_APPLICATION
         || (req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE
             && req.params.get("apercu").and_then(Value::as_bool) != Some(true));
-    if critique
-        && perimetres
-        && req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE
-    {
-        // Le vrai redémarrage d'un cluster n'est pas encore classé (restrictions propres à chaque cluster) : jamais ouvert par le seul nouveau modèle.
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "non_classee",
-            "cette tâche n'est pas encore disponible avec les droits par périmètre".into(),
-        ));
-    }
     let snapshot = if critique {
         // Vérifier le mot réellement soumis avant de comparer l'action liée à l'intention.
         if let Err(e) = st.runs.preparer_action_step_up(&req.pipeline, &req.params) {
@@ -227,8 +228,7 @@ async fn submit(
         let snapshot = snapshot_action(&st, &req.pipeline, &params).await?;
         // L'instantané actualisé a pu modifier les droits et les confirmations.
         if perimetres {
-            crate::access::admit_pipeline(&st, &a, &req.pipeline, &req.params).await?;
-            crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
+            crate::routes::authorize_intention(&st, &a, &headers, &req).await?;
         } else {
             authorize_task(&st, &s, &headers, &req).await?;
         }
@@ -276,7 +276,7 @@ async fn submit(
     Ok(
         match if let Some(snapshot) = snapshot {
             st.runs
-                .submit_cluster_avec_snapshot(trigger, req.params, snapshot)
+                .submit_cluster_scoped(trigger, req.params, snapshot, impact)
                 .await
         } else if perimetres {
             st.runs

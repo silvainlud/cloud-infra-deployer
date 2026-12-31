@@ -338,8 +338,10 @@ async fn routes_not_yet_classified_are_refused_in_the_new_model() {
         (st, body["code"].as_str()),
         (StatusCode::NOT_FOUND, Some("step_up_invalide"))
     );
-    // restent non classés : le vrai redémarrage de cluster et le retour arrière de déploiement
-    for pipeline in ["cluster-redemarrage", "deploiement-retour-arriere"] {
+    // le retour arrière de déploiement (workflow GitHub) reste non classé ; les clusters, non montés ici, ne sont jamais admis
+    let (st, _) = acces_post_task(&e, &all, "cluster-redemarrage").await;
+    assert!(!st.is_success(), "{st}");
+    for pipeline in ["deploiement-retour-arriere"] {
         let (st, body) = acces_post_task(&e, &all, pipeline).await;
         assert_eq!(
             (st, body["code"].as_str()),
@@ -1028,10 +1030,7 @@ mod acces {
             post(admin_all.clone(), "keycloak-inconnue").await,
             (StatusCode::FORBIDDEN, Some("non_classee".to_string()))
         );
-        // le redémarrage de cluster reste refusé tant qu'il n'est pas classé, même pour un administrateur de tout
-        assert_eq!(
-            post(admin_all, "cluster-redemarrage").await.0,
-            StatusCode::FORBIDDEN
-        );
+        // clusters non montés : jamais admis, même pour un administrateur de tout
+        assert!(!post(admin_all, "cluster-redemarrage").await.0.is_success());
     }
 }

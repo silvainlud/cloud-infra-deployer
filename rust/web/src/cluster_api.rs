@@ -235,7 +235,6 @@ pub(crate) async fn admettre(
     params: &Value,
     exigence: Exigence,
 ) -> Result<(), ApiError> {
-    let cw = actif(st)?;
     if !s.role.is_some_and(|r| r.allows(Action::View)) {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
@@ -243,6 +242,57 @@ pub(crate) async fn admettre(
             "le rôle lecteur est requis".into(),
         ));
     }
+    admettre_gardes(st, s, headers, pipeline, params, exigence).await
+}
+
+/// Modèle périmétré : la permission `clusters.operate` (ou `clusters.read` pour la lecture) est exigée sur **toutes** les stacks des
+/// ressources du cluster visé, **en plus** de tous les gardes propres au cluster (groupes de la définition reconnus par le deployer,
+/// mode d'écriture, ré-authentification, confirmation forte, exclusions). Cluster inconnu ou impact non résolu : refus.
+pub(crate) async fn admettre_perimetres(
+    st: &Shared,
+    a: &Access,
+    headers: &HeaderMap,
+    pipeline: &str,
+    params: &Value,
+    exigence: Exigence,
+) -> Result<Option<Vec<String>>, ApiError> {
+    let cw = actif(st)?;
+    let nom = params
+        .get("cluster")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let refus = || {
+        ApiError(
+            StatusCode::FORBIDDEN,
+            "droit_manquant",
+            "l'opération affecte des périmètres pour lesquels vous n'avez pas ce droit, ou son impact est indéterminé".into(),
+        )
+    };
+    let Some(def) = cw.service.definition(nom) else {
+        return Err(refus());
+    };
+    let permission = if exigence == Exigence::Lecteur {
+        Permission::ClustersRead
+    } else {
+        Permission::ClustersOperate
+    };
+    let impact = impact_du_cluster(st, &def).await?;
+    a.require_action(permission, &impact, Action::LaunchPipeline)?;
+    admettre_gardes(st, &a.session, headers, pipeline, params, exigence).await?;
+    Ok(impact
+        .stacks()
+        .map(|s| s.iter().map(|n| n.as_str().to_string()).collect()))
+}
+
+async fn admettre_gardes(
+    st: &Shared,
+    s: &Session,
+    headers: &HeaderMap,
+    pipeline: &str,
+    params: &Value,
+    exigence: Exigence,
+) -> Result<(), ApiError> {
+    let cw = actif(st)?;
     if exigence == Exigence::Lecteur {
         return Ok(());
     }
