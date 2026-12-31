@@ -5,6 +5,7 @@
 
 pub mod catalog;
 pub mod claim;
+pub mod defaults;
 pub mod delegation;
 pub mod diagram;
 pub mod grants;

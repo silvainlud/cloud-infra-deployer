@@ -10,6 +10,9 @@
 //!   `null` explicite pour un groupe de droits globaux. Son absence invalide le groupe ; elle ne signifie jamais « tous ».
 //! - Un groupe périmétré ne porte que des droits périmétrés, un groupe global que des droits globaux : un mélange
 //!   invalide le groupe (le droit global ne dépend pas du périmètre, §3.1).
+//! - Seule exception, explicite : un groupe **universel** (`"universel": true`, `"perimetre": "tous"`) peut porter des droits
+//!   périmétrés **et** globaux. Le marquage vient de l'attribut de groupe `deployer_universel`, jamais d'un attribut absent ;
+//!   sans le champ `universel`, la règle ci-dessus s'applique et un mélange invalide le groupe.
 //! - Un claim illisible, de version inconnue, ou trop volumineux ne produit aucun droit. Un groupe invalide
 //!   (rôle inconnu, périmètre invalide, champ inconnu, identifiant dupliqué) est écarté **en entier** et signalé.
 
@@ -110,7 +113,7 @@ pub fn parse_claim(value: &Value) -> Result<ParsedClaim, ClaimError> {
 fn parse_group(v: &Value) -> Result<GroupGrant, &'static str> {
     let o = v.as_object().ok_or("n'est pas un objet")?;
     if o.keys()
-        .any(|k| !matches!(k.as_str(), "id" | "groupe" | "perimetre" | "roles"))
+        .any(|k| !matches!(k.as_str(), "id" | "groupe" | "perimetre" | "roles" | "universel"))
     {
         return Err("champ inconnu");
     }
@@ -127,6 +130,14 @@ fn parse_group(v: &Value) -> Result<GroupGrant, &'static str> {
         Value::String(s) => GrantScope::Scoped(Scope::parse(s).ok_or("périmètre invalide")?),
         _ => return Err("périmètre invalide (valeur unique attendue)"),
     };
+    let universal = match o.get("universel") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err("marquage universel invalide"),
+    };
+    if universal && scope != GrantScope::Scoped(Scope::All) {
+        return Err("groupe universel : le périmètre doit être « tous »");
+    }
     let roles = o
         .get("roles")
         .and_then(Value::as_array)
@@ -139,10 +150,11 @@ fn parse_group(v: &Value) -> Result<GroupGrant, &'static str> {
         let name = r.as_str().ok_or("rôle illisible")?;
         perms.push(Permission::parse(name).ok_or("rôle inconnu")?);
     }
-    let reach_ok = perms.iter().all(|p| match scope {
+    let reach_ok = universal
+        || perms.iter().all(|p| match scope {
         GrantScope::Global => p.reach() == Reach::Global,
-        GrantScope::Scoped(_) => p.reach() == Reach::Scoped,
-    });
+            GrantScope::Scoped(_) => p.reach() == Reach::Scoped,
+        });
     if !reach_ok {
         return Err("rôle incompatible avec le type de périmètre");
     }
@@ -162,10 +174,16 @@ pub fn aggregate(
     let mut global = BTreeSet::new();
     for g in groups {
         match &g.scope {
-            GrantScope::Scoped(s) => scoped
-                .entry(s.clone())
-                .or_default()
-                .extend(g.permissions.iter().copied()),
+            GrantScope::Scoped(s) => {
+                // Un droit global n'entre dans un groupe périmétré que par le marquage universel (voir `parse_group`).
+                for p in &g.permissions {
+                    if p.reach() == Reach::Global {
+                        global.insert(*p);
+                    } else {
+                        scoped.entry(s.clone()).or_default().insert(*p);
+                    }
+                }
+            }
             GrantScope::Global => global.extend(g.permissions.iter().copied()),
         }
     }
@@ -290,7 +308,8 @@ mod tests {
     /// Contrat avec le mapper Java (`keycloak-extension`) : sa sortie de référence doit être lue sans aucun problème.
     #[test]
     fn the_keycloak_mapper_reference_output_is_accepted() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/acces/claim-mapper-v1.json");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/acces/claim-mapper-v1.json");
         let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let c = parse_claim(&v).unwrap();
         assert!(c.issues.is_empty(), "{:?}", c.issues);
@@ -324,5 +343,36 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn universal_group_may_mix_scoped_and_global_rights_only_when_marked() {
+        let c = one(json!({"id":"u","groupe":"Deployer | Administrator","perimetre":"tous","universel":true,
+            "roles":["applications.operate","access.manage","admin.traefik"]}))
+        .unwrap();
+        assert!(c.issues.is_empty(), "{:?}", c.issues);
+        let (scoped, global) = aggregate(&c.groups);
+        assert!(scoped[&Scope::All].contains(&Permission::ApplicationsRead));
+        assert!(!scoped[&Scope::All].contains(&Permission::AccessManage));
+        assert!(global.contains(&Permission::AccessManage) && global.contains(&Permission::AdminTraefik));
+        // sans le marquage, le mélange invalide le groupe en entier
+        let c = one(json!({"id":"u","groupe":"x","perimetre":"tous",
+            "roles":["applications.read","access.manage"]}))
+        .unwrap();
+        assert!(c.groups.is_empty() && c.issues.len() == 1);
+    }
+
+    #[test]
+    fn universal_marking_is_strict() {
+        for g in [
+            json!({"id":"u","groupe":"x","perimetre":"losc","universel":true,"roles":["applications.read"]}),
+            json!({"id":"u","groupe":"x","perimetre":null,"universel":true,"roles":["access.manage"]}),
+            json!({"id":"u","groupe":"x","perimetre":"tous","universel":"true","roles":["applications.read"]}),
+            json!({"id":"u","groupe":"x","perimetre":"tous","universel":false,"roles":["access.manage"]}),
+            json!({"id":"u","groupe":"x","universel":true,"roles":["applications.read"]}),
+        ] {
+            let c = one(g.clone()).unwrap();
+            assert!(c.groups.is_empty(), "{g}");
+        }
     }
 }

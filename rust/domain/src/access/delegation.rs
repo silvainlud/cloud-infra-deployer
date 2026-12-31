@@ -80,6 +80,18 @@ pub struct Effect {
     pub affected_members: usize,
 }
 
+/// Nom d'un groupe périmétré : `Deployer | <périmètre> - <type de droits>` (préfixe et périmètre forcés, type libre).
+pub fn validate_scoped_name(raw: &str, scope: &Scope) -> Result<String, Refusal> {
+    let n = validate_name(raw)?;
+    if super::defaults::scoped_kind(&n, scope.as_str()).is_none() {
+        return Err(Refusal::InvalidName(format!(
+            "le nom doit suivre « Deployer | {} - <type de droits> »",
+            scope.as_str()
+        )));
+    }
+    Ok(n)
+}
+
 pub fn validate_name(raw: &str) -> Result<String, Refusal> {
     let n = raw.trim();
     let len = n.chars().count();
@@ -158,7 +170,7 @@ pub fn decide(
             scope,
             permissions,
         } => {
-            let name = validate_name(name)?;
+            let name = validate_scoped_name(name, scope)?;
             if name_taken(&name, None) {
                 return Err(Refusal::DuplicateName);
             }
@@ -175,14 +187,15 @@ pub fn decide(
             if g.members.contains(actor_subject) {
                 return Err(Refusal::SelfModification);
             }
-            if let Some(n) = name {
-                let n = validate_name(n)?;
+            let new_scope = scope.clone().unwrap_or_else(|| g.scope.clone());
+            // Le nom final suit toujours la convention pour le périmètre final : changer de périmètre exige donc de renommer.
+            if name.is_some() || scope.is_some() {
+                let n = validate_scoped_name(name.as_deref().unwrap_or(&g.name), &new_scope)?;
                 if name_taken(&n, Some(id)) {
                     return Err(Refusal::DuplicateName);
                 }
             }
             // Anciens et nouveaux droits doivent tous deux être maîtrisés : on ne retire pas non plus ce qu'on ne détient pas.
-            let new_scope = scope.clone().unwrap_or_else(|| g.scope.clone());
             let new_perms = permissions
                 .clone()
                 .map(expand)
@@ -255,7 +268,7 @@ mod tests {
     fn group(id: &str, name: &str, s: &str, p: &[Permission], members: &[&str]) -> ManagedGroup {
         ManagedGroup {
             id: id.into(),
-            name: name.into(),
+            name: format!("Deployer | {s} - {name}"),
             scope: scope(s),
             permissions: expand(p.iter().copied()),
             members: members.iter().map(|m| m.to_string()).collect(),
@@ -285,7 +298,7 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("LOSC - Sauvegardes", "losc", &[Permission::BackupsRead]),
+                &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsRead]),
                 now()
             ),
             Err(Refusal::NotAllowed)
@@ -299,7 +312,7 @@ mod tests {
             &a,
             "u",
             &[],
-            &create("LOSC - Sauvegardes", "losc", &[Permission::BackupsOperate]),
+            &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsOperate]),
             now()
         )
         .is_ok());
@@ -308,7 +321,7 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("LOSC - Sauvegardes", "losc", &[Permission::BackupsRead]),
+                &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsRead]),
                 now()
             )
             .is_ok(),
@@ -319,7 +332,7 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("LOSC - Apps", "losc", &[Permission::ApplicationsRead]),
+                &create("Deployer | losc - LOSC - Apps", "losc", &[Permission::ApplicationsRead]),
                 now()
             ),
             Err(Refusal::Escalation { .. })
@@ -329,7 +342,7 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("RCL - Sauvegardes", "rcl", &[Permission::BackupsRead]),
+                &create("Deployer | rcl - RCL - Sauvegardes", "rcl", &[Permission::BackupsRead]),
                 now()
             ),
             Err(Refusal::Escalation { .. })
@@ -340,7 +353,7 @@ mod tests {
                     &a,
                     "u",
                     &[],
-                    &create("Tous - Sauvegardes", "tous", &[Permission::BackupsRead]),
+                    &create("Deployer | tous - Tous - Sauvegardes", "tous", &[Permission::BackupsRead]),
                     now()
                 ),
                 Err(Refusal::Escalation { .. })
@@ -354,7 +367,7 @@ mod tests {
                 &reader,
                 "u",
                 &[],
-                &create("LOSC - X", "losc", &[Permission::BackupsOperate]),
+                &create("Deployer | losc - LOSC - X", "losc", &[Permission::BackupsOperate]),
                 now()
             ),
             Err(Refusal::Escalation { .. })
@@ -368,7 +381,7 @@ mod tests {
             &a,
             "u",
             &[],
-            &create("Tous - Sauvegardes", "tous", &[Permission::BackupsRead]),
+            &create("Deployer | tous - Tous - Sauvegardes", "tous", &[Permission::BackupsRead]),
             now()
         )
         .is_ok());
@@ -376,7 +389,7 @@ mod tests {
             &a,
             "u",
             &[],
-            &create("LOSC - Sauvegardes", "losc", &[Permission::BackupsOperate]),
+            &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsOperate]),
             now()
         )
         .is_ok());
@@ -391,12 +404,12 @@ mod tests {
             Permission::CoolifyLinksRead,
         ] {
             assert!(matches!(
-                decide(&a, "u", &[], &create("Nom valide", "losc", &[p]), now()),
+                decide(&a, "u", &[], &create("Deployer | losc - Nom valide", "losc", &[p]), now()),
                 Err(Refusal::GlobalPermissionNotDelegable(_))
             ));
         }
         assert_eq!(
-            decide(&a, "u", &[], &create("Nom valide", "losc", &[]), now()),
+            decide(&a, "u", &[], &create("Deployer | losc - Nom valide", "losc", &[]), now()),
             Err(Refusal::EmptyPermissions)
         );
     }
@@ -431,7 +444,7 @@ mod tests {
                 &a,
                 "u",
                 &existing,
-                &create("losc - sauvegardes", "losc", &[Permission::BackupsRead]),
+                &create("Deployer | losc - losc - sauvegardes", "losc", &[Permission::BackupsRead]),
                 now()
             ),
             Err(Refusal::DuplicateName)
@@ -442,7 +455,7 @@ mod tests {
             &existing,
             &Change::Update {
                 id: "g1".into(),
-                name: Some("LOSC - Sauvegardes".into()),
+                name: Some("Deployer | losc - Sauvegardes".into()),
                 scope: None,
                 permissions: None
             },
@@ -563,7 +576,7 @@ mod tests {
         );
         let rename = Change::Update {
             id: "g1".into(),
-            name: Some("Nouveau nom".into()),
+            name: Some("Deployer | losc - Nouveau nom".into()),
             scope: None,
             permissions: None,
         };
@@ -575,10 +588,21 @@ mod tests {
         );
         let to_rcl = Change::Update {
             id: "g1".into(),
+            name: Some("Deployer | rcl - Sauvegardes".into()),
+            scope: Some(scope("rcl")),
+            permissions: None,
+        };
+        // changer de périmètre sans renommer est refusé : le nom suivrait l'ancien périmètre
+        let to_rcl_unnamed = Change::Update {
+            id: "g1".into(),
             name: None,
             scope: Some(scope("rcl")),
             permissions: None,
         };
+        assert!(matches!(
+            decide(&a, "moi", &gs, &to_rcl_unnamed, now()),
+            Err(Refusal::InvalidName(_))
+        ));
         assert!(matches!(
             decide(&a, "moi", &gs, &to_rcl, now()),
             Err(Refusal::Escalation { .. })
@@ -623,7 +647,7 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("Nom valide", "losc", &[Permission::BackupsRead]),
+                &create("Deployer | losc - Nom valide", "losc", &[Permission::BackupsRead]),
                 now() + Duration::minutes(6)
             ),
             Err(Refusal::Expired)
