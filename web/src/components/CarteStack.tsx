@@ -6,15 +6,15 @@ import { Link } from "react-router-dom";
 
 export type TonCarte = "ui-ok" | "ui-examiner" | "ui-info" | "ui-erreur" | "ui-neutre";
 
-export default function CarteStack({ id, icone, titre, sousTitre, accent = "ui-neutre", alerte, chargement, diagramme, onOpen, corps, pied, testId, data }: {
+export default function CarteStack({ id, icone, titre, sousTitre, accent = "ui-neutre", alerte, chargement, diagramme, bordure, onOpen, corps, pied, testId, data }: {
   id: string; icone: ReactNode; titre: string; sousTitre?: ReactNode; accent?: TonCarte; alerte?: boolean; chargement?: boolean;
   /** Ressource à montrer dans le diagramme (`<serveur>/<stack>`). */
-  diagramme?: string; onOpen?: () => void; corps?: ReactNode; pied?: ReactNode; testId?: string; data?: Record<string, string>;
+  diagramme?: string; /** Couleur CSS de la bordure gauche (remplace celle de l'accent). */ bordure?: string; onOpen?: () => void; corps?: ReactNode; pied?: ReactNode; testId?: string; data?: Record<string, string>;
 }) {
   const hid = `carte-${id.replace(/\W/g, "-")}`;
   const donnees = Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [`data-${k}`, v]));
   return (
-    <article className={`card relative ui-entree bg-base-100 border border-base-300 ui-carte focus-within:ring-2 ring-primary ${accent}`} aria-labelledby={hid} data-testid={testId} {...donnees}>
+    <article className={`card relative ui-entree bg-base-100 border border-base-300 ui-carte focus-within:ring-2 ring-primary ${accent}`} aria-labelledby={hid} style={bordure ? { borderLeftColor: bordure } : undefined} data-testid={testId} {...donnees}>
       <div className="card-body p-4 gap-3">
         <div className="flex items-center gap-3">
           <div className="grid place-items-center size-12 shrink-0 rounded-2xl bg-base-200 ring-1 ring-base-300 shadow-sm" aria-hidden>{icone}</div>

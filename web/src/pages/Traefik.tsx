@@ -98,9 +98,6 @@ const MAX_DOMAINES = 4;
 /** Teinte stable par serveur (même nom ⇒ même couleur) : pastille, fond d'icône et légende. */
 const teinteServeur = (nom: string) => { let h = 0; for (const c of nom) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 const couleur = (nom: string, l = 55, c = 0.15) => `oklch(${l}% ${c} ${teinteServeur(nom)})`;
-function PastilleServeur({ nom }: { nom: string }) {
-  return <span className="inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-full" style={{ background: couleur(nom) }} aria-hidden />serveur {nom}</span>;
-}
 
 /** Met en évidence le terme recherché dans un texte. */
 function Surligne({ texte, q }: { texte: string; q: string }) {
@@ -230,8 +227,9 @@ function Routes({ d }: { d: Depot }) {
             return (
               <div key={stack} className="mb-4 break-inside-avoid">
                 <CarteStack id={stack} testId="carte-stack" diagramme={stack}
-                  icone={<span className="grid place-items-center size-12 rounded-2xl" style={{ background: couleur(server, 94, 0.04), boxShadow: `inset 0 0 0 2px ${couleur(server, 75, 0.1)}` }}><StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={server} size={26} /></span>}
-                  titre={rest.length ? rest.join("/") : stack} sousTitre={<><PastilleServeur nom={server} /> · {g.routes.length} route{g.routes.length > 1 ? "s" : ""}</>}
+                  icone={<StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={server} size={26} />}
+                  titre={rest.length ? rest.join("/") : stack} sousTitre={`serveur ${server} · ${g.routes.length} route${g.routes.length > 1 ? "s" : ""}`}
+                  bordure={couleur(server)}
                   alerte={aExaminer}
                   corps={<div className="space-y-3">{g.sections.map(([sub, rs]) => (
                     <div key={sub} data-testid="sous-stack" className="space-y-2">
