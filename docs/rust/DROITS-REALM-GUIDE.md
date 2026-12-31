@@ -234,7 +234,78 @@ Ce que le deployer exige de Keycloak (code : `rust/adapters/src/oidc.rs`, `rust/
 adaptation (comparer l'instantané des droits plutôt que les groupes) et revue : tant que ce n'est pas fait, on ne peut ni appliquer un plan Keycloak ni redémarrer un cluster
 avec le nouveau modèle ; le flux ci-dessus n'est donc à valider qu'en préparation.
 
-### Schéma du flux complet (d'après `routes.rs`, `oidc.rs`, `auth.rs` ; non exécuté sur un vrai Keycloak)
+### Arbre du flux Keycloak à créer (Authentication → Flows)
+
+Légende : `[Required]`, `[Alternative]`, `[Conditional]`, `[Disabled]` = exigence choisie dans la colonne *Requirement* de la console ; `(+)` = bouton *Add step* / *Add condition* / *Add sub-flow* ;
+`⚙` = engrenage de configuration. Les libellés sont ceux du guide step-up validé sur le pilote (26.8.2) ; **« ? »** = supposé, à contrôler dans la console.
+
+```text
+deployer-step-up                                   [Flow, type « Basic flow » ; créé par Action → Duplicate du flux Browser du realm]
+|
++-- Niveau 1                                        [Conditional]   (+ Add sub-flow, type Basic flow)
+|   |
+|   +-- Condition - Level Of Authentication         [Required]      (+ Add condition)
+|   |      ⚙ Alias : deployer-loa1        (obligatoire, unique dans le realm)
+|   |      ⚙ Level of authentication : 1
+|   |      ⚙ Max age : durée SSO retenue en secondes (ex. 36000) — « 0 » interdirait le SSO
+|   |
+|   +-- Login                                       [Required]      (sous-flux : le sous-flux « forms » de votre flux Browser d'origine)
+|          +-- Cookie                               [Alternative]   (+ Add step → « Cookie »)
+|          +-- Identity Provider Redirector         [Alternative]   (seulement si un IdP externe est fédéré dans ce realm ; ⚙ alias + IdP par défaut ?)
+|          +-- Formulaire de connexion              [Alternative]   (sous-flux « forms » d'origine : Username Password Form [Required], …)
+|          +-- Kerberos / X509                      [Disabled]      (laisser comme dans le flux d'origine)
+|
++-- Restrict user authentication on clients         [Required]      (provider spécifique de l'ancien realm : à ne garder QUE si installé ici ; sinon supprimer cette ligne)
+|
++-- Niveau 2                                        [Conditional]   (+ Add sub-flow, type Basic flow)
+    |
+    +-- Condition - Level Of Authentication         [Required]
+    |      ⚙ Alias : deployer-loa2
+    |      ⚙ Level of authentication : 2
+    |      ⚙ Max age : 0      (le facteur est redemandé à chaque demande de niveau 2, même avec le SSO actif)
+    |
+    +-- Choix du second facteur                     [Required]      (sous-flux Basic flow)
+           +-- OTP Form                             [Alternative]   (+ Add step → « OTP Form »)
+           +-- WebAuthn Authenticator               [Alternative]   (+ Add step → « WebAuthn Authenticator »)
+           +-- Deny access                          [Alternative]   (+ Add step → « Deny access » ; dernier : refus explicite si aucun facteur n'est configuré ; ⚙ message d'erreur ?)
+```
+
+Règles à respecter (le détail est dans `GUIDE-KEYCLOAK-STEP-UP.md` §4.2 à §4.4) :
+
+- Ne jamais mélanger `Required` et `Alternative` au même niveau (les alternatives seraient ignorées) : d'où les deux sous-flux `Login` et `Choix du second facteur`.
+- Ne **pas** ajouter de branche qui réussisse sans facteur, ni de code de récupération comme troisième alternative. Pas de « Condition - user configured » dans cet arbre.
+- `OTP Form` n'exige pas d'action *Configure OTP* ici : l'enrôlement reste verrouillé (ci-dessous) ; sans facteur, `Deny access` refuse.
+
+**Enrôlement verrouillé** (Authentication → Required actions ; `GUIDE-KEYCLOAK-STEP-UP.md` §3) :
+
+```text
+Required actions                         Enabled   Set as default action
++-- Configure OTP                        Off       Off      (activée seulement pendant la fenêtre d'enrôlement administrateur)
++-- WebAuthn Register                    Off       Off      (idem)
++-- WebAuthn Register Passwordless       Off       Off
++-- Recovery Authentication Codes        Off       Off
+Realm settings → Events → Config : activer UPDATE_TOTP, REMOVE_TOTP, UPDATE_CREDENTIAL, REMOVE_CREDENTIAL, CUSTOM_REQUIRED_ACTION ?
+Rôle par défaut du realm : retirer `manage-account` (console de compte) pour les comptes ordinaires ?
+```
+
+**Liaisons** (où le flux est utilisé, et la correspondance acr → niveau) :
+
+```text
+Clients → deployer → Advanced
++-- Authentication flow overrides
+|     +-- Browser Flow : deployer-step-up            (jamais « Bind flow → Browser flow » au niveau du realm : les autres clients ne doivent pas changer)
++-- Advanced settings
+|     +-- ACR to LoA Mapping : clé « 2 » → valeur 2   (? ; le client demande acr « 2 » = DEPLOYER_STEP_UP_ACR ; ajouter « 1 » → 1 si l'acr 1 est lu)
+|     +-- Proof Key for Code Exchange Code Challenge Method : S256
+|     +-- Pushed authorization request required : Off   (PAR reste disponible ; le rendre obligatoire seulement après test de la connexion ordinaire)
+Realm settings → General → ACR to LoA Mapping   (? alternative au réglage du client : mêmes clés/valeurs)
+Découverte : <keycloak>/realms/<realm>/.well-known/openid-configuration doit exposer `pushed_authorization_request_endpoint` (HTTPS)
+```
+
+Vérification : une connexion normale donne `acr` = `1` ; une demande de step-up (PAR avec `acr` essentiel `2`) force le sous-flux `Niveau 2` et le jeton retourné doit porter `acr` = `2`
+exactement (sinon le deployer refuse). Test sans facteur : refus par `Deny access`, aucun écran d'enrôlement, aucun facteur créé.
+
+### Schéma des échanges (second plan : à lire après l'arbre ; d'après `routes.rs`, `oidc.rs`, `auth.rs` ; non exécuté sur un vrai Keycloak)
 
 ```text
 A. CONNEXION INITIALE (niveau 1) ----------------------------------------------------------------------------
