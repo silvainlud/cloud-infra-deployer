@@ -126,6 +126,14 @@ impl Access {
         }
     }
 
+    /// La permission est-elle accordée sur chaque stack de l'impact (impact non résolu : jamais) ? Sans effet de bord ni message.
+    pub(crate) fn allows_impact(&self, p: Permission, impact: &Impact) -> bool {
+        match self.model {
+            AccessModel::Historique => true,
+            AccessModel::Perimetres => self.grants.check_scoped(p, impact, self.now).is_allowed(),
+        }
+    }
+
     pub(crate) fn has_global(&self, p: Permission) -> bool {
         self.grants.check_global(p, self.now).is_allowed()
     }

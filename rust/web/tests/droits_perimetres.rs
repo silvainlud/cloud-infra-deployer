@@ -323,7 +323,7 @@ async fn routes_not_yet_classified_are_refused_in_the_new_model() {
         ]),
         5,
     );
-    let (st, body) = get(&e, "/api/clusters", Some(&all)).await;
+    let (st, body) = get(&e, "/api/keycloak", Some(&all)).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(body["code"], "non_classee");
 }
@@ -512,4 +512,19 @@ async fn executions_are_filtered_before_count_and_hidden_by_id() {
         get(&e, &format!("/api/tasks/{id}"), Some(&both)).await.0,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn clusters_and_images_need_their_own_read_permission() {
+    let e = env();
+    let only_diagram = login(
+        &e,
+        serde_json::json!([grp("d", "losc".into(), &["diagram.read"])]),
+        5,
+    );
+    for path in ["/api/clusters", "/api/clusters/keycloak", "/api/docker-images", "/api/depot"] {
+        let (st, body) = get(&e, path, Some(&only_diagram)).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(body["code"], "droit_manquant", "{path}");
+    }
 }

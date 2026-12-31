@@ -3,7 +3,9 @@
 //! lance jamais. Spec `docs/rust/CLUSTERS-REDEMARRAGE.md` §4, §12 et §13.
 
 use crate::auth::Session;
-use crate::routes::{ApiError, Authed, Shared};
+use crate::access::Access;
+use crate::routes::{ApiError, Shared};
+use deployer_domain::access::{Impact, Permission};
 use axum::extract::{Path as CheminUrl, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
@@ -339,15 +341,40 @@ fn resume_definition(c: &Cluster) -> Value {
     })
 }
 
+/// Stacks principales touchées par un cluster : toutes les ressources de tous ses membres (groupes optionnels compris : on ne
+/// déduit rien de ce qu'une opération inclura). Une ressource non résolue rend l'impact non résolu, donc invisible.
+async fn impact_du_cluster(st: &Shared, def: &Cluster) -> Result<Impact, ApiError> {
+    let catalog = st.queries.catalog().await?;
+    let refs: Vec<&str> = def
+        .membres
+        .values()
+        .flat_map(|m| m.ressources.iter().map(|r| r.stack.as_str()))
+        .collect();
+    let (impact, failures) = deployer_domain::access::Resolver::new(&catalog).impact(refs);
+    for f in failures {
+        tracing::warn!(reference = %f.reference, motif = %f.reason, cluster = %def.cluster, "droits : ressource de cluster non résolue");
+    }
+    Ok(impact)
+}
+
 async fn liste_clusters(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: Access,
 ) -> Result<Json<Value>, ApiError> {
+    a.require_feature(Permission::ClustersRead, Action::View)?;
+    let s = a.session.clone();
     let cw = actif(&st)?;
     let lus = cw.service.rafraichir().await;
-    let clusters: Vec<Value> = lus
-        .clusters
-        .values()
+    let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
+    let mut visibles = Vec::new();
+    for c in lus.clusters.values() {
+        if perimetres && !a.allows_impact(Permission::ClustersRead, &impact_du_cluster(&st, c).await?) {
+            continue;
+        }
+        visibles.push(c);
+    }
+    let clusters: Vec<Value> = visibles
+        .into_iter()
         .map(|c| {
             let d = cw.service.dernier(&c.cluster);
             json!({
@@ -355,7 +382,7 @@ async fn liste_clusters(
                 "membres": c.membres.iter().map(|(k, m)| json!({"id": k, "titre": m.titre})).collect::<Vec<_>>(),
                 "dependance_du_deployer": c.dependance_du_deployer,
                 "mode_ecriture": cw.service.config().mode_de(&c.cluster),
-                "peut_lancer": cw.peut_lancer(&st, &s, c),
+                "peut_lancer": !perimetres && cw.peut_lancer(&st, &s, c),
                 "en_operation": cw.service.en_operation(&c.cluster),
                 "lecture_en_echec": cw.service.lecture_en_echec(&c.cluster),
                 "etat": d,
@@ -371,18 +398,28 @@ async fn liste_clusters(
 
 async fn un_cluster(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: Access,
     CheminUrl(nom): CheminUrl<String>,
 ) -> Result<Json<Value>, ApiError> {
+    a.require_feature(Permission::ClustersRead, Action::View)?;
+    let s = a.session.clone();
     let cw = actif(&st)?;
     let lus = cw.service.rafraichir().await;
-    let Some(def) = lus.clusters.get(&nom) else {
-        return Err(ApiError(
-            StatusCode::NOT_FOUND,
-            "cluster_inconnu",
-            format!("cluster {nom} inconnu"),
-        ));
+    let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
+    let introuvable = || {
+        if perimetres {
+            // Hors périmètre ou inexistant : même réponse, rien n'est révélé.
+            ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into())
+        } else {
+            ApiError(StatusCode::NOT_FOUND, "cluster_inconnu", format!("cluster {nom} inconnu"))
+        }
     };
+    let Some(def) = lus.clusters.get(&nom) else {
+        return Err(introuvable());
+    };
+    if perimetres && !a.allows_impact(Permission::ClustersRead, &impact_du_cluster(&st, def).await?) {
+        return Err(introuvable());
+    }
     let runs = st.runs.list(300).await.unwrap_or_default();
     let derniers: Vec<Value> = runs
         .iter()
@@ -468,7 +505,7 @@ async fn un_cluster(
         "definition": resume_definition(def),
         "etat": cw.service.dernier(&nom),
         "mode_ecriture": cw.service.config().mode_de(&nom),
-        "peut_lancer": cw.peut_lancer(&st, &s, def),
+        "peut_lancer": !perimetres && cw.peut_lancer(&st, &s, def),
         "en_operation": cw.service.en_operation(&nom),
         "lecture_en_echec": cw.service.lecture_en_echec(&nom),
         "surveillance": cw.service.surveillance(&nom),
@@ -479,9 +516,13 @@ async fn un_cluster(
 }
 
 /// Journal d'audit du domaine « cluster » : réservé à l'administrateur ; indique aussi si la chaîne de hachage est intacte.
-async fn audit(State(st): State<Shared>, Authed(s): Authed) -> Result<Json<Value>, ApiError> {
+async fn audit(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiError> {
+    let s = a.session.clone();
     let cw = actif(&st)?;
-    if !cw.est_administrateur(&st, &s) {
+    if a.model() == crate::auth::AccessModel::Perimetres {
+        // Journal transversal à tous les clusters : droit global d'administration des pipelines.
+        a.require_global(Permission::AdminPipelines, Action::View)?;
+    } else if !cw.est_administrateur(&st, &s) {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "role_cluster_insuffisant",
