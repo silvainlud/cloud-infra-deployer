@@ -15,6 +15,12 @@ pub enum PipelineAccess {
         permission: Permission,
         refs: Vec<String>,
     },
+    /// Droit périmétré sur la stack principale d'une ressource de `ressources.yaml` désignée par son alias, à l'endroit `param`
+    /// des paramètres (chemin séparé par des points). Alias → équipe Coolify + uuid → `.coolify.yaml` → stack ; sinon non résolu.
+    Alias {
+        permission: Permission,
+        param: &'static str,
+    },
     /// Opération sur tout le dépôt : l'impact est l'ensemble des stacks principales du catalogue (toutes résolues).
     AllStacks(Permission),
 }
@@ -29,6 +35,17 @@ pub fn pipeline_access(pipeline: &str, _params: &serde_json::Value) -> PipelineA
         crate::deploy::github_pipelines::TRAEFIK_SYNC
         | crate::deploy::github_pipelines::TRAEFIK_RESTORE
         | crate::deploy::github_pipelines::TRAEFIK_PROXY => Global(Permission::AdminTraefik),
+        crate::deploy::github_pipelines::DEPLOY | crate::deploy::UNLOCK => Alias {
+            permission: Permission::ApplicationsOperate,
+            param: "ressource",
+        },
+        crate::deploy::github_pipelines::CRONS_SYNC => Alias {
+            permission: Permission::CronsOperate,
+            param: "plan.ressource",
+        },
+        crate::deploy::READ_APPLICATIONS => {
+            AllStacks(Permission::ApplicationsRead)
+        }
         crate::backups::overview::PIPELINE_ID => AllStacks(Permission::BackupsOperate),
         crate::backups::overview::READ_PIPELINE_ID => AllStacks(Permission::BackupsRead),
         // Analyses d'images : travaillent sur toutes les utilisations d'images du dépôt.
@@ -51,11 +68,8 @@ mod tests {
         for p in [
             "",
             "inconnue",
-            "deploiement",
             "keycloak-application",
             "cluster-redemarrage",
-            "crons-synchronisation",
-            "applications-lecture",
         ] {
             assert_eq!(
                 pipeline_access(p, &json!({})),
