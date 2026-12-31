@@ -18,10 +18,28 @@ function loadCustom() {
     .then((d: { icones?: Record<string, string> }) => { custom = d.icones ?? {}; listeners.forEach((l) => l()); });
 }
 
-/** Adresse de l'icône personnalisée de la stack (chemin du dépôt, ex. `data2/immich`), si elle en a une. */
-export function useStackIcon(stack: string | undefined): string | undefined {
+const iconUrl = (stack: string, ext: string) => `/api/icones/${stack.split("/").map(encodeURIComponent).join("/")}?e=${ext}`;
+
+/**
+ * Icônes personnalisées d'une stack (chemin du dépôt sans `src/`, ex. `project/losc/api`) : `own` si son dossier a un `icon.*`,
+ * `inherited` = celle de l'ancêtre le plus proche qui en a une (une sous-stack hérite de son parent, jamais du niveau serveur).
+ */
+export function useStackIcons(stack: string | undefined): { own?: string; inherited?: string } {
   const all = useSyncExternalStore((l) => { loadCustom(); listeners.add(l); return () => { listeners.delete(l); }; }, () => custom);
-  return stack && all?.[stack] ? `/api/icones/${stack.split("/").map(encodeURIComponent).join("/")}?e=${all[stack]}` : undefined;
+  if (!stack || !all) return {};
+  const parts = stack.split("/");
+  const own = all[stack] ? iconUrl(stack, all[stack]) : undefined;
+  for (let n = parts.length - 1; n >= 2; n--) {
+    const anc = parts.slice(0, n).join("/");
+    if (all[anc]) return { own, inherited: iconUrl(anc, all[anc]) };
+  }
+  return { own };
+}
+
+/** Icône de la stack elle-même, sinon celle héritée de son parent. */
+export function useStackIcon(stack: string | undefined): string | undefined {
+  const { own, inherited } = useStackIcons(stack);
+  return own ?? inherited;
 }
 
 /** Adresses déjà refusées (404, hors ligne, bloquées) : inutile de les redemander pendant la session. */
@@ -46,12 +64,12 @@ export function cdnIcons(names: string[]): string[] {
   return out;
 }
 
-/** Icône personnalisée de la stack (`icon.<extension>` du dépôt) d'abord, sinon icônes du CDN selfh.st l'une après l'autre (par nom), sinon `fallback`. Échec silencieux (hors ligne, 404, CSP). */
+/** Icône personnalisée de la stack (`icon.<extension>` du dépôt) d'abord, sinon icônes du CDN selfh.st l'une après l'autre (par nom), sinon l'icône du parent (sous-stack), sinon `fallback`. Échec silencieux (hors ligne, 404, CSP). */
 export function AppLogo({ stack, names, fallback, alt = "", className = "", style, remote = true }: { stack?: string; names: string[]; fallback: ReactNode; alt?: string; className?: string; style?: CSSProperties; remote?: boolean }) {
-  const own = useStackIcon(stack);
-  const key = `${own ?? ""}#${names.join("|")}`;
+  const { own, inherited } = useStackIcons(stack);
+  const key = `${own ?? ""}|${inherited ?? ""}#${names.join("|")}`;
   const candidates = useMemo(
-    () => [...(own ? [own] : []), ...(remote ? cdnIcons(names.flatMap(iconNamesFor)) : [])],
+    () => [...(own ? [own] : []), ...(remote ? cdnIcons(names.flatMap(iconNamesFor)) : []), ...(inherited ? [inherited] : [])],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key, remote],
   );
