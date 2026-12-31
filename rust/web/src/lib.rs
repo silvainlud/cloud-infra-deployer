@@ -17,7 +17,6 @@ pub mod confirmations_api;
 pub mod depot_api;
 pub mod docs;
 pub mod dotenv_local;
-pub mod endpoints;
 pub mod gateway;
 pub mod gateway_config;
 pub mod icones;

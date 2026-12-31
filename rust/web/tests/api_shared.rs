@@ -44,6 +44,7 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         .await
         .unwrap();
 
+    let coolify_url = fake_coolify();
     let repo = Arc::new(FsInfraRepo::new(dir.path()));
     let runs = RunService::new(
         PipelineRegistry::default(),
@@ -65,7 +66,17 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     let mut state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),
-            Arc::new(deployer_adapters::HttpCoolify::new(Default::default())),
+            Arc::new(deployer_adapters::HttpCoolify::new(
+                [(
+                    "project".to_string(),
+                    deployer_adapters::coolify_http::TeamAccess {
+                        public: coolify_url.clone(),
+                        base: coolify_url,
+                        token: "jeton-secret".into(),
+                    },
+                )]
+                .into(),
+            )),
         )),
         queries: QueryService::new(repo, runs.clone()),
         runs,
@@ -80,7 +91,23 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
     state.operations.reader = Some(Arc::new(SqliteOperationStore::new(ui_db)));
     let hub = dir.path().join("src/project/hub");
     std::fs::create_dir_all(&hub).unwrap();
-    std::fs::write(hub.join("endpoint.md"), "## Domaine\n\n| Service | Domaine | Port interne |\n|---|---|---|\n| hub | `https://hub.example.test:3000` | 3000 |\n").unwrap();
+    // Plus aucun Markdown : domaines lus dans Coolify, accès déclaré par le compose, DNS Headscale du dépôt.
+    std::fs::write(
+        hub.join("compose.yaml"),
+        "services:\n  hub:\n    labels:\n      - coolify.traefik.middlewares=private-app@file\n",
+    )
+    .unwrap();
+    std::fs::write(
+        hub.join(".coolify.yaml"),
+        "serveur: project\ncoolify: project\nressources:\n  .: {uuid: u1, type: service, nom: hub}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("commun/headscale")).unwrap();
+    std::fs::write(
+        dir.path().join("commun/headscale/ips-tailnet.yaml"),
+        "domaines:\n  project:\n    - autre.example.test\n",
+    )
+    .unwrap();
     state.operations.repo_root = Some(dir.path().to_path_buf());
     let app = router(state);
 
@@ -123,10 +150,16 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         .as_str()
         .unwrap()
         .contains("COOLIFY_INFRA_TOKEN"));
-    assert_eq!(
-        t["depot"]["serveurs"][0]["routes"][0]["domaine"],
-        "https://hub.example.test"
-    );
+    let route = &t["depot"]["serveurs"][0]["routes"][0];
+    assert_eq!(route["domaine"], "https://hub.example.test");
+    assert_eq!(route["source"], "coolify");
+    assert_eq!(route["service"], "hub");
+    assert_eq!(route["reseau"], "restreint_vpn");
+    assert_eq!(route["dns_headscale"], false);
+    assert_eq!(route["fichier"], "src/project/hub/compose.yaml");
+    assert_eq!(t["depot"]["domaines"]["etat"], "lu");
+    assert!(!t.to_string().contains("jeton-secret"));
+    assert!(!t.to_string().contains("endpoint.md"));
     let r = get("/api/tasks").await;
     assert!(r["taches"]
         .as_array()
@@ -158,4 +191,33 @@ async fn ui_process_sees_what_the_gateway_process_wrote() {
         .unwrap()
         .iter()
         .any(|x| x["id"] == "dep-1" && x["status"] == "interrupted"));
+}
+
+/// Coolify de test : une ressource Compose `hub` (UUID `u1`) exposée sur `https://hub.example.test:3000`.
+fn fake_coolify() -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let mut c = c.unwrap();
+            let mut buf = [0u8; 4096];
+            let n = c.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
+            let (code, body) = match path.as_str() {
+                "/api/v1/services" => ("200 OK", r#"[{"uuid":"u1","name":"hub"}]"#),
+                "/api/v1/services/u1" => (
+                    "200 OK",
+                    r#"{"applications":[{"name":"hub","fqdn":"https://hub.example.test:3000"}],"databases":[]}"#,
+                ),
+                "/api/v1/applications" | "/api/v1/databases" | "/api/v1/projects" => {
+                    ("200 OK", "[]")
+                }
+                _ => ("404 Not Found", "{}"),
+            };
+            let _ = c.write_all(format!("HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    base
 }

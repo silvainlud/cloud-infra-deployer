@@ -904,7 +904,12 @@ async fn traefik_view(
     let env = |k: &str| std::env::var(k).ok();
     v["configuration"] = crate::traefik_repo::configuration(&env);
     if let Some(root) = &st.operations.repo_root {
-        v["depot"] = crate::traefik_repo::depot(root);
+        let vue = st.diagram_status.domaines().await;
+        v["depot"] = crate::traefik_repo::depot(
+            root,
+            vue.as_ref()
+                .map_err(|e| format!("lecture du dépôt impossible : {e}")),
+        );
     }
     // Comparaison dépôt ↔ déployé : d'après les opérations reçues (noms de fichiers) ; le contenu déployé n'est pas lisible ici.
     v["deploye"] = crate::traefik_repo::deployed(&v["operations"]);

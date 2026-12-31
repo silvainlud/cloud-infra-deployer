@@ -1,9 +1,10 @@
-//! Vue en lecture seule de ce que le dépôt cloud-infra déclare pour Traefik, disponible même sans synchronisation configurée :
-//! routes et domaines des `endpoint.md` groupés par serveur, cibles et autorisations de `traefik.yaml`, et variables à régler.
+//! Vue en lecture seule de Traefik, disponible même sans synchronisation configurée : routes (domaines Coolify et accès déclaré par les
+//! compose du dépôt) groupées par serveur, cibles et autorisations de `traefik.yaml`, et variables à régler.
 //! Jamais de valeur secrète : seulement des noms de variables et leur présence.
 
-use crate::endpoints::parse_endpoint_md;
-use deployer_domain::traefik::exposition::{interpret, Reseau};
+use deployer_domain::domaines::{
+    lire_headscale, Headscale, Lecture, VueDomaines, FICHIER_HEADSCALE,
+};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -74,65 +75,6 @@ fn sso_flow(path: &str, flows: &[(String, String, String)]) -> bool {
         .any(|(de, vers, v)| v == "sso" && (within(de) || within(vers)))
 }
 
-/// Domaines résolus par le DNS Headscale (`commun/headscale/ips-tailnet.yaml`, section `domaines`) ; `None` si le fichier est absent.
-fn headscale_domains(root: &Path) -> Option<std::collections::HashSet<String>> {
-    let y: serde_yaml::Value = serde_yaml::from_str(
-        &std::fs::read_to_string(root.join("commun/headscale/ips-tailnet.yaml")).ok()?,
-    )
-    .ok()?;
-    let mut out = std::collections::HashSet::new();
-    for (_, list) in y.get("domaines")?.as_mapping()? {
-        for d in list.as_sequence()? {
-            if let Some(d) = d.as_str() {
-                out.insert(d.to_lowercase());
-            }
-        }
-    }
-    Some(out)
-}
-
-fn host_of(url: &str) -> String {
-    let u = url
-        .trim()
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    u.split(['/', ':']).next().unwrap_or("").to_lowercase()
-}
-
-/// Domaine réel d'une stack d'après le portail du dépôt (`hub.yaml` : entrée dont `id` est le dossier de la stack, champ `url`).
-/// Sert à remplacer un `<domaine>` d'`endpoint.md` ; `None` si le portail ne le connaît pas.
-fn hub_host(root: &Path, stack: &str) -> Option<String> {
-    let id = stack.split('/').next()?;
-    let y: serde_yaml::Value = serde_yaml::from_str(
-        &std::fs::read_to_string(root.join("src/project/hub/config/hub.yaml")).ok()?,
-    )
-    .ok()?;
-    fn find(v: &serde_yaml::Value, id: &str) -> Option<String> {
-        match v {
-            serde_yaml::Value::Mapping(m) => {
-                if m.get("id").and_then(|x| x.as_str()) == Some(id) {
-                    if let Some(u) = m.get("url").and_then(|x| x.as_str()) {
-                        return Some(u.to_string());
-                    }
-                }
-                m.values().find_map(|x| find(x, id))
-            }
-            serde_yaml::Value::Sequence(l) => l.iter().find_map(|x| find(x, id)),
-            _ => None,
-        }
-    }
-    let host = host_of(&find(&y, id)?);
-    (!host.is_empty()).then_some(host)
-}
-
-/// Remplace l'hôte `<domaine>` (espace réservé) par `host`.
-fn fill_placeholder(url: &str, host: &str) -> String {
-    match (url.find('<'), url.find('>')) {
-        (Some(a), Some(b)) if a < b => format!("{}{}{}", &url[..a], host, &url[b + 1..]),
-        _ => url.to_string(),
-    }
-}
-
 /// Noms (minuscules, sans fournisseur) des middlewares de type `forwardAuth` déclarés dans les fichiers dynamiques du dépôt.
 fn forward_auth_names(root: &Path) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
@@ -154,106 +96,99 @@ fn forward_auth_names(root: &Path) -> std::collections::HashSet<String> {
     out
 }
 
-/// Stacks (dossiers portant un `endpoint.md`) d'un serveur, jusqu'à deux niveaux (`deployer/api`).
-fn stack_dirs(server: &Path) -> Vec<(String, std::path::PathBuf)> {
-    let mut out = vec![];
-    let list = |p: &Path| {
-        let mut v: Vec<_> = std::fs::read_dir(p)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().is_dir())
-            .map(|e| (e.file_name().to_string_lossy().to_string(), e.path()))
-            .collect();
-        v.sort();
-        v
-    };
-    for (n, p) in list(server) {
-        if p.join("endpoint.md").is_file() {
-            out.push((n.clone(), p.clone()));
-        }
-        for (m, q) in list(&p) {
-            if q.join("endpoint.md").is_file() {
-                out.push((format!("{n}/{m}"), q));
-            }
-        }
-    }
-    out
-}
-
-/// Routes (domaines) des `endpoint.md`, par serveur puis stack, et `traefik.yaml` du proxy s'il est dans le dépôt.
-pub fn depot(root: &Path) -> Value {
+/// Routes (domaines Coolify) par serveur puis stack, et `traefik.yaml` du proxy s'il est dans le dépôt.
+///
+/// `vue` : la vue partagée des domaines, ou la cause pour laquelle elle n'a pas pu être construite. L'accès de chaque route est la
+/// configuration **déclarée** par le compose du dépôt (révision indiquée) : le routage effectivement déployé n'est pas vérifié ici.
+pub fn depot(root: &Path, vue: Result<&VueDomaines, String>) -> Value {
     let src = root.join("src");
     let flows = flows(root);
-    let forward_auth = forward_auth_names(root);
-    let headscale = headscale_domains(root);
-    let mut servers = vec![];
-    let mut dirs: Vec<_> = std::fs::read_dir(&src)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .collect();
-    dirs.sort_by_key(|e| e.file_name());
-    for s in dirs {
-        let server = s.file_name().to_string_lossy().to_string();
-        let mut routes = vec![];
-        for (stack, dir) in stack_dirs(&s.path()) {
-            let Ok(md) = std::fs::read_to_string(dir.join("endpoint.md")) else {
-                continue;
-            };
-            let doc = parse_endpoint_md(&md);
-            let fichier = format!("src/{server}/{stack}/endpoint.md");
-            let i = interpret(
-                &doc.middlewares,
-                &forward_auth,
-                sso_flow(&format!("{server}/{stack}"), &flows),
-            );
-            let restricted = i.reseau == Reseau::RestreintVpn;
-            for d in &doc.domains {
-                let mut d = d.clone();
-                if d.url.contains('<') {
-                    match hub_host(root, &stack) {
-                        Some(h) => d.url = fill_placeholder(&d.url, &h),
-                        None => {
-                            routes.push(json!({"stack": stack, "service": d.service, "domaine": null, "port": d.port, "middlewares": doc.middlewares, "reseau": i.reseau, "auth": i.auth, "middlewares_inconnus": i.inconnus, "dns_headscale": null, "etat": "url_non_renseignee", "fichier": fichier, "espace_reserve": d.url}));
-                            continue;
-                        }
-                    }
-                }
+    let mut forward_auth = forward_auth_names(root);
+    let headscale = lire_headscale(
+        std::fs::read_to_string(root.join(FICHIER_HEADSCALE))
+            .ok()
+            .as_deref(),
+    );
+    let mut servers: Vec<Value> = vec![];
+    let domaines = match vue {
+        Err(cause) => json!({"etat": "indisponible", "cause": cause}),
+        Ok(v) => {
+            forward_auth.extend(v.forward_auth.iter().cloned());
+            let mut par_serveur: std::collections::BTreeMap<String, Vec<Value>> =
+                Default::default();
+            for r in &v.routes {
+                let (serveur, stack) = match &r.stack {
+                    Some(s) => (s.split('/').next().unwrap_or("").to_string(), s.clone()),
+                    None => (
+                        "non liées".to_string(),
+                        format!("{}/{}", r.team, r.ressource),
+                    ),
+                };
+                let a = crate::status::acces_route(
+                    r,
+                    &forward_auth,
+                    r.stack.as_deref().is_some_and(|s| sso_flow(s, &flows)),
+                );
                 // Règle du dépôt : tout domaine en `private-app` figure dans le DNS Headscale (ips-tailnet.yaml).
-                let dns = match (&headscale, restricted) {
-                    (Some(h), true) => json!(h.contains(&host_of(&d.url))),
+                let dns = match (&headscale, r.acces.est_restreint_vpn()) {
+                    (Headscale::Domaines(h), true) => json!(h.contains(&r.exposition.hote)),
                     _ => Value::Null,
                 };
-                routes.push(json!({
+                par_serveur.entry(serveur).or_default().push(json!({
                     "stack": stack,
-                    "service": d.service,
-                    "domaine": d.url,
-                    "port": d.port,
-                    "middlewares": doc.middlewares,
-                    "reseau": i.reseau,
-                    "auth": i.auth,
-                    "middlewares_inconnus": i.inconnus,
+                    "service": r.service,
+                    "domaine": r.exposition.url,
+                    "port": r.exposition.port_interne,
+                    "middlewares": a.middlewares,
+                    "reseau": a.reseau,
+                    "auth": a.auth,
+                    "middlewares_inconnus": a.middlewares_inconnus,
+                    "acces": a.etat,
+                    "acces_cause": a.cause,
+                    "routeur": a.routeur,
                     "dns_headscale": dns,
                     "etat": "url",
-                    "fichier": fichier,
+                    "source": "coolify",
+                    "ressource": r.ressource,
+                    "equipe": r.team,
+                    "fichier": r.fichier,
                 }));
             }
-            if doc.domains.is_empty() {
-                // « aucune_exposition » : déclaré volontairement non publié ; « url_non_renseignee » : le fichier ne donne aucun domaine exploitable.
-                let etat = if doc.aucune_exposition {
-                    "aucune_exposition"
-                } else {
-                    "url_non_renseignee"
+            for e in &v.ressources {
+                if e.nb_domaines > 0
+                    || (e.kind == deployer_domain::CoolifyKind::Database
+                        && matches!(e.lecture, Lecture::Complete))
+                {
+                    continue;
+                }
+                let (serveur, stack) = match &e.stack {
+                    Some(s) => (s.split('/').next().unwrap_or("").to_string(), s.clone()),
+                    None => ("non liées".to_string(), format!("{}/{}", e.team, e.nom)),
                 };
-                routes.push(json!({"stack": stack, "service": null, "domaine": null, "port": null, "middlewares": doc.middlewares, "reseau": i.reseau, "auth": i.auth, "middlewares_inconnus": i.inconnus, "dns_headscale": null, "etat": etat, "fichier": fichier}));
+                let (etat, cause) = match &e.lecture {
+                    Lecture::Complete => ("aucun_domaine", Value::Null),
+                    Lecture::NonVerifiable(c) => ("non_verifiable", json!(c)),
+                };
+                par_serveur.entry(serveur).or_default().push(json!({
+                    "stack": stack, "service": null, "domaine": null, "port": null, "middlewares": [], "reseau": null, "auth": null,
+                    "middlewares_inconnus": [], "acces": "inconnu", "acces_cause": cause, "routeur": null, "dns_headscale": null,
+                    "etat": etat, "source": "coolify", "ressource": e.nom, "equipe": e.team, "fichier": null,
+                }));
             }
+            servers = par_serveur
+                .into_iter()
+                .map(|(serveur, routes)| json!({"serveur": serveur, "routes": routes}))
+                .collect();
+            json!({
+                "etat": "lu",
+                "lu_a": v.lu_a,
+                "indisponibles": v.equipes_indisponibles,
+                "revision": v.revision,
+                "composes_illisibles": v.composes_illisibles,
+                "provenance": "domaines : Coolify ; accès : labels des compose du dépôt (configuration déclarée, état déployé non vérifié)",
+            })
         }
-        if !routes.is_empty() {
-            servers.push(json!({"serveur": server, "routes": routes}));
-        }
-    }
+    };
     let proxy = std::fs::read_dir(&src)
         .into_iter()
         .flatten()
@@ -281,7 +216,13 @@ pub fn depot(root: &Path) -> Value {
             "proxy": j.get("proxy").map(|p| json!({"workflows": p.get("workflows"), "ordre": p.get("ordre")})),
         }))
     });
-    json!({"serveurs": servers, "synchronisation": sync, "dynamique": dynamic(root)})
+    let headscale_etat = match &headscale {
+        Headscale::Domaines(_) => json!({"etat": "lu", "fichier": FICHIER_HEADSCALE}),
+        Headscale::NonVerifiable(c) => {
+            json!({"etat": "non_verifiable", "cause": c, "fichier": FICHIER_HEADSCALE})
+        }
+    };
+    json!({"serveurs": servers, "domaines": domaines, "headscale": headscale_etat, "synchronisation": sync, "dynamique": dynamic(root)})
 }
 
 /// Dernière synchronisation réussie par cible, d'après les opérations reçues : fichiers écrits ou inchangés (noms seulement).
@@ -423,7 +364,7 @@ pub fn dynamic(root: &Path) -> Value {
     let base = root.join("commun/traefik/dynamic");
     if !base.is_dir() {
         return json!({"present": false, "racine": "commun/traefik/dynamic",
-            "note": "Aucun dossier commun/traefik/dynamic dans le dépôt : les routes ne viennent que des labels Coolify et des endpoint.md."});
+            "note": "Aucun dossier commun/traefik/dynamic dans le dépôt : les routes ne viennent que des domaines Coolify et des labels des compose."});
     }
     let mut lots: Vec<_> = std::fs::read_dir(&base)
         .into_iter()
@@ -444,41 +385,63 @@ pub fn dynamic(root: &Path) -> Value {
 mod tests {
     use super::*;
 
+    use deployer_domain::domaines::*;
+    use deployer_domain::{Catalog, CoolifyKind, CoolifyLinkEntry, Node};
+
     fn tree() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
-        let hub = d.path().join("src/project/hub");
-        std::fs::create_dir_all(&hub).unwrap();
-        std::fs::write(hub.join("endpoint.md"), "# Endpoint\n\n## Domaine à saisir\n\n| Service | Domaine (avec port interne) | Port interne |\n|---|---|---|\n| hub | `https://hub.example.test:3000` | 3000 |\n").unwrap();
         let gw = d.path().join("src/project/deployer/api/config");
         std::fs::create_dir_all(&gw).unwrap();
         std::fs::write(gw.join("traefik.yaml"), "version: 1\ncibles:\n  project: { serveur: \"x\" }\n  data2: { serveur: \"y\" }\ndepots: [org/repo]\nrefs: [refs/heads/main]\nenvironnements: [infra-traefik]\nworkflows: [\".github/workflows/a.yml@refs/heads/main\"]\nhistorique: 10\n").unwrap();
         d
     }
 
-    #[test]
-    fn a_domain_placeholder_is_resolved_from_the_hub_or_reported() {
-        let d = tempfile::tempdir().unwrap();
-        let w = |p: &str, c: &str| {
-            let f = d.path().join(p);
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-            std::fs::write(f, c).unwrap();
-        };
-        let md = "## Domaine\n\n| Service | Domaine | Port |\n|---|---|---|\n| api | `https://<domaine>/api:8080` | 8080 |\n";
-        w("src/project/losc/api/endpoint.md", md);
-        w("src/project/autre/endpoint.md", md);
-        w(
-            "src/project/hub/config/hub.yaml",
-            "apps:\n  - id: losc\n    url: https://losc.example.test\n",
+    fn vue(compose: &str, domaines: &[(&str, &str)], lecture: Lecture) -> VueDomaines {
+        let mut cat = Catalog::default();
+        cat.nodes.insert(
+            "project/hub".into(),
+            Node {
+                path: "project/hub".into(),
+                server: "project".into(),
+                has_compose: true,
+                own_services: Default::default(),
+                all_services: Default::default(),
+                link: Some(CoolifyLinkEntry {
+                    coolify: "project".into(),
+                    server: "project".into(),
+                    uuid: "u1".into(),
+                    kind: "service".into(),
+                    name: "hub".into(),
+                }),
+            },
         );
-        let v = depot(d.path());
-        let routes = v["serveurs"][0]["routes"].as_array().unwrap();
-        let losc = routes.iter().find(|r| r["stack"] == "losc/api").unwrap();
-        assert_eq!(losc["domaine"], "https://losc.example.test/api");
-        assert_eq!(losc["port"], "8080");
-        let autre = routes.iter().find(|r| r["stack"] == "autre").unwrap();
-        assert_eq!(autre["etat"], "url_non_renseignee");
-        assert_eq!(autre["espace_reserve"], "https://<domaine>/api");
-        assert_eq!(autre["fichier"], "src/project/autre/endpoint.md");
+        let inv = InventaireDomaines {
+            ressources: vec![RessourceDomaines {
+                team: "project".into(),
+                uuid: "u1".into(),
+                name: "hub".into(),
+                kind: CoolifyKind::Service,
+                lecture,
+                domaines: domaines
+                    .iter()
+                    .map(|(s, u)| DomaineCoolify {
+                        service: Some(s.to_string()),
+                        exposition: lire_exposition(u).unwrap(),
+                    })
+                    .collect(),
+            }],
+            equipes_indisponibles: [("data2".to_string(), "HTTP 403".to_string())].into(),
+            lu_a: "2026-12-31T10:00:00Z".into(),
+        };
+        construire_vue(
+            &cat,
+            &inv,
+            &[lire_routage_compose(
+                "project/hub",
+                "src/project/hub/compose.yaml",
+                compose,
+            )],
+        )
     }
 
     #[test]
@@ -503,24 +466,61 @@ mod tests {
     #[test]
     fn the_repository_view_lists_routes_per_server_and_the_sync_file() {
         let d = tree();
-        let v = depot(d.path());
+        let v = vue(
+            "services:\n  hub: {}\n",
+            &[("hub", "https://hub.example.test:3000")],
+            Lecture::Complete,
+        );
+        let v = depot(d.path(), Ok(&v));
         assert_eq!(v["serveurs"][0]["serveur"], "project");
         let r = &v["serveurs"][0]["routes"][0];
-        assert_eq!(r["stack"], "hub");
+        assert_eq!(r["stack"], "project/hub");
         assert_eq!(r["domaine"], "https://hub.example.test");
         assert_eq!(r["port"], "3000");
+        assert_eq!(r["source"], "coolify");
+        assert_eq!(r["acces"], "connu");
+        assert_eq!(r["fichier"], "src/project/hub/compose.yaml");
+        assert_eq!(v["domaines"]["indisponibles"]["data2"], "HTTP 403");
+        assert_eq!(v["domaines"]["revision"], Value::Null);
         let s = &v["synchronisation"];
         assert_eq!(s["cibles"], json!(["data2", "project"]));
         assert_eq!(s["depots"], json!(["org/repo"]));
         assert_eq!(s["fichier"], "src/project/deployer/api/config/traefik.yaml");
+        assert!(!v.to_string().contains("endpoint.md"));
+    }
+
+    #[test]
+    fn an_unreadable_domain_list_is_not_reported_as_no_domain() {
+        let d = tempfile::tempdir().unwrap();
+        let v = vue(
+            "services: {}\n",
+            &[],
+            Lecture::NonVerifiable("HTTP 500".into()),
+        );
+        let j = depot(d.path(), Ok(&v));
+        let r = &j["serveurs"][0]["routes"][0];
+        assert_eq!(
+            (r["etat"].as_str(), r["acces_cause"].as_str()),
+            (Some("non_verifiable"), Some("HTTP 500"))
+        );
+        let v = vue("services: {}\n", &[], Lecture::Complete);
+        assert_eq!(
+            depot(d.path(), Ok(&v))["serveurs"][0]["routes"][0]["etat"],
+            "aucun_domaine"
+        );
+        // la vue partagée n'a pas pu être construite : état explicite, aucune route inventée
+        let j = depot(d.path(), Err("dépôt illisible".into()));
+        assert_eq!(j["serveurs"], json!([]));
+        assert_eq!(j["domaines"]["etat"], "indisponible");
     }
 
     #[test]
     fn an_empty_or_missing_repository_gives_an_empty_view() {
         let d = tempfile::tempdir().unwrap();
-        let v = depot(d.path());
+        let v = depot(d.path(), Ok(&VueDomaines::default()));
         assert_eq!(v["serveurs"], json!([]));
         assert!(v["synchronisation"].is_null());
+        assert_eq!(v["headscale"]["etat"], "non_verifiable");
     }
 
     #[test]
@@ -570,24 +570,27 @@ mod tests {
     fn routes_carry_both_axes_and_the_headscale_dns_check() {
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
-        let ui = r.join("src/project/deployer/ui");
-        std::fs::create_dir_all(&ui).unwrap();
-        std::fs::write(ui.join("endpoint.md"), "## Domaine\n\n| Service | Domaine | Port | Middleware |\n|---|---|---|---|\n| ui | `https://deployer.example.test:8080` | 8080 | `private-app@file` |\n").unwrap();
-        let other = r.join("src/project/other");
-        std::fs::create_dir_all(&other).unwrap();
-        std::fs::write(other.join("endpoint.md"), "## Domaine\n\n| Service | Domaine | Port | Middleware |\n|---|---|---|---|\n| ui2 | `https://absent.example.test:8080` | 8080 | `private-app@file`, `proxy-auth@file` |\n").unwrap();
         std::fs::create_dir_all(r.join("commun/headscale")).unwrap();
         std::fs::write(
             r.join("commun/headscale/ips-tailnet.yaml"),
-            "domaines:\n  project:\n    - deployer.example.test\n",
+            "domaines:\n  project:\n    - Deployer.example.test.\n",
         )
         .unwrap();
         let dynd = r.join("commun/traefik/dynamic/commun");
         std::fs::create_dir_all(&dynd).unwrap();
         std::fs::write(dynd.join("auth.yaml"), "http:\n  middlewares:\n    proxy-auth:\n      forwardAuth:\n        address: http://oauth2-proxy:4180\n").unwrap();
-        let v = depot(r);
+        let compose = "services:\n  ui:\n    labels:\n      - coolify.traefik.middlewares=private-app@file\n  ui2:\n    labels:\n      - coolify.traefik.middlewares=private-app@file,proxy-auth@file\n  api: {}\n";
+        let v = vue(
+            compose,
+            &[
+                ("ui", "https://deployer.example.test:8080"),
+                ("ui2", "https://absent.example.test:8080"),
+                ("api", "https://api.example.test/x:8081"),
+            ],
+            Lecture::Complete,
+        );
+        let v = depot(r, Ok(&v));
         let routes = v["serveurs"][0]["routes"].as_array().unwrap();
-        assert!(!routes.is_empty());
         let by = |dom: &str| {
             routes
                 .iter()
@@ -602,6 +605,14 @@ mod tests {
         assert_eq!(a["dns_headscale"], true);
         let b = by("absent.example");
         assert_eq!(b["auth"], "oidc_forward_auth");
+        assert_eq!(b["reseau"], "restreint_vpn");
         assert_eq!(b["dns_headscale"], false);
+        // route publique : pas de contrôle DNS ; hôte avec chemin et port interne
+        let c = by("api.example");
+        assert_eq!(
+            (c["reseau"].as_str(), c["dns_headscale"].is_null()),
+            (Some("public"), true)
+        );
+        assert_eq!(c["port"], "8081");
     }
 }

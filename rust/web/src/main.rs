@@ -300,10 +300,10 @@ async fn serve() {
         }
     };
     let coolify = Arc::new(HttpCoolify::from_env(&teams));
-    let diagram_status = Arc::new(
-        deployer_web::status::StatusService::new(repo.clone(), coolify.clone())
-            .with_endpoints_root(&cfg.infra_dir),
-    );
+    let diagram_status = Arc::new(deployer_web::status::StatusService::new(
+        repo.clone(),
+        coolify.clone(),
+    ));
     let mut imports = vec![cfg.data_dir.clone(), cfg.data_dir.join("deploy")];
     if let Some(d) = process_env("DEPLOY_STATE_DIR") {
         imports.push(d.into());

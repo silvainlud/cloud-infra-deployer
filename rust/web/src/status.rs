@@ -4,7 +4,8 @@
 //! « état inconnu » et l'équipe figure dans `unreachable`.
 
 use deployer_adapters::coolify_http::{HttpCoolify, StatusItem, StatusSnapshot};
-use deployer_application::InfraRepo;
+use deployer_application::{CoolifyReader, InfraRepo};
+use deployer_domain::domaines::{construire_vue, VueDomaines};
 use deployer_domain::{Catalog, CoolifyKind};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,22 +68,72 @@ pub struct ResourceStatus {
     pub updated_at: Option<String>,
     pub last_online_at: Option<String>,
     pub url: Option<String>,
-    /// Domaines d'exposition (`fqdn` Coolify), vides si Coolify n'en renvoie pas.
+    /// Domaines d'exposition configurés dans Coolify (URL sans port), vides si aucun ou si la lecture est non vérifiable.
     pub domains: Vec<String>,
-    /// Domaines d'exposition fusionnés : Coolify (`fqdn`) en priorité, sinon `endpoint.md`.
+    /// Routes (domaines Coolify) avec leur accès par route ; seul `domaines_lecture` dit si la liste est complète.
     pub exposures: Vec<Exposure>,
-    /// Middlewares Traefik documentés dans `endpoint.md` (vide si le fichier n'existe pas).
+    /// `complete` : liste exhaustive (vide = aucun domaine configuré) ; `non_verifiable` : cause à afficher, jamais « aucun domaine ».
+    pub domaines_lecture: deployer_domain::domaines::Lecture,
+}
+
+/// Accès d'une route d'après les labels du compose **déclaré** (pas l'état effectivement déployé).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct AccesRoute {
+    /// `connu` ou `inconnu` (association impossible ou non vérifiable : la route n'est jamais classée publique).
+    pub etat: &'static str,
+    pub cause: Option<String>,
+    pub routeur: Option<String>,
     pub middlewares: Vec<String>,
+    pub reseau: Option<deployer_domain::traefik::exposition::Reseau>,
+    pub auth: Option<deployer_domain::traefik::exposition::Auth>,
+    pub middlewares_inconnus: Vec<String>,
+}
+
+pub fn acces_route(
+    r: &deployer_domain::domaines::Route,
+    forward_auth: &std::collections::HashSet<String>,
+    oidc_flux: bool,
+) -> AccesRoute {
+    match &r.acces {
+        deployer_domain::domaines::Acces::Connu {
+            routeur,
+            middlewares,
+        } => {
+            let i = r.interpretation(forward_auth, oidc_flux);
+            AccesRoute {
+                etat: "connu",
+                cause: None,
+                routeur: routeur.clone(),
+                middlewares: middlewares.clone(),
+                reseau: Some(i.reseau),
+                auth: Some(i.auth),
+                middlewares_inconnus: i.inconnus,
+            }
+        }
+        deployer_domain::domaines::Acces::Inconnu { cause } => AccesRoute {
+            etat: "inconnu",
+            cause: Some(cause.clone()),
+            routeur: None,
+            middlewares: vec![],
+            reseau: None,
+            auth: None,
+            middlewares_inconnus: vec![],
+        },
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Exposure {
     pub url: String,
+    /// Port interne indiqué dans la configuration Coolify ; un port d'accès public n'est jamais déduit.
     pub port: Option<String>,
-    /// Service Docker routé (colonne « Service » de l'endpoint.md) ; inconnu pour les domaines venant de Coolify.
+    /// Service Compose routé, seulement si Coolify l'identifie avec certitude.
     pub service: Option<String>,
-    /// `coolify` ou `endpoint.md`.
+    /// Toujours `coolify` : les domaines ne sont lus que dans Coolify.
     pub source: &'static str,
+    pub acces: AccesRoute,
+    /// Compose déclaré consulté pour l'accès.
+    pub fichier: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +141,16 @@ pub struct DiagramStatus {
     pub generated_at: String,
     pub unreachable: BTreeMap<String, String>,
     pub resources: Vec<ResourceStatus>,
+    /// Lecture des domaines : instant de lecture, équipes dont les domaines n'ont pas pu être lus et provenance de l'accès.
+    pub domaines: DomainesInfo,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct DomainesInfo {
+    pub lu_a: String,
+    pub indisponibles: BTreeMap<String, String>,
+    /// Révision du dépôt dont viennent les compose : l'accès est une configuration déclarée, pas une preuve du routage déployé.
+    pub revision: Option<String>,
 }
 
 fn kind_name(k: CoolifyKind) -> &'static str {
@@ -100,23 +161,20 @@ fn kind_name(k: CoolifyKind) -> &'static str {
     }
 }
 
-/// Rattache les ressources lues dans Coolify aux dossiers du dépôt qui les déclarent (`.coolify.yaml`).
-pub fn map_status(catalog: &Catalog, snap: &StatusSnapshot, now: String) -> DiagramStatus {
-    map_status_with(catalog, snap, now, None)
-}
-
-/// Comme `map_status`, avec un repli sur les `endpoint.md` du dépôt (`racine`) pour les domaines.
-pub fn map_status_with(
+/// Rattache les ressources lues dans Coolify aux dossiers du dépôt qui les déclarent (`.coolify.yaml`), avec les routes de la vue partagée.
+pub fn map_status(
     catalog: &Catalog,
     snap: &StatusSnapshot,
+    vue: &deployer_domain::domaines::VueDomaines,
     now: String,
-    racine: Option<&std::path::Path>,
 ) -> DiagramStatus {
     let by_key: BTreeMap<(&str, &str), &StatusItem> = snap
         .items
         .iter()
         .map(|i| ((i.team.as_str(), i.uuid.as_str()), i))
         .collect();
+    let forward_auth: std::collections::HashSet<String> =
+        vue.forward_auth.iter().cloned().collect();
     let mut seen = BTreeSet::new();
     let mut resources = vec![];
     for node in catalog.nodes.values() {
@@ -129,39 +187,33 @@ pub fn map_status_with(
             Some(i) => classify(i.status.as_deref()),
             None => (State::Unknown, Health::Unknown),
         };
-        let domains: Vec<String> = found.map(|i| i.domains.clone()).unwrap_or_default();
-        let doc = racine.and_then(|r| crate::endpoints::read_endpoint(r, &node.path));
-        let middlewares = doc
-            .as_ref()
-            .map(|d| d.middlewares.clone())
-            .unwrap_or_default();
-        let exposures = if !domains.is_empty() {
-            domains
-                .iter()
-                .map(|d| {
-                    let (url, port) = crate::endpoints::split_url_port(d);
-                    Exposure {
-                        url,
-                        port,
-                        service: None,
-                        source: "coolify",
-                    }
-                })
-                .collect()
-        } else {
-            doc.map(|d| {
-                d.domains
-                    .into_iter()
-                    .map(|x| Exposure {
-                        url: x.url,
-                        port: x.port,
-                        service: Some(x.service),
-                        source: "endpoint.md",
-                    })
-                    .collect()
+        let exposures: Vec<Exposure> = vue
+            .routes
+            .iter()
+            .filter(|r| r.team == link.coolify && r.uuid == link.uuid)
+            .map(|r| Exposure {
+                url: r.exposition.url.clone(),
+                port: r.exposition.port_interne.clone(),
+                service: r.service.clone(),
+                source: "coolify",
+                acces: acces_route(r, &forward_auth, false),
+                fichier: r.fichier.clone(),
             })
-            .unwrap_or_default()
+            .collect();
+        let lecture = match vue
+            .ressources
+            .iter()
+            .find(|e| e.team == link.coolify && e.uuid == link.uuid)
+        {
+            Some(e) => e.lecture.clone(),
+            None => deployer_domain::domaines::Lecture::NonVerifiable(
+                match vue.equipes_indisponibles.get(&link.coolify) {
+                    Some(c) => format!("équipe Coolify « {} » non lue ({c})", link.coolify),
+                    None => "ressource absente de la lecture des domaines Coolify".to_string(),
+                },
+            ),
         };
+        let domains = exposures.iter().map(|e| e.url.clone()).collect();
         resources.push(ResourceStatus {
             path: node.path.clone(),
             team: link.coolify.clone(),
@@ -180,21 +232,25 @@ pub fn map_status_with(
             url: found.and_then(|i| i.url.clone()),
             domains,
             exposures,
-            middlewares,
+            domaines_lecture: lecture,
         });
     }
     DiagramStatus {
         generated_at: now,
         unreachable: snap.unreachable.clone(),
         resources,
+        domaines: DomainesInfo {
+            lu_a: vue.lu_a.clone(),
+            indisponibles: vue.equipes_indisponibles.clone(),
+            revision: vue.revision.clone(),
+        },
     }
 }
 
 pub struct StatusService {
     repo: Arc<dyn InfraRepo>,
     coolify: Arc<HttpCoolify>,
-    cache: Mutex<Option<(Instant, Option<String>, DiagramStatus)>>,
-    endpoints_root: Option<std::path::PathBuf>,
+    cache: Mutex<Option<(Instant, Option<String>, DiagramStatus, VueDomaines)>>,
 }
 
 impl StatusService {
@@ -203,45 +259,38 @@ impl StatusService {
             repo,
             coolify,
             cache: Mutex::new(None),
-            endpoints_root: None,
         }
     }
 
-    /// Racine du dépôt cloud-infra : active le repli sur les `endpoint.md`.
-    pub fn with_endpoints_root(mut self, root: impl Into<std::path::PathBuf>) -> Self {
-        self.endpoints_root = Some(root.into());
-        self
+    /// Ne renvoie jamais d'erreur Coolify : elle est reportée dans `unreachable` / `domaines.indisponibles`. Seul le dépôt illisible échoue.
+    pub async fn status(&self) -> Result<DiagramStatus, deployer_application::AppError> {
+        Ok(self.lire().await?.0)
     }
 
-    /// Ne renvoie jamais d'erreur Coolify : elle est reportée dans `unreachable`. Seul le dépôt illisible échoue.
-    pub async fn status(&self) -> Result<DiagramStatus, deployer_application::AppError> {
+    /// Vue partagée des domaines (même lecture, même cache que le statut) : page Traefik, sauvegardes, contrôles.
+    pub async fn domaines(&self) -> Result<VueDomaines, deployer_application::AppError> {
+        Ok(self.lire().await?.1)
+    }
+
+    async fn lire(&self) -> Result<(DiagramStatus, VueDomaines), deployer_application::AppError> {
         // Le verrou reste tenu pendant la lecture : des requêtes simultanées n'interrogent Coolify qu'une fois.
         let mut cache = self.cache.lock().await;
         // Le cache est invalidé dès que le clone lu change de révision (bascule du lien `current` de git-sync).
         let sha = self.repo.revision().await?.map(|r| r.sha);
-        if let Some((at, cached_sha, s)) = cache.as_ref() {
+        if let Some((at, cached_sha, s, v)) = cache.as_ref() {
             if at.elapsed() < CACHE_TTL && *cached_sha == sha {
-                return Ok(s.clone());
+                return Ok((s.clone(), v.clone()));
             }
         }
         let catalog = self.repo.catalog().await?;
-        let teams: Vec<String> = catalog
-            .nodes
-            .values()
-            .filter_map(|n| n.link.as_ref())
-            .map(|l| l.coolify.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let teams = deployer_application::domaines::equipes(&catalog);
         let snap = self.coolify.snapshot(&teams).await;
-        let status = map_status_with(
-            &catalog,
-            &snap,
-            chrono::Utc::now().to_rfc3339(),
-            self.endpoints_root.as_deref(),
-        );
-        *cache = Some((Instant::now(), sha, status.clone()));
-        Ok(status)
+        let composes = self.repo.routage_compose().await?;
+        let inv = self.coolify.domaines(&teams).await;
+        let vue = construire_vue(&catalog, &inv, &composes);
+        let status = map_status(&catalog, &snap, &vue, chrono::Utc::now().to_rfc3339());
+        *cache = Some((Instant::now(), sha, status.clone(), vue.clone()));
+        Ok((status, vue))
     }
 }
 
@@ -305,7 +354,6 @@ mod tests {
             updated_at: Some("2026-12-24T09:00:00Z".into()),
             last_online_at: None,
             url: Some("https://c/project/p/environment/e/service/u1".into()),
-            domains: vec!["https://immich.silvain.eu:2283".into()],
         }
     }
 
@@ -325,15 +373,46 @@ mod tests {
         snap.unreachable
             .insert("project".into(), "GET /api/v1/applications : réseau".into());
 
-        let out = map_status(&catalog, &snap, "now".into());
+        use deployer_domain::domaines::*;
+        let inv = InventaireDomaines {
+            ressources: vec![RessourceDomaines {
+                team: "data2".into(),
+                uuid: "u1".into(),
+                name: "immich".into(),
+                kind: CoolifyKind::Service,
+                lecture: Lecture::Complete,
+                domaines: vec![DomaineCoolify {
+                    service: Some("immich-server".into()),
+                    exposition: lire_exposition("https://immich.silvain.eu:2283").unwrap(),
+                }],
+            }],
+            equipes_indisponibles: [("project".to_string(), "réseau".to_string())].into(),
+            lu_a: "t".into(),
+        };
+        let vue = construire_vue(&catalog, &inv, &[]);
+        let out = map_status(&catalog, &snap, &vue, "now".into());
         let get = |p: &str| out.resources.iter().find(|r| r.path == p).unwrap();
         assert_eq!(get("data2/immich").state, State::Running);
         assert_eq!(get("data2/immich").health, Health::Healthy);
         assert_eq!(get("data2/immich").name, "immich");
         assert_eq!(
             get("data2/immich").domains,
-            vec!["https://immich.silvain.eu:2283"]
+            vec!["https://immich.silvain.eu"]
         );
+        let e = &get("data2/immich").exposures[0];
+        assert_eq!(
+            (e.port.as_deref(), e.service.as_deref(), e.source),
+            (Some("2283"), Some("immich-server"), "coolify")
+        );
+        // pas de compose lu pour la stack : accès inconnu (jamais « public »), non un domaine absent
+        assert_eq!(e.acces.etat, "inconnu");
+        assert_eq!(get("data2/immich").domaines_lecture, Lecture::Complete);
+        // équipe illisible : « non vérifiable », pas « aucun domaine »
+        assert!(matches!(
+            get("project/hub").domaines_lecture,
+            Lecture::NonVerifiable(_)
+        ));
+        assert!(get("project/hub").exposures.is_empty());
         assert!(get("data2/immich").url.is_some());
         assert_eq!(get("data2/paperless").state, State::Unknown);
         assert_eq!(get("data2/paperless").name, "nom-du-lien");

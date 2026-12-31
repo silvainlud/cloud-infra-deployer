@@ -490,12 +490,14 @@ async fn launching_a_pipeline_produces_a_report_and_the_diagram_view_shows_findi
         [
             "Lecture du dépôt",
             "Lecture de Coolify",
+            "Domaines Coolify et DNS Headscale",
             "Vérification : diagramme réseau",
             "Vérification : liaisons Coolify des stacks",
             "Vérification : ressources Coolify",
+            "Vérification : VPN et DNS Headscale",
         ]
     );
-    let diag = &steps[2];
+    let diag = &steps[3];
     // Liens vers les ressources : la clé d'un dossier du dépôt mène au diagramme.
     assert!(diag["elements"]
         .as_array()

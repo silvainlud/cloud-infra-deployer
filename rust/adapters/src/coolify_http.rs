@@ -51,9 +51,6 @@ struct Item {
     last_online_at: Option<String>,
     #[serde(default)]
     environment_id: Option<i64>,
-    /// Domaines des applications (séparés par des virgules) ; absent pour les services et bases.
-    #[serde(default)]
-    fqdn: Option<String>,
     /// Applications Git : dossier de base et emplacement du compose (contrôle des `.coolify.yaml`).
     #[serde(default)]
     base_directory: Option<String>,
@@ -161,8 +158,6 @@ pub struct StatusItem {
     pub last_online_at: Option<String>,
     /// Page de la ressource dans l'interface Coolify (meilleur effort : repli sur la page du projet ou de l'instance).
     pub url: Option<String>,
-    /// Domaines d'exposition déclarés dans Coolify (`fqdn`), vides si Coolify n'en donne pas.
-    pub domains: Vec<String>,
 }
 
 /// Lecture groupée de plusieurs équipes Coolify : les équipes illisibles n'empêchent pas les autres.
@@ -534,7 +529,6 @@ impl HttpCoolify {
                     status: i.status,
                     updated_at: i.updated_at,
                     last_online_at: i.last_online_at,
-                    domains: split_domains(i.fqdn.as_deref()),
                 });
             }
         }
