@@ -304,7 +304,7 @@ export default function Keycloak() {
         </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">
           <span className={`badge badge-sm ${s.mode === "off" ? "badge-ghost" : s.mode === "lecture" ? "badge-info badge-soft" : "badge-warning badge-soft"}`} data-testid="mode">mode {s.mode}</span>
-          <span className="badge badge-sm badge-ghost gap-1" data-testid="role-keycloak"><ShieldCheck size={12} />droit Keycloak : {s.role_keycloak}</span>
+          <span className="badge badge-sm badge-ghost gap-1" data-testid="role-keycloak"><ShieldCheck size={12} />droit Keycloak : {{ aucun: "aucun", lecture: "consultation seule", operateur: "opérateur", admin: "administrateur" }[s.role_keycloak]}</span>
           {inventaire && <span className="text-xs text-base-content/60" data-testid="lu-a">lu le {fmtDate(inventaire.lu_a)}</span>}
           {inventaire && peutLier && (!realm || courant) && <button className="btn btn-soft btn-sm" onClick={() => setLier("choix")} data-testid="ouvrir-assistant"><Link2 size={14} /> Lier un client</button>}
           <button className="btn btn-primary btn-sm" onClick={() => void lire()} disabled={lecture || s.mode === "off"} data-testid="lire">

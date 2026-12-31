@@ -4,7 +4,7 @@ import type { ConformiteTracking, ProposedPr } from "./types";
 import { ApiError } from "./api";
 
 export type ModeKeycloak = "off" | "lecture" | "ecriture";
-export type RoleKeycloak = "aucun" | "operateur" | "admin";
+export type RoleKeycloak = "aucun" | "lecture" | "operateur" | "admin";
 
 export interface ClientKeycloak {
   realm: string; uuid: string; client_id: string; nom: string | null; actif: boolean; protocole: string;

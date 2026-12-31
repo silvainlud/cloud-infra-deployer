@@ -339,7 +339,7 @@ async fn statut(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiE
         return Ok(Json(json!({
             "actif": true,
             "mode": kc.service.mode,
-            "role_keycloak": if a.allows_all(Permission::KeycloakAdmin) { "admin" } else if a.allows_all(Permission::KeycloakOperate) { "operateur" } else { "aucun" },
+            "role_keycloak": if a.allows_all(Permission::KeycloakAdmin) { "admin" } else if a.allows_all(Permission::KeycloakOperate) { "operateur" } else { "lecture" },
             "inventaire_lu_a": kc.service.dernier().map(|i| i.lu_a),
         })));
     }
