@@ -165,8 +165,10 @@ pub fn depot(root: &Path, vue: Result<&VueDomaines, String>) -> Value {
                     Some(s) => (s.split('/').next().unwrap_or("").to_string(), s.clone()),
                     None => ("non liées".to_string(), format!("{}/{}", e.team, e.nom)),
                 };
+                // Une stack sans domaine configuré (lecture complète) n'est pas une route : elle n'est pas listée.
+                // Une lecture non vérifiable reste visible avec sa cause.
                 let (etat, cause) = match &e.lecture {
-                    Lecture::Complete => ("aucun_domaine", Value::Null),
+                    Lecture::Complete => continue,
                     Lecture::NonVerifiable(c) => ("non_verifiable", json!(c)),
                 };
                 par_serveur.entry(serveur).or_default().push(json!({
@@ -504,10 +506,8 @@ mod tests {
             (Some("non_verifiable"), Some("HTTP 500"))
         );
         let v = vue("services: {}\n", &[], Lecture::Complete);
-        assert_eq!(
-            depot(d.path(), Ok(&v))["serveurs"][0]["routes"][0]["etat"],
-            "aucun_domaine"
-        );
+        // lecture complète sans domaine : la stack n'apparaît pas
+        assert_eq!(depot(d.path(), Ok(&v))["serveurs"], json!([]));
         // la vue partagée n'a pas pu être construite : état explicite, aucune route inventée
         let j = depot(d.path(), Err("dépôt illisible".into()));
         assert_eq!(j["serveurs"], json!([]));

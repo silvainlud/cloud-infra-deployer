@@ -95,16 +95,20 @@ pub fn admin_reason(env: &dyn Fn(&str) -> Option<String>) -> String {
     }
 }
 
+/// Console d'administration Keycloak par défaut.
+pub const DEFAULT_ADMIN_URL: &str = "https://auth-admin.silvain.eu";
+
 /// Adresse de la liste des groupes dans la console d'administration Keycloak (`<base>/admin/master/console/#/<realm>/groups` ; le groupe
 /// s'ouvre en ajoutant `/<id>`). Le realm est celui de l'issuer (realm de connexion du deployer). La base est `KEYCLOAK_ADMIN_PUBLIC_URL`
 /// (console d'administration, souvent sur un hôte distinct de l'URL publique d'authentification, ex. `https://auth-admin.silvain.eu`) ;
-/// absente ou vide, elle est déduite de l'issuer. `None` si l'issuer n'a pas la forme attendue.
+/// absente ou invalide, elle vaut `DEFAULT_ADMIN_URL` (la console d'administration, pas l'URL publique d'authentification).
+/// `None` si l'issuer n'a pas la forme attendue (realm introuvable).
 pub fn console_groups_url(issuer: &str, admin_base: Option<&str>) -> Option<String> {
-    let (issuer_base, realm) = split_issuer(issuer)?;
+    let (_, realm) = split_issuer(issuer)?;
     let base = admin_base
         .map(|b| b.trim().trim_end_matches('/'))
         .filter(|b| b.starts_with("http://") || b.starts_with("https://"))
-        .unwrap_or(&issuer_base);
+        .unwrap_or(DEFAULT_ADMIN_URL);
     Some(format!("{base}/admin/master/console/#/{realm}/groups"))
 }
 
@@ -259,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn console_url_uses_the_admin_base_and_falls_back_to_the_issuer() {
+    fn console_url_uses_the_admin_base_and_falls_back_to_the_admin_console() {
         let i = "https://auth.example.org/realms/dep";
         assert_eq!(
             console_groups_url(i, Some("https://auth-admin.example.org/")).as_deref(),
@@ -268,7 +272,7 @@ mod tests {
         for vide in [None, Some(""), Some("pas-une-url")] {
             assert_eq!(
                 console_groups_url(i, vide).as_deref(),
-                Some("https://auth.example.org/admin/master/console/#/dep/groups")
+                Some("https://auth-admin.silvain.eu/admin/master/console/#/dep/groups")
             );
         }
         assert_eq!(console_groups_url("https://auth.example.org", None), None);
