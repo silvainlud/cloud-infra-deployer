@@ -152,7 +152,7 @@ async fn list(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiErr
     let groupes: Vec<Value> = groups.iter().map(group_json).collect();
     Ok(Json(json!({
         "groupes": groupes, "profils": profils, "catalogue": catalogue,
-        "console_groupes": std::env::var("OIDC_ISSUER").ok().and_then(|i| crate::access_boot::console_groups_url(&i)),
+        "console_groupes": std::env::var("OIDC_ISSUER").ok().and_then(|i| crate::access_boot::console_groups_url(&i, std::env::var("KEYCLOAK_ADMIN_PUBLIC_URL").ok().as_deref())),
     })))
 }
 

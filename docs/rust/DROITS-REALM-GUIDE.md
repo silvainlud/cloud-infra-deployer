@@ -209,6 +209,7 @@ Vérifié dans le code (`rust/web/src/config.rs`, `access.rs`, `access_boot.rs`,
 | `KEYCLOAK_DROITS_CLIENT_ID` | `deployer-droits` (défaut ; à poser seulement si le client porte un autre nom) | non | `stack.env` |
 | `DEPLOYER_DROITS_SYNC_SEULE` | `true` : exécute la synchronisation (rôles puis groupes par défaut) **sans** activer le modèle `perimetres`, pour que rôles et groupes existent avant la bascule | non | `stack.env`, seulement avec les deux suivantes |
 | `KEYCLOAK_DROITS_ISSUER` | `<adresse>/realms/<realm dédié>` : **obligatoire en synchronisation seule** (jamais déduit de `OIDC_ISSUER`, qui désigne encore l'ancien realm : la synchronisation écrit et supprime des rôles dans la cible). Refusé s'il diffère de `OIDC_ISSUER` en modèle `perimetres` : le retirer à la bascule. | non | `stack.env` |
+| `KEYCLOAK_ADMIN_PUBLIC_URL` | adresse publique de la **console d'administration** Keycloak, ex. `https://auth-admin.silvain.eu` (sans chemin) ; sert aux liens « Ouvrir dans Keycloak » de la page Accès (`<adresse>/admin/master/console/#/<realm de connexion>/groups/<id>`). Absente ou invalide : déduite de `OIDC_ISSUER` (l'URL publique d'authentification, souvent sans accès à la console) | non | `stack.env` + `.env.example` |
 | `KEYCLOAK_DROITS_CIBLE_CLIENT_ID` | client dont les rôles sont synchronisés (défaut : `OIDC_CLIENT_ID`) | non | `stack.env` |
 
 Sans `KEYCLOAK_DROITS_SECRET` : le deployer démarre, journalise « catalogue de rôles non synchronisé » et la page Accès (`/api/acces/*`) répond « gestion des accès non configurée » (503) ;
