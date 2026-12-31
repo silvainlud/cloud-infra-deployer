@@ -84,6 +84,42 @@ pub(crate) fn analyze_jobs(
     secrets: bool,
     env: EnvFn,
 ) -> Result<(JobsFile, Analysis, PathBuf, String), String> {
+    analyze_jobs_with(jobs_yaml, depot_root, secrets, env, None)
+}
+
+/// Domaines Coolify des équipes liées par le dépôt (option `--coolify`), lus à la demande : le mode local reste sans accès Coolify.
+pub(crate) fn domaines_coolify(
+    depot_root: &str,
+) -> Result<deployer_domain::domaines::VueDomaines, String> {
+    use deployer_application::InfraRepo;
+    let root = depot_root.to_string();
+    // Lecture dans un fil dédié : la commande est appelée depuis un contexte déjà asynchrone.
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        rt.block_on(async {
+            let repo = deployer_adapters::FsInfraRepo::new(&root);
+            let catalog = repo.catalog().await.map_err(|e| e.to_string())?;
+            let teams = deployer_application::domaines::equipes(&catalog);
+            let coolify = deployer_adapters::HttpCoolify::from_env(&teams);
+            deployer_application::domaines::lire_vue(&repo, &coolify)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    })
+    .join()
+    .map_err(|_| "lecture Coolify interrompue".to_string())?
+}
+
+pub(crate) fn analyze_jobs_with(
+    jobs_yaml: &str,
+    depot_root: &str,
+    secrets: bool,
+    env: EnvFn,
+    urls: Option<&dyn deployer_domain::domaines::SourceUrls>,
+) -> Result<(JobsFile, Analysis, PathBuf, String), String> {
     let text = std::fs::read_to_string(jobs_yaml).map_err(|e| format!("{jobs_yaml} : {e}"))?;
     let f = JobsFile::decode(&text)?;
     let lock_path = Path::new(jobs_yaml)
@@ -105,6 +141,7 @@ pub(crate) fn analyze_jobs(
             lock: Some(lock),
             env: &lookup,
             verify_secrets: secrets,
+            urls,
         },
     );
     check_backups_md(&mut r, &f, &depot);
@@ -119,14 +156,24 @@ fn print_diagnostics(out: &mut dyn Write, r: &Analysis) {
 
 /// `valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--plan fichier] [--generer]`.
 pub fn validate_backups(args: &[String], env: EnvFn, out: &mut dyn Write) -> Result<(), String> {
-    const USAGE: &str = "usage: deployer-web valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--generer]";
-    let a = parse_args(args, &["secrets", "generer"], &["depot", "plan"])?;
+    const USAGE: &str = "usage: deployer-web valider-sauvegardes <jobs.yaml> --depot <cloud-infra> [--secrets] [--generer] [--coolify]";
+    let a = parse_args(args, &["secrets", "generer", "coolify"], &["depot", "plan"])?;
     if a.pos.len() != 1 || a.value("depot").is_empty() {
         return Err(USAGE.into());
     }
     let (generate_files, depot_root) = (a.flag("generer", false), a.value("depot"));
-    let (_, r, lock_path, lock_text) =
-        analyze_jobs(&a.pos[0], &depot_root, a.flag("secrets", false), env)?;
+    let vue = a
+        .flag("coolify", false)
+        .then(|| domaines_coolify(&depot_root))
+        .transpose()?;
+    let (_, r, lock_path, lock_text) = analyze_jobs_with(
+        &a.pos[0],
+        &depot_root,
+        a.flag("secrets", false),
+        env,
+        vue.as_ref()
+            .map(|v| v as &dyn deployer_domain::domaines::SourceUrls),
+    )?;
     print_diagnostics(out, &r);
     if !r.ok() {
         return Err(format!("{} erreur(s) de validation", r.errors().len()));
@@ -204,7 +251,7 @@ pub(crate) fn prepare(plan: &mut Plan, env: EnvFn) -> Result<SyncDeps, String> {
     };
     if !plan.files.is_empty() {
         if plan.zerobyte_url.is_empty() {
-            return Err("URL de Zerobyte introuvable : définissez ZEROBYTE_URL (ou ajoutez endpoint.md à la stack Zerobyte)".into());
+            return Err("URL de Zerobyte introuvable : définissez ZEROBYTE_URL (ou un domaine Coolify rattaché au service Zerobyte et l'accès Coolify configuré)".into());
         }
         deps.zerobyte = Some(Arc::new(HttpZerobyte::new(
             &plan.zerobyte_url,
@@ -222,16 +269,27 @@ pub async fn sync_backups(
     env: EnvFn<'_>,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    const USAGE: &str = "usage: deployer-web sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--rapport fichier.json]";
+    const USAGE: &str = "usage: deployer-web sync-sauvegardes <jobs.yaml> --depot <cloud-infra> [--dry-run=false] [--supprimer-orphelins] [--coolify] [--rapport fichier.json]";
     let a = parse_args(
         args,
-        &["dry-run", "supprimer-orphelins"],
+        &["dry-run", "supprimer-orphelins", "coolify"],
         &["depot", "rapport"],
     )?;
     if a.pos.len() != 1 || a.value("depot").is_empty() {
         return Err(USAGE.into());
     }
-    let (_, r, _, _) = analyze_jobs(&a.pos[0], &a.value("depot"), false, env)?;
+    let vue = a
+        .flag("coolify", false)
+        .then(|| domaines_coolify(&a.value("depot")))
+        .transpose()?;
+    let (_, r, _, _) = analyze_jobs_with(
+        &a.pos[0],
+        &a.value("depot"),
+        false,
+        env,
+        vue.as_ref()
+            .map(|v| v as &dyn deployer_domain::domaines::SourceUrls),
+    )?;
     print_diagnostics(out, &r);
     if !r.ok() {
         return Err(format!(

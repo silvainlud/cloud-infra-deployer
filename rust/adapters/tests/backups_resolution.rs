@@ -6,6 +6,7 @@ use deployer_domain::backups::generate::{check_backups_md, generate, parse_lock,
 use deployer_domain::backups::jobs::*;
 use deployer_domain::backups::resolve::*;
 use deployer_domain::backups::JobPlan;
+use deployer_domain::domaines::{SourceUrls, UrlService};
 use std::collections::BTreeMap;
 
 const TESTDATA: &str = concat!(
@@ -30,12 +31,50 @@ fn jobs(modif: &[(&str, &str)]) -> JobsFile {
     JobsFile::decode(&jobs_text(modif)).unwrap()
 }
 
+/// Domaines Coolify de test : (stack, service) → résultat de la résolution d'URL.
+struct Urls(Vec<(&'static str, &'static str, UrlService)>);
+impl SourceUrls for Urls {
+    fn url_du_service(&self, stack: &str, service: &str) -> UrlService {
+        self.0
+            .iter()
+            .find(|(st, sv, _)| *st == stack && *sv == service)
+            .map(|(_, _, u)| u.clone())
+            .unwrap_or(UrlService::Introuvable)
+    }
+}
+
+fn coolify_urls() -> Urls {
+    Urls(vec![
+        (
+            "data2/backups/databasus",
+            "databasus",
+            UrlService::Trouvee("https://databasus.example.test".into()),
+        ),
+        (
+            "data2/backups/zerobyte",
+            "zerobyte",
+            UrlService::Trouvee("https://zerobyte.example.test".into()),
+        ),
+    ])
+}
+
 fn run_with(
     f: &JobsFile,
     d: &dyn Depot,
     env: &[(&str, &str)],
     secrets: bool,
     lock: Option<Lock>,
+) -> Analysis {
+    run_urls(f, d, env, secrets, lock, Some(&coolify_urls()))
+}
+
+fn run_urls(
+    f: &JobsFile,
+    d: &dyn Depot,
+    env: &[(&str, &str)],
+    secrets: bool,
+    lock: Option<Lock>,
+    urls: Option<&dyn SourceUrls>,
 ) -> Analysis {
     let m: BTreeMap<String, String> = env
         .iter()
@@ -49,6 +88,7 @@ fn run_with(
             lock,
             env: &lookup,
             verify_secrets: secrets,
+            urls,
         },
     )
 }
@@ -916,4 +956,36 @@ fn database_timezone_other_than_utc_is_refused() {
         "{:?}",
         r.diagnostics
     );
+}
+
+#[test]
+fn urls_come_from_unambiguous_coolify_domains_never_from_markdown() {
+    let f = jobs(&[]);
+    let d = depot();
+    // Ambiguïté : aucune URL choisie, diagnostic explicite.
+    let amb = Urls(vec![
+        (
+            "data2/backups/databasus",
+            "databasus",
+            UrlService::Ambigue(vec!["https://a.test".into(), "https://b.test".into()]),
+        ),
+        (
+            "data2/backups/zerobyte",
+            "zerobyte",
+            UrlService::NonVerifiable("équipe Coolify illisible".into()),
+        ),
+    ]);
+    let r = run_urls(&f, &d, &[], false, None, Some(&amb));
+    assert_eq!((r.plan.databasus_url.as_str(), r.plan.zerobyte_url.as_str()), ("", ""));
+    assert!(r.has(Level::Warning, "plusieurs domaines Coolify"), "{:?}", r.diagnostics);
+    assert!(r.has(Level::Warning, "non vérifiable"), "{:?}", r.diagnostics);
+    // Hors ligne (aucune lecture Coolify) : pas d'URL inventée, information claire.
+    let r = run_urls(&f, &d, &[], false, None, None);
+    assert_eq!(r.plan.databasus_url, "");
+    assert!(r.has(Level::Info, "aucune lecture Coolify"), "{:?}", r.diagnostics);
+    // Une URL explicite (databasus.url) prime sur Coolify.
+    let mut f2 = f.clone();
+    f2.databasus.url = "https://explicite.test".into();
+    let r = run_urls(&f2, &d, &[], false, None, Some(&coolify_urls()));
+    assert_eq!(r.plan.databasus_url, "https://explicite.test");
 }

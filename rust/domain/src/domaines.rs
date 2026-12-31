@@ -731,6 +731,17 @@ pub enum UrlService {
     NonVerifiable(String),
 }
 
+/// Source des URL de service (sauvegardes) : implémentée par la vue des domaines Coolify.
+pub trait SourceUrls {
+    fn url_du_service(&self, stack: &str, service: &str) -> UrlService;
+}
+
+impl SourceUrls for VueDomaines {
+    fn url_du_service(&self, stack: &str, service: &str) -> UrlService {
+        VueDomaines::url_du_service(self, stack, service)
+    }
+}
+
 impl VueDomaines {
     /// Origine `schéma://hôte` du service `service` de la stack `stack`, d'après les domaines Coolify rattachés sans ambiguïté.
     pub fn url_du_service(&self, stack: &str, service: &str) -> UrlService {

@@ -20,7 +20,6 @@ lazy_re!(
     re_uuid,
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 );
-lazy_re!(re_endpoint_url, r"`(https://[^`\s:/]+)(?::\d+)?`");
 
 pub const TAILNET_IPS_FILE: &str = "commun/headscale/ips-tailnet.yaml";
 
@@ -84,6 +83,8 @@ pub struct Options<'a> {
     pub env: EnvLookup<'a>,
     /// Exige la présence des variables d'environnement secrètes.
     pub verify_secrets: bool,
+    /// Domaines Coolify, pour déduire l'URL de Databasus et de Zerobyte quand elle n'est pas explicite ; `None` hors ligne.
+    pub urls: Option<&'a dyn crate::domaines::SourceUrls>,
 }
 
 pub struct Analysis {
@@ -157,19 +158,36 @@ fn origin(u: &str) -> String {
     }
 }
 
-/// Premier tableau d'`endpoint.md` dont la ligne commence par `| <service> |` : le domaine https.
-pub fn deduce_url(d: &dyn Depot, dir: &str, service: &str) -> String {
-    let Some(text) = d.read(&join(&[dir, "endpoint.md"])) else {
+/// URL (origine `schéma://hôte`) d'un service d'après les domaines Coolify rattachés sans ambiguïté à ce service de cette stack.
+/// Jamais d'URL inventée : introuvable, ambiguë ou non vérifiable donnent une chaîne vide et un diagnostic qui en dit la cause ;
+/// sans source (parcours local/offline), la configuration explicite (`url`, variables d'environnement) reste le seul chemin.
+fn deduce_url(
+    a: &mut Analysis,
+    urls: Option<&dyn crate::domaines::SourceUrls>,
+    stack_path: &str,
+    service: &str,
+    outil: &str,
+) -> String {
+    use crate::domaines::UrlService;
+    let Some(urls) = urls else {
+        a.info("", format!("{outil} : URL non déduite (aucune lecture Coolify dans ce mode) : renseignez l'URL explicitement"));
         return String::new();
     };
-    for l in text.lines() {
-        if l.starts_with(&format!("| {service} |")) {
-            if let Some(c) = re_endpoint_url().captures(l) {
-                return c[1].to_string();
-            }
+    match urls.url_du_service(stack_path, service) {
+        UrlService::Trouvee(u) => u,
+        UrlService::Ambigue(l) => {
+            a.warn("", format!("{outil} : plusieurs domaines Coolify pour le service {service} de {stack_path} ({}) : choisissez l'URL explicitement", l.join(", ")));
+            String::new()
+        }
+        UrlService::Introuvable => {
+            a.warn("", format!("{outil} : aucun domaine Coolify rattaché au service {service} de {stack_path} : renseignez l'URL explicitement"));
+            String::new()
+        }
+        UrlService::NonVerifiable(c) => {
+            a.warn("", format!("{outil} : URL non vérifiable pour le service {service} de {stack_path} ({c}) : renseignez l'URL explicitement"));
+            String::new()
         }
     }
-    String::new()
 }
 
 fn load_service(
@@ -552,8 +570,13 @@ pub fn analyze(f: &JobsFile, o: &Options) -> Analysis {
             }
             a.plan.databasus_url = f.databasus.url.clone();
             if a.plan.databasus_url.is_empty() {
-                a.plan.databasus_url =
-                    deduce_url(d, &stack_dir(d, &db_srv, &db_stack), &f.databasus.service);
+                a.plan.databasus_url = deduce_url(
+                    &mut a,
+                    o.urls,
+                    &format!("{db_srv}/{db_stack}"),
+                    &f.databasus.service,
+                    "databasus",
+                );
             }
         }
     }
@@ -1471,7 +1494,13 @@ fn analyze_zerobyte_tool(
     }
     a.plan.zerobyte_url = f.zerobyte.url.clone();
     if a.plan.zerobyte_url.is_empty() {
-        a.plan.zerobyte_url = deduce_url(d, &stack_dir(d, &srv, &stack), &f.zerobyte.service);
+        a.plan.zerobyte_url = deduce_url(
+            a,
+            o.urls,
+            &format!("{srv}/{stack}"),
+            &f.zerobyte.service,
+            "zerobyte",
+        );
     }
     // Le fuseau de jobs.yaml doit être celui du conteneur : Zerobyte lit ses cron dans son TZ.
     if tz.is_empty() {
@@ -1960,7 +1989,7 @@ fn analyze_files(a: &mut Analysis, f: &JobsFile, o: &Options, sh: &mut Shared, t
     }
     a.plan.volumes = vols.into_values().collect();
     if !a.plan.files.is_empty() && a.plan.zerobyte_url.is_empty() {
-        a.warn("", format!("zerobyte : URL de l'API introuvable (endpoint.md de la stack, ligne « | {} | » avec un domaine https) : la gateway utilise zerobyte_url de sa configuration", f.zerobyte.service));
+        a.warn("", "zerobyte : URL de l'API introuvable (ni `url` explicite ni domaine Coolify rattaché sans ambiguïté au service) : la gateway utilise zerobyte_url de sa configuration");
     }
     if o.verify_secrets
         && !a.plan.files.is_empty()

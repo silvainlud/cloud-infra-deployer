@@ -1,4 +1,4 @@
-//! Lecture seule du dépôt cloud-infra (fichiers compose, `.coolify.yaml`, `endpoint.md`…) : un port minimal, les chemins sont relatifs à
+//! Lecture seule du dépôt cloud-infra (fichiers compose, `.coolify.yaml`…) : un port minimal, les chemins sont relatifs à
 //! la racine du dépôt, séparés par `/`. L'implémentation disque est dans les adaptateurs ; `MemDepot` sert aux tests.
 
 use std::collections::BTreeMap;
