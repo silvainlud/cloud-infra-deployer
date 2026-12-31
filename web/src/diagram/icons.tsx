@@ -1,6 +1,6 @@
 import { Box, Boxes, Database, Globe, GitBranch, Network, Server, Users, Waypoints, Zap } from "lucide-react";
 import type { ComponentType } from "react";
-import { logoFor } from "./logos";
+import { AppLogo } from "../components/AppLogo";
 
 type Lucide = ComponentType<{ size?: number; className?: string }>;
 
@@ -20,10 +20,10 @@ export function fallbackIcon(name: string, kind: "stack" | "container" | "extern
   return kind === "stack" ? Boxes : Box;
 }
 
-/** Logo de l'application s'il est embarqué, sinon icône lucide selon le type de service. */
-export function NodeIcon({ name, kind, size = 20, className = "" }: { name: string; kind?: Parameters<typeof fallbackIcon>[1]; size?: number; className?: string }) {
-  const logo = kind === "server" || kind === "host" ? undefined : logoFor(name);
-  if (logo) return <img src={logo} alt="" width={size} height={size} draggable={false} className={`object-contain shrink-0 ${className}`} style={{ width: size, height: size }} />;
+/** Logo de l'application : embarqué, sinon icône selfh.st (CDN) pour les stacks et conteneurs, sinon icône lucide selon le type de service. `names` : autres noms à essayer. */
+export function NodeIcon({ name, kind, size = 20, className = "", names }: { name: string; kind?: Parameters<typeof fallbackIcon>[1]; size?: number; className?: string; names?: string[] }) {
   const Icon = fallbackIcon(name, kind);
-  return <Icon size={size} className={className} />;
+  const fallback = <Icon size={size} className={className} />;
+  if (kind === "server" || kind === "host") return fallback;
+  return <AppLogo names={names ?? [name.toLowerCase().split("/").pop() ?? name]} fallback={fallback} remote={kind !== "external" && kind !== "traefik"} className={`shrink-0 ${className}`} style={{ width: size, height: size }} />;
 }

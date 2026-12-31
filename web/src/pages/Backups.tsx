@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { logoFor } from "../diagram/logos";
+import { AppLogo } from "../components/AppLogo";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import type { BackupJob, BackupsView, HcState, Me, SyncOp, ToolReach } from "../types";
@@ -58,8 +59,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n > 1 ? man
 // --- Logos : l'application sauvegardée (stack, service, chemin) ; pour une base, le moteur en pastille ---
 const ENGINE: Record<string, string> = { postgres: "postgresql", postgresql: "postgresql", mongo: "mongodb", mongodb: "mongodb", redis: "redis" };
 
-/** Logo de la ressource sauvegardée : stack, puis service, puis segments des sources. */
-function logoOfJob(j: BackupJob): string | undefined {
+/** Noms essayés pour le logo de la ressource sauvegardée : stack, puis service, puis segments des sources. */
+function logoNamesOfJob(j: BackupJob): string[] {
   const cands: string[] = [];
   if (j.stack) cands.push(j.stack);
   for (const s of j.sources) {
@@ -67,18 +68,17 @@ function logoOfJob(j: BackupJob): string | undefined {
     if (svc) cands.push(svc);
     cands.push(...path.split("/").filter(Boolean).reverse());
   }
-  for (const c of cands) { const l = logoFor(c); if (l) return l; }
-  return undefined;
+  return cands.flatMap((c) => [c, c.split("/").pop() ?? c]);
 }
 const engineLogo = (j: BackupJob) => (j.db_type ? logoFor(ENGINE[j.db_type.toLowerCase()] ?? j.db_type) : undefined);
 
 function ResLogo({ job, size = 40 }: { job: BackupJob; size?: number }) {
-  const logo = logoOfJob(job), eng = job.kind === "base" ? engineLogo(job) : undefined;
+  const eng = job.kind === "base" ? engineLogo(job) : undefined;
   const Fallback = job.tool === "databasus" ? Database : FolderArchive;
   return (
     <span className="relative shrink-0 grid place-items-center rounded-box bg-base-200" style={{ width: size, height: size }}>
-      {logo ? <img src={logo} alt="" className="object-contain" style={{ width: size * 0.62, height: size * 0.62 }} /> : <Fallback size={size * 0.5} className="text-base-content/50" />}
-      {eng && eng !== logo && <img src={eng} alt={job.db_type} title={job.db_type} className="absolute -right-1 -bottom-1 rounded-full bg-base-100 p-0.5 border border-base-300" style={{ width: size * 0.42, height: size * 0.42 }} />}
+      <AppLogo names={logoNamesOfJob(job)} fallback={<Fallback size={size * 0.5} className="text-base-content/50" />} style={{ width: size * 0.62, height: size * 0.62 }} />
+      {eng && <img src={eng} alt={job.db_type} title={job.db_type} className="absolute -right-1 -bottom-1 rounded-full bg-base-100 p-0.5 border border-base-300" style={{ width: size * 0.42, height: size * 0.42 }} />}
     </span>
   );
 }
@@ -89,12 +89,12 @@ const resName = (key: string) => (key.split("/").pop() ?? key).replace(/[-_]/g, 
 
 /** Logos distincts des ressources d'un namespace (aperçu sur sa carte). */
 function LogoStrip({ jobs, max = 6 }: { jobs: BackupJob[]; max?: number }) {
-  const logos = useMemo(() => [...new Set(jobs.map(logoOfJob).filter((l): l is string => !!l))], [jobs]);
-  if (logos.length === 0) return null;
+  const apps = useMemo(() => [...new Map(jobs.map((j) => [resKey(j), logoNamesOfJob(j)])).entries()], [jobs]);
+  if (apps.length === 0) return null;
   return (
     <div className="flex items-center -space-x-1.5" aria-hidden>
-      {logos.slice(0, max).map((l) => <span key={l} className="grid place-items-center w-7 h-7 rounded-full bg-base-100 border border-base-300"><img src={l} alt="" className="w-4 h-4 object-contain" /></span>)}
-      {logos.length > max && <span className="grid place-items-center w-7 h-7 rounded-full bg-base-200 border border-base-300 text-[10px] font-medium">+{logos.length - max}</span>}
+      {apps.slice(0, max).map(([k, names]) => <span key={k} className="grid place-items-center w-7 h-7 rounded-full bg-base-100 border border-base-300"><AppLogo names={names} fallback={<FolderArchive size={14} className="text-base-content/50" />} className="w-4 h-4" /></span>)}
+      {apps.length > max && <span className="grid place-items-center w-7 h-7 rounded-full bg-base-200 border border-base-300 text-[10px] font-medium">+{apps.length - max}</span>}
     </div>
   );
 }
