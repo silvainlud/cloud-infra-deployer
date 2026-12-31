@@ -142,6 +142,14 @@ impl Access {
         }
     }
 
+    pub(crate) fn grants(&self) -> &AccessGrants {
+        &self.grants
+    }
+
+    pub(crate) fn now(&self) -> DateTime<Utc> {
+        self.now
+    }
+
     pub(crate) fn has_global(&self, p: Permission) -> bool {
         self.grants.check_global(p, self.now).is_allowed()
     }

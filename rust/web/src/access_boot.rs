@@ -40,6 +40,21 @@ pub fn config_from_env(env: &dyn Fn(&str) -> Option<String>) -> Result<Option<Ro
     }))
 }
 
+/// Service de gestion des accès (même compte de service que la synchronisation) ; `None` sans configuration.
+pub fn admin(env: &dyn Fn(&str) -> Option<String>) -> Option<Arc<deployer_application::access_admin::AccessAdmin>> {
+    let cfg = config_from_env(env).ok().flatten()?;
+    match deployer_adapters::HttpGroupAdmin::new(cfg) {
+        Ok(a) => Some(Arc::new(deployer_application::access_admin::AccessAdmin::new(
+            Arc::new(a),
+            Arc::new(deployer_application::access_admin::TracingAudit),
+        ))),
+        Err(e) => {
+            tracing::error!(erreur = %e, "droits : administration des groupes non configurable");
+            None
+        }
+    }
+}
+
 /// Lance la synchronisation en tâche de fond (modèle `perimetres` seulement, appelé une fois au démarrage).
 pub fn start(env: &dyn Fn(&str) -> Option<String>) {
     match config_from_env(env).and_then(|c| c.map(|c| HttpRoleAdmin::new(c)).transpose()) {

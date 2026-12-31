@@ -231,6 +231,7 @@ async fn start_gateway(
         keycloak: None,
         images: None,
         clusters: None,
+        access_admin: None,
     };
     Ok(GatewayParts {
         listener,
@@ -564,6 +565,11 @@ async fn serve() {
     if deployer_web::access::access_model(&process_env).is_ok_and(|m| m == deployer_web::AccessModel::Perimetres) {
         deployer_web::access_boot::start(&process_env);
     }
+    let access_admin = if deployer_web::access::access_model(&process_env).is_ok_and(|m| m == deployer_web::AccessModel::Perimetres) {
+        deployer_web::access_boot::admin(&process_env)
+    } else {
+        None
+    };
     let mut state = AppState {
         runs,
         queries,
@@ -586,6 +592,7 @@ async fn serve() {
     };
     state.operations.backups = backups_ui;
     state.operations.repo_root = Some(cfg.infra_dir.clone());
+    state.operations.access_admin = access_admin;
     state.operations.links = Some(Arc::new(deployer_web::run_links::RunLinks::from_env(
         &process_env,
     )));

@@ -56,6 +56,13 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/clusters/audit"),
     ("GET", "/api/clusters/{nom}"),
     ("GET", "/api/depot"),
+    ("GET", "/api/acces/groupes"),
+    ("POST", "/api/acces/groupes"),
+    ("PATCH", "/api/acces/groupes/{id}"),
+    ("DELETE", "/api/acces/groupes/{id}"),
+    ("PUT", "/api/acces/groupes/{id}/membres/{sujet}"),
+    ("DELETE", "/api/acces/groupes/{id}/membres/{sujet}"),
+    ("GET", "/api/acces/utilisateurs"),
     ("GET", "/api/icones"),
     ("GET", "/api/icones/{chemin}"),
     ("POST", "/api/depot/webhook"),
@@ -88,6 +95,8 @@ pub struct OperationViews {
     pub clusters: Option<Arc<crate::cluster_api::ClusterWeb>>,
     /// Inventaire des images Docker (cache, versions, analyses de vulnérabilités).
     pub images: Option<Arc<deployer_application::images::ImagesService>>,
+    /// Gestion des accès (groupes périmétrés, membres) : absente hors modèle `perimetres` ou sans compte de service.
+    pub access_admin: Option<Arc<deployer_application::access_admin::AccessAdmin>>,
 }
 
 pub struct AppState {
@@ -262,6 +271,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::images_api::routes())
         .merge(crate::keycloak_api::routes())
         .merge(crate::cluster_api::routes())
+        .merge(crate::access_api::routes())
         .merge(crate::compliance_api::routes());
     // Swagger : uniquement en développement local, jamais derrière OIDC.
     if matches!(st.auth, AuthMode::Dev(_)) {

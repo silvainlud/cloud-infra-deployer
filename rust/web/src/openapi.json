@@ -685,6 +685,230 @@
     }
   ],
   "paths": {
+      "/api/acces/groupes": {
+        "get": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Groupes périmétrés, profils et catalogue",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Liste les groupes gérés (nom, périmètre, droits, nombre de membres), les profils Lecteur/Opérateur et les droits délégables.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "operationId": "listerGroupesAcces"
+        },
+        "post": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Créer un groupe périmétré",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Corps : `nom` (explicite, unique), `perimetre` (nom exact de stack ou `tous`), `profil` (`lecteur`/`operateur`) ou `permissions`. Anti-escalade : seuls des droits détenus sur ce périmètre.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "operationId": "creerGroupeAcces"
+        }
+      },
+      "/api/acces/groupes/{id}": {
+        "patch": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Modifier un groupe",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Champs facultatifs : `nom`, `perimetre`, `permissions`. Affecte tous les membres ; refusé si l'acteur en est membre.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "operationId": "modifierGroupeAcces"
+        },
+        "delete": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Supprimer un groupe",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Refusé si l'acteur en est membre.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "operationId": "supprimerGroupeAcces"
+        }
+      },
+      "/api/acces/groupes/{id}/membres/{sujet}": {
+        "put": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Ajouter un membre",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. `sujet` : identifiant Keycloak (`sub`). Refusé pour soi-même.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "operationId": "ajouterMembreAcces"
+        },
+        "delete": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Retirer un membre",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Refusé pour soi-même.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "operationId": "retirerMembreAcces"
+        }
+      },
+      "/api/acces/utilisateurs": {
+        "get": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Rechercher des utilisateurs",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Paramètre `q` (2 à 64 caractères) ; 20 résultats au plus.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "operationId": "chercherUtilisateursAcces"
+        }
+      },
     "/api/tasks": {
       "post": {
         "tags": [
@@ -2567,6 +2791,10 @@
     {
       "name": "Keycloak",
       "description": "Clients Keycloak : inventaire classé et liens, en lecture seule. Les lectures et les liens passent par les tâches `keycloak-lecture` et `keycloak-lien`, lancées depuis l'interface uniquement (jamais par un workflow GitHub)."
+    },
+    {
+      "name": "Droits",
+      "description": "Gestion des accès par périmètre (modèle `perimetres` seulement, droit `access.manage`) : groupes Lecteur/Opérateur ou personnalisés, membres. Voir docs/rust/DROITS-PERIMETRES.md."
     },
     {
       "name": "Santé",
