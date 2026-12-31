@@ -3,6 +3,7 @@
 //! Domaine pur : catalogue, profils, périmètres, claim `deployer_acces` et règle de décision. Aucun rôle unique
 //! `viewer`/`operator` ici : voir `identity` pour l'ancien modèle, retiré à la bascule.
 
+pub mod catalog;
 pub mod claim;
 pub mod diagram;
 pub mod grants;

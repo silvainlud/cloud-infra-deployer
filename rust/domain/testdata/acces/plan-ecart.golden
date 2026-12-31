@@ -1,0 +1,9 @@
+creer: 1
+  + diagram.read — Consulter le diagramme du périmètre
+description: 2
+  ~ backups.read : "ancienne description" -> "Consulter les sauvegardes du périmètre"
+  ~ crons.read : "" -> "Consulter les crons du périmètre"
+supprimer: 2
+  - applications.legacy (et ses affectations)
+  - diagramme.read (et ses affectations)
+inchanges: 21

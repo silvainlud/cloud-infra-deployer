@@ -1,0 +1,24 @@
+access.manage — Gérer les groupes d'accès et leurs membres (global)
+admin.pipelines — Administration globale : pipelines
+admin.traefik — Administration globale : Traefik
+applications.operate — Opérer les applications du périmètre
+applications.read — Consulter les applications du périmètre
+backups.operate — Opérer les sauvegardes du périmètre
+backups.read — Consulter les sauvegardes du périmètre
+clusters.operate — Opérer les clusters du périmètre
+clusters.read — Consulter les clusters du périmètre
+confirmations.read — Consulter les confirmations (global)
+confirmations.write — Décider des confirmations (global)
+coolify-links.read — Consulter les liens Coolify (global)
+coolify-links.write — Modifier les liens Coolify (global)
+crons.operate — Opérer les crons du périmètre
+crons.read — Consulter les crons du périmètre
+deployer.catalogue.v1 — Marqueur de version du catalogue de rôles (v1) : ne pas affecter
+diagram.read — Consulter le diagramme du périmètre
+docker-images.operate — Opérer les images Docker du périmètre
+docker-images.read — Consulter les images Docker du périmètre
+executions.operate — Opérer sur les exécutions du périmètre
+executions.read — Consulter les exécutions du périmètre
+keycloak.admin — Administrer les clients Keycloak du périmètre
+keycloak.operate — Opérer les clients Keycloak du périmètre
+keycloak.read — Consulter les clients Keycloak du périmètre
