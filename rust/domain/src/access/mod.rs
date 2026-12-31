@@ -16,4 +16,5 @@ pub use claim::{
 };
 pub use grants::{AccessGrants, Decision, DenyReason, ReadAccess, Visible};
 pub use permission::{expand, Permission, Profile, Reach};
+pub use resolve::{visible_paths, Failure, Resolver};
 pub use scope::{Impact, Scope, StackName, ALL_KEYWORD};

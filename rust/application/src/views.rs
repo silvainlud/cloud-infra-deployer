@@ -26,6 +26,11 @@ impl QueryService {
         Self { repo, runs }
     }
 
+    /// Catalogue des stacks, pour la résolution des périmètres.
+    pub async fn catalog(&self) -> Result<Catalog, AppError> {
+        self.repo.catalog().await
+    }
+
     pub async fn diagram(&self) -> Result<DiagramView, AppError> {
         let diagram = self.repo.diagram().await?;
         let catalog = self.repo.catalog().await?;

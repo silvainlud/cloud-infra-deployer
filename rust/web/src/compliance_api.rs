@@ -5,13 +5,14 @@
 //! Lecture : tout compte autorisé. Écrire le brouillon et proposer : rôle opérateur et en-tête `X-Requested-With: deployer`.
 //! cloud-infra n'est jamais écrit sur disque : seule la pull request (branche `conformite/…`) le modifie. Coolify n'est lu qu'en lecture.
 
-use crate::routes::{require_header, ApiError, Authed, Shared};
+use crate::routes::{require_header, ApiError, Shared};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use deployer_application::compliance::{ChangeSource, ComplianceService, LinksService, Portee};
 use deployer_application::{AppError, CoolifyReader, InfraRepo, SystemClock};
+use deployer_domain::access::Permission;
 use deployer_domain::Action;
 use serde::Deserialize;
 use serde_json::json;
@@ -88,19 +89,12 @@ fn inactive() -> ApiError {
     )
 }
 
-fn operator(s: &crate::auth::Session) -> Result<String, ApiError> {
-    if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "role_insuffisant",
-            "le rôle opérateur (admin) est requis pour modifier le brouillon ou proposer une pull request".into(),
-        ));
-    }
-    Ok(if s.identity.name.is_empty() {
+fn actor(s: &crate::auth::Session) -> String {
+    if s.identity.name.is_empty() {
         s.identity.subject.clone()
     } else {
         s.identity.name.clone()
-    })
+    }
 }
 
 fn app_err(e: AppError) -> ApiError {
@@ -120,16 +114,18 @@ fn app_err(e: AppError) -> ApiError {
 
 async fn tracking(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::CoolifyLinksRead, Action::View)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     Ok(Json(json!(c.tracking.tracking().await.map_err(app_err)?)))
 }
 
 async fn coolify_overview(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::CoolifyLinksRead, Action::View)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     Ok(Json(json!(c.links.overview().await.map_err(app_err)?)))
 }
@@ -137,8 +133,9 @@ async fn coolify_overview(
 /// Chargement progressif, étape 1 : stacks et contrôles locaux, sans appel à Coolify.
 async fn coolify_local(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::CoolifyLinksRead, Action::View)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     Ok(Json(json!(c
         .links
@@ -156,9 +153,10 @@ struct StepQuery {
 /// Chargement progressif, étape 2 : cartes d'une équipe complétées avec Coolify.
 async fn coolify_step(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Query(q): Query<StepQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::CoolifyLinksRead, Action::View)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     Ok(Json(json!(c
         .links
@@ -170,9 +168,10 @@ async fn coolify_step(
 /// Ressources Coolify de toutes les équipes configurées, pour la liste de choix (jetons jamais exposés).
 async fn coolify_resources(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Query(q): Query<StepQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::CoolifyLinksRead, Action::View)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     let (ressources, equipes_illisibles) = c
         .links
@@ -194,9 +193,10 @@ struct PreviewQuery {
 /// Fichier que produirait le choix d'une ressource (lecture seule : rien n'est enregistré).
 async fn coolify_preview(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Query(q): Query<PreviewQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::CoolifyLinksRead, Action::View)?;
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     Ok(Json(json!(c
         .links
@@ -223,12 +223,13 @@ struct DraftBody {
 
 async fn coolify_draft(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: crate::access::Access,
     headers: HeaderMap,
     Json(body): Json<DraftBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
-    let who = operator(&s)?;
+    a.require_global(Permission::CoolifyLinksWrite, Action::ProposeChanges)?;
+    let who = actor(&a.session);
     let c = st.operations.compliance.as_ref().ok_or_else(inactive)?;
     match body.action.as_str() {
         "ajouter" => {

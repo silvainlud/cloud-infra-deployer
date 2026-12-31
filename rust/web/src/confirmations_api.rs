@@ -3,13 +3,14 @@
 //! Lecture : tout compte autorisé. Décider et proposer : rôle opérateur (le groupe « admin » de la configuration), comme pour lancer
 //! une pipeline. Rien n'est écrit dans le dépôt cloud-infra : seule la pull request, créée via l'API GitHub, le modifie.
 
-use crate::routes::{require_header, ApiError, Authed, Shared};
+use crate::routes::{require_header, ApiError, Shared};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use deployer_application::confirmations::ConfirmationService;
 use deployer_application::{AppError, SystemClock};
+use deployer_domain::access::Permission;
 use deployer_domain::confirmations::Decision;
 use deployer_domain::Action;
 use serde::Deserialize;
@@ -25,7 +26,11 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// Suivi du brouillon des confirmations seules : décisions comptées, diff, dernière pull request, blocage éventuel.
-async fn suivi(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
+async fn suivi(
+    State(st): State<Shared>,
+    a: crate::access::Access,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::ConfirmationsRead, Action::View)?;
     let t = st
         .operations
         .compliance
@@ -88,19 +93,12 @@ fn service(st: &Shared) -> Result<&Arc<ConfirmationService>, ApiError> {
     ))
 }
 
-fn require_admin(s: &crate::auth::Session) -> Result<String, ApiError> {
-    if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "role_insuffisant",
-            "le rôle opérateur (admin) est requis pour décider ou proposer une pull request".into(),
-        ));
-    }
-    Ok(if s.identity.name.is_empty() {
+fn actor(s: &crate::auth::Session) -> String {
+    if s.identity.name.is_empty() {
         s.identity.subject.clone()
     } else {
         s.identity.name.clone()
-    })
+    }
 }
 
 fn app_err(e: AppError) -> ApiError {
@@ -120,8 +118,9 @@ fn app_err(e: AppError) -> ApiError {
 /// Éléments, brouillon, aperçu du diff et état de la publication (jamais le jeton).
 async fn overview(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::ConfirmationsRead, Action::View)?;
     let o = service(&st)?.overview().await.map_err(app_err)?;
     Ok(Json(json!(o)))
 }
@@ -135,12 +134,13 @@ struct DecisionBody {
 
 async fn decide(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: crate::access::Access,
     headers: HeaderMap,
     Json(body): Json<DecisionBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
-    let who = require_admin(&s)?;
+    a.require_global(Permission::ConfirmationsWrite, Action::ProposeChanges)?;
+    let who = actor(&a.session);
     let decision = match body.decision.as_str() {
         "attente" => None,
         d => Some(Decision::parse(d).ok_or(ApiError(

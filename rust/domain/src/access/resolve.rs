@@ -126,6 +126,33 @@ impl<'a> Resolver<'a> {
     }
 }
 
+/// Chemins des dossiers du catalogue visibles pour `visible` ; les non résolus sont exclus (même avec `tous`) et retournés
+/// pour le journal d'administration.
+pub fn visible_paths(
+    catalog: &Catalog,
+    visible: &super::grants::Visible,
+) -> (BTreeSet<String>, Vec<Failure>) {
+    use super::grants::Visible;
+    let r = Resolver::new(catalog);
+    let mut paths = BTreeSet::new();
+    let mut failures = Vec::new();
+    for path in catalog.nodes.keys() {
+        match r.node(path) {
+            Ok(s) => {
+                let ok = match visible {
+                    Visible::AllResolved => true,
+                    Visible::Only(set) => set.contains(&s),
+                };
+                if ok {
+                    paths.insert(path.clone());
+                }
+            }
+            Err(f) => failures.push(f),
+        }
+    }
+    (paths, failures)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +284,29 @@ mod tests {
         assert_eq!(
             r.impact(["project/losc/api", "data2/losc/front"]).0,
             Impact::single(s("losc"))
+        );
+    }
+
+    #[test]
+    fn visible_paths_follow_main_stack_and_skip_unresolved() {
+        use super::super::grants::Visible;
+        let mut c = cat();
+        let (p, mut n) = node("project/x/a", &["a"], None);
+        n.server = "data2".into();
+        c.nodes.insert(p, n);
+        let (all, fails) = visible_paths(&c, &Visible::AllResolved);
+        assert!(!all.contains("project/x/a") && all.contains("project/losc/api"));
+        assert_eq!(fails.len(), 1);
+        let (only, _) = visible_paths(&c, &Visible::Only([s("losc")].into()));
+        assert_eq!(
+            only.iter().cloned().collect::<Vec<_>>(),
+            vec![
+                "data2/losc",
+                "data2/losc/front",
+                "project/losc",
+                "project/losc/api",
+                "project/losc/front"
+            ]
         );
     }
 

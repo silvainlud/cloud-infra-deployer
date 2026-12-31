@@ -1,0 +1,444 @@
+//! Application des droits par section et par périmètre (docs/rust/DROITS-PERIMETRES.md §7).
+//!
+//! `Access` est l'extracteur des routes migrées : il valide la session, relit les droits dans le jeton quand leur
+//! instantané a expiré (jamais de prolongation sans relecture), puis expose `require_*` (403/404) et `visible` (filtrage).
+//! Les routes qui utilisent encore `Authed` sont **refusées** en modèle `Perimetres` : une route non classée n'est jamais ouverte.
+
+use crate::auth::{cookie_value, AccessModel, Session, SessionAccess, COOKIE};
+use crate::routes::{ApiError, Shared};
+use axum::extract::FromRequestParts;
+use axum::http::{header, request::Parts, StatusCode};
+use chrono::{DateTime, TimeZone, Utc};
+use deployer_adapters::oidc::{OidcError, TokenAccess};
+use deployer_domain::access::{
+    AccessGrants, Decision, DenyReason, GrantScope, GroupGrant, Impact, Permission, Reach, Scope,
+    Visible,
+};
+use deployer_domain::Action;
+use std::collections::BTreeSet;
+
+/// `DEPLOYER_DROITS_MODELE` : absent ou `historique` (rôle unique, jusqu'à la bascule), ou `perimetres`. Toute autre valeur
+/// est une erreur de démarrage : jamais de repli silencieux vers l'un ou l'autre modèle.
+pub fn access_model(env: &dyn Fn(&str) -> Option<String>) -> Result<AccessModel, String> {
+    match env("DEPLOYER_DROITS_MODELE").as_deref() {
+        None | Some("historique") => Ok(AccessModel::Historique),
+        Some("perimetres") => Ok(AccessModel::Perimetres),
+        Some(_) => Err(
+            "DEPLOYER_DROITS_MODELE : valeur inconnue (historique ou perimetres attendu)".into(),
+        ),
+    }
+}
+
+/// Durée des droits en développement local (pas de jeton à renouveler).
+const DEV_VALIDITY: chrono::Duration = chrono::Duration::hours(8);
+
+pub(crate) struct Access {
+    pub(crate) session: Session,
+    model: AccessModel,
+    grants: AccessGrants,
+    now: DateTime<Utc>,
+}
+
+fn denied(code: &'static str, msg: &str) -> ApiError {
+    ApiError(StatusCode::FORBIDDEN, code, msg.into())
+}
+
+impl Access {
+    pub(crate) fn model(&self) -> AccessModel {
+        self.model
+    }
+
+    /// Droit du modèle historique (rôle) : `View` pour une lecture, tout autre pour une action.
+    fn legacy_ok(&self, legacy: Action) -> bool {
+        self.session.role.is_some_and(|r| r.allows(legacy))
+    }
+
+    /// Droit global (liens Coolify, confirmations, pipelines, Traefik, gestion des accès).
+    pub(crate) fn require_global(&self, p: Permission, legacy: Action) -> Result<(), ApiError> {
+        match self.model {
+            AccessModel::Historique if self.legacy_ok(legacy) => Ok(()),
+            AccessModel::Historique => Err(denied("role_insuffisant", "droit insuffisant")),
+            AccessModel::Perimetres => match self.grants.check_global(p, self.now) {
+                Decision::Allowed => Ok(()),
+                Decision::Denied(DenyReason::Expired) => Err(ApiError(
+                    StatusCode::UNAUTHORIZED,
+                    "droits_expires",
+                    "droits expirés, reconnexion requise".into(),
+                )),
+                Decision::Denied(_) => Err(denied("droit_manquant", "droit insuffisant")),
+            },
+        }
+    }
+
+    /// Fonctionnalité périmétrée : au moins un périmètre porte la permission (403 sinon). Ne dit rien d'un objet précis.
+    pub(crate) fn require_feature(&self, p: Permission, legacy: Action) -> Result<(), ApiError> {
+        match self.model {
+            AccessModel::Historique if self.legacy_ok(legacy) => Ok(()),
+            AccessModel::Historique => Err(denied("role_insuffisant", "droit insuffisant")),
+            AccessModel::Perimetres if self.grants.has_feature(p, self.now) => Ok(()),
+            AccessModel::Perimetres if !self.grants.is_fresh(self.now) => Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "droits_expires",
+                "droits expirés, reconnexion requise".into(),
+            )),
+            AccessModel::Perimetres => Err(denied("droit_manquant", "droit insuffisant")),
+        }
+    }
+
+    /// Action (ou lecture) sur un objet d'impact connu : la permission doit être affectée sur **chaque** stack de l'impact.
+    /// Sans accès en lecture à l'objet : 404 (rien n'est révélé) ; lecture possible mais pas l'action : 403.
+    pub(crate) fn require_impact(
+        &self,
+        p: Permission,
+        impact: &Impact,
+        legacy: Action,
+    ) -> Result<(), ApiError> {
+        match self.model {
+            AccessModel::Historique => self.require_feature(p, legacy),
+            AccessModel::Perimetres => {
+                if !self.grants.is_fresh(self.now) {
+                    return Err(ApiError(
+                        StatusCode::UNAUTHORIZED,
+                        "droits_expires",
+                        "droits expirés, reconnexion requise".into(),
+                    ));
+                }
+                if self.grants.check_scoped(p, impact, self.now).is_allowed() {
+                    return Ok(());
+                }
+                let read = read_permission(p);
+                if self
+                    .grants
+                    .check_scoped(read, impact, self.now)
+                    .is_allowed()
+                {
+                    Err(denied("droit_manquant", "droit insuffisant"))
+                } else if self.grants.has_feature(read, self.now) {
+                    Err(ApiError(
+                        StatusCode::NOT_FOUND,
+                        "introuvable",
+                        "introuvable".into(),
+                    ))
+                } else {
+                    Err(denied("droit_manquant", "droit insuffisant"))
+                }
+            }
+        }
+    }
+
+    /// Étendue visible d'une section périmétrée. `None` : modèle historique, pas de filtrage par périmètre.
+    pub(crate) fn visible(&self, p: Permission) -> Option<Visible> {
+        match self.model {
+            AccessModel::Historique => None,
+            AccessModel::Perimetres => Some(self.grants.visible(p, self.now)),
+        }
+    }
+
+    /// Résumé des droits pour l'interface (menus, boutons) : une aide visuelle, jamais une autorisation.
+    pub(crate) fn summary(&self) -> serde_json::Value {
+        if self.model == AccessModel::Historique {
+            return serde_json::json!({"modele": "historique"});
+        }
+        let mut per: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+        for sc in self.grants.scopes() {
+            let perms: Vec<&str> = Permission::ALL
+                .into_iter()
+                .filter(|p| p.reach() == Reach::Scoped && self.has_in_scope(sc, *p))
+                .map(Permission::as_str)
+                .collect();
+            per.insert(sc.as_str().to_string(), perms);
+        }
+        serde_json::json!({
+            "modele": "perimetres",
+            "valide_jusqu_a": self.grants.valid_until().to_rfc3339(),
+            "globaux": self.grants.globals().iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+            "perimetres": per,
+        })
+    }
+
+    fn has_in_scope(&self, sc: &Scope, p: Permission) -> bool {
+        match sc {
+            Scope::All => self.grants.visible(p, self.now) == Visible::AllResolved,
+            Scope::Stack(n) => {
+                matches!(self.grants.visible(p, self.now), Visible::AllResolved)
+                    || matches!(self.grants.visible(p, self.now), Visible::Only(s) if s.contains(n))
+            }
+        }
+    }
+}
+
+/// Chemins de dossiers du catalogue visibles pour `p`. `None` : modèle historique, aucun filtrage. Les objets non résolus sont
+/// exclus et signalés par un warning d'administration (jamais dans la réponse).
+pub(crate) async fn visible_paths(
+    st: &Shared,
+    a: &Access,
+    p: Permission,
+) -> Result<Option<BTreeSet<String>>, ApiError> {
+    let Some(v) = a.visible(p) else {
+        return Ok(None);
+    };
+    let catalog = st.queries.catalog().await?;
+    let (paths, failures) = deployer_domain::access::visible_paths(&catalog, &v);
+    for f in failures {
+        tracing::warn!(reference = %f.reference, motif = %f.reason, "droits : objet non résolu, exclu des sections périmétrées");
+    }
+    Ok(Some(paths))
+}
+
+/// Permission de lecture de la section d'une permission (`x.operate` → `x.read`).
+pub(crate) fn read_permission(p: Permission) -> Permission {
+    let n = p.as_str();
+    n.rsplit_once('.')
+        .and_then(|(sec, _)| Permission::parse(&format!("{sec}.read")))
+        .unwrap_or(p)
+}
+
+fn expired() -> ApiError {
+    ApiError(
+        StatusCode::UNAUTHORIZED,
+        "droits_expires",
+        "droits expirés, reconnexion requise".into(),
+    )
+}
+
+/// Instantané construit depuis un jeton vérifié. Claim absent ou invalide : aucun droit, problème consigné pour l'administration.
+pub(crate) fn access_from_token(ta: &TokenAccess) -> SessionAccess {
+    let valid_until = Utc
+        .timestamp_opt(ta.expires_at, 0)
+        .single()
+        .unwrap_or(DateTime::<Utc>::MIN_UTC);
+    let (grants, parsed) = AccessGrants::from_claim(ta.claim.as_ref(), valid_until);
+    let issues = match parsed {
+        Ok(p) => p.issues.into_iter().map(|i| i.0).collect(),
+        Err(e) => vec![format!("claim deployer_acces refusé : {e:?}")],
+    };
+    SessionAccess {
+        grants,
+        subject: ta.subject.clone(),
+        refresh_token: ta.refresh_token.clone(),
+        issues,
+    }
+}
+
+/// Droits complets du développement local : tous les périmètres (`tous`) et tous les droits globaux, 8 h.
+pub(crate) fn dev_access(subject: &str, now: DateTime<Utc>) -> SessionAccess {
+    let scoped: BTreeSet<Permission> = Permission::ALL
+        .into_iter()
+        .filter(|p| p.reach() == Reach::Scoped)
+        .collect();
+    let global: BTreeSet<Permission> = Permission::ALL
+        .into_iter()
+        .filter(|p| p.reach() == Reach::Global)
+        .collect();
+    let groups = [
+        GroupGrant {
+            id: "dev-tous".into(),
+            name: "dev".into(),
+            scope: GrantScope::Scoped(Scope::All),
+            permissions: scoped,
+        },
+        GroupGrant {
+            id: "dev-global".into(),
+            name: "dev".into(),
+            scope: GrantScope::Global,
+            permissions: global,
+        },
+    ];
+    SessionAccess {
+        grants: AccessGrants::from_groups(&groups, now + DEV_VALIDITY),
+        subject: subject.into(),
+        refresh_token: None,
+        issues: vec![],
+    }
+}
+
+impl FromRequestParts<Shared> for Access {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, st: &Shared) -> Result<Self, ApiError> {
+        let sid = cookie_value(
+            parts
+                .headers
+                .get(header::COOKIE)
+                .and_then(|v| v.to_str().ok()),
+            COOKIE,
+        )
+        .ok_or(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "non_authentifie",
+            "connexion requise".into(),
+        ))?;
+        let session = st.sessions.get(&sid).ok_or(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "non_authentifie",
+            "connexion requise".into(),
+        ))?;
+        let model = st.sessions.model();
+        let now = Utc::now();
+        if model == AccessModel::Historique {
+            if session.role.is_none() {
+                return Err(denied(
+                    "aucun_role",
+                    "votre compte n'appartient à aucun groupe autorisé",
+                ));
+            }
+            return Ok(Access {
+                session,
+                model,
+                grants: AccessGrants::none(now),
+                now,
+            });
+        }
+        let mut current = st.sessions.access_of(&sid);
+        if current.as_ref().is_none_or(|a| !a.grants.is_fresh(now)) {
+            current = renew(st, &sid, &session).await?;
+        }
+        let grants = current
+            .map(|a| a.grants)
+            .unwrap_or_else(|| AccessGrants::none(now));
+        Ok(Access {
+            session,
+            model,
+            grants,
+            now,
+        })
+    }
+}
+
+/// Relit les droits dans un nouveau jeton. Un seul renouvellement à la fois par processus : un jeton de renouvellement
+/// tourné par Keycloak ne doit pas être rejoué par deux requêtes. Keycloak indisponible : erreur explicite, droits non prolongés.
+async fn renew(
+    st: &Shared,
+    sid: &str,
+    session: &Session,
+) -> Result<Option<SessionAccess>, ApiError> {
+    let _guard = st.sessions.refresh_lock().lock().await;
+    let now = Utc::now();
+    let current = st.sessions.access_of(sid);
+    if let Some(a) = &current {
+        if a.grants.is_fresh(now) {
+            return Ok(current);
+        }
+    }
+    let (Some(refresh), crate::auth::AuthMode::Oidc(client)) = (
+        current.as_ref().and_then(|a| a.refresh_token.clone()),
+        &st.auth,
+    ) else {
+        st.sessions.destroy(sid);
+        return Err(expired());
+    };
+    match client
+        .refresh_access(&refresh, &session.identity.subject)
+        .await
+    {
+        Ok(ta) => {
+            let access = access_from_token(&ta);
+            for i in &access.issues {
+                tracing::warn!(sujet = %session.identity.subject, "droits : {i}");
+            }
+            st.sessions.set_access(sid, access.clone());
+            Ok(Some(access))
+        }
+        Err(OidcError::Unavailable(e)) => {
+            tracing::error!(erreur = %e, "renouvellement des droits impossible : Keycloak indisponible");
+            Err(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "keycloak_indisponible",
+                "Keycloak est indisponible : vos droits ne peuvent pas être relus, réessayez plus tard.".into(),
+            ))
+        }
+        Err(e) => {
+            tracing::warn!(sujet = %session.identity.subject, erreur = %e, "renouvellement des droits refusé");
+            st.sessions.destroy(sid);
+            Err(expired())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Duration;
+
+    #[test]
+    fn model_setting_is_strict() {
+        let env = |v: Option<&'static str>| move |_: &str| v.map(String::from);
+        assert_eq!(access_model(&env(None)), Ok(AccessModel::Historique));
+        assert_eq!(
+            access_model(&env(Some("historique"))),
+            Ok(AccessModel::Historique)
+        );
+        assert_eq!(
+            access_model(&env(Some("perimetres"))),
+            Ok(AccessModel::Perimetres)
+        );
+        assert!(access_model(&env(Some("Perimetres"))).is_err());
+        assert!(access_model(&env(Some("tous"))).is_err());
+    }
+
+    #[test]
+    fn read_permission_of_each_action() {
+        assert_eq!(
+            read_permission(Permission::BackupsOperate),
+            Permission::BackupsRead
+        );
+        assert_eq!(
+            read_permission(Permission::KeycloakAdmin),
+            Permission::KeycloakRead
+        );
+        assert_eq!(
+            read_permission(Permission::DiagramRead),
+            Permission::DiagramRead
+        );
+        assert_eq!(
+            read_permission(Permission::AdminTraefik),
+            Permission::AdminTraefik
+        );
+    }
+
+    #[test]
+    fn token_without_valid_claim_grants_nothing_and_logs_why() {
+        let ta = TokenAccess {
+            subject: "u".into(),
+            claim: None,
+            expires_at: (Utc::now() + Duration::minutes(5)).timestamp(),
+            refresh_token: None,
+        };
+        let a = access_from_token(&ta);
+        assert_eq!(a.issues.len(), 1);
+        assert!(!a
+            .grants
+            .has_feature(Permission::ApplicationsRead, Utc::now()));
+    }
+
+    #[test]
+    fn grants_expire_with_the_token() {
+        let claim = serde_json::json!({"version":1,"groupes":[{"id":"a","groupe":"A","perimetre":"losc","roles":["applications.read"]}]});
+        let mk = |exp: i64| {
+            access_from_token(&TokenAccess {
+                subject: "u".into(),
+                claim: Some(claim.clone()),
+                expires_at: exp,
+                refresh_token: Some("r".into()),
+            })
+        };
+        let now = Utc::now();
+        let live = mk((now + Duration::minutes(1)).timestamp());
+        assert!(live.grants.has_feature(Permission::ApplicationsRead, now));
+        assert!(!live.grants.is_fresh(now + Duration::minutes(2)));
+        let past = mk((now - Duration::seconds(1)).timestamp());
+        assert!(!past.grants.is_fresh(now));
+        assert_eq!(live.refresh_token.as_deref(), Some("r"));
+    }
+
+    #[test]
+    fn dev_access_is_complete_but_bounded() {
+        let now = Utc::now();
+        let d = dev_access("dev", now);
+        assert!(d.grants.has_feature(Permission::CronsOperate, now));
+        assert!(d
+            .grants
+            .check_global(Permission::AccessManage, now)
+            .is_allowed());
+        assert!(!d.grants.is_fresh(now + Duration::hours(9)));
+    }
+}

@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use deployer_application::{AppError, QueryService, RunService};
+use deployer_domain::access::Permission;
 use deployer_domain::Policy;
 use serde::Deserialize;
 use serde_json::json;
@@ -151,6 +152,15 @@ impl FromRequestParts<Shared> for Authed {
             "non_authentifie",
             "connexion requise".into(),
         ))?;
+        if st.sessions.model() == crate::auth::AccessModel::Perimetres {
+            // Route pas encore classée par permission et périmètre : refusée (DROITS-PERIMETRES.md §4, « action non classée »).
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "non_classee",
+                "cette fonctionnalité n'est pas encore disponible avec les droits par périmètre"
+                    .into(),
+            ));
+        }
         if s.role.is_none() {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
@@ -283,6 +293,12 @@ async fn login(State(st): State<Shared>, Query(q): Query<LoginQuery>) -> Respons
                 identity: identity.clone(),
                 role,
             });
+            if st.sessions.model() == crate::auth::AccessModel::Perimetres {
+                st.sessions.set_access(
+                    &id,
+                    crate::access::dev_access(&identity.subject, chrono::Utc::now()),
+                );
+            }
             let mut h = HeaderMap::new();
             h.insert(header::SET_COOKIE, session_cookie(&id, 8 * 3600, false));
             (h, Redirect::to(next.as_deref().unwrap_or("/"))).into_response()
@@ -422,11 +438,18 @@ async fn callback(
     let Some(pending) = st.sessions.take_login(&state) else {
         return auth_failure("etat_inconnu", st.secure_cookies);
     };
-    match client.complete(&code, &pending).await {
-        Ok(identity) => {
+    match client.complete_access(&code, &pending).await {
+        Ok((identity, token_access)) => {
             let role = st.policy.role_for(&identity);
             tracing::info!(sujet = %identity.subject, role = ?role, "connexion");
             let id = st.sessions.create(Session { identity, role });
+            if st.sessions.model() == crate::auth::AccessModel::Perimetres {
+                let access = crate::access::access_from_token(&token_access);
+                for issue in &access.issues {
+                    tracing::warn!(sujet = %token_access.subject, "droits : {issue}");
+                }
+                st.sessions.set_access(&id, access);
+            }
             let mut h = HeaderMap::new();
             h.insert(
                 header::SET_COOKIE,
@@ -633,7 +656,20 @@ async fn logout(State(st): State<Shared>, headers: HeaderMap) -> Result<Response
     Ok((h, Json(json!({"ok": true}))).into_response())
 }
 
-async fn me(State(st): State<Shared>, parts: Parts) -> Response {
+async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
+    // Droits par périmètre : relus (et renouvelés) ici aussi ; Keycloak indisponible donne l'erreur explicite, pas une liste vide.
+    let acces = if st.sessions.model() == crate::auth::AccessModel::Perimetres {
+        match <crate::access::Access as FromRequestParts<Shared>>::from_request_parts(
+            &mut parts, &st,
+        )
+        .await
+        {
+            Ok(a) => Some(a.summary()),
+            Err(e) => return e.into_response(),
+        }
+    } else {
+        None
+    };
     let id = cookie_value(
         parts
             .headers
@@ -642,7 +678,7 @@ async fn me(State(st): State<Shared>, parts: Parts) -> Response {
         COOKIE,
     );
     match id.and_then(|i| st.sessions.get(&i)) {
-        Some(s) => Json(json!({"identity": s.identity, "role": s.role, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response(),
+        Some(s) => Json(json!({"identity": s.identity, "role": s.role, "acces": acces, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response(),
         None => ApiError(
             StatusCode::UNAUTHORIZED,
             "non_authentifie",
@@ -652,13 +688,22 @@ async fn me(State(st): State<Shared>, parts: Parts) -> Response {
     }
 }
 
-async fn pipelines(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
-    Json(json!(st.runs.pipelines()))
+async fn pipelines(
+    State(st): State<Shared>,
+    a: crate::access::Access,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::AdminPipelines, deployer_domain::Action::View)?;
+    Ok(Json(json!(st.runs.pipelines())))
 }
 
 /// Stacks qui ont une icône personnalisée (`icon.<extension>` dans leur dossier du dépôt) : chemin de la stack → extension.
-async fn icones_liste(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
-    let icones = match &st.operations.repo_root {
+async fn icones_liste(
+    State(st): State<Shared>,
+    a: crate::access::Access,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_feature(Permission::DiagramRead, deployer_domain::Action::View)?;
+    let visibles = crate::access::visible_paths(&st, &a, Permission::DiagramRead).await?;
+    let mut icones = match &st.operations.repo_root {
         Some(root) => {
             let root = root.clone();
             tokio::task::spawn_blocking(move || crate::icones::lister(&root))
@@ -667,15 +712,28 @@ async fn icones_liste(State(st): State<Shared>, _a: Authed) -> Json<serde_json::
         }
         None => Default::default(),
     };
-    Json(json!({ "icones": icones }))
+    if let Some(v) = &visibles {
+        icones.retain(|chemin, _| v.contains(chemin));
+    }
+    Ok(Json(json!({ "icones": icones })))
 }
 
 /// Image d'une stack ou sous-stack, lue dans le dépôt.
 async fn icone_stack(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Path(chemin): Path<String>,
 ) -> Result<Response, ApiError> {
+    a.require_feature(Permission::DiagramRead, deployer_domain::Action::View)?;
+    if let Some(v) = crate::access::visible_paths(&st, &a, Permission::DiagramRead).await? {
+        if !v.contains(chemin.trim_matches('/')) {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "introuvable",
+                "aucune icône pour cette stack".into(),
+            ));
+        }
+    }
     let absente = || {
         ApiError(
             StatusCode::NOT_FOUND,
@@ -707,21 +765,52 @@ async fn icone_stack(
 
 async fn diagram(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(json!(st.queries.diagram().await?)))
+    a.require_feature(Permission::DiagramRead, deployer_domain::Action::View)?;
+    let view = st.queries.diagram().await?;
+    let Some(visible) = a.visible(Permission::DiagramRead) else {
+        return Ok(Json(json!(view)));
+    };
+    // Filtré avant tout envoi : liens aux deux extrémités visibles, constats sans objet masqué, non résolus exclus.
+    let f = deployer_domain::access::diagram::filter_diagram(
+        &view.diagram,
+        &view.catalog,
+        &view.findings,
+        &visible,
+    );
+    for u in &f.unresolved {
+        tracing::warn!(reference = %u.reference, motif = %u.reason, "droits : objet du diagramme non résolu, exclu");
+    }
+    Ok(Json(json!({
+        "diagram": f.diagram,
+        "catalog": f.catalog,
+        "findings": f.findings,
+        "findings_run": if f.findings.is_empty() { None } else { view.findings_run },
+    })))
 }
 
 /// État Coolify des stacks du diagramme ; Coolify injoignable n'est pas une erreur (voir `unreachable`).
 async fn diagram_status(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(json!(st.diagram_status.status().await?)))
+    a.require_feature(Permission::DiagramRead, deployer_domain::Action::View)?;
+    let mut status = st.diagram_status.status().await?;
+    if let Some(v) = crate::access::visible_paths(&st, &a, Permission::DiagramRead).await? {
+        // Les ressources hors périmètre et les équipes Coolify injoignables (diagnostic d'administration) ne sont pas renvoyées.
+        status.resources.retain(|r| v.contains(&r.path));
+        status.unreachable.clear();
+    }
+    Ok(Json(json!(status)))
 }
 
 /// Synchronisations Traefik : verrou et dernières opérations (rapports par cible, sans secret).
-async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
+async fn traefik_view(
+    State(st): State<Shared>,
+    a: crate::access::Access,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_global(Permission::AdminTraefik, deployer_domain::Action::View)?;
     let mut v = match (&st.operations.traefik, &st.operations.reader) {
         (Some(m), _) => json!({
             "actif": true,
@@ -744,7 +833,7 @@ async fn traefik_view(State(st): State<Shared>, _a: Authed) -> Json<serde_json::
         "disponible": false,
         "raison": "le lot de fichiers est construit par le workflow GitHub et comparé par le proxy à la réception : l'interface ne reçoit ni plan ni simulation avant la synchronisation",
     });
-    Json(v)
+    Ok(Json(v))
 }
 
 /// Opérations lues dans la base partagée (écrites par le proxy) ; une opération « en_cours » sans signe de vie est présentée interrompue.

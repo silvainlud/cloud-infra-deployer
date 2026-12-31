@@ -1,5 +1,6 @@
 //! Adaptateur entrant HTTP : API JSON, session OIDC, fichiers statiques du front.
 
+pub mod access;
 pub mod auth;
 pub mod backups_ui;
 pub mod cli;
@@ -28,7 +29,7 @@ pub mod tasks_api;
 pub mod traefik_repo;
 pub mod urls;
 
-pub use auth::{AuthMode, Sessions};
+pub use auth::{AccessModel, AuthMode, Sessions};
 pub use config::Config;
 pub use gateway::{gateway_router, GatewayState};
 pub use routes::{router, AppState};

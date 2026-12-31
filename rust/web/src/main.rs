@@ -574,7 +574,8 @@ async fn serve() {
             Sessions::with_diagnostic(cfg.step_up_acr.clone(), cfg.step_up_ttl)
         } else {
             Sessions::default()
-        },
+        }
+        .with_model(deployer_web::access::access_model(&process_env).unwrap_or_else(|e| fail(&e))),
         secure_cookies: cfg.secure_cookies,
         version: cfg.version.clone(),
         web_dist: cfg.web_dist.clone(),

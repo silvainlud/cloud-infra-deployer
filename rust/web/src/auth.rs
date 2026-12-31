@@ -24,8 +24,30 @@ pub struct Session {
     pub role: Option<Role>,
 }
 
+/// Modèle de droits appliqué. `Historique` : rôle unique viewer/operator (jusqu'à la bascule, voir DROITS-PERIMETRES.md §8) ;
+/// `Perimetres` : permissions par périmètre lues dans le claim `deployer_acces`. Sans droits lus, rien n'est accordé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccessModel {
+    #[default]
+    Historique,
+    Perimetres,
+}
+
+/// Droits d'une session en modèle `Perimetres` : instantané, sujet, jeton de renouvellement et problèmes de lecture du claim.
+#[derive(Clone)]
+pub struct SessionAccess {
+    pub grants: deployer_domain::access::AccessGrants,
+    pub subject: String,
+    pub refresh_token: Option<String>,
+    /// Messages sans valeur sensible, réservés aux journaux d'administration.
+    pub issues: Vec<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct Sessions {
+    model: AccessModel,
+    access: Arc<Mutex<HashMap<String, SessionAccess>>>,
+    refresh_lock: Arc<tokio::sync::Mutex<()>>,
     sessions: Arc<Mutex<HashMap<String, (Session, Instant)>>>,
     pending: Arc<Mutex<HashMap<String, (PendingLogin, Instant)>>>,
     step_up: Arc<Mutex<HashMap<String, StepUpIntent>>>,
@@ -81,6 +103,33 @@ pub fn random_token() -> String {
 }
 
 impl Sessions {
+    pub fn with_model(mut self, model: AccessModel) -> Self {
+        self.model = model;
+        self
+    }
+
+    pub(crate) fn refresh_lock(&self) -> &tokio::sync::Mutex<()> {
+        &self.refresh_lock
+    }
+
+    pub fn model(&self) -> AccessModel {
+        self.model
+    }
+
+    /// Droits de la session (modèle `Perimetres`) ; remplace l'instantané précédent, jamais fusionné avec lui.
+    pub fn set_access(&self, session_id: &str, access: SessionAccess) {
+        if self.sessions.lock().unwrap().contains_key(session_id) {
+            self.access
+                .lock()
+                .unwrap()
+                .insert(session_id.to_string(), access);
+        }
+    }
+
+    pub fn access_of(&self, session_id: &str) -> Option<SessionAccess> {
+        self.access.lock().unwrap().get(session_id).cloned()
+    }
+
     pub fn with_diagnostic(acr: String, ttl: Duration) -> Self {
         Self {
             diagnostic_config: Some(Arc::new(DiagnosticConfig { acr, ttl })),
@@ -208,6 +257,7 @@ impl Sessions {
         let mut m = self.sessions.lock().unwrap();
         m.retain(|_, (_, t)| t.elapsed() < SESSION_TTL);
         m.insert(id.clone(), (s, Instant::now()));
+        self.access.lock().unwrap().retain(|k, _| m.contains_key(k));
         id
     }
 
@@ -230,6 +280,7 @@ impl Sessions {
     pub fn destroy(&self, id: &str) {
         let mut sessions = self.sessions.lock().unwrap();
         sessions.remove(id);
+        self.access.lock().unwrap().remove(id);
         self.step_up
             .lock()
             .unwrap()
