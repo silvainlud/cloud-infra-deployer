@@ -3,7 +3,7 @@
 // « Lier » la tâche `keycloak-lien` (base du deployer seulement). Les cartes Système n'ont aucune action.
 // Aucun secret n'existe dans les données reçues.
 import { ArrowLeft, Boxes, ChevronRight, CircleCheck, CircleX, KeyRound, Link2, Lock, RefreshCw, RefreshCcw, Search, ShieldAlert, ShieldCheck, TriangleAlert, Undo2, Unlink, X } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { fmtDate } from "../format";
@@ -255,6 +255,23 @@ export default function Keycloak() {
     catch (e) { setErreur((e as Error).message); }
     finally { setLecture(false); }
   };
+  // Inventaire absent (redémarrage du service, première visite) : chargement automatique, une seule fois par visite. Le serveur n'admet
+  // qu'une lecture à la fois (une autre en cours → 409) : on attend alors qu'elle publie l'inventaire au lieu d'insister.
+  const autoLecture = useRef(false);
+  useEffect(() => {
+    if (autoLecture.current || !statut.data || statut.data.mode === "off" || inv.loading || inv.error || inv.data) return;
+    autoLecture.current = true;
+    void (async () => {
+      setLecture(true); setErreur(undefined);
+      try { await keycloakApi.lire(); }
+      catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          for (let i = 0; i < 20; i++) { await new Promise((r) => setTimeout(r, 1500)); const x = await keycloakApi.inventaire().catch(() => null); if (x) break; }
+        } else { setErreur(`Chargement automatique impossible : ${(e as Error).message}`); setLecture(false); return; }
+      }
+      await inv.reload(); await statut.reload(); setLecture(false);
+    })();
+  }, [statut.data, inv.loading, inv.error, inv.data]);
   if (statut.error instanceof ApiError && statut.error.status === 404) return <EtatVide icone={KeyRound} titre="Gestion Keycloak non montée" texte="La gestion des clients Keycloak n'est pas montée sur ce service." />;
   if (statut.error) return <ErreurChargement erreur={statut.error} reload={statut.reload} />;
   if (!statut.data) return <div className="space-y-5"><div className="skeleton h-16 w-full" /><SqueletteCartes n={3} /></div>;
@@ -303,7 +320,7 @@ export default function Keycloak() {
       {!inventaire ? (
         s.mode !== "off" && (lecture || inv.loading
           ? <SqueletteCartes n={3} />
-          : <div data-testid="pas-d-inventaire"><EtatVide icone={KeyRound} titre="Prêt à lire Keycloak" texte="« Actualiser » relève les clients de chaque realm couvert, sans rien modifier. Rien n'est écrit." /></div>)
+          : <div data-testid="pas-d-inventaire"><EtatVide icone={KeyRound} titre="Aucun inventaire chargé" texte="Le chargement automatique n'a pas abouti : « Actualiser » relève les clients de chaque realm couvert, sans rien modifier. Rien n'est écrit." /></div>)
       ) : realms.length === 0 ? (
         <EtatVide icone={Boxes} titre="Aucun realm pour l'instant" texte={<>Rien n'est encore couvert : déclarez un realm dans le fichier central <code>keycloak.yaml</code> du dépôt.</>} />
       ) : !realm ? (
