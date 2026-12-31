@@ -12,8 +12,9 @@ import type { ConfirmationElement, ConfirmationState, Me } from "../types";
 type Filter = "tous" | ConfirmationState | "flux";
 const FILTERS: { id: Filter; label: string }[] = [
   { id: "tous", label: "Tous" }, { id: "en_attente", label: "En attente" }, { id: "confirme", label: "Confirmés" },
-  { id: "infirme", label: "Infirmés" }, { id: "flux", label: "Flux" }
+  { id: "infirme", label: "Infirmés" }
 ];
+const RANG: Record<ConfirmationState, number> = { en_attente: 0, infirme: 1, confirme: 2 };
 const STATE: Record<ConfirmationState, { label: string; badge: string; border: string; icon: typeof CheckCircle2 }> = {
   en_attente: { label: "En attente", badge: "badge-warning", border: "border-base-300 ui-examiner", icon: CircleHelp },
   confirme: { label: "Confirmé", badge: "badge-success", border: "border-base-300 ui-ok", icon: CheckCircle2 },
@@ -41,12 +42,16 @@ function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDec
         {e.proposee && (
           <a className="link link-info text-sm inline-flex items-center gap-1 w-fit" href={e.proposee} target="_blank" rel="noreferrer"><GitPullRequest size={14} /> Proposée dans une pull request <ExternalLink size={12} /></a>
         )}
-        <div className="card-actions justify-end items-center gap-2">
-          {e.etat !== "en_attente" && (
-            <button className="btn btn-ghost btn-sm" disabled={!canDecide || busy} onClick={() => onDecide("attente")} title="Remettre en attente"><RotateCcw size={14} /> Remettre en attente</button>
-          )}
-          <button className={`btn btn-sm ${e.etat === "infirme" ? "btn-error" : "btn-outline btn-error"}`} aria-pressed={e.etat === "infirme"} disabled={!canDecide || busy} title={verbs.ko} onClick={() => onDecide("infirme")}><XCircle size={14} /> Infirmer</button>
-          <button className={`btn btn-sm ${e.etat === "confirme" ? "btn-success" : "btn-outline btn-success"}`} aria-pressed={e.etat === "confirme"} disabled={!canDecide || busy} title={verbs.ok} onClick={() => onDecide("confirme")}><CheckCircle2 size={14} /> Confirmer</button>
+        <div className="card-actions justify-between items-center gap-2 mt-auto">
+          <span className="min-w-0">
+            {e.etat !== "en_attente" && (
+              <button className="btn btn-ghost btn-xs" disabled={!canDecide || busy} onClick={() => onDecide("attente")} title="Remettre en attente"><RotateCcw size={13} /> Remettre en attente</button>
+            )}
+          </span>
+          <div className="join" role="group" aria-label="Décision">
+            <button className={`btn btn-sm join-item ${e.etat === "infirme" ? "btn-error" : "btn-outline btn-error"}`} aria-pressed={e.etat === "infirme"} disabled={!canDecide || busy} title={verbs.ko} onClick={() => onDecide("infirme")}><XCircle size={14} /> Infirmer</button>
+            <button className={`btn btn-sm join-item ${e.etat === "confirme" ? "btn-success" : "btn-outline btn-success"}`} aria-pressed={e.etat === "confirme"} disabled={!canDecide || busy} title={verbs.ok} onClick={() => onDecide("confirme")}><CheckCircle2 size={14} /> Confirmer</button>
+          </div>
         </div>
       </div>
     </article>
@@ -56,7 +61,8 @@ function Card({ e, canDecide, busy, onDecide }: { e: ConfirmationElement; canDec
 export default function Confirmations({ me }: { me: Me }) {
   const q = useAsync(api.confirmations, []);
   const t = useAsync(api.confirmationsSuivi, [], () => 20000);
-  const [filter, setFilter] = useState<Filter>("tous");
+  // Tant que l'utilisateur n'a pas choisi : « En attente » s'il reste des décisions à prendre, sinon tout.
+  const [choix, setFilter] = useState<Filter>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string>();
   const [err, setErr] = useState<string>();
@@ -76,13 +82,16 @@ export default function Confirmations({ me }: { me: Me }) {
     { id: "attente", label: "à décider", valeur: v.brouillon.en_attente, ton: v.brouillon.en_attente > 0 ? "warn" : "muted", testId: "pastille-attente" },
   ];
   const needle = text.trim().toLowerCase();
+  const filter: Filter = choix ?? (v.brouillon.en_attente > 0 ? "en_attente" : "tous");
   const shown = v.elements.filter((e) =>
     (filter === "tous" || e.etat === filter || e.kind === filter) &&
-    (!needle || `${e.title} ${e.file} ${e.excerpt} ${e.detail ?? ""}`.toLowerCase().includes(needle)));
+    (!needle || `${e.title} ${e.file} ${e.excerpt} ${e.detail ?? ""}`.toLowerCase().includes(needle)))
+    .sort((a, b) => RANG[a.etat] - RANG[b.etat]);
+  const total = v.elements.length, decides = v.brouillon.confirmes + v.brouillon.infirmes;
   const count = (f: Filter) => v.elements.filter((e) => f === "tous" || e.etat === f || e.kind === f).length;
 
   return (
-    <div className="ui-sections">
+    <div className="flex flex-col gap-10">
       <EnTete icon={ListChecks} titre="Confirmations" pastilles={pastilles} testId="entete-confirmations"
         actions={urlPr ? <a className="btn btn-primary btn-xs gap-1" href={urlPr} target="_blank" rel="noreferrer" data-testid="ouvrir-pr"><ExternalLink size={13} /> Ouvrir la PR</a> : undefined}>
         <p className="text-base-content/70" data-testid="brouillon-resume">
@@ -94,8 +103,8 @@ export default function Confirmations({ me }: { me: Me }) {
       </EnTete>
       {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
         {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent le rôle opérateur.</div>}
-        <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
-          <div className="flex flex-wrap gap-1">
+        <div className="ui-barre" role="toolbar" aria-label="Filtres">
+          <div className="flex flex-wrap gap-2">
             {FILTERS.map((f) => (
               <button key={f.id} className={`btn btn-sm ${filter === f.id ? "btn-active btn-primary" : ""}`} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label} <span className="opacity-60">{count(f.id)}</span></button>
             ))}
@@ -103,6 +112,15 @@ export default function Confirmations({ me }: { me: Me }) {
           <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:w-64">
             <Search size={14} /><input type="search" aria-label="Rechercher" placeholder="Rechercher" value={text} onChange={(e) => setText(e.target.value)} />
           </label>
+          {total > 0 && (
+            <div className="ml-auto flex items-center gap-2 min-w-40" title={`${decides} décidé${decides > 1 ? "s" : ""} sur ${total}`} data-testid="progression">
+              <div className="ui-jauge flex-1" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={decides} aria-label="Décisions prises">
+                <span style={{ width: `${(100 * v.brouillon.confirmes) / total}%`, background: "var(--color-success)" }} />
+                <span style={{ width: `${(100 * v.brouillon.infirmes) / total}%`, background: "var(--color-error)" }} />
+              </div>
+              <span className="text-xs text-base-content/70 tabular-nums">{decides}/{total}</span>
+            </div>
+          )}
         </div>
         {v.elements.length === 0 ? (
           <EtatVide icon={CheckCircle2} titre="Plus rien à confirmer" testId="vide">Tous les éléments « à confirmer » du dépôt sont traités.</EtatVide>
