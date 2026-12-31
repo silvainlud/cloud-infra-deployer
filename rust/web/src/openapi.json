@@ -1569,6 +1569,32 @@
         ]
       }
     },
+    "/api/icones": {
+      "get": {
+        "tags": ["Dépôt cloud-infra"],
+        "operationId": "listerIcones",
+        "summary": "Icônes personnalisées des stacks",
+        "description": "Stacks et sous-stacks dont le dossier du dépôt contient un fichier icon.<extension> (svg, png, webp, jpg, jpeg, gif, ico) : chemin de la stack → extension. Lecture seule.",
+        "responses": {
+          "200": {"description": "Icônes présentes", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"}
+        }
+      }
+    },
+    "/api/icones/{chemin}": {
+      "get": {
+        "tags": ["Dépôt cloud-infra"],
+        "operationId": "lireIcone",
+        "summary": "Icône d'une stack",
+        "description": "Image icon.<extension> du dossier de la stack ou sous-stack (chemin relatif au dépôt, ex. data2/immich). Prioritaire sur le CDN selfh.st dans l'interface.",
+        "parameters": [{"name": "chemin", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Image"},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"},
+          "404": {"description": "Aucune icône pour cette stack"}
+        }
+      }
+    },
     "/api/depot": {
       "get": {
         "tags": [

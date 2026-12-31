@@ -17,6 +17,7 @@ pub mod dotenv_local;
 pub mod endpoints;
 pub mod gateway;
 pub mod gateway_config;
+pub mod icones;
 pub mod images_api;
 pub mod keycloak_api;
 pub mod routes;

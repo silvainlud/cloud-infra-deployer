@@ -55,6 +55,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/clusters/audit"),
     ("GET", "/api/clusters/{nom}"),
     ("GET", "/api/depot"),
+    ("GET", "/api/icones"),
+    ("GET", "/api/icones/{chemin}"),
     ("POST", "/api/depot/webhook"),
 ];
 
@@ -239,6 +241,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/step-up", post(start_step_up))
         .route("/api/step-up/{id}", get(read_step_up))
         .route("/api/pipelines", get(pipelines))
+        .route("/api/icones", get(icones_liste))
+        .route("/api/icones/{*chemin}", get(icone_stack))
         .route("/api/diagram", get(diagram))
         .route("/api/diagram/status", get(diagram_status))
         .route("/api/traefik", get(traefik_view))
@@ -650,6 +654,55 @@ async fn me(State(st): State<Shared>, parts: Parts) -> Response {
 
 async fn pipelines(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
     Json(json!(st.runs.pipelines()))
+}
+
+/// Stacks qui ont une icône personnalisée (`icon.<extension>` dans leur dossier du dépôt) : chemin de la stack → extension.
+async fn icones_liste(State(st): State<Shared>, _a: Authed) -> Json<serde_json::Value> {
+    let icones = match &st.operations.repo_root {
+        Some(root) => {
+            let root = root.clone();
+            tokio::task::spawn_blocking(move || crate::icones::lister(&root))
+                .await
+                .unwrap_or_default()
+        }
+        None => Default::default(),
+    };
+    Json(json!({ "icones": icones }))
+}
+
+/// Image d'une stack ou sous-stack, lue dans le dépôt.
+async fn icone_stack(
+    State(st): State<Shared>,
+    _a: Authed,
+    Path(chemin): Path<String>,
+) -> Result<Response, ApiError> {
+    let absente = || {
+        ApiError(
+            StatusCode::NOT_FOUND,
+            "introuvable",
+            "aucune icône pour cette stack".into(),
+        )
+    };
+    let root = st.operations.repo_root.clone().ok_or_else(absente)?;
+    let (ct, corps) = tokio::task::spawn_blocking(move || crate::icones::lire(&root, &chemin))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(absente)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, ct),
+            (header::CACHE_CONTROL, "private, no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            // Un SVG ouvert directement ne doit rien exécuter.
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            ),
+        ],
+        corps,
+    )
+        .into_response())
 }
 
 async fn diagram(
