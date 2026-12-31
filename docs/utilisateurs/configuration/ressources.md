@@ -73,6 +73,7 @@ L'interface affiche une icône par stack (diagramme, images Docker, sauvegardes)
 
 1. un fichier `icon.<extension>` (`svg`, `png`, `webp`, `jpg`, `jpeg`, `gif` ou `ico`, 2 Mo au plus) à la racine du dossier de la stack ou de la sous-stack dans cloud-infra, par exemple `data2/immich/icon.svg` ;
 2. l'icône du même nom sur [selfh.st/icons](https://selfh.st/icons/), chargée par le navigateur depuis le CDN jsDelivr (`cdn.jsdelivr.net`) ;
-3. une icône générique, sans erreur visible si le CDN est injoignable.
+3. pour une sous-stack, l'icône (`icon.<extension>`) de son parent le plus proche qui en a une (jamais celle du dossier serveur) ;
+4. une icône générique, sans erreur visible si le CDN est injoignable.
 
 Le fichier est lu dans le clone du dépôt (git-sync) : l'icône apparaît après la prochaine synchronisation. Si un proxy pose une politique de sécurité (CSP), `img-src` doit autoriser `cdn.jsdelivr.net`.
