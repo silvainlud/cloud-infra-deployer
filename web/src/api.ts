@@ -4,7 +4,7 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
-export /** Message lisible quand la réponse d'erreur n'a pas de corps JSON (ex. 502 d'un proxy) : jamais « HTTP 502 » brut. */
+/** Message lisible quand la réponse d'erreur n'a pas de corps JSON (ex. 502 d'un proxy) : jamais « HTTP 502 » brut. */
 function messageParDefaut(status: number): string {
   if (status === 502 || status === 503 || status === 504) return "Le service est momentanément indisponible (Deployer ou un service en amont ne répond pas). Réessayez dans un instant.";
   if (status === 401) return "Session expirée : reconnectez-vous.";
@@ -13,7 +13,7 @@ function messageParDefaut(status: number): string {
   return `Erreur du serveur (code ${status}).`;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
   try { r = await fetch(path, { credentials: "same-origin", ...init, headers: { "X-Requested-With": "deployer", ...init?.headers } }); }
   catch (e) { if (e instanceof DOMException && e.name === "AbortError") throw e; throw new ApiError(0, "Deployer est injoignable : vérifiez la connexion (VPN) puis réessayez."); }
