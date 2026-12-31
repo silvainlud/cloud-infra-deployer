@@ -87,9 +87,11 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Ressource Coolify (équipe + uuid) rattachée via les `.coolify.yaml`. Plusieurs stacks principales
+    /// Ressource Coolify (serveur + uuid) rattachée via les `.coolify.yaml`. Le serveur est celui de `ressources.yaml` et du `.coolify.yaml`
+    /// (`project`, `data2`) : le nom d'équipe n'est pas comparé, car `ressources.yaml` y met le suffixe des variables d'environnement
+    /// (`PROJECT`) alors que `.coolify.yaml` y met le nom de l'équipe Coolify (`projet`) : ils ne coïncident jamais. Plusieurs stacks principales
     /// distinctes pour un même uuid : conflit, donc non résolu. Plusieurs sous-stacks d'une même stack : résolu.
-    pub fn coolify(&self, team: &str, uuid: &str) -> Result<StackName, Failure> {
+    pub fn coolify(&self, server: &str, uuid: &str) -> Result<StackName, Failure> {
         if uuid.is_empty() {
             return Err(Failure::new(uuid, "uuid vide"));
         }
@@ -98,7 +100,7 @@ impl<'a> Resolver<'a> {
             if node
                 .link
                 .as_ref()
-                .is_some_and(|l| l.uuid == uuid && l.coolify == team)
+                .is_some_and(|l| l.uuid == uuid && l.server == server)
             {
                 found.insert(self.node(path)?);
             }
@@ -269,15 +271,15 @@ mod tests {
     fn coolify_uuid_resolution_and_conflicts() {
         let c = cat();
         let r = Resolver::new(&c);
-        assert_eq!(r.coolify("main", "u-api").unwrap(), s("losc"));
-        assert_eq!(r.coolify("main", "u-front2").unwrap(), s("losc"));
+        assert_eq!(r.coolify("project", "u-api").unwrap(), s("losc"));
+        assert_eq!(r.coolify("project", "u-front2").unwrap(), s("losc"));
         assert!(
-            r.coolify("main", "u-dup").is_err(),
+            r.coolify("project", "u-dup").is_err(),
             "conflit entre deux stacks principales"
         );
-        assert!(r.coolify("main", "inconnu").is_err());
-        assert!(r.coolify("autre", "u-api").is_err(), "équipe différente");
-        assert!(r.coolify("main", "").is_err());
+        assert!(r.coolify("project", "inconnu").is_err());
+        assert!(r.coolify("data2", "u-api").is_err(), "serveur différent");
+        assert!(r.coolify("project", "").is_err());
     }
 
     #[test]

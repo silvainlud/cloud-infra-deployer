@@ -178,10 +178,30 @@ impl Access {
         legacy: Action,
     ) -> Result<(), ApiError> {
         match self.require_impact(p, impact, legacy) {
-            Err(ApiError(StatusCode::NOT_FOUND, ..)) => Err(denied(
-                "droit_manquant",
-                "l'opération affecte des périmètres pour lesquels vous n'avez pas ce droit, ou son impact est indéterminé",
-            )),
+            Err(ApiError(StatusCode::NOT_FOUND, ..)) | Err(ApiError(StatusCode::FORBIDDEN, ..))
+                if self.model == AccessModel::Perimetres && self.grants.is_fresh(self.now) =>
+            {
+                // Trois refus distincts, sans nommer de stack hors des droits : impact non établi, droit absent, périmètre non couvert.
+                if impact.stacks().is_none() {
+                    Err(denied(
+                        "impact_indetermine",
+                        "l'impact de l'opération n'a pas pu être établi (ressource non rattachée à une stack) : un administrateur doit corriger les liaisons .coolify.yaml",
+                    ))
+                } else if !self.grants.has_feature(p, self.now) {
+                    Err(denied(
+                        "droit_manquant",
+                        &format!("droit manquant : {}", p.as_str()),
+                    ))
+                } else {
+                    Err(denied(
+                        "perimetre_non_couvert",
+                        &format!(
+                            "{} ne couvre pas tous les périmètres touchés par cette opération",
+                            p.as_str()
+                        ),
+                    ))
+                }
+            }
             other => other,
         }
     }
@@ -397,6 +417,13 @@ pub(crate) async fn admit_pipeline(
                 .stacks()
                 .map(|s| s.iter().map(|n| n.to_string()).collect()))
         }
+        // Lecture des applications : ouverte dès qu'une lecture est permise quelque part ; le résultat est restreint aux applications
+        // résolues dans le périmètre de l'appelant (voir `readable_application_aliases`). L'impact enregistré est cette portée.
+        PipelineAccess::AllStacks(Permission::ApplicationsRead) => {
+            a.require_feature(Permission::ApplicationsRead, Action::View)?;
+            let (_, stacks) = readable_application_aliases(st, a).await?;
+            Ok(Some(stacks))
+        }
         PipelineAccess::AllStacks(p) => {
             let catalog = st.queries.catalog().await?;
             let resolver = deployer_domain::access::Resolver::new(&catalog);
@@ -424,6 +451,42 @@ pub(crate) async fn admit_pipeline(
                 .map(|s| s.iter().map(|n| n.to_string()).collect()))
         }
     }
+}
+
+/// Alias de `ressources.yaml` dont la stack (résolue par `.coolify.yaml`) est dans la portée de lecture des applications de l'appelant,
+/// et stacks correspondantes. Une application non résolue est exclue (jamais montrée), avec un warning d'administration.
+pub(crate) async fn readable_application_aliases(
+    st: &Shared,
+    a: &Access,
+) -> Result<(Vec<String>, Vec<String>), ApiError> {
+    let Some(visible) = a.visible(Permission::ApplicationsRead) else {
+        return Ok((vec![], vec![]));
+    };
+    let Some(service) = st.operations.deployments.as_ref() else {
+        return Ok((vec![], vec![]));
+    };
+    let catalog = st.queries.catalog().await?;
+    let resolver = deployer_domain::access::Resolver::new(&catalog);
+    let mut aliases = Vec::new();
+    let mut stacks = BTreeSet::new();
+    for (alias, res) in &service.config().resources {
+        match resolver.coolify(&res.server, &res.uuid) {
+            Ok(stack) => {
+                let ok = match &visible {
+                    Visible::AllResolved => true,
+                    Visible::Only(set) => set.contains(&stack),
+                };
+                if ok {
+                    aliases.push(alias.clone());
+                    stacks.insert(stack.as_str().to_string());
+                }
+            }
+            Err(f) => {
+                tracing::warn!(reference = %f.reference, motif = %f.reason, alias, "droits : application non résolue, exclue de la lecture")
+            }
+        }
+    }
+    Ok((aliases, stacks.into_iter().collect()))
 }
 
 /// Chemins de dossiers du catalogue visibles pour `p`. `None` : modèle historique, aucun filtrage. Les objets non résolus sont
@@ -712,11 +775,8 @@ pub(crate) async fn alias_impact(st: &Shared, alias: &str) -> Result<Impact, Api
     let Some(res) = cfg.resources.get(alias) else {
         return Ok(Impact::Unresolved);
     };
-    let Some(server) = cfg.servers.get(&res.server) else {
-        return Ok(Impact::Unresolved);
-    };
     let catalog = st.queries.catalog().await?;
-    match deployer_domain::access::Resolver::new(&catalog).coolify(&server.coolify, &res.uuid) {
+    match deployer_domain::access::Resolver::new(&catalog).coolify(&res.server, &res.uuid) {
         Ok(stack) => Ok(Impact::of([stack])),
         Err(f) => {
             tracing::warn!(reference = %f.reference, motif = %f.reason, alias, "droits : alias de ressource non résolu");

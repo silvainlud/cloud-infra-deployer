@@ -42,6 +42,35 @@ impl Pipeline for ReadApplicationsPipeline {
         true
     }
 
+    /// Seule entrée admise : `alias_autorises` (liste de chaînes), posée par le serveur selon les droits de l'appelant ; elle ne peut
+    /// que restreindre la lecture.
+    fn admit(
+        &self,
+        _claims: Option<&deployer_domain::deploy::Claims>,
+        params: &Value,
+    ) -> Result<Value, crate::TaskError> {
+        let mut rest = params.clone();
+        let allowed = rest
+            .as_object_mut()
+            .and_then(|o| o.remove("alias_autorises"));
+        let mut ok = validate_inputs(&[], &rest).map_err(crate::TaskError::Invalid)?;
+        if let Some(list) = allowed {
+            if !list
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+            {
+                return Err(crate::TaskError::Invalid(vec![
+                    "alias_autorises : liste de chaînes attendue".into(),
+                ]));
+            }
+            if ok.is_null() {
+                ok = json!({});
+            }
+            ok["alias_autorises"] = list;
+        }
+        Ok(ok)
+    }
+
     fn concurrency_key(&self, _params: &Value) -> String {
         crate::pipelines::parallel_key(READ_APPLICATIONS)
     }
@@ -59,7 +88,18 @@ impl Pipeline for ReadApplicationsPipeline {
             });
         };
         let timer = ctx.begin_step("Lecture de Coolify");
-        let apps = service.applications().await;
+        let mut apps = service.applications().await;
+        // Droits par périmètre : l'admission fixe la liste des alias que l'utilisateur peut lire ; le résultat enregistré ne contient
+        // que ceux-là (jamais une application hors de sa portée, même dans l'historique des exécutions).
+        if let Some(allowed) = ctx
+            .params()
+            .get("alias_autorises")
+            .and_then(Value::as_array)
+        {
+            let allowed: std::collections::BTreeSet<&str> =
+                allowed.iter().filter_map(Value::as_str).collect();
+            apps.retain(|a| allowed.contains(a.alias.as_str()));
+        }
         let unreadable = apps.iter().filter(|a| a.erreur.is_some()).count();
         let list: Vec<Value> = apps
             .iter()

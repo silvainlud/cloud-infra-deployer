@@ -157,7 +157,7 @@ async fn submit(
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
     require_header(&headers)?;
-    let req: TaskBody = serde_json::from_slice(&body).map_err(|e| {
+    let mut req: TaskBody = serde_json::from_slice(&body).map_err(|e| {
         ApiError(
             StatusCode::BAD_REQUEST,
             "demande_invalide",
@@ -184,6 +184,14 @@ async fn submit(
     } else {
         None
     };
+    if perimetres && req.pipeline == deployer_application::deploy::READ_APPLICATIONS {
+        // Portée fixée par le serveur (la valeur éventuelle du client est écrasée).
+        let (aliases, _) = crate::access::readable_application_aliases(&st, &a).await?;
+        if !req.params.is_object() {
+            req.params = json!({});
+        }
+        req.params["alias_autorises"] = json!(aliases);
+    }
     let actor = if perimetres {
         // Garde-fou conservé : adoption et suppression Keycloak exigent une connexion récente, quel que soit le modèle de droits.
         crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
