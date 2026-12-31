@@ -64,6 +64,23 @@ fichier `META-INF/services/org.keycloak.protocol.ProtocolMapper` contient `eu.si
 4. **Console** : *Server info → Providers → `protocol-mapper`* doit lister `deployer-access-mapper` ; sinon le provider n'est pas chargé (cause 1 à 3).
 5. **Bon endroit pour l'ajouter** : realm dédié → Clients → `deployer` → Client scopes → `deployer-dedicated` → *Add mapper → By configuration*
    (pas *From predefined mappers*) → « Deployer – droits par périmètre ». Un mapper SAML ou un client SAML ne le propose pas.
+7. **Inspecter ce que Keycloak publie** (c'est la liste que lit la console pour *By configuration*). Navigateur : outils de développement → onglet
+   Réseau → recharger la console → requête `serverinfo` (`/admin/serverinfo`) → Réponse : chercher `deployer-access-mapper` dans
+   `protocolMapperTypes["openid-connect"]`. En ligne de commande (jeton d'un compte administrateur du realm `master`) :
+
+   ```bash
+   KC=https://<keycloak>            # adresse publique du nœud
+   TOKEN=$(curl -s -d client_id=admin-cli -d grant_type=password -d username=<admin> --data-urlencode password=<mot de passe> \
+     "$KC/realms/master/protocol/openid-connect/token" | jq -r .access_token)
+   curl -s -H "Authorization: Bearer $TOKEN" "$KC/admin/serverinfo" \
+     | jq '.protocolMapperTypes["openid-connect"][] | select(.id=="deployer-access-mapper")'
+   ```
+
+   Une réponse vide = Keycloak ne publie pas le type (envoyer la sortie de `jq '.protocolMapperTypes["openid-connect"] | map(.id)'`) ;
+   une réponse remplie = le mapper existe, le problème est dans l'écran regardé (client SAML, cache de la console). Le test
+   `MapperDeclarationTest` reproduit cette entrée hors Keycloak (champs obligatoires présents, sérialisation JSON correcte) et passe.
+   *Server info → Providers* ne liste pas forcément le mapper : `protocol-mapper` est une SPI interne (avertissement `KC-SERVICES0047`),
+   son absence de cet écran n'est donc pas un signe d'échec.
 6. **Tous les nœuds** : le jar doit être dans `data2` **et** `project` ; sinon un nœud ne sait pas émettre le jeton.
 
 ## Configuration dans le realm dédié au deployer
