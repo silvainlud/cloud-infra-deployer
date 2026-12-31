@@ -28,8 +28,28 @@ pub struct PendingLogin {
     pub verifier: String,
 }
 
+/// Droits lus dans un jeton d'identité **vérifié** (signature, émetteur, audience, expiration) et de quoi les renouveler.
+/// `claim` est la valeur brute de `deployer_acces` : sa validation (version, rôles, périmètres) relève du domaine.
+#[derive(Debug, Clone)]
+pub struct TokenAccess {
+    pub subject: String,
+    pub claim: Option<serde_json::Value>,
+    /// `exp` du jeton d'identité (secondes depuis l'epoch) : les droits ne survivent pas à cette échéance.
+    pub expires_at: i64,
+    pub refresh_token: Option<String>,
+}
+
+/// Nom du claim portant les droits par périmètre (contrat versionné du domaine).
+pub const ACCESS_CLAIM: &str = deployer_domain::access::CLAIM_NAME;
+
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
+    /// Keycloak injoignable ou en erreur serveur : à signaler explicitement, jamais à traiter comme « aucun droit lu ».
+    #[error("fournisseur d'identité indisponible : {0}")]
+    Unavailable(String),
+    /// Renouvellement refusé (session SSO terminée, jeton révoqué) : l'utilisateur doit se reconnecter.
+    #[error("renouvellement refusé : {0}")]
+    RefreshRejected(String),
     #[error("découverte OIDC impossible : {0}")]
     Discovery(String),
     #[error("échange du code refusé : {0}")]
@@ -238,7 +258,84 @@ impl OidcClient {
         code: &str,
         pending: &PendingLogin,
     ) -> Result<Identity, OidcError> {
+        self.complete_with_acr(code, pending, None)
+            .await
+            .map(|(who, _)| who)
+    }
+
+    /// Comme `complete`, avec les droits du jeton (claim `deployer_acces`, échéance, jeton de renouvellement).
+    pub async fn complete_access(
+        &self,
+        code: &str,
+        pending: &PendingLogin,
+    ) -> Result<(Identity, TokenAccess), OidcError> {
         self.complete_with_acr(code, pending, None).await
+    }
+
+    /// Renouvelle les droits depuis un jeton de renouvellement : le nouveau jeton d'identité est vérifié comme à la
+    /// connexion (hors nonce), son sujet doit être celui de la session, et le claim est relu **dans ce jeton**.
+    /// Réseau ou erreur serveur : `Unavailable` (aucun droit prolongé) ; refus du fournisseur : `RefreshRejected`.
+    pub async fn refresh_access(
+        &self,
+        refresh_token: &str,
+        expected_subject: &str,
+    ) -> Result<TokenAccess, OidcError> {
+        let d = self.discovery().await?.clone();
+        let mut form = vec![
+            ("grant_type", "refresh_token".to_string()),
+            ("refresh_token", refresh_token.to_string()),
+            ("client_id", self.cfg.client_id.clone()),
+        ];
+        if let Some(sec) = &self.cfg.client_secret {
+            form.push(("client_secret", sec.clone()));
+        }
+        let resp = self
+            .http
+            .post(&d.token_endpoint)
+            .form(&form)
+            .send()
+            .await
+            .map_err(|e| OidcError::Unavailable(e.without_url().to_string()))?;
+        let status = resp.status();
+        if status.is_server_error() {
+            return Err(OidcError::Unavailable(format!("HTTP {}", status.as_u16())));
+        }
+        if !status.is_success() {
+            return Err(OidcError::RefreshRejected(format!(
+                "HTTP {}",
+                status.as_u16()
+            )));
+        }
+        #[derive(Deserialize)]
+        struct Tok {
+            id_token: String,
+            #[serde(default)]
+            refresh_token: Option<String>,
+        }
+        let tok: Tok = resp
+            .json()
+            .await
+            .map_err(|_| OidcError::Unavailable("réponse illisible".into()))?;
+        let jwks: JwkSet = self
+            .http
+            .get(&d.jwks_uri)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| OidcError::Unavailable(format!("JWKS : {}", e.without_url())))?
+            .json()
+            .await
+            .map_err(|_| OidcError::Unavailable("JWKS illisible".into()))?;
+        let claims = decode_verified(&tok.id_token, &jwks, &d.issuer, &self.cfg.client_id)?;
+        let mut access = access_from_claims(&claims)?;
+        if access.subject != expected_subject {
+            return Err(OidcError::Token("sujet différent de la session".into()));
+        }
+        // Un renouvellement sans nouveau jeton conserve l'ancien ; jamais un jeton d'un autre sujet.
+        access.refresh_token = tok
+            .refresh_token
+            .or_else(|| Some(refresh_token.to_string()));
+        Ok(access)
     }
 
     /// Échange un code de step-up et refuse tout jeton qui ne porte pas exactement l'ACR attendu.
@@ -251,7 +348,9 @@ impl OidcClient {
         if acr.is_empty() {
             return Err(OidcError::StepUp("niveau ACR absent".into()));
         }
-        self.complete_with_acr(code, pending, Some(acr)).await
+        self.complete_with_acr(code, pending, Some(acr))
+            .await
+            .map(|(who, _)| who)
     }
 
     async fn complete_with_acr(
@@ -259,7 +358,7 @@ impl OidcClient {
         code: &str,
         pending: &PendingLogin,
         required_acr: Option<&str>,
-    ) -> Result<Identity, OidcError> {
+    ) -> Result<(Identity, TokenAccess), OidcError> {
         let d = self.discovery().await?.clone();
         if required_acr.is_some() && d.issuer != self.cfg.issuer {
             return Err(OidcError::Token("émetteur de découverte inattendu".into()));
@@ -279,6 +378,8 @@ impl OidcClient {
             id_token: String,
             #[serde(default)]
             access_token: Option<String>,
+            #[serde(default)]
+            refresh_token: Option<String>,
         }
         let resp = self
             .http
@@ -307,7 +408,7 @@ impl OidcClient {
             .json()
             .await
             .map_err(|_| OidcError::Token("JWKS illisible".into()))?;
-        let mut who = verify_id_token_with_acr(
+        let (mut who, mut access) = verify_id_token_full(
             &tok.id_token,
             &jwks,
             &d.issuer,
@@ -322,7 +423,8 @@ impl OidcClient {
                 who.picture = self.userinfo_picture(url, at, &who.subject).await;
             }
         }
-        Ok(who)
+        access.refresh_token = tok.refresh_token;
+        Ok((who, access))
     }
 
     /// Meilleur effort : une erreur réseau ou une réponse d'un autre sujet donne simplement « pas d'avatar ».
@@ -367,6 +469,25 @@ fn verify_id_token_with_acr(
     groups_claim: &str,
     required_acr: Option<&str>,
 ) -> Result<Identity, OidcError> {
+    verify_id_token_full(
+        token,
+        jwks,
+        issuer,
+        client_id,
+        nonce,
+        groups_claim,
+        required_acr,
+    )
+    .map(|(who, _)| who)
+}
+
+/// Signature RS256 sur le JWKS, émetteur, audience, expiration : renvoie les revendications vérifiées.
+fn decode_verified(
+    token: &str,
+    jwks: &JwkSet,
+    issuer: &str,
+    client_id: &str,
+) -> Result<serde_json::Value, OidcError> {
     let bad = |m: &str| OidcError::Token(m.to_string());
     let header = jsonwebtoken::decode_header(token).map_err(|_| bad("en-tête illisible"))?;
     if header.alg != Algorithm::RS256 {
@@ -379,12 +500,45 @@ fn verify_id_token_with_acr(
     v.set_issuer(&[issuer]);
     v.set_audience(&[client_id]);
     v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-    let data = jsonwebtoken::decode::<serde_json::Value>(token, &key, &v)
-        .map_err(|e| OidcError::Token(e.to_string()))?;
+    jsonwebtoken::decode::<serde_json::Value>(token, &key, &v)
+        .map(|d| d.claims)
+        .map_err(|e| OidcError::Token(e.to_string()))
+}
+
+fn verify_id_token_full(
+    token: &str,
+    jwks: &JwkSet,
+    issuer: &str,
+    client_id: &str,
+    nonce: &str,
+    groups_claim: &str,
+    required_acr: Option<&str>,
+) -> Result<(Identity, TokenAccess), OidcError> {
+    let claims = decode_verified(token, jwks, issuer, client_id)?;
     if let Some(acr) = required_acr {
-        verify_step_up_claims(&data.claims, client_id, acr)?;
+        verify_step_up_claims(&claims, client_id, acr)?;
     }
-    identity_from_claims(&data.claims, nonce, groups_claim)
+    let who = identity_from_claims(&claims, nonce, groups_claim)?;
+    let access = access_from_claims(&claims)?;
+    Ok((who, access))
+}
+
+/// Droits d'un jeton déjà vérifié : sujet, échéance (obligatoire) et valeur brute du claim `deployer_acces`.
+pub fn access_from_claims(c: &serde_json::Value) -> Result<TokenAccess, OidcError> {
+    let bad = |m: &str| OidcError::Token(m.to_string());
+    Ok(TokenAccess {
+        subject: c
+            .get("sub")
+            .and_then(|x| x.as_str())
+            .ok_or_else(|| bad("sub absent"))?
+            .to_string(),
+        claim: c.get(ACCESS_CLAIM).cloned(),
+        expires_at: c
+            .get("exp")
+            .and_then(|x| x.as_i64())
+            .ok_or_else(|| bad("exp absent"))?,
+        refresh_token: None,
+    })
 }
 
 fn verify_step_up_claims(
@@ -632,5 +786,31 @@ mod tests {
             identity_from_claims(&serde_json::json!({"sub":"s","nonce":"x"}), "n", "groups")
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn access_comes_from_verified_claims_with_mandatory_expiry() {
+        let a = access_from_claims(
+            &json!({"sub":"u","exp":1900000000,"deployer_acces":{"version":1,"groupes":[]}}),
+        )
+        .unwrap();
+        assert_eq!(a.subject, "u");
+        assert_eq!(a.expires_at, 1900000000);
+        assert!(a.claim.is_some());
+        // claim absent : conservé comme absent (le domaine n'accordera rien)
+        assert!(access_from_claims(&json!({"sub":"u","exp":1}))
+            .unwrap()
+            .claim
+            .is_none());
+        // pas d'échéance ou de sujet : refus, jamais de durée par défaut
+        assert!(access_from_claims(&json!({"sub":"u"})).is_err());
+        assert!(access_from_claims(&json!({"exp":1})).is_err());
+        assert!(access_from_claims(&json!({"sub":"u","exp":"x"})).is_err());
     }
 }
