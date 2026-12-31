@@ -173,6 +173,8 @@ async fn submit(
         None
     };
     let actor = if perimetres {
+        // Garde-fou conservé : adoption et suppression Keycloak exigent une connexion récente, quel que soit le modèle de droits.
+        crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
         actor_of(&s)
     } else {
         authorize_task(&st, &s, &headers, &req).await?
@@ -180,8 +182,11 @@ async fn submit(
     let critique = req.pipeline == deployer_domain::keycloak::PIPELINE_APPLICATION
         || (req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE
             && req.params.get("apercu").and_then(Value::as_bool) != Some(true));
-    if critique && perimetres {
-        // Les tâches à validation renforcée ne sont pas encore classées : jamais ouvertes par le seul nouveau modèle.
+    if critique
+        && perimetres
+        && req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE
+    {
+        // Le vrai redémarrage d'un cluster n'est pas encore classé (restrictions propres à chaque cluster) : jamais ouvert par le seul nouveau modèle.
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "non_classee",
@@ -221,7 +226,12 @@ async fn submit(
         ))?;
         let snapshot = snapshot_action(&st, &req.pipeline, &params).await?;
         // L'instantané actualisé a pu modifier les droits et les confirmations.
-        authorize_task(&st, &s, &headers, &req).await?;
+        if perimetres {
+            crate::access::admit_pipeline(&st, &a, &req.pipeline, &req.params).await?;
+            crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
+        } else {
+            authorize_task(&st, &s, &headers, &req).await?;
+        }
         authorize_snapshot(&st, &s, &req.pipeline, &snapshot)?;
         let expected = StepUpAction {
             pipeline: req.pipeline.clone(),

@@ -332,9 +332,41 @@ async fn routes_not_yet_classified_are_refused_in_the_new_model() {
         ]),
         5,
     );
+    // le step-up est désormais classé : une validation inconnue de la session donne 404, jamais « non classée »
     let (st, body) = get(&e, "/api/step-up/abc", Some(&all)).await;
-    assert_eq!(st, StatusCode::FORBIDDEN);
-    assert_eq!(body["code"], "non_classee");
+    assert_eq!(
+        (st, body["code"].as_str()),
+        (StatusCode::NOT_FOUND, Some("step_up_invalide"))
+    );
+    // restent non classés : le vrai redémarrage de cluster et le retour arrière de déploiement
+    for pipeline in ["cluster-redemarrage", "deploiement-retour-arriere"] {
+        let (st, body) = acces_post_task(&e, &all, pipeline).await;
+        assert_eq!(
+            (st, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("non_classee")),
+            "{pipeline}"
+        );
+    }
+}
+
+async fn acces_post_task(e: &Env, sid: &str, pipeline: &str) -> (StatusCode, serde_json::Value) {
+    let r = Request::builder()
+        .method("POST")
+        .uri("/api/tasks")
+        .header(header::COOKIE, format!("deployer_session={sid}"))
+        .header("x-requested-with", "deployer")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({"pipeline": pipeline, "params": {}}).to_string(),
+        ))
+        .unwrap();
+    let resp = e.app.clone().oneshot(r).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    )
 }
 
 #[tokio::test]
@@ -892,6 +924,114 @@ mod acces {
         assert_eq!(
             (st, body["code"].as_str()),
             (StatusCode::CONFLICT, Some("nom_deja_pris"))
+        );
+    }
+
+    /// Couverture : aucune route déclarée ne répond un succès à une session sans aucun droit en modèle périmétré (hors routes publiques).
+    #[tokio::test]
+    async fn no_declared_route_succeeds_for_a_session_without_rights() {
+        let e = env();
+        let none = login(&e, serde_json::json!([]), 5);
+        let mut checked = 0;
+        for (method, path) in deployer_web::routes::ROUTES {
+            if *path == "/healthz"
+                || path.starts_with("/auth/")
+                || *path == "/api/me"
+                || path.starts_with("/api/docs")
+                || path.starts_with("/api/openapi")
+            {
+                continue;
+            }
+            let concrete = path
+                .replace("{id}", "x")
+                .replace("{nom}", "x")
+                .replace("{realm}", "x")
+                .replace("{client_id}", "x")
+                .replace("{sujet}", "x")
+                .replace("{*chemin}", "x");
+            let (st, body) = send(
+                &e,
+                method,
+                &concrete,
+                &none,
+                Some(serde_json::json!({})),
+                true,
+            )
+            .await;
+            assert!(!st.is_success(), "{method} {path} : {st} {body}");
+            checked += 1;
+        }
+        assert!(checked > 30, "{checked} routes vérifiées");
+    }
+
+    #[tokio::test]
+    async fn keycloak_writes_need_operate_or_admin_on_every_stack_and_step_up_stays_classified() {
+        let e = env();
+        let post = |sid: String, pipeline: &'static str| {
+            let e = &e;
+            async move {
+                let (st, body) = send(
+                    e,
+                    "POST",
+                    "/api/tasks",
+                    &sid,
+                    Some(serde_json::json!({"pipeline": pipeline, "params": {}})),
+                    true,
+                )
+                .await;
+                (st, body["code"].as_str().map(String::from))
+            }
+        };
+        let operate_all = login(
+            &e,
+            serde_json::json!([grp("a", "tous".into(), &["keycloak.operate"])]),
+            5,
+        );
+        let admin_all = login(
+            &e,
+            serde_json::json!([grp("a", "tous".into(), &["keycloak.admin"])]),
+            5,
+        );
+        let operate_one = login(
+            &e,
+            serde_json::json!([grp("a", "losc".into(), &["keycloak.operate"])]),
+            5,
+        );
+        let read_all = login(
+            &e,
+            serde_json::json!([grp("a", "tous".into(), &["keycloak.read"])]),
+            5,
+        );
+        // opérateur sur tous : plan accepté au classement (la pipeline n'est pas montée ici : jamais 403) ; adoption exige `admin`
+        assert_ne!(
+            post(operate_all.clone(), "keycloak-plan").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post(operate_all.clone(), "keycloak-adoption").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_ne!(
+            post(admin_all.clone(), "keycloak-adoption").await.0,
+            StatusCode::FORBIDDEN
+        );
+        // un seul périmètre ou la seule lecture ne suffisent pas ; tâche inconnue : non classée
+        assert_eq!(
+            post(operate_one, "keycloak-plan").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post(read_all, "keycloak-plan").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post(admin_all.clone(), "keycloak-inconnue").await,
+            (StatusCode::FORBIDDEN, Some("non_classee".to_string()))
+        );
+        // le redémarrage de cluster reste refusé tant qu'il n'est pas classé, même pour un administrateur de tout
+        assert_eq!(
+            post(admin_all, "cluster-redemarrage").await.0,
+            StatusCode::FORBIDDEN
         );
     }
 }

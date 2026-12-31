@@ -52,6 +52,21 @@ pub fn pipeline_access(pipeline: &str, _params: &serde_json::Value) -> PipelineA
         }
         // Relecture de l'inventaire Keycloak (lecture seule, tous les realms couverts).
         deployer_domain::keycloak::PIPELINE_LECTURE => AllStacks(Permission::KeycloakRead),
+        // Écritures Keycloak : mêmes niveaux que le modèle historique (opérateur : plan, application, injection, liens, resynchronisation ;
+        // administrateur : adoption, suppression). L'impact porte sur **toutes** les stacks (aucune résolution par client à ce jour) :
+        // il faut donc le droit sur toutes, ou `tous`. La ré-authentification récente et le step-up restent exigés par la route.
+        deployer_domain::keycloak::PIPELINE_PLAN
+        | deployer_domain::keycloak::PIPELINE_APPLICATION
+        | deployer_domain::keycloak::PIPELINE_INJECTION
+        | deployer_domain::keycloak::PIPELINE_LIEN
+        | deployer_domain::keycloak::PIPELINE_LIEN_RETRAIT
+        | deployer_domain::keycloak::PIPELINE_RESYNC
+        | deployer_domain::keycloak::PIPELINE_LIEN_PR => AllStacks(Permission::KeycloakOperate),
+        deployer_domain::keycloak::PIPELINE_ADOPTION
+        | deployer_domain::keycloak::PIPELINE_SUPPRESSION
+        | deployer_domain::keycloak::PIPELINE_SUPPRESSION_PREPARATION => {
+            AllStacks(Permission::KeycloakAdmin)
+        }
         _ => Unclassified,
     }
 }
@@ -66,8 +81,9 @@ mod tests {
         for p in [
             "",
             "inconnue",
-            "keycloak-application",
+            "keycloak-inconnue",
             "cluster-redemarrage",
+            "deploiement-retour-arriere",
         ] {
             assert_eq!(
                 pipeline_access(p, &json!({})),
@@ -112,6 +128,35 @@ mod tests {
         assert!(tous.admits(&run(Some(vec!["x"]))));
         assert!(only(&[], true).admits(&run(None)));
         assert!(!only(&[], true).admits(&run(Some(vec!["losc"]))));
+    }
+
+    #[test]
+    fn keycloak_writes_keep_the_historical_levels() {
+        use deployer_domain::keycloak::*;
+        use deployer_domain::keycloak::{requirement, KeycloakRole, Requirement};
+        for p in [
+            PIPELINE_PLAN,
+            PIPELINE_APPLICATION,
+            PIPELINE_INJECTION,
+            PIPELINE_LIEN,
+            PIPELINE_LIEN_RETRAIT,
+            PIPELINE_RESYNC,
+            PIPELINE_LIEN_PR,
+            PIPELINE_ADOPTION,
+            PIPELINE_SUPPRESSION,
+            PIPELINE_SUPPRESSION_PREPARATION,
+        ] {
+            let want = match requirement(p) {
+                Some(Requirement::Keycloak(KeycloakRole::Admin)) => Permission::KeycloakAdmin,
+                Some(Requirement::Keycloak(KeycloakRole::Operator)) => Permission::KeycloakOperate,
+                other => panic!("{p}: {other:?}"),
+            };
+            assert_eq!(
+                pipeline_access(p, &json!({})),
+                PipelineAccess::AllStacks(want),
+                "{p}"
+            );
+        }
     }
 
     #[test]

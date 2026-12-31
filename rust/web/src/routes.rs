@@ -161,44 +161,6 @@ impl From<AppError> for ApiError {
     }
 }
 
-/// Session authentifiée disposant d'un rôle (sinon 401 / 403).
-pub(crate) struct Authed(pub(crate) Session);
-
-impl FromRequestParts<Shared> for Authed {
-    type Rejection = ApiError;
-    async fn from_request_parts(parts: &mut Parts, st: &Shared) -> Result<Self, ApiError> {
-        let id = cookie_value(
-            parts
-                .headers
-                .get(header::COOKIE)
-                .and_then(|v| v.to_str().ok()),
-            COOKIE,
-        );
-        let s = id.and_then(|i| st.sessions.get(&i)).ok_or(ApiError(
-            StatusCode::UNAUTHORIZED,
-            "non_authentifie",
-            "connexion requise".into(),
-        ))?;
-        if st.sessions.model() == crate::auth::AccessModel::Perimetres {
-            // Route pas encore classée par permission et périmètre : refusée (DROITS-PERIMETRES.md §4, « action non classée »).
-            return Err(ApiError(
-                StatusCode::FORBIDDEN,
-                "non_classee",
-                "cette fonctionnalité n'est pas encore disponible avec les droits par périmètre"
-                    .into(),
-            ));
-        }
-        if s.role.is_none() {
-            return Err(ApiError(
-                StatusCode::FORBIDDEN,
-                "aucun_role",
-                "votre compte n'appartient à aucun groupe autorisé".into(),
-            ));
-        }
-        Ok(Authed(s))
-    }
-}
-
 fn session_cookie(value: &str, max_age: u32, secure: bool) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
@@ -507,13 +469,37 @@ fn authenticated_session_id(st: &Shared, headers: &HeaderMap) -> Result<String, 
     ))
 }
 
+/// Droit de préparer l'action d'une intention step-up : en modèle périmétré, classement de la tâche et droit sur chaque stack touchée (le
+/// redémarrage de cluster reste refusé tant qu'il n'est pas classé) ; sinon contrôles historiques.
+async fn authorize_intention(
+    st: &Shared,
+    a: &crate::access::Access,
+    headers: &HeaderMap,
+    req: &crate::tasks_api::TaskBody,
+) -> Result<(), ApiError> {
+    if a.model() != crate::auth::AccessModel::Perimetres {
+        crate::tasks_api::authorize_task(st, &a.session, headers, req).await?;
+        return Ok(());
+    }
+    if req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "non_classee",
+            "cette tâche n'est pas encore disponible avec les droits par périmètre".into(),
+        ));
+    }
+    crate::access::admit_pipeline(st, a, &req.pipeline, &req.params).await?;
+    crate::keycloak_api::exiger_reauth(st, headers, &req.pipeline)
+}
+
 async fn start_step_up(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: crate::access::Access,
     headers: HeaderMap,
     Json(req): Json<crate::tasks_api::TaskBody>,
 ) -> Result<Response, ApiError> {
     require_header(&headers)?;
+    let s = a.session.clone();
     let session_id = authenticated_session_id(&st, &headers)?;
     let config = st.sessions.diagnostic_config().ok_or(ApiError(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -539,9 +525,9 @@ async fn start_step_up(
         params,
         step_up: None,
     };
-    crate::tasks_api::authorize_task(&st, &s, &headers, &req).await?;
+    authorize_intention(&st, &a, &headers, &req).await?;
     let snapshot = crate::tasks_api::snapshot_action(&st, &req.pipeline, &req.params).await?;
-    crate::tasks_api::authorize_task(&st, &s, &headers, &req).await?;
+    authorize_intention(&st, &a, &headers, &req).await?;
     crate::tasks_api::authorize_snapshot(&st, &s, &req.pipeline, &snapshot)?;
     let (url, pending) = client.begin_step_up(&config.acr).await.map_err(|e| {
         tracing::warn!(error = %e, "préparation step-up impossible");
@@ -574,7 +560,7 @@ async fn start_step_up(
 
 async fn read_step_up(
     State(st): State<Shared>,
-    Authed(_): Authed,
+    _a: crate::access::Access,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
@@ -599,10 +585,14 @@ async fn read_step_up(
 
 async fn start_step_up_test(
     State(st): State<Shared>,
-    Authed(_): Authed,
+    a: crate::access::Access,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
+    // Diagnostic : global, réservé à l'administration des pipelines en modèle périmétré.
+    if a.model() == crate::auth::AccessModel::Perimetres {
+        a.require_global(Permission::AdminPipelines, deployer_domain::Action::View)?;
+    }
     let session_id = authenticated_session_id(&st, &headers)?;
     let config = st.sessions.diagnostic_config().ok_or(ApiError(
         StatusCode::NOT_FOUND,
@@ -642,11 +632,14 @@ struct DiagnosticResultBody {
 
 async fn step_up_test_result(
     State(st): State<Shared>,
-    Authed(_): Authed,
+    a: crate::access::Access,
     headers: HeaderMap,
     Json(body): Json<DiagnosticResultBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
+    if a.model() == crate::auth::AccessModel::Perimetres {
+        a.require_global(Permission::AdminPipelines, deployer_domain::Action::View)?;
+    }
     let session_id = authenticated_session_id(&st, &headers)?;
     let result = st
         .sessions

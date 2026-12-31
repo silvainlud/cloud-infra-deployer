@@ -2,7 +2,8 @@
 //!
 //! `Access` est l'extracteur des routes migrées : il valide la session, relit les droits dans le jeton quand leur
 //! instantané a expiré (jamais de prolongation sans relecture), puis expose `require_*` (403/404) et `visible` (filtrage).
-//! Les routes qui utilisent encore `Authed` sont **refusées** en modèle `Perimetres` : une route non classée n'est jamais ouverte.
+//! L'ancien extracteur `Authed` (rôle unique) n'existe plus : toute route passe par `Access`. Seuls le redémarrage de cluster et le retour
+//! arrière de déploiement restent refusés (`non_classee`) en modèle `Perimetres`.
 
 use crate::auth::{cookie_value, AccessModel, Session, SessionAccess, COOKIE};
 use crate::routes::{ApiError, Shared};
