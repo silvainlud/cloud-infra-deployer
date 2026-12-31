@@ -5,7 +5,9 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../api";
 import DiffView, { lineDiff } from "../components/DiffView";
 import IconeTooltip from "../components/IconeTooltip";
+import CarteStack, { type TonCarte } from "../components/CarteStack";
 import StackIcon from "../components/StackIcon";
+import Tiroir from "../components/Tiroir";
 import { equipeLabel } from "../format";
 import type { LienEtat, LienStack, Me } from "../types";
 import EnTete, { type Pastille } from "../components/EnTete";
@@ -27,7 +29,7 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
   const p = s.proposition;
   const why = !canEdit ? "Rôle opérateur requis" : !p ? "Aucune correction proposable (ambiguïté ou ressource introuvable dans Coolify)" : "";
   return (
-    <div className={`card bg-base-100 border border-base-300 ui-carte ui-entree ${s.attente ? "ui-neutre" : e.border}`} data-testid="carte-lien" data-stack={s.stack} data-etat={s.attente ? "en_cours" : s.etat} aria-busy={!!s.attente}>
+    <div className={`card bg-base-100 border border-base-300 ui-carte ui-statique ui-entree ${s.attente ? "ui-neutre" : e.border}`} data-testid="carte-lien" data-stack={s.stack} data-etat={s.attente ? "en_cours" : s.etat} aria-busy={!!s.attente}>
       <div className="card-body gap-2 p-4">
         <div className="flex items-center gap-2">
           <StackIcon stack={s.stack} server={s.serveur} />
@@ -91,6 +93,58 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
   );
 }
 
+// Stack déjà liée et sans action à mener : une ligne suffit.
+// Regroupe par stack mère : « <serveur>/<mère>/<sous-stack> » (le préfixe serveur est facultatif). Les groupes à examiner passent en premier.
+function groupesDe(l: LienStack[]) {
+  const m = new Map<string, LienStack[]>();
+  for (const s of l) {
+    const parts = s.stack.split("/").filter(Boolean);
+    if (parts[0] === s.serveur) parts.shift();
+    const nom = parts[0] ?? s.stack;
+    m.set(nom, [...(m.get(nom) ?? []), s]);
+  }
+  const urgence = (g: LienStack[]) => Math.min(...g.map((s) => (s.attente ? 3 : RANG[s.etat])));
+  return [...m.entries()].map(([nom, stacks]) => ({ nom, stacks: stacks.sort((a, b) => RANG[a.etat] - RANG[b.etat] || a.stack.localeCompare(b.stack)) }))
+    .sort((a, b) => urgence(a.stacks) - urgence(b.stacks) || a.nom.localeCompare(b.nom));
+}
+function CarteGroupe({ g, onOpen }: { g: { nom: string; stacks: LienStack[] }; onOpen: () => void }) {
+  const attente = g.stacks.some((s) => s.attente);
+  const pire = g.stacks.reduce((m, s) => (RANG[s.etat] < RANG[m] ? s.etat : m), "lie" as LienEtat);
+  const aExaminer = g.stacks.filter((s) => s.attente || s.etat !== "lie").length;
+  const brouillon = g.stacks.filter((s) => s.brouillon === "en_attente").length;
+  const serveur = g.stacks[0].serveur;
+  return (
+    <CarteStack id={`${serveur}-${g.nom}`} testId="groupe-stack" data={{ groupe: g.nom }}
+      icone={<StackIcon stack={g.nom} server={serveur} size={26} />} titre={g.nom} onOpen={onOpen}
+      sousTitre={<><span className="font-mono">{serveur}</span> · {g.stacks.length} stack{g.stacks.length > 1 ? "s" : ""}</>}
+      accent={attente ? "ui-neutre" : (ETAT[pire].border as TonCarte)} chargement={attente}
+      alerte={!attente && g.stacks.some((s) => s.etat === "incoherent" || s.etat === "illisible")} diagramme={`${serveur}/${g.nom}`}
+      corps={
+        <ul className="space-y-1.5">
+          {g.stacks.map((s) => {
+            const es = ETAT[s.etat], Ic = es.icon;
+            const ton = { ok: "text-success", warn: "text-warning", bad: "text-error", muted: "text-base-content/50" }[es.tone];
+            return (
+              <li key={s.stack} className="flex items-center gap-2 text-xs min-w-0">
+                {s.attente ? <span className="loading loading-spinner loading-xs shrink-0" /> : <Ic size={14} className={`shrink-0 ${ton}`} aria-hidden />}
+                <span className="font-mono truncate flex-1" title={s.stack}>{s.stack.split("/").slice(-1)[0]}</span>
+                <span className="text-base-content/60 shrink-0">{s.attente ? "lecture…" : es.label}</span>
+              </li>
+            );
+          })}
+        </ul>
+      }
+      pied={<>
+        {attente ? <span className="ui-pastille" data-ton="neutre">lecture en cours</span>
+          : aExaminer > 0 ? <span className="ui-pastille" data-ton="warn">{aExaminer} à examiner</span>
+          : <span className="ui-pastille" data-ton="ok"><CircleCheck size={11} />tout est lié</span>}
+        {brouillon > 0 && <span className="ui-pastille" data-ton="info"><GitPullRequest size={11} />{brouillon} au brouillon</span>}
+        <span className="ml-auto text-xs text-base-content/50">Détails →</span>
+      </>} />
+  );
+}
+const RANG: Record<LienEtat, number> = { incoherent: 0, illisible: 1, manquant: 2, non_verifiable: 3, lie: 4 };
+
 type EtatEquipe = "en_cours" | "ok" | "erreur";
 
 export default function CoolifyLiens({ me }: { me: Me }) {
@@ -105,6 +159,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
   const [filter, setFilter] = useState<Filter>("tous");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string>();
+  const [ouvert, setOuvert] = useState<string>();
   const [err, setErr] = useState<string>();
   const token = useRef(0);
   const known = useRef<{ equipes: string[]; manquantes: boolean } | undefined>(undefined);
@@ -170,6 +225,8 @@ export default function CoolifyLiens({ me }: { me: Me }) {
   const isFix = (s: LienStack) => !pending(s) && s.etat !== "lie";
   const match = (s: LienStack) => filter === "tous" || (filter === "lies" ? !pending(s) && s.etat === "lie" : isFix(s));
   const shown = stacks.filter((s) => match(s) && (!needle || s.stack.toLowerCase().includes(needle)));
+  const [srvOuvert, nomOuvert] = (ouvert ?? "").split("\u0000");
+  const tiroir = ouvert ? groupesDe(stacks.filter((x) => x.serveur === srvOuvert)).find((g) => g.nom === nomOuvert) : undefined;
   const servers = [...new Set(shown.map((s) => s.serveur))].sort();
   const done = stacks.filter((s) => !pending(s));
   const n = (e: LienEtat) => done.filter((s) => s.etat === e).length;
@@ -186,7 +243,7 @@ export default function CoolifyLiens({ me }: { me: Me }) {
     { id: "coolify", label: "au brouillon", valeur: brouillon, ton: brouillon > 0 ? "info" as const : "muted" as const, testId: "pastille-brouillon", data: { nombre: brouillon } },
   ];
   return (
-    <div className="ui-sections">
+    <div className="flex flex-col gap-10">
       <EnTete icon={Link2} titre="Liens Coolify" pastilles={pastilles} testId="entete-liens"
         actions={suivi.data?.derniere_pr ? <a className="btn btn-primary btn-xs gap-1" href={suivi.data.derniere_pr} target="_blank" rel="noreferrer" data-testid="ouvrir-pr"><ExternalLink size={13} /> Ouvrir la PR</a> : undefined}>
         <p className="text-base-content/70">Chaque stack déployable doit avoir une entrée <code>.coolify.yaml</code> qui la relie à sa ressource Coolify. L'état est comparé à Coolify en <strong>lecture seule</strong> ; vos corrections sont ajoutées à un brouillon, jamais écrites directement dans cloud-infra.</p>
@@ -208,28 +265,41 @@ export default function CoolifyLiens({ me }: { me: Me }) {
         <div key={t} role="alert" className="alert alert-error alert-soft text-sm" data-testid="equipe-erreur"><TriangleAlert size={16} /> Lecture de l'équipe « {equipeLabel(t)} » impossible : {m}</div>
       ))}
       {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
-      <div className="flex flex-wrap items-center gap-2" role="toolbar" aria-label="Filtres">
-        {([["tous", "Toutes"], ["a_corriger", "À corriger"], ["lies", "Liées"]] as [Filter, string][]).map(([id, l]) => (
-          <button key={id} className={`btn btn-sm ${filter === id ? "btn-active btn-primary" : ""}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{l} <span className="opacity-60">{count(id)}</span></button>
-        ))}
-        <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:w-64"><Search size={14} /><input type="search" aria-label="Rechercher" placeholder="Rechercher une stack" value={text} onChange={(e) => setText(e.target.value)} /></label>
-      </div>
-      {me.role === "operator" && aLier.length > 0 && (
-        <div className="flex items-center gap-2" data-testid="lier-file">
-          <button className="btn btn-primary btn-sm" onClick={() => lier(aLier)} data-testid="lier-manquantes"><ListChecks size={14} /> Lier les stacks à corriger <span className="badge badge-sm">{aLier.length}</span></button>
-          <span className="text-xs text-base-content/60">un assistant enchaîne les stacks une par une</span>
-        </div>
-      )}
       {info && <div role="status" className="alert alert-success alert-soft text-sm flex justify-between" data-testid="ajoute">{info}<button className="btn btn-ghost btn-xs" onClick={() => setInfo(undefined)} aria-label="Fermer">Fermer</button></div>}
-      {shown.length === 0 && <EtatVide icon={SearchX} titre="Aucune stack ne correspond">Modifiez le filtre ou la recherche.</EtatVide>}
-      {servers.map((srv) => (
-        <section key={srv} className="space-y-4" data-testid={`liens-${srv}`}>
-          <h2 className="font-semibold flex items-center gap-2 text-lg">{srv} <span className="ui-pastille" data-ton="primary">{shown.filter((s) => s.serveur === srv).length}</span></h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {shown.filter((s) => s.serveur === srv).map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} onDraft={(a) => draft(s.stack, a)} onLier={() => lier([s, ...aLier.filter((x) => x.stack !== s.stack)])} />)}
+      <div className="space-y-4 mb-2" role="toolbar" aria-label="Filtres">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          <div className="flex flex-wrap gap-2">
+            {([["tous", "Toutes"], ["a_corriger", "À corriger"], ["lies", "Liées"]] as [Filter, string][]).map(([id, l]) => (
+              <button key={id} className={`btn btn-sm ${filter === id ? "btn-active btn-primary" : ""}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{l} <span className="opacity-60">{count(id)}</span></button>
+            ))}
           </div>
-        </section>
-      ))}
+          <label className="input input-sm input-bordered flex items-center gap-2 w-full sm:w-72"><Search size={14} /><input type="search" aria-label="Rechercher" placeholder="Rechercher une stack" value={text} onChange={(e) => setText(e.target.value)} /></label>
+          {me.role === "operator" && aLier.length > 0 && (
+            <div className="sm:ml-auto flex items-center gap-3" data-testid="lier-file">
+              <span className="text-xs text-base-content/60 hidden lg:inline">Un assistant enchaîne les stacks une par une.</span>
+              <button className="btn btn-primary btn-sm" onClick={() => lier(aLier)} data-testid="lier-manquantes"><ListChecks size={14} /> Lier les stacks à corriger <span className="badge badge-sm">{aLier.length}</span></button>
+            </div>
+          )}
+        </div>
+      </div>
+      {shown.length === 0 && <EtatVide icon={SearchX} titre="Aucune stack ne correspond">Modifiez le filtre ou la recherche.</EtatVide>}
+      {servers.map((srv) => {
+        const groupes = groupesDe(shown.filter((s) => s.serveur === srv));
+        return (
+          <section key={srv} className="space-y-5" data-testid={`liens-${srv}`}>
+            <h2 className="font-semibold flex items-center gap-2 text-lg">{srv} <span className="ui-pastille" data-ton="primary">{groupes.length} stack{groupes.length > 1 ? "s" : ""}</span></h2>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+              {groupes.map((g) => <CarteGroupe key={g.nom} g={g} onOpen={() => setOuvert(`${srv}\u0000${g.nom}`)} />)}
+            </div>
+          </section>
+        );
+      })}
+      {tiroir && (
+        <Tiroir key={ouvert} titre={tiroir.nom} sousTitre={<span className="font-mono">{srvOuvert}</span>} testId="tiroir-lien" onFermer={() => setOuvert(undefined)}
+          icone={<StackIcon stack={tiroir.nom} server={srvOuvert} size={26} />}>
+          {tiroir.stacks.map((s) => <Card key={s.stack} s={s} canEdit={me.role === "operator"} busy={busy === s.stack} onDraft={(a) => draft(s.stack, a)} onLier={() => lier([s, ...aLier.filter((x) => x.stack !== s.stack)])} />)}
+        </Tiroir>
+      )}
       {suivi.data && <BarreBrouillon titre="Liens Coolify" nombre={suivi.data.total} vers="/liens-coolify/valider" />}
     </div>
   );
