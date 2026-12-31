@@ -9,8 +9,8 @@ Complète [`DROITS-PERIMETRES.md`](DROITS-PERIMETRES.md) (§7, §8 étape 1). É
   C'est le **seul** commutateur de la bascule ; l'ancien modèle n'est retiré qu'après validation (§8, voir `DROITS-BASCULE.md`).
 - En modèle `perimetres` : toutes les routes passent par l'extracteur `Access` (l'ancien `Authed` est supprimé) ; une tâche absente de
   `application/src/access.rs` (ou des `cluster-*`, classés côté web) est refusée `403 non_classee`. **Une route ou une tâche non classée n'est jamais ouverte.**
-- Extracteur `Access` (`rust/web/src/access.rs`) : session valide ; instantané de droits non expiré (sinon relecture par le jeton de
-  renouvellement, `401 droits_expires` si impossible, `503 keycloak_indisponible` si Keycloak ne répond pas : aucune liste vide
+- Extracteur `Access` (`rust/web/src/access.rs`) : session valide ; instantané de droits non expiré (sinon nouveau jeton obtenu par le jeton de
+  renouvellement (le jeton fait foi, aucune lecture des groupes dans Keycloak), `401 droits_expires` si impossible, `503 keycloak_indisponible` si Keycloak ne répond pas : aucune liste vide
   prise pour une lecture réussie, aucun droit prolongé). Les droits expirent au plus tard avec le jeton d'identité (`exp`).
 - Décision : `deployer_domain::access` (catalogue, périmètres, claim, `AccessGrants`, résolution, filtre de diagramme, délégation).
 - Exécutions : l'impact (stacks principales) est enregistré avec la tâche à l'admission (`runs.impact_json`, migration 0016) ;

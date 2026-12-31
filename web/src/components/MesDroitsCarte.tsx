@@ -59,8 +59,8 @@ export default function MesDroitsCarte() {
         {periph && d.valide_jusqu_a && reste !== null && (
           <div className="flex flex-wrap items-center gap-3 rounded-box bg-base-200 p-3 text-sm" data-testid="mes-droits-echeance">
             <Clock size={16} aria-hidden />
-            <span>Droits valables encore <strong>{duree(reste)}</strong> (jusqu'à {new Date(d.valide_jusqu_a).toLocaleTimeString("fr-FR")}).</span>
-            <span className="text-xs text-base-content/60">{d.renouvelable ? "Le jeton fait foi : à l'échéance, un nouveau jeton est demandé avec le jeton de renouvellement et ses droits remplacent ceux-ci." : "Pas de jeton de renouvellement : reconnexion requise à l'échéance."}</span>
+            <span>Droits issus de votre jeton, valables jusqu'à <strong>{new Date(d.valide_jusqu_a).toLocaleTimeString("fr-FR")}</strong> (encore {duree(reste)}).</span>
+            <span className="text-xs text-base-content/60">{d.renouvelable ? "Renouvelés à l'échéance via un nouveau jeton émis par Keycloak." : "Pas de jeton de renouvellement : reconnexion requise à l'échéance."}</span>
           </div>
         )}
         {d.connexion_depuis_s !== null && <p className="text-xs text-base-content/60">Connexion il y a {duree(d.connexion_depuis_s)} (les actions sensibles exigent une connexion récente).</p>}

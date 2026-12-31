@@ -91,7 +91,7 @@ fichier `META-INF/services/org.keycloak.protocol.ProtocolMapper` contient `eu.si
 2. Dans le realm : groupes de droits avec leurs attributs (`perimetre` ou `deployer_global`) et leurs rôles de client affectés
    **au groupe** (jamais à l'utilisateur). Les groupes sont créés à la demande par la page de gestion des accès, ou à la main.
 3. Durée de vie du jeton d'identité : c'est l'échéance des droits (§7 de la spec). La valeur retenue reste à décider avec
-   l'utilisateur ; plus elle est courte, plus un retrait de droit est rapide, mais plus le deployer relit Keycloak souvent.
+   l'utilisateur ; plus elle est courte, plus un retrait de droit est rapide, mais plus le deployer demande souvent un nouveau jeton à Keycloak (le jeton fait foi : il ne lit jamais les groupes).
 
 ## Validation à faire sur une instance 26.8.2 (spec §9, non réalisée ici)
 

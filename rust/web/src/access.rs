@@ -1,7 +1,7 @@
 //! Application des droits par section et par périmètre (docs/rust/DROITS-PERIMETRES.md §7).
 //!
-//! `Access` est l'extracteur des routes migrées : il valide la session, relit les droits dans le jeton quand leur
-//! instantané a expiré (jamais de prolongation sans relecture), puis expose `require_*` (403/404) et `visible` (filtrage).
+//! `Access` est l'extracteur des routes migrées : il valide la session ; les droits viennent du claim du jeton (le jeton fait foi, aucune lecture
+//! des groupes dans Keycloak). Quand l'instantané a expiré, un nouveau jeton est obtenu avec le jeton de renouvellement et son claim le remplace (jamais de prolongation sans nouveau jeton), puis expose `require_*` (403/404) et `visible` (filtrage).
 //! L'ancien extracteur `Authed` (rôle unique) n'existe plus : toute route passe par `Access`. Seuls le redémarrage de cluster et le retour
 //! arrière de déploiement restent refusés (`non_classee`) en modèle `Perimetres`.
 
@@ -563,7 +563,7 @@ impl FromRequestParts<Shared> for Access {
     }
 }
 
-/// Relit les droits dans un nouveau jeton. Un seul renouvellement à la fois par processus : un jeton de renouvellement
+/// Obtient un nouveau jeton (émis et recalculé par Keycloak) avec le jeton de renouvellement et en lit le claim ; le deployer n'interroge jamais Keycloak pour lire des groupes. Un seul renouvellement à la fois par processus : un jeton de renouvellement
 /// tourné par Keycloak ne doit pas être rejoué par deux requêtes. Keycloak indisponible : erreur explicite, droits non prolongés.
 async fn renew(
     st: &Shared,
@@ -602,7 +602,7 @@ async fn renew(
             Err(ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "keycloak_indisponible",
-                "Keycloak est indisponible : vos droits ne peuvent pas être relus, réessayez plus tard.".into(),
+                "Keycloak est indisponible : vos droits ne peuvent pas être renouvelés (nouveau jeton impossible), réessayez plus tard.".into(),
             ))
         }
         Err(e) => {

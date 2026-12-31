@@ -682,7 +682,7 @@ async fn logout(State(st): State<Shared>, headers: HeaderMap) -> Result<Response
 }
 
 async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
-    // Droits par périmètre : relus (et renouvelés) ici aussi ; Keycloak indisponible donne l'erreur explicite, pas une liste vide.
+    // Droits par périmètre : issus du jeton (renouvelé si échu) ici aussi ; Keycloak indisponible donne l'erreur explicite, pas une liste vide.
     let mut effective = None;
     let acces = if st.sessions.model() == crate::auth::AccessModel::Perimetres {
         match <crate::access::Access as FromRequestParts<Shared>>::from_request_parts(

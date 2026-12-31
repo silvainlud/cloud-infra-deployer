@@ -31,7 +31,7 @@ faux Keycloak, jamais sur un vrai. Verrou local au processus : une seule instanc
 4. *Realm settings → Login* : désactiver *User registration*, *Forgot password* selon votre politique ; ne pas activer l'e-mail comme identifiant
    si les comptes viennent d'une fédération (le `sub` change entre realms : voir `DROITS-BASCULE.md`, jamais de fusion par e-mail).
 5. *Realm settings → Sessions* : *SSO Session Idle/Max* au choix. Le renouvellement des droits par le deployer utilise le jeton de
-   renouvellement : tant que la session SSO vit, les droits sont relus ; à son expiration, le deployer coupe la session (401).
+   renouvellement : tant que la session SSO vit, le deployer obtient un nouveau jeton à chaque échéance et en lit le claim (le jeton fait foi, jamais de lecture des groupes) ; à son expiration, le deployer coupe la session (401).
 6. *Realm settings → Tokens* : **Access Token Lifespan** et surtout la durée du **jeton d'identité**. Le client `deployer` lit les droits
    dans le jeton d'identité et les considère valides **jusqu'à son `exp`** (retrait de droit pris en compte au plus tard à l'échéance).
    Valeur de départ proposée : **5 minutes** (décision à valider par l'utilisateur, `DROITS-PERIMETRES.md` §10 q.3). Le jeton d'identité
