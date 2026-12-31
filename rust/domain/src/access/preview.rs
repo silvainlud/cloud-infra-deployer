@@ -24,6 +24,8 @@ pub struct ScopePreview {
     pub stacks: Vec<StackPreview>,
     /// Dossiers du catalogue dont la stack principale n'est pas résolue (exclus, même avec `tous`).
     pub non_resolus: usize,
+    /// Quand rien ne correspond : stacks dont le nom ne diffère que par la casse (les périmètres restent sensibles à la casse).
+    pub suggestions: Vec<String>,
 }
 
 /// Stacks couvertes par `scope` ; vide si le périmètre ne correspond à aucune stack connue (faute de frappe, stack supprimée).
@@ -53,7 +55,23 @@ pub fn preview(catalog: &Catalog, scope: &Scope) -> ScopePreview {
             }
         }
     }
+    let suggestions = match scope {
+        Scope::Stack(n) if by.is_empty() => {
+            let mut all: BTreeSet<String> = BTreeSet::new();
+            for path in catalog.nodes.keys() {
+                if let Ok(Some(name)) = r.stack_node(path) {
+                    if name.as_str() != n.as_str() && name.as_str().eq_ignore_ascii_case(n.as_str())
+                    {
+                        all.insert(name.to_string());
+                    }
+                }
+            }
+            all.into_iter().collect()
+        }
+        _ => Vec::new(),
+    };
     ScopePreview {
+        suggestions,
         stacks: by
             .into_iter()
             .map(|(stack, (s, sub, svc))| StackPreview {
@@ -121,6 +139,10 @@ mod tests {
             ["losc", "rcl"]
         );
         let none = preview(&cat(), &Scope::parse("losc-typo").unwrap());
-        assert!(none.stacks.is_empty());
+        assert!(none.stacks.is_empty() && none.suggestions.is_empty());
+        // la casse compte : « LOSC » ne couvre rien, mais « losc » est proposé
+        let casse = preview(&cat(), &Scope::parse("LOSC").unwrap());
+        assert!(casse.stacks.is_empty());
+        assert_eq!(casse.suggestions, ["losc"]);
     }
 }

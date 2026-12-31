@@ -37,7 +37,7 @@ function CarteMode({ m, coche, onChoisir }: { m: (typeof MODES)[number]; coche: 
 }
 
 /** Colonne d'aperçu : nom du groupe et stacks couvertes, visibles à chaque étape. */
-function Apercu({ nom, perimetre, droits }: { nom: string; perimetre: string; droits: number }) {
+function Apercu({ nom, perimetre, droits, onChoisir }: { nom: string; perimetre: string; droits: number; onChoisir: (p: string) => void }) {
   return (
     <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start" aria-label="Aperçu du groupe">
       <section className="card bg-base-100 border border-base-300 overflow-hidden" data-testid="apercu-nom">
@@ -51,7 +51,7 @@ function Apercu({ nom, perimetre, droits }: { nom: string; perimetre: string; dr
       </section>
       <section className="card bg-base-100 border border-base-300"><div className="card-body gap-3 p-4">
         <h2 className="text-sm font-semibold">Stacks concernées</h2>
-        <ApercuStacks perimetre={perimetre} compact />
+        <ApercuStacks perimetre={perimetre} compact onChoisir={onChoisir} />
       </div></section>
     </aside>
   );
@@ -149,7 +149,7 @@ export default function AccesNouveau() {
             </div></section>
           )}
         </div>
-        <Apercu nom={nomComplet} perimetre={perimetre} droits={droits.length} />
+        <Apercu nom={nomComplet} perimetre={perimetre} droits={droits.length} onChoisir={setPerimetre} />
       </div>
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-base-300 bg-base-100/90 backdrop-blur" data-testid="barre-actions">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">

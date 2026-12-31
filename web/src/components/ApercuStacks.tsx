@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { accesApi, type ApercuAcces } from "../accesApi";
 import StackIcon from "./StackIcon";
 
-export default function ApercuStacks({ perimetre, compact = false }: { perimetre: string; compact?: boolean }) {
+export default function ApercuStacks({ perimetre, compact = false, onChoisir }: { perimetre: string; compact?: boolean; onChoisir?: (p: string) => void }) {
   const [etat, setEtat] = useState<{ perimetre: string; data?: ApercuAcces; erreur?: string }>();
   const valide = /^(tous|[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/.test(perimetre);
   useEffect(() => {
@@ -22,7 +22,8 @@ export default function ApercuStacks({ perimetre, compact = false }: { perimetre
     return (
       <div role="alert" className="alert alert-warning text-sm items-start" data-testid="apercu-aucune">
         <AlertTriangle size={18} aria-hidden className="shrink-0 mt-0.5" />
-        <div><div className="font-medium">Aucune stack ne porte ce nom</div><div className="text-xs opacity-80">Faute de frappe ou stack supprimée ? Le nom exact est le 2ᵉ segment du chemin <code>src/&lt;serveur&gt;/&lt;stack&gt;</code> dans cloud-infra. Un groupe sur ce périmètre ne donnerait accès à rien.</div></div>
+        <div><div className="font-medium">Aucune stack ne porte ce nom</div><div className="text-xs opacity-80">Faute de frappe ou stack supprimée ? Le nom exact est le 2ᵉ segment du chemin <code>src/&lt;serveur&gt;/&lt;stack&gt;</code> dans cloud-infra. Les périmètres tiennent compte des majuscules et minuscules. Un groupe sur ce périmètre ne donnerait accès à rien.</div>
+          {d.suggestions.length > 0 && onChoisir && <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">Vouliez-vous dire {d.suggestions.map((x) => <button key={x} type="button" className="btn btn-xs btn-warning" onClick={() => onChoisir(x)}>{x}</button>)}</div>}</div>
       </div>
     );
   }

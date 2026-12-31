@@ -320,6 +320,6 @@ async fn preview(
     let catalog = st.queries.catalog().await?;
     let p = deployer_domain::access::preview::preview(&catalog, &scope);
     Ok(Json(
-        json!({"perimetre": scope.as_str(), "stacks": p.stacks, "non_resolus": p.non_resolus}),
+        json!({"perimetre": scope.as_str(), "stacks": p.stacks, "non_resolus": p.non_resolus, "suggestions": p.suggestions}),
     ))
 }

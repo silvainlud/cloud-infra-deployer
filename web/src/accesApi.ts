@@ -6,7 +6,7 @@ export interface ProfilAcces { cle: "lecteur" | "operateur"; libelle: string; pe
 export interface DroitAcces { nom: string; description: string }
 export interface VueAcces { groupes: GroupeAcces[]; profils: ProfilAcces[]; catalogue: DroitAcces[]; console_groupes: string | null }
 export interface StackApercu { stack: string; serveurs: string[]; sous_stacks: string[]; services: string[] }
-export interface ApercuAcces { perimetre: string; stacks: StackApercu[]; non_resolus: number }
+export interface ApercuAcces { perimetre: string; stacks: StackApercu[]; non_resolus: number; suggestions: string[] }
 
 const json = (method: string, body?: unknown): RequestInit =>
   ({ method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
