@@ -200,6 +200,40 @@ Provisoires (⚠ pas encore lues par le code) : `KEYCLOAK_DROITS_CLIENT_ID`, `KE
 ⚠ À ce jour, `DEPLOYER_DROITS_MODELE=perimetres` **ferme** les routes Keycloak, clusters, images Docker, applications et crons (non encore classées) :
 ne pas l'activer en production avant la fin de l'inventaire (`DROITS-INVENTAIRE.md`).
 
+## 10 bis. Flux d'authentification spécifique : step-up et ré-authentification
+
+**Réponse courte : oui, à reproduire dans le realm dédié, mais par configuration standard Keycloak. Aucun authenticator personnalisé n'est nécessaire**
+(l'extension Java ne porte que le mapper). Le flux est décrit en détail dans `GUIDE-KEYCLOAK-STEP-UP.md` (arbre des flux, §4.3 ; préparation pas à
+pas, §4.4 ; verrouillage de l'enrôlement, §3 ; tests, §7) : ce guide n'est pas dupliqué ici, seulement ce qu'il faut refaire dans le nouveau realm.
+
+Ce que le deployer exige de Keycloak (code : `rust/adapters/src/oidc.rs`, `rust/web/src/config.rs`) :
+
+| Besoin du deployer | Réglage Keycloak | Variable du deployer |
+|---|---|---|
+| Ré-authentification récente (`prompt=login`, `max_age=0`) avant les actions Keycloak/clusters | standard OIDC, rien à créer ; le flux Browser du client doit vraiment redemander l'identité (IdP fédéré ou mot de passe) | `DEPLOYER_KEYCLOAK_REAUTH_MINUTES` (âge maximal accepté de la connexion) |
+| Step-up : second facteur OTP **ou** WebAuthn à chaque application de plan Keycloak ou redémarrage réel de cluster | flux Browser dédié au client `deployer` : sous-flux conditionnel « Level Of Authentication » 1 (connexion existante) puis sous-flux conditionnel LoA 2 (*Max Age* 0) contenant « Choix du second facteur » (OTP Form + WebAuthn Authenticator en *Alternative*, aucune branche réussissant sans facteur) | `DEPLOYER_STEP_UP_ACR` (défaut `2`), `DEPLOYER_STEP_UP_TTL_SECONDS` (défaut 300) |
+| Requête d'autorisation protégée | **PAR** disponible : le deployer pousse la demande (`claims` avec `acr` essentiel) sur le `pushed_authorization_request_endpoint` de la découverte (HTTPS) | — |
+| Vérification du retour | le jeton d'identité doit porter `acr` = la valeur demandée, même sujet, état/nonce/PKCE neufs | — |
+| Aucun enrôlement libre-service du facteur | actions requises *Configure OTP*, *WebAuthn Register*(-Passwordless), *Recovery Authentication Codes* désactivées ; enrôlement par fenêtre administrateur ; événements activés | — |
+
+Étapes dans le nouveau realm (à faire **après** le client `deployer`, §2, et avant d'ouvrir les actions sensibles) :
+
+1. Authentication → Flows : dupliquer le flux Browser du realm (ou en construire un équivalent) sous un nom à vous, par exemple `deployer-step-up`, puis suivre
+   `GUIDE-KEYCLOAK-STEP-UP.md` §4.4 (étapes 2 à 8) ; conserver à l'identique toute exécution de restriction de clients existante (ici l'exécution
+   `restrict-client-auth-authenticator` de l'ancien realm est **spécifique à celui-ci** : décider si le nouveau realm la reprend, ce qui exige son fournisseur installé).
+2. *Mapping ACR → LoA* : ⚠ non vérifié. Les conditions « Level Of Authentication » portent un niveau (1, 2) ; le client doit faire correspondre la valeur demandée
+   (`DEPLOYER_STEP_UP_ACR`, `2` par défaut) à ce niveau (*Advanced → ACR to LoA Mapping* du client ou du realm). Relever l'`acr` d'un vrai jeton (§9) avant d'aller plus loin.
+3. Clients → `deployer` → *Advanced → Authentication flow overrides → Browser Flow* = `deployer-step-up` (jamais le flux du realm partagé).
+4. Activer PAR : le point d'accès doit apparaître dans `<keycloak>/realms/<realm>/.well-known/openid-configuration` (`pushed_authorization_request_endpoint`) ; ne **pas** le rendre
+   obligatoire pour le client tant que la connexion normale n'a pas été testée sans PAR (la connexion ordinaire du deployer n'utilise pas PAR).
+5. Verrouiller l'enrôlement (`GUIDE-KEYCLOAK-STEP-UP.md` §3), puis enrôler le premier administrateur et le compte de secours par la fenêtre administrateur.
+6. Tests (`GUIDE-KEYCLOAK-STEP-UP.md` §7) : facteur redemandé à chaque action malgré le SSO, aucun facteur = refus sans écran d'enrôlement, `kc_action` refusé, autre identité refusée.
+
+⚠ Limite actuelle du code : en modèle `perimetres`, les routes `/api/step-up*` et les tâches à validation renforcée (`keycloak-application`, `cluster-redemarrage` réel) sont
+**refusées** (`non_classee`) ; l'intention step-up compare encore les **groupes** de la session, qui n'existent plus dans ce modèle. Elles ne seront rouvertes qu'après
+adaptation (comparer l'instantané des droits plutôt que les groupes) et revue : tant que ce n'est pas fait, on ne peut ni appliquer un plan Keycloak ni redémarrer un cluster
+avec le nouveau modèle ; le flux ci-dessus n'est donc à valider qu'en préparation.
+
 ## 11. Checklist de validation avant la bascule
 
 - [ ] Realm `<realm>` créé, hors `master` ; durée des jetons décidée et appliquée.
@@ -210,5 +244,5 @@ ne pas l'activer en production avant la fin de l'inventaire (`DROITS-INVENTAIRE.
 - [ ] Deux comptes d'administration (dont secours) ; correspondance des `sub` validée (`DROITS-BASCULE.md`).
 - [ ] Client `deployer-droits` : `kc-admin-api` en Default, rôles minimaux, secret en Coolify (quand l'adaptateur existe).
 - [ ] Instance de test en `perimetres` : connexion/déconnexion, refus hors périmètre, utilisateur sans groupe = aucun droit, expiration, arrêt de Keycloak = `503 keycloak_indisponible`.
-- [ ] Ré-authentification (`prompt=login`, `acr`) reproduite avant l'ouverture aux actions sensibles.
+- [ ] Flux de step-up (§10 bis) créé, lié au client `deployer`, PAR disponible, `acr` vérifié sur un vrai jeton, enrôlement verrouillé ; routes step-up rouvertes côté code.
 - [ ] Toutes les routes classées (`DROITS-INVENTAIRE.md`) ; sauvegarde et politique de l'historique décidées ; plan de retour arrière lu.

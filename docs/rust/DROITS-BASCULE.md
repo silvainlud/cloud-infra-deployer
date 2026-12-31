@@ -24,6 +24,10 @@ historique) : déployer cette version ne change rien tant que la variable n'est 
 - **Sauvegardes contenant l'historique des exécutions** (spec §10 q.4) : politique de rétention et de retour arrière.
 - Compte d'administration de secours.
 
+## Flux de step-up et de ré-authentification
+
+À reproduire dans le realm dédié par configuration standard (aucun authenticator personnalisé) : voir `DROITS-REALM-GUIDE.md` §10 bis et `GUIDE-KEYCLOAK-STEP-UP.md`. Prérequis de bascule : les routes `/api/step-up*` et les tâches critiques doivent être rouvertes côté code (elles sont refusées en modèle `perimetres`), sinon plus aucun plan Keycloak ni redémarrage réel de cluster n'est possible après la bascule.
+
 ## Séquence
 
 1. **Validation (aucun effet en production)** : realm de test, client de connexion `deployer` (confidentiel, PKCE S256, mapper
