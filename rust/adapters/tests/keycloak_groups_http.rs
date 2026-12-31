@@ -254,3 +254,59 @@ async fn the_chosen_scope_is_written_as_the_perimetre_attribute_including_tous()
         BTreeSet::from(["losc".to_string(), "tous".to_string()])
     );
 }
+
+#[tokio::test]
+async fn an_existing_default_group_only_gains_missing_roles_never_loses_any() {
+    use deployer_application::access_sync::DefaultGroupAdmin;
+    use deployer_domain::access::defaults::default_groups;
+    let kc: S = Default::default();
+    let base = serve(kc.clone()).await;
+    let admin = HttpGroupAdmin::new(RolesConfig {
+        base,
+        realm: "r".into(),
+        target_client_id: "deployer".into(),
+        service_client_id: "svc".into(),
+        service_secret: "s".into(),
+    })
+    .unwrap();
+    let viewer = default_groups()
+        .into_iter()
+        .find(|g| g.key == "viewer")
+        .unwrap();
+    DefaultGroupAdmin::create(&admin, &viewer).await.unwrap();
+    assert_eq!(
+        admin.add_missing_roles(&viewer).await.unwrap(),
+        0,
+        "idempotent"
+    );
+    let id = {
+        let mut k = kc.lock().unwrap();
+        let id = k
+            .groups
+            .iter()
+            .find(|(_, g)| g["name"] == "Deployer | Viewer")
+            .unwrap()
+            .0
+            .clone();
+        // profil d'une ancienne version : un rôle manque ; un rôle ajouté à la main doit rester
+        k.roles.get_mut(&id).unwrap().remove("keycloak.read");
+        k.roles
+            .get_mut(&id)
+            .unwrap()
+            .insert("backups.operate".into());
+        id
+    };
+    assert_eq!(admin.add_missing_roles(&viewer).await.unwrap(), 1);
+    {
+        let k = kc.lock().unwrap();
+        assert!(
+            k.roles[&id].contains("keycloak.read"),
+            "rôle manquant ajouté"
+        );
+        assert!(
+            k.roles[&id].contains("backups.operate"),
+            "rôle manuel conservé"
+        );
+    }
+    assert_eq!(admin.add_missing_roles(&viewer).await.unwrap(), 0);
+}

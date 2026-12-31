@@ -54,6 +54,11 @@ pub trait DefaultGroupAdmin: Send + Sync {
     async fn inventory(&self) -> Result<DefaultInventory, SyncError>;
     /// Crée le groupe (attributs, rôles) ; en cas d'échec partiel, ne laisse pas de groupe à moitié configuré.
     async fn create(&self, group: &DefaultGroup) -> Result<(), SyncError>;
+    /// Montée de version d'un groupe par défaut **existant** (reconnu par `deployer_default`) : ajoute les rôles du profil qui lui
+    /// manquent, **sans jamais en retirer** ni toucher aux membres, aux attributs ou au nom. Renvoie le nombre de rôles ajoutés.
+    async fn add_missing_roles(&self, _group: &DefaultGroup) -> Result<usize, SyncError> {
+        Ok(0)
+    }
 }
 
 /// Coordination entre instances : `None` si une autre synchronisation est en cours.
@@ -236,6 +241,14 @@ impl RoleSync {
         };
         for g in default_groups() {
             if inv.keys.contains(g.key) {
+                match admin.add_missing_roles(&g).await {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        tracing::info!(groupe = %g.name, ajoutes = n, "droits : rôles ajoutés au groupe par défaut (jamais retirés)");
+                        applied += n;
+                    }
+                    Err(e) => return fail(e.0, applied),
+                }
                 continue;
             }
             if inv.names.contains(&g.name) {
@@ -619,6 +632,8 @@ mod tests {
         created: Mutex<Vec<String>>,
         fail_create: Mutex<bool>,
         incomplete: Mutex<bool>,
+        /// Rôles manquants à ajouter (une fois) aux groupes existants.
+        missing: Mutex<usize>,
     }
 
     #[async_trait]
@@ -643,6 +658,9 @@ mod tests {
                 .unwrap()
                 .push((group.name.clone(), Some(group.key.into()), vec![]));
             Ok(())
+        }
+        async fn add_missing_roles(&self, _group: &DefaultGroup) -> Result<usize, SyncError> {
+            Ok(std::mem::take(&mut *self.missing.lock().unwrap()))
         }
     }
 
@@ -696,6 +714,35 @@ mod tests {
             groups[0].2,
             ["alice"],
             "membres intacts, groupe non modifié"
+        );
+    }
+
+    #[tokio::test]
+    async fn existing_default_groups_are_upgraded_by_adding_roles_only() {
+        let f = Fake::conforming();
+        let g = Arc::new(FakeGroups::default());
+        for (n, k) in [
+            ("Deployer | Viewer", "viewer"),
+            ("Deployer | Operator", "operator"),
+            ("Deployer | Administrator", "administrator"),
+        ] {
+            g.groups
+                .lock()
+                .unwrap()
+                .push((n.into(), Some(k.into()), vec!["alice".into()]));
+        }
+        *g.missing.lock().unwrap() = 2;
+        let s = sync_with_groups(&f, &g);
+        assert_eq!(s.run().await, SyncState::Synchronized { changes: 2 });
+        assert!(g.created.lock().unwrap().is_empty(), "aucun groupe recréé");
+        assert_eq!(
+            s.run().await,
+            SyncState::Synchronized { changes: 0 },
+            "idempotent"
+        );
+        assert!(
+            g.groups.lock().unwrap().iter().all(|x| x.2 == ["alice"]),
+            "membres intacts"
         );
     }
 

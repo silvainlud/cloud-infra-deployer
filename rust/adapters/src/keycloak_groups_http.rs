@@ -292,7 +292,7 @@ fn sync_err(e: AdminError) -> SyncError {
     SyncError(e.0)
 }
 
-/// Groupes par défaut : reconnus par l'attribut `deployer_default` (jamais par le nom), créés une seule fois, jamais modifiés.
+/// Groupes par défaut : reconnus par l'attribut `deployer_default` (jamais par le nom), créés une seule fois ; un groupe existant ne reçoit que les rôles manquants de son profil (jamais de retrait, de renommage ni de modification des membres).
 #[async_trait]
 impl DefaultGroupAdmin for HttpGroupAdmin {
     async fn inventory(&self) -> Result<DefaultInventory, SyncError> {
@@ -349,5 +349,41 @@ impl DefaultGroupAdmin for HttpGroupAdmin {
             return Err(sync_err(e));
         }
         Ok(())
+    }
+
+    async fn add_missing_roles(&self, group: &DefaultGroup) -> Result<usize, SyncError> {
+        let (token, client) = self.session().await.map_err(sync_err)?;
+        let mut u = self.u(&["groups"]).map_err(sync_err)?;
+        u.query_pairs_mut()
+            .append_pair("briefRepresentation", "false")
+            .append_pair("first", "0")
+            .append_pair("max", &(MAX_GROUPS + 1).to_string());
+        let groups: Vec<GroupJson> = self.get(&token, u, "groupes").await.map_err(sync_err)?;
+        let Some(found) = groups.iter().find(|g| {
+            g.attributes
+                .get(ATTR_DEFAULT)
+                .is_some_and(|v| v.as_slice() == [group.key])
+        }) else {
+            return Ok(0);
+        };
+        let have = self
+            .group_perms(&token, &client, &found.id)
+            .await
+            .map_err(sync_err)?;
+        let add: BTreeSet<Permission> = group.permissions.difference(&have).copied().collect();
+        if add.is_empty() {
+            return Ok(0);
+        }
+        let body = self
+            .role_reps(&token, &client, &add)
+            .await
+            .map_err(sync_err)?;
+        let u = self
+            .u(&["groups", &found.id, "role-mappings", "clients", &client])
+            .map_err(sync_err)?;
+        self.send(self.http.post(u).json(&body), &token, "ajout de rôles")
+            .await
+            .map_err(sync_err)?;
+        Ok(add.len())
     }
 }
