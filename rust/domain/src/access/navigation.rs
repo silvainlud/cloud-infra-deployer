@@ -80,6 +80,19 @@ pub fn menu(effective: &BTreeSet<Permission>) -> Vec<(&'static str, bool)> {
     out
 }
 
+/// Rôle d'affichage dérivé des droits effectifs (modèle périmétré) : `operator` si au moins une action est permise, `viewer` si une
+/// entrée de menu est visible, sinon `None`. Aide visuelle pour l'interface ; jamais une autorisation.
+pub fn derived_role(effective: &BTreeSet<Permission>) -> Option<&'static str> {
+    let m = menu(effective);
+    if m.iter().any(|(_, agir)| *agir) {
+        Some("operator")
+    } else if m.is_empty() {
+        None
+    } else {
+        Some("viewer")
+    }
+}
+
 /// Ancien modèle (rôle unique) : le lecteur voit tout sauf les accès, l'opérateur agit partout, sans rôle rien.
 pub fn legacy_permissions(role: Option<&str>) -> BTreeSet<Permission> {
     match role {

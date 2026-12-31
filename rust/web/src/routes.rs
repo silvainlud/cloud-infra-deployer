@@ -713,14 +713,25 @@ async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
                 Some(deployer_domain::Role::Viewer) => Some("viewer"),
                 None => None,
             };
+            let perimetres = effective.is_some();
             let perms = effective
                 .unwrap_or_else(|| deployer_domain::access::navigation::legacy_permissions(role));
+            // Modèle périmétré : la session n'a pas de rôle historique ; l'interface (boutons d'action, pastille) en lit un dérivé des droits
+            // effectifs : `operator` dès qu'une action est permise quelque part, `viewer` pour une consultation seule. Aide visuelle : le
+            // serveur décide de chaque requête.
+            let role_json = if perimetres {
+                deployer_domain::access::navigation::derived_role(&perms)
+                    .map(|r| json!(r))
+                    .unwrap_or(serde_json::Value::Null)
+            } else {
+                json!(s.role)
+            };
             let menu: serde_json::Map<String, serde_json::Value> =
                 deployer_domain::access::navigation::menu(&perms)
                     .into_iter()
                     .map(|(id, agir)| (id.to_string(), json!({"agir": agir})))
                     .collect();
-            Json(json!({"identity": s.identity, "role": s.role, "acces": acces, "menu": menu, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response()
+            Json(json!({"identity": s.identity, "role": role_json, "acces": acces, "menu": menu, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response()
         }
         None => ApiError(
             StatusCode::UNAUTHORIZED,

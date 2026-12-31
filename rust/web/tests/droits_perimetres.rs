@@ -1132,3 +1132,57 @@ async fn my_rights_diagnostic_lists_only_my_scope_and_the_missing_permission() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// Les trois groupes par défaut, tels que le mapper Java les émet (`perimetre: "tous"`, `universel: true`, rôles triés) : le menu de
+/// `/api/me` et le diagnostic doivent correspondre aux droits du profil, et chaque entrée visible doit ouvrir sa route côté serveur.
+#[tokio::test]
+async fn default_groups_as_emitted_by_the_mapper_give_the_expected_menu_and_routes() {
+    use deployer_domain::access::defaults::default_groups;
+    let e = env();
+    for g in default_groups() {
+        let mut roles: Vec<&str> = g.permissions.iter().map(|p| p.as_str()).collect();
+        roles.sort();
+        let claim = serde_json::json!([{"id": g.key, "groupe": g.name, "perimetre": "tous", "universel": true, "roles": roles}]);
+        let sid = login(&e, claim, 30);
+        let (st, me) = get(&e, "/api/me", Some(&sid)).await;
+        assert_eq!(st, StatusCode::OK, "{}", g.key);
+        let expected = deployer_domain::access::navigation::menu(&g.permissions);
+        for (id, agir) in &expected {
+            assert_eq!(
+                me["menu"][*id]["agir"],
+                serde_json::json!(agir),
+                "{} : {id} : {me}",
+                g.key
+            );
+        }
+        let role = match g.key {
+            "viewer" => "viewer",
+            _ => "operator",
+        };
+        assert_eq!(me["role"], role, "{} : rôle d'affichage {me}", g.key);
+        let got = me["menu"].as_object().unwrap().len();
+        assert_eq!(got, expected.len(), "{} : {me}", g.key);
+        assert!(me["acces"]["globaux"].as_array().is_some(), "{me}");
+        // cohérence menu / serveur : entrée visible ⇒ la route de lecture répond autre chose que 403 ; entrée masquée ⇒ 403
+        let routes = [
+            ("pipelines", "/api/pipelines"),
+            ("traefik", "/api/traefik"),
+            ("confirmations", "/api/confirmations"),
+            ("diagramme", "/api/diagram"),
+            ("keycloak", "/api/keycloak"),
+            ("clusters", "/api/clusters"),
+            ("images-docker", "/api/docker-images"),
+            ("executions", "/api/tasks"),
+        ];
+        for (id, path) in routes {
+            let (st, _) = get(&e, path, Some(&sid)).await;
+            let visible = !me["menu"][id].is_null();
+            assert_eq!(
+                st != StatusCode::FORBIDDEN,
+                visible,
+                "{} : {id} {path} → {st}",
+                g.key
+            );
+        }
+    }
+}
