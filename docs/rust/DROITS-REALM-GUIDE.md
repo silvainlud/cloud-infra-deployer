@@ -18,9 +18,8 @@ Convention : `<realm>` = le nom du nouveau realm (à choisir ; ce guide ne le pr
 | Groupe de droits globaux (attribut `deployer_global`) | **toujours à la main** (non délégué à l'interface, décision de sécurité) |
 | Provider Java sur chaque nœud Keycloak | **à la main** (§8) |
 
-⚠ État du code : la synchronisation au démarrage et l'adaptateur d'administration Keycloak ne sont **pas encore branchés**
-(`access_sync` est testé sur doublure seulement). Tant qu'ils ne le sont pas, les rôles du client n'existent pas : voir §5 pour la
-solution d'attente.
+État du code : la synchronisation est branchée au démarrage en modèle `perimetres` **si** `KEYCLOAK_DROITS_SECRET` est défini (§3) ; elle est testée sur un
+faux Keycloak, jamais sur un vrai. Verrou local au processus : une seule instance du deployer est supportée. Sans secret, les rôles ne sont pas créés : voir §5.
 
 ## 1. Créer le realm
 
@@ -62,8 +61,9 @@ solution d'attente.
 
 ## 3. Client de service pour l'administration des groupes
 
-**Pas encore consommé par le code** : l'adaptateur HTTP d'administration Keycloak n'existe pas. Ce client est à créer pour préparer la phase 5 ;
-le nom du client et les variables ci-dessous sont **provisoires**, à confirmer à l'écriture de l'adaptateur.
+Consommé aujourd'hui par la **synchronisation du catalogue de rôles** au démarrage (`rust/adapters/src/keycloak_roles_http.rs`, `rust/web/src/access_boot.rs`,
+testée sur un faux Keycloak seulement). La gestion des groupes et des membres (page de gestion des accès) n'est pas encore écrite : les rôles `manage-users`
+ci-dessous ne servent qu'à elle et peuvent être omis tant qu'elle n'existe pas. Le nom `deployer-droits` est le défaut (`KEYCLOAK_DROITS_CLIENT_ID`).
 
 *Clients → Create client* : *Client ID* **`deployer-droits`** (provisoire) ; *Client authentication* On ; *Service accounts roles* On ; tous les flux
 (standard, implicit, direct access, device) **Off** ; aucune redirect URI. Pas de lien avec `deployer-acces` (qui sert à lire les clients dans les realms existants :
@@ -86,8 +86,9 @@ le nom du client et les variables ci-dessous sont **provisoires**, à confirmer 
   permet de se donner tous les droits ; le secret va directement dans Coolify, jamais dans le dépôt. ⚠ Un jeton de service valide 60 s, sans jeton de renouvellement
   (*Advanced* → durée du jeton d'accès 60 s).
 - Le **mapper `deployer_acces` ne va pas sur ce client** : il sert à la connexion des personnes (§2). Ce client n'a besoin d'aucun mapper.
-- Variables Coolify prévues (⚠ noms provisoires, non lus aujourd'hui) : `KEYCLOAK_DROITS_CLIENT_ID=deployer-droits`, `KEYCLOAK_DROITS_SECRET=…`,
-  adresse via `KEYCLOAK_BASE_URL` et realm = celui de `OIDC_ISSUER`.
+- Variables Coolify (lues au démarrage en modèle `perimetres`) : `KEYCLOAK_DROITS_SECRET` (obligatoire pour activer la synchronisation ; sans lui le deployer démarre
+  et journalise « catalogue non synchronisé »), `KEYCLOAK_DROITS_CLIENT_ID` (défaut `deployer-droits`). L'adresse de Keycloak et le realm sont déduits de `OIDC_ISSUER`
+  (`<adresse>/realms/<realm>`), le client dont les rôles sont synchronisés est `OIDC_CLIENT_ID`. Pour la seule synchronisation, `view-clients` + `manage-clients` suffisent (⚠ non vérifié).
 
 ## 4. Rôles du client `deployer`
 
@@ -195,7 +196,7 @@ Existantes (lues par `rust/web/src/config.rs`) :
 | `DEPLOYER_VIEWER_GROUPS`, `DEPLOYER_OPERATOR_GROUPS`, `DEPLOYER_KEYCLOAK_*_GROUPS` | modèle historique uniquement ; sans effet en `perimetres` |
 | `DEPLOYER_KEYCLOAK_MODE`, `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_*` | accès du deployer aux realms existants (`KEYCLOAK-ACCES.md`), inchangés |
 
-Provisoires (⚠ pas encore lues par le code) : `KEYCLOAK_DROITS_CLIENT_ID`, `KEYCLOAK_DROITS_SECRET` (§3).
+Synchronisation des rôles : `KEYCLOAK_DROITS_SECRET`, `KEYCLOAK_DROITS_CLIENT_ID` (§3).
 
 ⚠ À ce jour, `DEPLOYER_DROITS_MODELE=perimetres` **ferme** les routes Keycloak, clusters, images Docker, applications et crons (non encore classées) :
 ne pas l'activer en production avant la fin de l'inventaire (`DROITS-INVENTAIRE.md`).

@@ -1,6 +1,7 @@
 //! Adaptateur entrant HTTP : API JSON, session OIDC, fichiers statiques du front.
 
 pub mod access;
+pub mod access_boot;
 pub mod auth;
 pub mod backups_ui;
 pub mod cli;

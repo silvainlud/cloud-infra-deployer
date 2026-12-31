@@ -561,6 +561,9 @@ async fn serve() {
             })
         }
     };
+    if deployer_web::access::access_model(&process_env).is_ok_and(|m| m == deployer_web::AccessModel::Perimetres) {
+        deployer_web::access_boot::start(&process_env);
+    }
     let mut state = AppState {
         runs,
         queries,
