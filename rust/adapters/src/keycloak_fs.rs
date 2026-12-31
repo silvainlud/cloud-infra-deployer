@@ -261,10 +261,35 @@ mod depot_reel {
                 s.contenu.clients.len()
             );
         }
+        // Aucun nombre en dur : chaque `keycloak.yaml` de stack présent dans le dépôt (hors `config/`, dossiers cachés, node_modules) doit
+        // avoir été chargé, ni plus ni moins.
+        let mut attendus = vec![];
+        let mut pile = vec![racine.join("src")];
+        while let Some(d) = pile.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                let nom = e.file_name().to_string_lossy().to_string();
+                if p.is_dir() {
+                    if !nom.starts_with('.') && !matches!(nom.as_str(), "node_modules" | "config") {
+                        pile.push(p);
+                    }
+                } else if nom == "keycloak.yaml" {
+                    attendus.push(
+                        p.strip_prefix(&racine)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+        attendus.sort();
+        let mut charges: Vec<String> = cfg.stacks.iter().map(|s| s.fichier.clone()).collect();
+        charges.sort();
+        assert!(!charges.is_empty(), "aucun keycloak.yaml de stack chargé");
         assert_eq!(
-            cfg.stacks.len(),
-            16,
-            "16 keycloak.yaml de stack attendus dans le dépôt"
+            charges, attendus,
+            "chargés et présents dans le dépôt diffèrent"
         );
     }
 }
