@@ -668,13 +668,17 @@ async fn logout(State(st): State<Shared>, headers: HeaderMap) -> Result<Response
 
 async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
     // Droits par périmètre : relus (et renouvelés) ici aussi ; Keycloak indisponible donne l'erreur explicite, pas une liste vide.
+    let mut effective = None;
     let acces = if st.sessions.model() == crate::auth::AccessModel::Perimetres {
         match <crate::access::Access as FromRequestParts<Shared>>::from_request_parts(
             &mut parts, &st,
         )
         .await
         {
-            Ok(a) => Some(a.summary()),
+            Ok(a) => {
+                effective = Some(a.effective_permissions());
+                Some(a.summary())
+            }
             Err(e) => return e.into_response(),
         }
     } else {
@@ -688,7 +692,21 @@ async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
         COOKIE,
     );
     match id.and_then(|i| st.sessions.get(&i)) {
-        Some(s) => Json(json!({"identity": s.identity, "role": s.role, "acces": acces, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response(),
+        Some(s) => {
+            let role = match s.role {
+                Some(deployer_domain::Role::Operator) => Some("operator"),
+                Some(deployer_domain::Role::Viewer) => Some("viewer"),
+                None => None,
+            };
+            let perms = effective
+                .unwrap_or_else(|| deployer_domain::access::navigation::legacy_permissions(role));
+            let menu: serde_json::Map<String, serde_json::Value> =
+                deployer_domain::access::navigation::menu(&perms)
+                    .into_iter()
+                    .map(|(id, agir)| (id.to_string(), json!({"agir": agir})))
+                    .collect();
+            Json(json!({"identity": s.identity, "role": s.role, "acces": acces, "menu": menu, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response()
+        }
         None => ApiError(
             StatusCode::UNAUTHORIZED,
             "non_authentifie",

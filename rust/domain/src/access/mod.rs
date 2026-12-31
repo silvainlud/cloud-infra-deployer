@@ -9,6 +9,7 @@ pub mod defaults;
 pub mod delegation;
 pub mod diagram;
 pub mod grants;
+pub mod navigation;
 pub mod permission;
 pub mod resolve;
 pub mod scope;

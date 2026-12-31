@@ -193,6 +193,17 @@ impl Access {
         }
     }
 
+    /// Permissions effectives toutes portées confondues (au moins un périmètre, ou globale) : alimente le menu, jamais une autorisation.
+    pub(crate) fn effective_permissions(&self) -> std::collections::BTreeSet<Permission> {
+        Permission::ALL
+            .into_iter()
+            .filter(|p| match p.reach() {
+                Reach::Global => self.has_global(*p),
+                Reach::Scoped => self.grants.scopes().any(|sc| self.has_in_scope(sc, *p)),
+            })
+            .collect()
+    }
+
     /// Résumé des droits pour l'interface (menus, boutons) : une aide visuelle, jamais une autorisation.
     pub(crate) fn summary(&self) -> serde_json::Value {
         if self.model == AccessModel::Historique {

@@ -36,6 +36,15 @@ const GROUPES: { id: string; label: string; icon: typeof Rocket; children: Entre
 /** Gestion des accès : visible seulement avec le droit global `access.manage` (aide visuelle ; le serveur décide). */
 const GROUPE_ACCES = { id: "administration", label: "Administration", icon: ShieldCheck, children: [{ to: "/acces", label: "Accès", icon: ShieldCheck }] } satisfies (typeof GROUPES)[number];
 
+/** Entrées affichées d'après `me.menu` (calculé par le serveur à partir des droits effectifs) ; une section vide disparaît. Aide visuelle : le serveur décide. */
+export function groupesVisibles(menu: Me["menu"]): typeof GROUPES {
+  if (!menu) return GROUPES;
+  const tous = [...GROUPES, GROUPE_ACCES];
+  return tous
+    .map((g) => ({ ...g, children: g.children.filter((c) => menu[c.to.replace(/^\//, "")] !== undefined) }))
+    .filter((g) => g.children.length > 0);
+}
+
 const THEMES: { id: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { id: "light", label: "Clair", icon: Sun },
   { id: "dark", label: "Sombre", icon: Moon },
@@ -240,7 +249,7 @@ export function Sidebar({ me, depot, drawer, onClose }: { me: Me; depot: ReturnT
       <nav className={`flex-1 py-3 space-y-1 ${collapsed ? "px-2 overflow-visible" : "px-3 overflow-y-auto"}`} aria-label="Principal" onKeyDown={clavierNav}>
         <NavItem {...ACCUEIL} collapsed={collapsed} onNavigate={nav} />
         <NavItem {...DOCUMENTATION} collapsed={collapsed} onNavigate={nav} />
-        {(me.acces?.globaux?.includes("access.manage") ? [...GROUPES, GROUPE_ACCES] : GROUPES).map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
+        {groupesVisibles(me.menu).map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
       </nav>
       <div className={`shrink-0 border-t border-base-300 py-2 space-y-1 ${collapsed ? "px-2" : "px-3"}`}>
         <NavItem to="/diagnostic" label="Diagnostic" icon={Wrench} collapsed={collapsed} onNavigate={nav} />

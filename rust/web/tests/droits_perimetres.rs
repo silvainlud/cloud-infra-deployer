@@ -302,6 +302,7 @@ async fn no_session_expired_or_empty_rights_are_refused() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(me["acces"]["modele"], "perimetres");
     assert!(me["acces"]["globaux"].as_array().unwrap().is_empty());
+    assert!(me["menu"].as_object().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -362,6 +363,30 @@ async fn me_reports_scopes_without_cross_product() {
         .collect();
     assert!(losc.contains(&"applications.operate") && losc.contains(&"applications.read"));
     assert_eq!(autre, vec!["applications.read"]);
+    // menu : seulement ce qui est ouvert par au moins un périmètre ; l'action suit le droit d'exploitation
+    assert_eq!(
+        me["menu"],
+        serde_json::json!({"applications": {"agir": true}})
+    );
+}
+
+#[tokio::test]
+async fn menu_follows_effective_permissions_and_hides_access_without_the_global_right() {
+    let e = env();
+    let global = |roles: &[&str]| serde_json::json!({"id": "g", "groupe": "G", "perimetre": null, "roles": roles});
+    let sid = login(
+        &e,
+        serde_json::json!([
+            grp("a", "losc".into(), &["backups.read"]),
+            global(&["access.manage", "admin.traefik"])
+        ]),
+        5,
+    );
+    let (_, me) = get(&e, "/api/me", Some(&sid)).await;
+    assert_eq!(
+        me["menu"],
+        serde_json::json!({"sauvegardes": {"agir": false}, "traefik": {"agir": true}, "acces": {"agir": true}})
+    );
 }
 
 async fn post_task(e: &Env, sid: &str, pipeline: &str) -> (StatusCode, serde_json::Value) {
