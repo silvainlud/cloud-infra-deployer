@@ -153,6 +153,7 @@ mvn package                               # target/deployer-keycloak-extension.j
 ```
 
 - Redémarrer les nœuds **un par un** (cluster) ; vérifier *Server info → Providers → `protocol-mapper`* : `deployer-access-mapper` doit être listé.
+- Mapper introuvable : la liste des vérifications (redéploiement, jar visible dans le conteneur, logs de démarrage, bon écran *Add mapper → By configuration*) est dans `keycloak-extension/README.md`, « Le mapper n'apparaît pas ». Le jar a été contrôlé (service déclaré, classe chargée par `ServiceLoader`).
 - Un nœud sans le provider ferait échouer l'émission du jeton pour les sessions qu'il traite : installer partout **avant** d'ajouter le mapper au client.
 - ⚠ **Non vérifié** : la compilation contre 26.8.2 (seule 26.5.2 était disponible hors ligne), et tout comportement à l'exécution. Voir la liste de validation du README.
 

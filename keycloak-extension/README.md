@@ -46,6 +46,26 @@ mvn test               # tests de AccessClaimBuilder (JUnit 5)
 4. Garder le jar à la même version sur tous les nœuds (cluster `keycloak`, serveurs `data2` et `project`) ; le rejouer à chaque
    montée de version de Keycloak (l'API des mappers peut changer : recompiler contre la nouvelle version).
 
+### Le mapper n'apparaît pas : vérifications
+
+Contrôlé sur le jar produit (`target/deployer-keycloak-extension.jar`) : les classes `DeployerAccessMapper` et `AccessClaimBuilder` y sont, le
+fichier `META-INF/services/org.keycloak.protocol.ProtocolMapper` contient `eu.silvain.deployer.keycloak.DeployerAccessMapper`, et un
+`ServiceLoader<ProtocolMapper>` charge le mapper (id `deployer-access-mapper`, type affiché « Deployer – droits par périmètre », catégorie
+« Token mapper », protocole `openid-connect`). Le jar est donc valide ; si le mapper manque, la cause est côté déploiement :
+
+1. **Le conteneur a-t-il été redéployé ?** Un montage `:ro` de `commun/keycloak/provider` n'est lu qu'au démarrage ; il faut un redéploiement Coolify
+   (pas seulement un redémarrage d'une ancienne image) après que le jar est arrivé dans l'hôte (dépôt à jour, *Preserve Repository*).
+2. **Le jar est-il visible dans le conteneur ?** `docker exec <keycloak> ls -l /opt/keycloak/providers/ | grep deployer` ;
+   puis `docker exec <keycloak> unzip -l /opt/keycloak/providers/deployer-keycloak-extension.jar | grep -E "services|DeployerAccessMapper"`
+   (les autres jars du même dossier, thèmes inclus, servent de témoin : s'ils manquent aussi, le montage est faux).
+3. **Logs de démarrage** (le `kc.sh build` est lancé à chaque démarrage par le compose) : chercher
+   `Updating the configuration and installing your custom providers, if any`, puis `Quarkus augmentation completed`. Une erreur
+   `ClassNotFoundException`, `NoSuchMethodError` ou `UnsupportedClassVersionError` mentionnant `eu.silvain.deployer` indique une incompatibilité (Java ou version).
+4. **Console** : *Server info → Providers → `protocol-mapper`* doit lister `deployer-access-mapper` ; sinon le provider n'est pas chargé (cause 1 à 3).
+5. **Bon endroit pour l'ajouter** : realm dédié → Clients → `deployer` → Client scopes → `deployer-dedicated` → *Add mapper → By configuration*
+   (pas *From predefined mappers*) → « Deployer – droits par périmètre ». Un mapper SAML ou un client SAML ne le propose pas.
+6. **Tous les nœuds** : le jar doit être dans `data2` **et** `project` ; sinon un nœud ne sait pas émettre le jeton.
+
 ## Configuration dans le realm dédié au deployer
 
 1. Client OIDC de connexion (`deployer`) → *Client scopes* → scope dédié → *Add mapper → By configuration →
