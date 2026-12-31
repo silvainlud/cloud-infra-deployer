@@ -636,10 +636,13 @@ mod tests {
         assert!(s.state().is_ok());
     }
 
+    /// Nom, clé `deployer_default` et membres d'un groupe de la doublure.
+    type FakeGroup = (String, Option<String>, Vec<String>);
+
     /// Doublure des groupes : nom, clé `deployer_default` et membres de chaque groupe de premier niveau.
     #[derive(Default)]
     struct FakeGroups {
-        groups: Mutex<Vec<(String, Option<String>, Vec<String>)>>,
+        groups: Mutex<Vec<FakeGroup>>,
         created: Mutex<Vec<String>>,
         fail_create: Mutex<bool>,
         incomplete: Mutex<bool>,

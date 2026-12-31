@@ -207,8 +207,7 @@ mod tests {
     fn every_entry_permission_is_in_the_catalogue() {
         for (_, see, act) in ENTRIES {
             assert!(
-                Permission::ALL.contains(&see)
-                    && act.map_or(true, |a| Permission::ALL.contains(&a))
+                Permission::ALL.contains(&see) && act.is_none_or(|a| Permission::ALL.contains(&a))
             );
         }
     }

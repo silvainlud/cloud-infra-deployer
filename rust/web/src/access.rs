@@ -278,7 +278,7 @@ impl Access {
                     "droit_lecture": see.as_str(),
                     "droit_action": act.map(Permission::as_str),
                     "droit_manquant": manque(*see),
-                    "droit_action_manquant": act.map(|a| manque(a)),
+                    "droit_action_manquant": act.map(manque),
                     "etendue": etendue,
                 })
             })
@@ -748,6 +748,26 @@ async fn renew(
     }
 }
 
+/// Impact d'un alias de `ressources.yaml` : équipe Coolify du serveur + uuid, rattachés à une stack par les `.coolify.yaml`.
+/// Alias inconnu, serveur sans équipe, liaison absente ou en conflit : non résolu (aucune action).
+pub(crate) async fn alias_impact(st: &Shared, alias: &str) -> Result<Impact, ApiError> {
+    let Some(service) = st.operations.deployments.as_ref() else {
+        return Ok(Impact::Unresolved);
+    };
+    let cfg = service.config();
+    let Some(res) = cfg.resources.get(alias) else {
+        return Ok(Impact::Unresolved);
+    };
+    let catalog = st.queries.catalog().await?;
+    match deployer_domain::access::Resolver::new(&catalog).coolify(&res.server, &res.uuid) {
+        Ok(stack) => Ok(Impact::of([stack])),
+        Err(f) => {
+            tracing::warn!(reference = %f.reference, motif = %f.reason, alias, "droits : alias de ressource non résolu");
+            Ok(Impact::Unresolved)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,25 +854,5 @@ mod tests {
             .check_global(Permission::AccessManage, now)
             .is_allowed());
         assert!(!d.grants.is_fresh(now + Duration::hours(9)));
-    }
-}
-
-/// Impact d'un alias de `ressources.yaml` : équipe Coolify du serveur + uuid, rattachés à une stack par les `.coolify.yaml`.
-/// Alias inconnu, serveur sans équipe, liaison absente ou en conflit : non résolu (aucune action).
-pub(crate) async fn alias_impact(st: &Shared, alias: &str) -> Result<Impact, ApiError> {
-    let Some(service) = st.operations.deployments.as_ref() else {
-        return Ok(Impact::Unresolved);
-    };
-    let cfg = service.config();
-    let Some(res) = cfg.resources.get(alias) else {
-        return Ok(Impact::Unresolved);
-    };
-    let catalog = st.queries.catalog().await?;
-    match deployer_domain::access::Resolver::new(&catalog).coolify(&res.server, &res.uuid) {
-        Ok(stack) => Ok(Impact::of([stack])),
-        Err(f) => {
-            tracing::warn!(reference = %f.reference, motif = %f.reason, alias, "droits : alias de ressource non résolu");
-            Ok(Impact::Unresolved)
-        }
     }
 }

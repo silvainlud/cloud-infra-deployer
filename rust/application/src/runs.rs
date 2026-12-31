@@ -382,6 +382,7 @@ impl RunService {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn dispatch(
         self: &Arc<Self>,
         pipeline_id: &str,

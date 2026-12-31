@@ -88,9 +88,10 @@ fn env_with_admin(admin: Option<Arc<deployer_application::access_admin::AccessAd
         version: "test".into(),
         web_dist: "/nonexistent".into(),
         operations: {
-            let mut o = deployer_web::routes::OperationViews::default();
-            o.access_admin = admin;
-            o
+            deployer_web::routes::OperationViews {
+                access_admin: admin,
+                ..Default::default()
+            }
         },
     };
     Env {

@@ -28,11 +28,13 @@ pub struct ScopePreview {
     pub suggestions: Vec<String>,
 }
 
+/// Serveurs, sous-stacks et services d'une stack principale.
+type StackParts = (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>);
+
 /// Stacks couvertes par `scope` ; vide si le périmètre ne correspond à aucune stack connue (faute de frappe, stack supprimée).
 pub fn preview(catalog: &Catalog, scope: &Scope) -> ScopePreview {
     let r = Resolver::new(catalog);
-    let mut by: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>, BTreeSet<String>)> =
-        BTreeMap::new();
+    let mut by: BTreeMap<String, StackParts> = BTreeMap::new();
     let mut non_resolus = 0;
     for (path, node) in &catalog.nodes {
         match r.stack_node(path) {
