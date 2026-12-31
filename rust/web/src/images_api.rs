@@ -12,7 +12,10 @@
 //! * `DEPLOYER_GHCR_TOKEN` : jeton de lecture de ghcr.io (droit `read:packages`) ; sans lui, les images ghcr.io sont exclues ;
 //! * `DEPLOYER_TRIVY_WORKER_URL`, `DEPLOYER_TRIVY_WORKER_TOKEN`, `DEPLOYER_TRIVY_WORKER_ALLOW_HTTP` : worker Trivy.
 
-use crate::routes::{require_header, ApiError, Authed, Shared};
+use crate::access::{visible_paths, Access};
+use crate::routes::{require_header, ApiError, Shared};
+use deployer_domain::access::{Impact, Permission};
+use std::collections::BTreeSet;
 use async_trait::async_trait;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -264,15 +267,29 @@ fn service(st: &Shared) -> Result<Arc<ImagesService>, ApiError> {
     })
 }
 
+/// Chemins de stacks visibles pour la lecture des images (`None` : modèle historique, aucun filtrage). Une utilisation d'image
+/// est rattachée à son dossier de stack (`entry.stack`) ; hors périmètre ou non résolue : invisible.
+async fn visible_stacks(st: &Shared, a: &Access) -> Result<Option<BTreeSet<String>>, ApiError> {
+    a.require_feature(Permission::DockerImagesRead, Action::View)?;
+    visible_paths(st, a, Permission::DockerImagesRead).await
+}
+
+/// Stack d'une utilisation d'image (`stack/service`) : tout ce qui précède le dernier `/`.
+fn stack_of(id: &str) -> &str {
+    id.rsplit_once('/').map_or(id, |(stack, _)| stack)
+}
+
 /// Inventaire instantané : aucun appel réseau, uniquement le dépôt et le cache. L'interface le relit tant qu'un traitement est en cours.
 async fn inventory(
     State(st): State<Shared>,
-    _a: Authed,
+    a: Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    Ok(Json(json!(service(&st)?
-        .view()
-        .await
-        .map_err(ApiError::from)?)))
+    let visible = visible_stacks(&st, &a).await?;
+    let mut view = service(&st)?.view().await.map_err(ApiError::from)?;
+    if let Some(v) = &visible {
+        view.images.retain(|e| v.contains(&e.stack));
+    }
+    Ok(Json(json!(view)))
 }
 
 #[derive(Deserialize)]
@@ -282,9 +299,14 @@ struct EntryQuery {
 
 async fn entry(
     State(st): State<Shared>,
-    _a: Authed,
+    a: Access,
     Query(query): Query<EntryQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    if let Some(v) = visible_stacks(&st, &a).await? {
+        if !v.contains(stack_of(&query.id)) {
+            return Err(ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into()));
+        }
+    }
     let service = service(&st)?;
     let view = service.view().await.map_err(ApiError::from)?;
     let detail = service.detail(&query.id).await.map_err(ApiError::from)?;
@@ -301,20 +323,53 @@ async fn entry(
 
 async fn wizard_entries(
     State(st): State<Shared>,
-    _a: Authed,
+    a: Access,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let visible = visible_stacks(&st, &a).await?;
     let service = service(&st)?;
-    let entries = service.wizard_entries().await.map_err(ApiError::from)?;
+    let mut entries = service.wizard_entries().await.map_err(ApiError::from)?;
+    if let Some(v) = &visible {
+        entries.retain(|e| v.contains(stack_of(&e.id)));
+    }
     Ok(Json(json!({ "entries": entries })))
 }
 
-fn require_operator(s: &crate::auth::Session) -> Result<String, ApiError> {
-    if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "role_insuffisant",
-            "le rôle opérateur (admin) est requis pour proposer une pull request".into(),
-        ));
+/// Droit d'opérer sur **chaque** stack touchée par la demande (modèle périmétré), ou rôle opérateur (historique).
+/// Une sélection hors du périmètre en lecture donne 404 ; en lecture sans droit d'action, 403 ; stack non résolue : 404.
+async fn require_operator(
+    st: &Shared,
+    a: &Access,
+    request: &WizardRequest,
+) -> Result<String, ApiError> {
+    let s = &a.session;
+    if a.model() == crate::auth::AccessModel::Historique {
+        if !s.role.is_some_and(|r| r.allows(Action::ProposeChanges)) {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                "role_insuffisant",
+                "le rôle opérateur (admin) est requis pour proposer une pull request".into(),
+            ));
+        }
+    } else {
+        a.require_feature(Permission::DockerImagesOperate, Action::ProposeChanges)?;
+        let catalog = st.queries.catalog().await?;
+        let resolver = deployer_domain::access::Resolver::new(&catalog);
+        let mut stacks = BTreeSet::new();
+        for sel in &request.selections {
+            match resolver.node(stack_of(&sel.id)) {
+                Ok(name) => {
+                    stacks.insert(name);
+                }
+                Err(f) => {
+                    tracing::warn!(reference = %f.reference, motif = %f.reason, "droits : image non résolue");
+                    return Err(ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into()));
+                }
+            }
+        }
+        if stacks.is_empty() {
+            return Err(ApiError(StatusCode::BAD_REQUEST, "demande_invalide", "aucune sélection".into()));
+        }
+        a.require_impact(Permission::DockerImagesOperate, &Impact::Stacks(stacks), Action::ProposeChanges)?;
     }
     Ok(if s.identity.name.is_empty() {
         s.identity.subject.clone()
@@ -325,12 +380,12 @@ fn require_operator(s: &crate::auth::Session) -> Result<String, ApiError> {
 
 async fn wizard_preview(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: Access,
     headers: HeaderMap,
     Json(body): Json<WizardRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
-    require_operator(&s)?;
+    require_operator(&st, &a, &body).await?;
     Ok(Json(json!(service(&st)?
         .preview(&body)
         .await
@@ -339,12 +394,12 @@ async fn wizard_preview(
 
 async fn wizard_publish(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: Access,
     headers: HeaderMap,
     Json(body): Json<WizardRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     require_header(&headers)?;
-    let who = require_operator(&s)?;
+    let who = require_operator(&st, &a, &body).await?;
     let pr = service(&st)?.publish(&body).await.map_err(ApiError::from)?;
     tracing::info!(acteur = %who, pr = pr.number, "images Docker : pull request proposée");
     Ok(Json(json!(pr)))
