@@ -185,7 +185,7 @@ pub fn decide(
             let new_scope = scope.clone().unwrap_or_else(|| g.scope.clone());
             let new_perms = permissions
                 .clone()
-                .map(|p| expand(p))
+                .map(expand)
                 .unwrap_or_else(|| g.permissions.clone());
             check_grantable(actor, &g.permissions, &g.scope, now)?;
             check_grantable(actor, &new_perms, &new_scope, now)?;
