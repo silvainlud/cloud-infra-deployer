@@ -6,6 +6,7 @@
 pub mod claim;
 pub mod grants;
 pub mod permission;
+pub mod resolve;
 pub mod scope;
 
 pub use claim::{
