@@ -247,10 +247,13 @@ pub fn map_status(
     }
 }
 
+/// Entrée du cache d'état : instant de lecture, révision du dépôt, état du diagramme, vue des domaines.
+type CachedStatus = (Instant, Option<String>, DiagramStatus, VueDomaines);
+
 pub struct StatusService {
     repo: Arc<dyn InfraRepo>,
     coolify: Arc<HttpCoolify>,
-    cache: Mutex<Option<(Instant, Option<String>, DiagramStatus, VueDomaines)>>,
+    cache: Mutex<Option<CachedStatus>>,
 }
 
 impl StatusService {
