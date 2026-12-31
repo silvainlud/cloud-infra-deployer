@@ -145,7 +145,7 @@ possibles. Les noms précis restent à valider avant de devenir un contrat.
 | Confirmations | `confirmations.read` | `confirmations.write` | Global, indépendant du périmètre ; accès réservé à ces droits spécifiques. |
 | Images Docker | `docker-images.read` | `docker-images.operate` | Périmétré par utilisation de l'image, pas seulement par nom d'image. Les actions futures nécessitent aussi leurs garde-fous propres. |
 | Crons | `crons.read` | `crons.operate` | Périmétrage par ressource et refus des opérations d'impact global indéterminé. |
-| Gestion des accès | `access.manage` | `access.manage` | Droit spécifique global pour gérer à la demande les groupes et leurs membres, distinct des droits fonctionnels et soumis aux restrictions de délégation. |
+| Gestion des accès | `access.manage` | `access.manage` | Droit spécifique global pour gérer à la demande la définition des groupes (les membres s'affectent dans Keycloak), distinct des droits fonctionnels et soumis aux restrictions de délégation. |
 
 `admin.pipelines` et `admin.traefik` sont explicitement réservés à
 l'administration ; les profils non administrateurs ne les contiennent pas.
@@ -304,16 +304,20 @@ Ce sont les points de départ pour affecter les personnes ; l'administrateur cr�
 Si les deux profils ne suffisent pas, l'administrateur peut créer un groupe
 supplémentaire en indiquant :
 
-1. un **nom obligatoire et explicite**, par exemple « LOSC - Sauvegardes » ;
-2. un périmètre déclaré, par exemple `losc` ;
+1. un périmètre déclaré, par exemple `losc` (aperçu des stacks couvertes
+   affiché, avec avertissement si aucune stack ne porte ce nom) ;
+2. un **type de droits** explicite : le nom du groupe est composé
+   `Deployer | <périmètre> - <type>`, par exemple « Deployer | losc - Sauvegardes » ;
 3. les permissions choisies dans le catalogue, par exemple `backups.read` et
-   `backups.operate` ; l'interface montre les droits de lecture impliqués ;
-4. les utilisateurs membres, que l'administrateur habilité peut sélectionner
-   dans l'interface.
+   `backups.operate` ; l'interface montre les droits de lecture impliqués.
 
-L'interface récapitule le nom, le périmètre, les droits effectifs et les
-membres avant validation ; elle permet ensuite de consulter et modifier ces
-éléments. Une modification de droits ou de périmètre affecte potentiellement
+**Le deployer n'affecte aucune personne à un groupe** (décision du propriétaire) :
+l'ajout et le retrait de membres se font dans Keycloak. L'interface peut afficher
+le nombre de membres (lecture seule) et renvoie vers le groupe dans la console Keycloak.
+
+L'interface récapitule le nom, le périmètre et les droits effectifs avant
+validation ; elle permet ensuite de consulter et modifier ces éléments. Une
+modification de droits ou de périmètre affecte potentiellement
 **tous les membres** : afficher cet impact avant confirmation et l'auditer.
 La politique de nommage et de gestion des doublons est à préciser ; un nom
 d'affichage n'est pas une identité technique fiable.
@@ -329,8 +333,8 @@ Exemple :
 Alice peut agir sur LOSC et consulter RCL, sans obtenir le profil Opérateur
 sur RCL. Les groupes génériques et personnalisés sont créés **à la demande**
 par une personne disposant de `access.manage`, et non automatiquement pour
-chaque stack. L'interface permet également d'ajouter et retirer des membres,
-sous réserve des contrôles de délégation et d'auto-attribution de la section 6.4.
+chaque stack. Les personnes s'ajoutent et se retirent dans Keycloak, pas dans le deployer
+(la modification des droits d'un groupe dont l'acteur est membre reste refusée, section 6.4).
 
 ### 6.3 Realm, groupes et récupération des droits
 
@@ -373,7 +377,7 @@ d'un groupe associé à ce périmètre spécial restent à définir.
 
 L'interface doit permettre à un administrateur disposant de `access.manage`
 de créer à la demande les groupes génériques ou personnalisés, de gérer leurs
-attributs et rôles et d'ajouter ou retirer leurs membres, dans Keycloak au
+attributs et rôles (jamais leurs membres : décision, voir 6.2), dans Keycloak au
 moyen du client de service dédié. Le droit `access.manage` est spécifique,
 global et distinct des droits fonctionnels ; il n'est pas compris dans les
 profils Lecteur et Opérateur et ne donne pas implicitement accès aux autres
@@ -395,7 +399,7 @@ Lorsqu'un administrateur utilise `access.manage`, le deployer vérifie ses
 droits et restrictions, puis demande au client de service d'effectuer
 l'opération Keycloak. Le compte technique agit pour l'application : ses
 privilèges ne sont jamais directement conférés à l'utilisateur. Configurer les
-droits Keycloak nécessaires à la gestion des groupes, membres et rôles dans le
+droits Keycloak nécessaires à la gestion des groupes et des rôles dans le
 realm dédié ; vérifier les API et l'absence de droits inutiles sur les autres
 realms.
 
@@ -492,7 +496,7 @@ de test dédié.
 **Décision :** développer un mapper personnalisé Keycloak qui transmet pour
 chaque groupe ses rôles et son périmètre dans un claim. Le deployer utilise
 ce claim pour les droits à la connexion et à leur renouvellement. L'API Admin
-reste nécessaire pour créer et gérer les groupes et leurs membres.
+reste nécessaire pour créer et gérer les groupes (définition seulement ; les membres sont lus, jamais écrits).
 
 Exemple de forme indicative, à préciser dans le contrat versionné :
 
@@ -687,7 +691,7 @@ sessions déjà ouvertes : voir la section 7.
   permissions existantes. Il ne peut pas modifier indirectement ses propres
   accès, notamment en modifiant un groupe dont il est membre.
 - Les groupes génériques et personnalisés sont créés à la demande ; leur
-  création et la gestion de leurs membres exigent `access.manage`.
+  création et la gestion de leur définition exigent `access.manage` ; l'affectation des personnes se fait dans Keycloak.
 - Au démarrage, les rôles manquants du catalogue sont créés dans le client
   Keycloak du deployer et leurs descriptions mises à jour ; les affectations
   des rôles conservés sont préservées et une relance ne crée pas de doublons.

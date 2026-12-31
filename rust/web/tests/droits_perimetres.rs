@@ -673,6 +673,69 @@ mod acces {
     }
 
     #[tokio::test]
+    async fn create_takes_the_exact_scope_and_composes_the_name_from_it() {
+        let (e, fake) = with_fake();
+        // qui détient `tous` peut créer un groupe `tous` ; qui ne détient que `losc` ne peut pas (testé plus bas)
+        let all = login(
+            &e,
+            serde_json::json!([
+                grp("g", serde_json::Value::Null, &["access.manage"]),
+                grp("t", "tous".into(), &["backups.read", "backups.operate"])
+            ]),
+            5,
+        );
+        for (body, scope, name) in [
+            (
+                serde_json::json!({"perimetre": "tous", "profil": "lecteur"}),
+                "tous",
+                "Deployer | tous - Viewer",
+            ),
+            (
+                serde_json::json!({"perimetre": "losc", "nom": "Sauvegardes", "permissions": ["backups.read"]}),
+                "losc",
+                "Deployer | losc - Sauvegardes",
+            ),
+        ] {
+            let (st, b) = send(&e, "POST", "/api/acces/groupes", &all, Some(body), true).await;
+            // le profil Lecteur couvre plus que `backups.*` : refusé par anti-escalade pour ce détenteur, jamais accepté à moitié
+            if scope == "tous" {
+                assert_eq!(st, StatusCode::FORBIDDEN, "{b}");
+                continue;
+            }
+            assert_eq!(st, StatusCode::CREATED, "{b}");
+            match fake.applied.lock().unwrap().last().unwrap() {
+                Change::Create {
+                    name: n, scope: sc, ..
+                } => assert_eq!((n.as_str(), sc.as_str()), (name, scope)),
+                other => panic!("{other:?}"),
+            }
+        }
+        // `tous` avec des droits détenus : accepté, périmètre « tous » et nom composé avec lui
+        let (st, b) = send(&e, "POST", "/api/acces/groupes", &all, Some(serde_json::json!({"perimetre": "tous", "nom": "Sauvegardes", "permissions": ["backups.read"]})), true).await;
+        assert_eq!(st, StatusCode::CREATED, "{b}");
+        match fake.applied.lock().unwrap().last().unwrap() {
+            Change::Create { name, scope, .. } => assert_eq!(
+                (name.as_str(), scope.as_str()),
+                ("Deployer | tous - Sauvegardes", "tous")
+            ),
+            other => panic!("{other:?}"),
+        }
+        // sans périmètre : refusé, rien n'est écrit
+        let n = fake.applied.lock().unwrap().len();
+        let (st, _) = send(
+            &e,
+            "POST",
+            "/api/acces/groupes",
+            &all,
+            Some(serde_json::json!({"nom": "X", "permissions": ["backups.read"]})),
+            true,
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(fake.applied.lock().unwrap().len(), n);
+    }
+
+    #[tokio::test]
     async fn create_is_checked_for_header_escalation_and_applied_within_rights() {
         let (e, fake) = with_fake();
         let m = manager(&e);

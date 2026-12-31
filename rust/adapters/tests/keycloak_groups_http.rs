@@ -217,3 +217,40 @@ async fn default_groups_are_universal_recognised_by_key_and_invisible_to_the_ui_
     // jamais vus comme groupes gérés par l'interface
     assert!(admin.list_groups().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn the_chosen_scope_is_written_as_the_perimetre_attribute_including_tous() {
+    let kc: S = Default::default();
+    let base = serve(kc.clone()).await;
+    let admin = HttpGroupAdmin::new(RolesConfig {
+        base,
+        realm: "r".into(),
+        target_client_id: "deployer".into(),
+        service_client_id: "svc".into(),
+        service_secret: "s".into(),
+    })
+    .unwrap();
+    for (scope, name) in [
+        ("losc", "Deployer | losc - Viewer"),
+        ("tous", "Deployer | tous - Viewer"),
+    ] {
+        admin
+            .apply(&Change::Create {
+                name: name.into(),
+                scope: Scope::parse(scope).unwrap(),
+                permissions: [Permission::BackupsRead].into(),
+            })
+            .await
+            .unwrap();
+        let k = kc.lock().unwrap();
+        let g = k.groups.values().find(|g| g["name"] == name).unwrap();
+        assert_eq!(g["attributes"]["perimetre"], json!([scope]));
+    }
+    let l = admin.list_groups().await.unwrap();
+    assert_eq!(
+        l.iter()
+            .map(|g| g.scope.as_str().to_string())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["losc".to_string(), "tous".to_string()])
+    );
+}

@@ -14,7 +14,8 @@ Convention : `<realm>` = le nom du nouveau realm (à choisir ; ce guide ne le pr
 |---|---|
 | Realm, client de connexion `deployer`, mapper, durées de jeton | **à la main** (ce guide) |
 | Rôles du client `deployer` (23 permissions + marqueur `deployer.catalogue.v1`) | **automatique** : synchronisés par le deployer (`access_sync`). Ne pas les créer à la main : un rôle absent du catalogue est **supprimé** (avec ses affectations) à la synchronisation |
-| Groupes Lecteur/Opérateur périmétrés, groupes personnalisés, membres | page de gestion des accès (à venir) ; en attendant, **à la main** (§6) |
+| Groupes Lecteur/Opérateur périmétrés, groupes personnalisés (définition) | page de gestion des accès du deployer (ou **à la main**, §6) |
+| **Membres des groupes** (affecter une personne) | **toujours dans Keycloak**, jamais depuis le deployer (*Groups → groupe → Members*) |
 | Groupe de droits globaux (attribut `deployer_global`) | **toujours à la main** (non délégué à l'interface, décision de sécurité) |
 | Provider Java sur chaque nœud Keycloak | **à la main** (§8) |
 
@@ -62,7 +63,7 @@ faux Keycloak, jamais sur un vrai. Verrou local au processus : une seule instanc
 ## 3. Client de service pour l'administration des groupes
 
 Ce client est utilisé par deux fonctions, toutes deux actives uniquement en modèle `perimetres` et seulement si `KEYCLOAK_DROITS_SECRET` est défini : la **synchronisation du
-catalogue de rôles** au démarrage (`rust/adapters/src/keycloak_roles_http.rs`, `rust/web/src/access_boot.rs`) et la **gestion des groupes et des membres** de la page Accès
+catalogue de rôles** au démarrage (`rust/adapters/src/keycloak_roles_http.rs`, `rust/web/src/access_boot.rs`) et la **gestion des groupes** de la page Accès (définition seulement : le deployer lit les membres, il n'en ajoute ni n'en retire)
 (`keycloak_groups_http.rs`, API `/api/acces/*`). Les deux sont testées sur un faux Keycloak seulement. Les rôles `manage-users` ci-dessous servent à la seconde ; pour la seule
 synchronisation, `view-clients` + `manage-clients` suffisent. Le nom `deployer-droits` est le défaut (`KEYCLOAK_DROITS_CLIENT_ID`).
 
@@ -77,9 +78,9 @@ synchronisation, `view-clients` + `manage-clients` suffisent. Le nom `deployer-d
 
 | Rôle `realm-management` | Pourquoi |
 |---|---|
-| `query-groups`, `query-users` | rechercher groupes et utilisateurs (sélection des membres) |
-| `view-users` | lire groupes, membres, attributs de groupe |
-| `manage-users` | créer/modifier/supprimer les groupes, leurs attributs (`perimetre`), les membres, et affecter des rôles de client aux groupes |
+| `query-groups` | rechercher les groupes |
+| `view-users` | lire groupes, **membres (lecture seule : nombre et auto-modification)**, attributs de groupe |
+| `manage-users` | créer/modifier/supprimer les groupes, leurs attributs (`perimetre`) et affecter des rôles de client aux groupes (Keycloak n'a pas de droit plus fin pour les écritures de groupes ; le deployer n'appelle jamais l'ajout/retrait de membres) |
 | `view-clients` | lire le client `deployer` et ses rôles |
 | `manage-clients` | créer/mettre à jour/supprimer les **rôles du client `deployer`** (synchronisation du catalogue) |
 
