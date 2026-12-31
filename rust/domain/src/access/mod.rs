@@ -4,6 +4,7 @@
 //! `viewer`/`operator` ici : voir `identity` pour l'ancien modèle, retiré à la bascule.
 
 pub mod claim;
+pub mod diagram;
 pub mod grants;
 pub mod permission;
 pub mod resolve;

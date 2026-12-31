@@ -36,6 +36,12 @@ impl<'a> Resolver<'a> {
 
     /// Stack principale d'un dossier **présent au catalogue** (`<serveur>/<stack>[/…]`).
     pub fn node(&self, path: &str) -> Result<StackName, Failure> {
+        if path
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(Failure::new(path, "chemin invalide"));
+        }
         let node = self
             .catalog
             .nodes
