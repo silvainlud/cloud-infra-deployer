@@ -7,6 +7,8 @@ const SERVER_TINT: Record<string, string> = { data2: "text-info", project: "text
 export default function StackIcon({ stack, service, server, size = 20 }: { stack: string; service?: string | null; server?: string; size?: number }) {
   const parts = stack.split("/");
   const candidates = [parts[parts.length - 1], service ?? "", ...parts.slice(0, -1).reverse()].filter(Boolean);
+  // Chemin du dépôt (`<serveur>/<stack>`) pour l'icône personnalisée : certains écrans ne donnent que `<stack>` et le serveur à part.
+  const path = server && !stack.startsWith(`${server}/`) ? `${server}/${stack}` : stack;
   const tint = server ? SERVER_TINT[server] ?? "text-primary" : "text-primary";
-  return <NodeIcon name={candidates[0] ?? stack} names={candidates} stack={stack} kind="stack" size={size} className={tint} />;
+  return <NodeIcon name={candidates[0] ?? stack} names={candidates} stack={path} kind="stack" size={size} className={tint} />;
 }
