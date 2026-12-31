@@ -1,6 +1,6 @@
 // Page Traefik : routes déclarées dans cloud-infra (par serveur, exposition), fichiers dynamiques parsés, synchronisation (état, historique, comparaison).
 import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
-import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Search, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
+import { ArrowRight, ChevronRight, Copy, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Search, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import DrawerRoute from "./traefik/DrawerRoute";
 import { accentRoute, type Accent, type Route_ } from "./traefik/route";
@@ -92,27 +92,55 @@ const fusionner = (routes: Route_[]): Fusion[] => {
 const GRAVITE: Accent[] = ["ui-neutre", "ui-info", "ui-ok", "ui-examiner"];
 const pire = (routes: Route_[]): Accent => routes.map(accentRoute).reduce((a, b) => (GRAVITE.indexOf(b) > GRAVITE.indexOf(a) ? b : a), "ui-neutre" as Accent);
 
-/** Bloc d'une stack : ses routes de même accès réunies (domaines, services, ports), l'accès affiché une seule fois. */
-function BlocRoutes({ f, stack, serveur, ouvrir }: { f: Fusion; stack: string; serveur: string; ouvrir: (r: Route_) => void }) {
+/** Ligne d'accès d'une stack : domaines (hôte en gras, chemin atténué) à gauche, accès au centre, détails à droite. */
+const MAX_DOMAINES = 4;
+/** Met en évidence le terme recherché dans un texte. */
+function Surligne({ texte, q }: { texte: string; q: string }) {
+  const i = q ? texte.toLocaleLowerCase().indexOf(q) : -1;
+  if (i < 0) return <>{texte}</>;
+  return <>{texte.slice(0, i)}<mark className="bg-warning/40 rounded-sm px-0.5 text-inherit">{texte.slice(i, i + q.length)}</mark>{texte.slice(i + q.length)}</>;
+}
+
+function BlocRoutes({ f, stack, serveur, ouvrir, q }: { f: Fusion; stack: string; serveur: string; ouvrir: (r: Route_) => void; q: string }) {
+  const [deplie, setDeplie] = useState(false);
   const [premiere] = f.routes;
+  const visibles = deplie || q ? f.routes : f.routes.slice(0, MAX_DOMAINES);
+  const caches = f.routes.length - visibles.length;
   const services = [...new Set(f.routes.flatMap((r) => (r.service ? [r.service] : [])))];
   const ports = [...new Set(f.routes.flatMap((r) => (r.port ? [r.port] : [])))];
+  const decoupe = (u: string) => { try { const x = new URL(u); return [x.host, x.pathname === "/" ? "" : x.pathname] as const; } catch { return [u, ""] as const; } };
   return (
-    <div className="space-y-1.5" data-testid="carte-route">
-      <ul className="space-y-0.5">
-        {f.routes.map((r, i) => (
-          <li key={i} className="flex items-center gap-2 min-w-0">
-            {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover text-sm font-medium break-all min-w-0 flex-1">{r.domaine}</a>
-              : <span className="text-sm font-medium flex-1" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
-            <button type="button" className="btn btn-ghost btn-xs relative z-10" onClick={() => ouvrir(r)} aria-haspopup="dialog" aria-label={`Détails de la route ${r.domaine ?? r.stack}`}>Détails</button>
-          </li>
-        ))}
-      </ul>
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
-        {services.map((sv) => <span key={sv} className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={sv} server={serveur} size={12} />{sv}</span>)}
-        {ports.map((p) => <span key={p} className="ui-pastille" data-ton="neutre">port {p}</span>)}
-        <Acces r={premiere} />
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-testid="carte-route">
+      <div className="min-w-0 flex-1 basis-72 space-y-1.5">
+        <ul className="space-y-0.5">
+          {visibles.map((r, i) => {
+            const [hote, chemin] = r.domaine ? decoupe(r.domaine) : ["", ""];
+            return (
+              <li key={i} className="min-w-0">
+                {r.domaine
+                  ? <span className="inline-flex items-center gap-1.5 max-w-full">
+                      <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all" title={`Ouvrir ${r.domaine}`}><span className="font-medium"><Surligne texte={hote} q={q} /></span><span className="text-base-content/55"><Surligne texte={chemin} q={q} /></span></a>
+                      <button type="button" className="btn btn-ghost btn-xs btn-square shrink-0 text-base-content/50" onClick={() => void navigator.clipboard?.writeText(r.domaine ?? "")} title="Copier l'adresse" aria-label={`Copier ${r.domaine}`}><Copy size={13} /></button>
+                    </span>
+                  : <span className="font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.acces_cause ? <span className="font-normal text-base-content/70"> : {r.acces_cause}</span> : null}</span>}
+              </li>
+            );
+          })}
+        </ul>
+        {(caches > 0 || (deplie && f.routes.length > MAX_DOMAINES)) && (
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setDeplie(!deplie)} aria-expanded={deplie} data-testid="plus-domaines">
+            {deplie ? "Réduire la liste" : `+ ${caches} autre${caches > 1 ? "s" : ""} domaine${caches > 1 ? "s" : ""}`}
+          </button>
+        )}
+        {(services.length > 0 || ports.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/60">
+            {services.map((sv) => <span key={sv} className="inline-flex items-center gap-1"><StackIcon stack={stack} service={sv} server={serveur} size={12} /><span className="font-mono">{sv}</span></span>)}
+            {ports.length > 0 && <span>· port{ports.length > 1 ? "s" : ""} <span className="font-mono">{ports.join(", ")}</span></span>}
+          </div>
+        )}
       </div>
+      <div className="w-64 shrink-0"><Acces r={premiere} /></div>
+      <button type="button" className="btn btn-ghost btn-sm btn-square shrink-0" onClick={() => ouvrir(premiere)} aria-haspopup="dialog" title="Voir le détail de l'accès" aria-label={`Détails de la route ${premiere.domaine ?? premiere.stack}`}><ChevronRight size={16} /></button>
     </div>
   );
 }
@@ -184,8 +212,9 @@ function Routes({ d }: { d: Depot }) {
             const [server, ...rest] = stack.split("/");
             const aExaminer = pire(g.routes) === "ui-examiner";
             return (
-              <section key={stack} className="rounded-box border border-base-300 bg-base-100" data-testid="carte-stack">
-                <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
+              <details key={stack} open className="group rounded-box border border-base-300 bg-base-100" data-testid="carte-stack">
+                <summary className="rounded-t-box flex cursor-pointer list-none flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 group-open:border-b border-base-300 [&::-webkit-details-marker]:hidden">
+                  <ChevronRight size={16} className="shrink-0 text-base-content/50 transition-transform group-open:rotate-90" aria-hidden />
                   <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300" aria-hidden><StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={server} size={20} /></span>
                   <div>
                     <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>
@@ -193,18 +222,18 @@ function Routes({ d }: { d: Depot }) {
                   </div>
                   <span className="badge badge-ghost badge-sm">{g.routes.length} route{g.routes.length > 1 ? "s" : ""}</span>
                   {aExaminer && <span className="badge badge-warning badge-sm">à examiner</span>}
-                </header>
+                </summary>
                 {g.sections.map(([sub, rs]) => (
                   <div key={sub} data-testid="sous-stack">
                     {sub !== stack && (
                       <div className="flex items-center gap-2 px-4 py-1.5 bg-base-200/30 border-b border-base-300 text-sm font-medium" data-testid="intertitre-sous-stack"><span>{sub.slice(stack.length + 1)}</span></div>
                     )}
                     <div className="divide-y divide-base-300">
-                      {fusionner(rs).map((f) => <div key={f.cle} className="px-4 py-3"><BlocRoutes f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}
+                      {fusionner(rs).map((f) => <div key={f.cle} className="px-4 py-3"><BlocRoutes q={query.trim().toLocaleLowerCase()} f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}
                     </div>
                   </div>
                 ))}
-              </section>
+              </details>
             );
           })}
         </div>
