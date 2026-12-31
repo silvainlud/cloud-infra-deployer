@@ -1,6 +1,6 @@
 # Parité Go → Rust
 
-Contrôle de l'état du portage (le Go reste en place comme spécification, il n'est pas supprimé). Les tests Rust cités sont dans les
+Contrôle de l'état du portage (le Go est supprimé : `legacy-go/` se retrouve par le tag `legacy-go-final`, les chemins `legacy-go/…` ci-dessous sont historiques). Les tests Rust cités sont dans les
 fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « porté ».
 
 ## Fonctionnalités

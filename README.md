@@ -217,7 +217,7 @@ Dans le workflow appelant : `uses: silvainlud/cloud-infra-deployer/actions/sauve
 - Le cron est lu par Zerobyte dans le fuseau de son conteneur (`TZ`) : **pas de conversion UTC** (erreur si `TZ` ≠ `defauts.fuseau`). Les `tags` de l'API ne sont pas conservés par Zerobyte 0.47.1.
 - **Un bucket par outil** : `stockages.<nom>.buckets: { database, files }` (Zerobyte n'a pas de préfixe S3 et occupe la racine du sien) ; identiques, absents ou `A_FOURNIR`/`A_CONFIRMER` = erreur, aucun dépôt Zerobyte créé sans `files`, ni dans le bucket d'un stockage Databasus. Ancien `bucket` à plat refusé. Clés S3 communes aux deux buckets (`S3_<STOCKAGE>_ACCESS_KEY` / `_SECRET_KEY`). Dépôt restic déjà initialisé dans le bucket : `ZEROBYTE_ADOPTER_DEPOT_EXISTANT` (défaut false, même mot de passe exigé), jamais de suppression.
 - Avertissements : copie à chaud d'un répertoire de base (`a_chaud`), agent absent (`project/backups-agent`), sidecar d'instantané absent (`avant:` refusé ; `actif: false` en attendant).
-- `sauvegardes.zerobyte_url` de `ressources.yaml` (jamais dans la requête) ; secrets `ZEROBYTE_API_KEY` et `RESTIC_<STOCKAGE>_PASSWORD` (à conserver aussi hors machine) ; faux serveur de test : `legacy-go/internal/fakezerobyte`. Rien n'a été exécuté contre un vrai Zerobyte : voir « Points à tester en conditions réelles » dans `docs/specs/sauvegardes.md`.
+- `sauvegardes.zerobyte_url` de `ressources.yaml` (jamais dans la requête) ; secrets `ZEROBYTE_API_KEY` et `RESTIC_<STOCKAGE>_PASSWORD` (à conserver aussi hors machine) ; faux serveur de test : doubles des tests Rust. Rien n'a été exécuté contre un vrai Zerobyte : voir « Points à tester en conditions réelles » dans `docs/specs/sauvegardes.md`.
 
 ### Secrets (variables d'environnement de la gateway uniquement)
 
@@ -389,7 +389,7 @@ de `ci.yml`, puis du dépôt pilote une fois la stack du proxy déployée.
 ## Développement
 
 ```bash
-make legacy-test    # go vet, go test (Go gelé, image du proxy en production), bats, shellcheck
+make scripts-test   # bats, shellcheck
 tests/lancer.sh     # bats seul (Docker si bats n'est pas installé)
 ```
 
@@ -431,7 +431,7 @@ gh workflow run release.yml -f niveau=patch
 gh workflow run release.yml -f version=v1.2.0
 ```
 
-Le workflow : valide le semver et que le commit est dans `main` ; relance `go vet`, `go test`, shellcheck et bats ; crée le tag `vX.Y.Z` ;
+Le workflow : valide le semver et que le commit est dans `main` ; relance shellcheck et bats ; crée le tag `vX.Y.Z` ;
 construit et publie l'image **privée** `ghcr.io/silvainlud/cloud-infra-deployer:vX.Y.Z` (et `:X.Y.Z`), avec attestation de provenance
 (non bloquante) ; déplace les tags glissants `vN` et `vN.M` de l'action (sauf pour un `-rc`) ; crée la GitHub Release avec les notes
 générées (commits depuis la version précédente + notes GitHub catégorisées par `.github/release.yml`), marquée *prerelease* pour un `-rc`.

@@ -22,18 +22,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  go:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: legacy-go
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: legacy-go/go.mod }
-      - run: go vet ./...
-      - run: go test ./...
-
   rust:
     runs-on: ubuntu-latest
     steps:
@@ -76,15 +64,7 @@ jobs:
 
   # Construction des images sans publication (la publication est faite par release.yml, qui reconstruit sur main : ces jobs ne tournent donc
   # que sur les pull requests). Les binaires Rust sont compilés sur le runner avec le cache cargo écrit par release.yml (main), puis copiés
-  # dans l'image : voir docs/rust/CI-PERF.md. Les deux images Go sont petites et rapides.
-  image-go:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -f legacy-go/Dockerfile -t cloud-infra-deployer:ci legacy-go
-      - run: docker build -f legacy-go/Dockerfile.writer -t traefik-writer:ci legacy-go
-
+  # dans l'image : voir docs/rust/CI-PERF.md.
   image-rs:
     name: image-rs (${{ matrix.nom }})
     if: github.event_name == 'pull_request'

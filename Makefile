@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: dev undev help check legacy-test vet test bats lint \
+.PHONY: dev undev help check scripts-test bats lint \
 	rust-fmt rust-lint rust-test rust-build rust-run kc-test kc-build web-install web-build web-dev test-e2e e2e-rapport docker
 
 help: ## Liste les cibles
@@ -7,14 +7,8 @@ help: ## Liste les cibles
 
 check: rust-fmt rust-lint rust-test web-build ## Vérifications du nouveau code (Rust + web)
 
-# --- Go gelé (legacy-go/ : seulement l'image du proxy en production, plus de développement) et scripts de l'action ---
-legacy-test: vet test bats lint ## Go (vet, test), bats et shellcheck
-
-vet:
-	cd legacy-go && go vet ./...
-
-test:
-	cd legacy-go && go test ./...
+# --- scripts de l'action ---
+scripts-test: bats lint ## bats et shellcheck
 
 bats:
 	tests/lancer.sh

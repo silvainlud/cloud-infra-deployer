@@ -1,7 +1,7 @@
 name: Publier une version
 
-# Publie l'image PRIVEE ghcr.io/<proprietaire>/cloud-infra-deployer (tags vX.Y.Z et X.Y.Z), déplace les tags glissants
-# de l'action (vN, vN.M), crée la GitHub Release avec ses notes. Remplace l'ancien workflow image.yml.
+# Publie les images PRIVEES Rust (cloud-infra-deployer-rs, traefik-writer-rs, trivy-worker : tags vX.Y.Z et X.Y.Z), pose le tag de version,
+# déplace les tags glissants de l'action (vN, vN.M), crée la GitHub Release avec ses notes et redéploie le deployer. Le Go est décommissionné.
 #
 # Déclenchement : à chaque push sur main (version PATCH automatique) ou à la main (« Run workflow » / `gh workflow run release.yml
 # -f niveau=minor`) pour un minor, un major, une version exacte ou un -rc. Tout se passe dans le même run : version, tag, image,
@@ -38,8 +38,7 @@ concurrency:
 permissions: {}
 
 env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/cloud-infra-deployer
-  IMAGE_WRITER: ghcr.io/${{ github.repository_owner }}/traefik-writer
+  IMAGE: ghcr.io/${{ github.repository_owner }}/cloud-infra-deployer-rs
 
 jobs:
   preparer:
@@ -109,34 +108,25 @@ jobs:
           echo "### Version $version (prerelease : $prerelease)" >>"$GITHUB_STEP_SUMMARY"
 
   tests:
-    name: Tests (go vet, go test, bats, shellcheck)
+    name: Tests (bats, shellcheck)
     needs: preparer
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: legacy-go/go.mod
-      - run: go vet ./...
-        working-directory: legacy-go
-      - run: go test ./...
-        working-directory: legacy-go
       - name: Outils
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3
       - run: shellcheck -x -S warning scripts/*.sh tests/lancer.sh
       - run: bats tests
 
   publier:
-    name: Image, tags glissants et GitHub Release
-    needs: [preparer, tests]
+    name: Tag, tags glissants et GitHub Release
+    # Après la publication des images Rust : pas de tag ni de release si une image manque.
+    needs: [preparer, tests, publier-rs]
     runs-on: ubuntu-latest
     permissions:
       contents: write   # tags et release
-      packages: write   # image ghcr.io
-      id-token: write   # attestation de provenance
-      attestations: write
     env:
       VERSION: ${{ needs.preparer.outputs.version }}
       SANS_V: ${{ needs.preparer.outputs.sans_v }}
@@ -155,43 +145,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VERSION" -m "Version $VERSION"
           git push origin "refs/tags/$VERSION"
-
-      - name: Construction de l'image
-        run: |
-          docker build --build-arg VERSION="$VERSION" \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.version=${VERSION}" \
-            -f legacy-go/Dockerfile -t "$IMAGE:$VERSION" -t "$IMAGE:$SANS_V" legacy-go
-
-      - name: Publication de l'image (privée)
-        id: push
-        run: |
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push "$IMAGE:$VERSION"
-          docker push "$IMAGE:$SANS_V"
-          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")"
-          echo "digest=${digest#*@}" >>"$GITHUB_OUTPUT"
-          echo "Image publiée : \`$IMAGE:$VERSION\` (\`$IMAGE:$SANS_V\`), digest \`${digest#*@}\`" >>"$GITHUB_STEP_SUMMARY"
-
-      - name: Construction et publication de l'image traefik-writer (privée)
-        run: |
-          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build -f legacy-go/Dockerfile.writer --build-arg VERSION="$VERSION" \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.version=${VERSION}" \
-            -t "$IMAGE_WRITER:$VERSION" -t "$IMAGE_WRITER:$SANS_V" legacy-go
-          docker push "$IMAGE_WRITER:$VERSION"
-          docker push "$IMAGE_WRITER:$SANS_V"
-
-      - name: Attestation de provenance
-        continue-on-error: true   # ne bloque pas la version si l'attestation n'est pas disponible
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
 
       - name: Tags glissants de l'action
         if: env.PRERELEASE == 'false'
@@ -214,7 +167,7 @@ jobs:
           {
             echo "## Image"
             echo
-            echo "\`$IMAGE:$VERSION\` (privée ; aussi \`$IMAGE:$SANS_V\`)"
+            echo "\`$IMAGE:$VERSION\` (privée ; aussi \`$IMAGE:$SANS_V\`, avec \`traefik-writer-rs\` et \`trivy-worker\`)"
             echo
             echo "Action : \`uses: ${GITHUB_REPOSITORY}@${MAJEUR}\`"
             echo
@@ -231,14 +184,10 @@ jobs:
           [[ "$PRERELEASE" == true ]] && args+=(--prerelease) || args+=(--latest)
           gh release create "$VERSION" "${args[@]}"
 
-  # Images Rust (interface + proxy, writer Traefik et worker Trivy) : publiées sous des noms distincts, mêmes tags (vX.Y.Z et X.Y.Z). Aucun job ne les
-  # déploie : le job `redeployer` ne touche que l'image Go, une image Rust défectueuse ne peut donc pas remplacer la passerelle en
-  # production. Job séparé : son échec ne bloque ni la release ni le redéploiement de l'image Go.
-  # Les binaires sont compilés sur le runner (cache cargo, action locale build-rs) puis copiés dans une image minimale : plus de compilation
-  # dans Docker, donc plus de cache de couches à importer/exporter. Les deux images se construisent en parallèle (matrice), et en parallèle
-  # du job `tests` : ce job ne publie que sous les noms *-rs et `redeployer` attend de toute façon `tests` via `publier`. Voir docs/rust/CI-PERF.md.
+  # Images Rust (interface + proxy, writer Traefik et worker Trivy), mêmes tags (vX.Y.Z et X.Y.Z). Les binaires sont compilés sur le runner (cache cargo,
+  # action locale build-rs) puis copiés dans une image minimale ; les trois images se construisent en parallèle (matrice). Voir docs/rust/CI-PERF.md.
   publier-rs:
-    name: Image Rust ${{ matrix.nom }} (publication seule, sans redéploiement)
+    name: Image Rust ${{ matrix.nom }}
     needs: [preparer]
     # ubuntu-24.04 épinglé : la glibc du runner (2.39) doit rester inférieure ou égale à celle de debian:trixie-slim (2.41).
     runs-on: ubuntu-24.04
@@ -289,11 +238,12 @@ jobs:
             org.opencontainers.image.version=${{ env.VERSION }}
       - name: Résumé
         run: |
-          echo "Image Rust publiée : \`$IMAGE_CIBLE:$VERSION\` (aucun redéploiement)" >>"$GITHUB_STEP_SUMMARY"
+          echo "Image Rust publiée : \`$IMAGE_CIBLE:$VERSION\`" >>"$GITHUB_STEP_SUMMARY"
 
   redeployer:
     name: Redéployer la gateway avec sa propre action
-    # Attend aussi les images Rust (matrice publier-rs) : le déploiement ne démarre qu'une fois les deux images publiées.
+    # Attend les images Rust (matrice publier-rs, via publier) : le déploiement ne démarre qu'une fois les images publiées.
+    # TAG_VERSION_DEPLOY_GATEWAY (nom hérité, conservé par cloud-infra) porte le tag de cloud-infra-deployer-rs et de trivy-worker.
     needs: [preparer, publier, publier-rs]
     if: needs.preparer.outputs.prerelease == 'false'
     runs-on: ubuntu-latest

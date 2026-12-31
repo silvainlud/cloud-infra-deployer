@@ -1,5 +1,0 @@
-services:
-  app:
-    image: example/app:1
-    volumes:
-      - /srv/donnees:/data

@@ -9,4 +9,3 @@ tests
 rust/target
 web/node_modules
 web/dist
-legacy-go

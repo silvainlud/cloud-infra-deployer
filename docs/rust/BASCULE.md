@@ -124,22 +124,11 @@ rapport de sauvegardes avec le Go, une fuite de secret dans un journal ou une r�
    Le dossier d'état n'est pas détruit (le Go relit `etat.json`) ; les opérations en vol côté Rust sont terminées par Coolify : relire leur état dans Coolify.
 2. **Interface** : indépendante du proxy, elle peut rester en service ; sinon arrêter la sous-stack `deployer/ui` (ne pas supprimer `/app-data/deployer` : il porte aussi la base du proxy).
 
-## 4. Étape finale : supprimer `legacy-go/`
+## 4. Suppression de `legacy-go/` (faite)
 
-**État (décommissionnement partiel).** Déjà fait : les actions `crons` et `sauvegardes` n'utilisent plus Go (`cargo run -p deployer-web -- valider-… / ecrire-crons`) ;
-les fixtures lues par les tests Rust sont copiées dans `rust/domain/testdata/{editeur,traefik,sauvegardes}` ; `legacy-go/cmd/dev`, les cibles `make dev-gateway`/`run`
-et le Go du devcontainer sont retirés. **Reste (bloquant tant que la production est sur l'image Go)** : `legacy-go/` (sources, `go.mod`, Dockerfiles), la construction et la
-publication des images Go dans `release.yml` (job `publier`, `tests` avec `go vet`/`go test`), le job `redeployer` (déploie `TAG_VERSION_DEPLOY_GATEWAY`), `ci.yml` (jobs `go`, `image-go`),
-et le job `validation` de `sync-sauvegardes.yml` de cloud-infra, qui lance encore le Go via `legacy-go` de ce dépôt. À faire dans l'ordre ci-dessous une fois ces points basculés.
-
-À faire seulement après plusieurs jours en production sur Rust sans retour arrière :
-
-1. `release.yml` : supprimer `IMAGE`/`IMAGE_WRITER` Go, la construction depuis `legacy-go/`, les étapes `go vet`/`go test`, et faire de `publier-rs`
-   la publication principale ; adapter `redeployer` à l'image Rust. `ci.yml` : supprimer le job `go` et les builds `legacy-go/`.
-2. `actions/crons` et `actions/sauvegardes` : remplacer `go run ./cmd/deploy-gateway …` par le binaire Rust (`deployer-web valider-crons`,
-   `ecrire-crons`, `valider-sauvegardes`), et retirer `setup-go`.
-3. Rust : déplacer les fixtures encore lues dans `legacy-go/internal/*/testdata` (sauvegardes, traefik, éditeur `.golden`) vers `rust/**/testdata`.
-4. Makefile (`legacy-test`, `dev`, `run`), `.devcontainer` (image Go, `go mod download`), README et `docs/rust/PARITE.md` : retirer les mentions Go.
-5. `git rm -r legacy-go/` en un commit, après avoir créé un tag `legacy-go-final` pour pouvoir le retrouver.
-6. cloud-infra : retirer l'ancienne configuration Go de `project/deployer/api` (HEADSCALE-ACL, spécifications) ; le dossier reste, avec l'image Rust. La clé de ressource
-   `deploy-gateway` de `ressources.yaml` et `TAG_VERSION_DEPLOY_GATEWAY` se renomment alors avec `release.yml`.
+Le Go est retiré : `legacy-go/` supprimé (récupérable par le tag local `legacy-go-final`), jobs Go de `ci.yml` et de `release.yml` retirés, `redeployer` conservé et
+alimenté par la publication Rust (`publier-rs` avant `publier` : tag, tags glissants, release), actions `crons` et `sauvegardes` sur le binaire Rust, fixtures dans
+`rust/domain/testdata`, Makefile et devcontainer sans Go. Les images `cloud-infra-deployer` et `traefik-writer` (sans `-rs`) ne sont plus publiées ; les tags existants restent
+dans GHCR (cloud-infra épingle encore `traefik-writer:1.0.10`, à faire passer à `traefik-writer-rs` avec un tag `vX.Y.Z`).
+Reste côté cloud-infra (non modifié ici) : le job `validation` de `sync-sauvegardes.yml` lance `go run` depuis `actions/deployer/legacy-go` (checkout de `v3`) : il casse dès que le
+tag glissant `v3` avance vers une release sans `legacy-go/` ; le remplacer par `cargo run … -p deployer-web -- valider-sauvegardes` (ou supprimer le job : l'action `sauvegardes@v3` valide déjà).
