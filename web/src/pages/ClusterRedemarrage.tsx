@@ -13,6 +13,7 @@ import { PageHero, PastilleUi } from "../components/PageHero";
 import KeycloakEtapes from "./KeycloakEtapes";
 import type { Run, StepReport } from "../types";
 import { creerIntentionStepUp, enregistrerStepUp, lireStepUp, supprimerStepUp, type StepUpContext } from "../stepUp";
+import { ErreurChargement } from "../components/PageErreur";
 
 type Etape = "choix" | "groupes" | "verif" | "recap" | "forte" | "validation";
 const ETAPES: { id: Etape; label: string; icone: LucideIcon }[] = [
@@ -214,7 +215,7 @@ export default function ClusterRedemarrage() {
     setEtape("choix");
   };
 
-  if (detail.error && !d) return <div role="alert" className="alert alert-error">{detail.error.message}</div>;
+  if (detail.error && !d) return <ErreurChargement erreur={detail.error} reload={detail.reload} />;
   if (!d) return <div className="grid place-items-center py-10"><span className="loading loading-spinner loading-lg" /></div>;
   const retour = `/clusters/${encodeURIComponent(nom)}`;
   const bloque = d.mode_ecriture !== "ecriture" ? "Le redémarrage est désactivé : l'aperçu reste possible en lecture seule." : !d.peut_lancer ? "Réservé aux administrateurs de ce cluster." : d.en_operation ? "Une opération est déjà en cours sur ce cluster." : null;

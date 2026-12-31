@@ -85,7 +85,7 @@
 /* Pages d'erreur (PageErreur) : même langage que .ui-vide, teinte erreur/avertissement selon le genre. */
 .ui-erreur-page { --ton: var(--color-error); border: 1px dashed color-mix(in oklab, var(--ton) 40%, var(--color-base-300)); border-radius: 1.25rem; background: radial-gradient(circle at 50% 0%, color-mix(in oklab, var(--ton) 11%, transparent), transparent 65%); }
 .ui-erreur-page[data-genre="introuvable"] { --ton: var(--color-primary); }
-.ui-erreur-page[data-genre="refuse"], .ui-erreur-page[data-genre="reseau"] { --ton: var(--color-warning); }
+.ui-erreur-page[data-genre="refuse"], .ui-erreur-page[data-genre="reseau"], .ui-erreur-page[data-genre="session"] { --ton: var(--color-warning); }
 .ui-erreur-code { font-size: 4.5rem; font-weight: 800; line-height: 1; letter-spacing: -.04em; color: color-mix(in oklab, var(--ton) 70%, var(--color-base-content)); opacity: .55; font-variant-numeric: tabular-nums; }
 .ui-erreur-icone { background: color-mix(in oklab, var(--ton) 14%, var(--color-base-200)); color: color-mix(in oklab, var(--ton) 80%, var(--color-base-content)); box-shadow: 0 0 0 8px color-mix(in oklab, var(--ton) 7%, transparent); }
 

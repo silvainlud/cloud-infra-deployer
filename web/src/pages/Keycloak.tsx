@@ -22,6 +22,7 @@ import KeycloakPlanValidation from "./KeycloakPlanValidation";
 import KeycloakLier, { type CibleLien } from "./KeycloakLier";
 import KeycloakAdmin, { type CibleAdmin } from "./KeycloakAdmin";
 import KeycloakResync, { type CibleResync } from "./KeycloakResync";
+import { ErreurChargement } from "../components/PageErreur";
 
 type Filtre = "tout" | "geres" | "non_lies" | "a_examiner" | "systeme";
 
@@ -255,7 +256,7 @@ export default function Keycloak() {
     finally { setLecture(false); }
   };
   if (statut.error instanceof ApiError && statut.error.status === 404) return <EtatVide icone={KeyRound} titre="Gestion Keycloak non montée" texte="La gestion des clients Keycloak n'est pas montée sur ce service." />;
-  if (statut.error) return <div role="alert" className="alert alert-error">{statut.error.message}</div>;
+  if (statut.error) return <ErreurChargement erreur={statut.error} reload={statut.reload} />;
   if (!statut.data) return <div className="space-y-5"><div className="skeleton h-16 w-full" /><SqueletteCartes n={3} /></div>;
   const s = statut.data;
   const peutLier = s.role_keycloak === "operateur" || s.role_keycloak === "admin";

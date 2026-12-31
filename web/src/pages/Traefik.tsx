@@ -12,6 +12,7 @@ import IconeTooltip from "../components/IconeTooltip";
 import StackIcon from "../components/StackIcon";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
+import { ErreurChargement } from "../components/PageErreur";
 
 interface TargetResult { etat: string; erreur?: string; resultat?: { ecrits?: string[]; supprimes?: string[]; inchanges?: string[] } }
 interface TraefikOp { id: string; type: string; etat: string; commit?: string; debut: string; fin?: string; cibles: Record<string, TargetResult> }
@@ -298,7 +299,7 @@ type Tab = "routes" | "dynamique" | "synchro";
 export default function TraefikPage() {
   const v = useAsync(() => get<View>("/api/traefik"), [], (d) => (d?.operations.some((o) => o.etat === "en_cours") ? 2000 : null));
   const [tab, setTab] = useState<Tab>("routes");
-  if (v.error) return <div className="alert alert-error">{v.error.message}</div>;
+  if (v.error) return <ErreurChargement erreur={v.error} reload={v.reload} />;
   if (!v.data) return <span className="loading loading-spinner" />;
   const d = v.data;
   const nRoutes = d.depot?.serveurs.reduce((n, s) => n + s.routes.length, 0) ?? 0;

@@ -15,6 +15,7 @@ import { STATE_STYLE, stackOf } from "../diagram/status";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
 import type { Application, ApplicationsView, DiagramStatus, DiagramView, Me, ResourceStatus } from "../types";
+import { ErreurChargement } from "../components/PageErreur";
 
 /** Contrôle côté navigateur du motif ancré de la ressource ; le serveur reste l'autorité (un motif non transposable n'est pas contrôlé ici). */
 function matches(motif: string, value: string): boolean {
@@ -190,7 +191,7 @@ export default function Applications({ me }: { me: Me }) {
     return [...by.entries()].sort(([x], [y]) => x.localeCompare(y));
   }, [v.data, q]);
 
-  if (v.error) return <div role="alert" className="alert alert-error">{v.error.message}</div>;
+  if (v.error) return <ErreurChargement erreur={v.error} />;
   if (!v.data) return <span className="loading loading-spinner" />;
   const canDeploy = v.data.peut_deployer && me.role === "operator";
   return (

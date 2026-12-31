@@ -12,6 +12,7 @@ import { EtatVide, PageHero, PastilleUi } from "../components/PageHero";
 import { StatusBadge } from "../components/Badges";
 import type { RunStatus } from "../types";
 import { useParams } from "react-router-dom";
+import { ErreurChargement } from "../components/PageErreur";
 
 function Controle({ c }: { c: ControleEvalue }) {
   const Icone = c.etat === "ok" ? CheckCircle2 : c.etat === "ko" ? XCircle : CircleHelp;
@@ -203,7 +204,7 @@ export default function ClusterPage() {
     setLecture("en_cours");
     try { await clustersApi.lire(nom); setLecture("idle"); detail.reload(); } catch (e) { setLecture((e as Error).message); }
   };
-  if (detail.error && !d) return <div role="alert" className="alert alert-error">{detail.error.message}</div>;
+  if (detail.error && !d) return <ErreurChargement erreur={detail.error} reload={detail.reload} />;
   if (!d) return <div className="grid place-items-center py-10"><span className="loading loading-spinner loading-lg" /></div>;
   const e = d.etat;
   const etat = ETAT_GLOBAL[d.en_operation ? "enoperation" : !e || e.perime ? "inconnu" : e.etat];

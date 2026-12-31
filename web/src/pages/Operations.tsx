@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
+import { ErreurChargement } from "../components/PageErreur";
 
 interface CronElement { type: string; cle: string; slug: string; etat: string; detail?: string }
 interface CronsOp { id: string; etat: string; dry_run: boolean; ressource: string; commit?: string; debut: string; fin?: string; erreur?: string; rapport?: { elements: CronElement[]; avertissements?: string[]; echecs: number } }
@@ -26,7 +27,7 @@ export function CronsPage() {
     commit: t.resultat?.commit ?? t.params?.commit, debut: t.started_at, fin: t.finished_at ?? undefined,
     erreur: t.resultat?.erreur || ((t.status === "failed" || t.status === "interrupted") && !t.resultat?.rapport ? t.summary ?? undefined : undefined), rapport: t.resultat?.rapport,
   })), [], (d) => (d?.some((o) => o.etat === "en_cours") ? 2000 : null));
-  if (v.error) return <div className="alert alert-error">{v.error.message}</div>;
+  if (v.error) return <ErreurChargement erreur={v.error} reload={v.reload} />;
   if (!v.data) return <span className="loading loading-spinner" />;
   return (
     <div className="space-y-4">

@@ -344,6 +344,7 @@ function StatusLine({ status, unavailable, onRefresh }: { status: ReturnType<typ
 }
 
 import { Panel } from "@xyflow/react";
+import { ErreurChargement } from "../components/PageErreur";
 function Legend({ hiddenVia, onToggle, hideSvc, onHideSvc }: { hiddenVia: Set<Kind>; onToggle: (v: Kind) => void; hideSvc: boolean; onHideSvc: () => void; }) {
   // Repliée par défaut : elle ne recouvre pas le diagramme tant qu'on ne la demande pas.
   const [open, setOpen] = useState(false);
@@ -393,7 +394,7 @@ function Legend({ hiddenVia, onToggle, hideSvc, onHideSvc }: { hiddenVia: Set<Ki
 
 export default function DiagramPage() {
   const view = useAsync(api.diagram, []);
-  if (view.error && !view.data) return <div role="alert" className="alert alert-error">{view.error.message}</div>;
+  if (view.error && !view.data) return <ErreurChargement erreur={view.error} reload={view.reload} />;
   if (!view.data) return <span className="loading loading-spinner" />;
   return <ReactFlowProvider><DiagramCanvas view={view.data} onRefresh={view.reload} /></ReactFlowProvider>;
 }
