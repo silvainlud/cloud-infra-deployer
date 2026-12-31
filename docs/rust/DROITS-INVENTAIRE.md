@@ -30,11 +30,14 @@ Complète [`DROITS-PERIMETRES.md`](DROITS-PERIMETRES.md) (§7, §8 étape 1). É
 | `GET/PUT /api/conformite/coolify/*` | `coolify-links.read` / `coolify-links.write` (global) | fait |
 | `GET /api/tasks`, `/{id}`, `/{id}/result` | `executions.read`, filtrées avant total et pagination | fait |
 | `POST /api/tasks` | admission par classement de la tâche (ci-dessous) | fait pour les tâches classées |
-| `GET /api/depot` | — | **à classer** (refusée) : état de fraîcheur du dépôt ; proposition : toute personne ayant au moins un droit |
-| `POST /api/step-up*`, `/api/step-up-test*` | — | **à classer** (refusées) : dépendent des tâches Keycloak/clusters |
-| `GET /api/docker-images*`, `POST …/assistant/*` | — | **à faire** : `docker-images.read/operate`, filtrer chaque utilisation par ressource |
-| `GET /api/keycloak*` (8 routes) | — | **à faire** : `keycloak.read/operate/admin` ; rattacher chaque client à ses stacks (déclarations `keycloak.yaml`, `injection.ressource`) |
-| `GET /api/clusters*` | — | **à faire** : `clusters.read` ; membres → stacks principales, ne rien exposer d'un membre hors périmètre ; garde-fous propres à chaque cluster conservés |
+| `GET /api/depot` | `executions.read` (au moins un périmètre) ou `admin.pipelines` | fait |
+| `POST /api/step-up*`, `/api/step-up-test*` | — | **refusées** : l'intention compare les groupes de la session ; à adapter (instantané des droits) avant d'ouvrir |
+| `GET /api/docker-images*`, `POST …/assistant/*` | `docker-images.read` filtrée par stack de l'utilisation ; publication : `docker-images.operate` sur **chaque** stack sélectionnée | fait |
+| `GET /api/keycloak`, `/inventaire`, `/liens`, `/clients/{realm}/{client}` | `keycloak.read`, filtrées par la ressource déclarée du client (`keycloak.yaml`) ; client sans ressource ou non résolu : invisible (404 pour la fiche) | fait |
+| `GET /api/keycloak/{brouillon,plan,derive,variables}` | transversales : `keycloak.read` sur `tous` | fait |
+| `GET /api/keycloak/audit` | `keycloak.admin` sur `tous` | fait |
+| `GET /api/clusters`, `/{nom}` | `clusters.read` sur **toutes** les stacks des ressources de tous les membres ; sinon invisible (404) ; `peut_lancer` toujours faux en modèle `perimetres` | fait (lecture) |
+| `GET /api/clusters/audit` | `admin.pipelines` | fait |
 | `/api/openapi.json`, `/api/docs` | développement local seulement | inchangées |
 
 L'écoute GitHub (`gateway`) n'est pas concernée : elle reste régie par les revendications du jeton GitHub (§1 de la spec).
@@ -48,11 +51,12 @@ L'écoute GitHub (`gateway`) n'est pas concernée : elle reste régie par les re
 | `liens-coolify-pull-request` | global, `coolify-links.write` |
 | `traefik-synchronisation`, `-restauration`, `-proxy` | global, `admin.traefik` |
 | `sauvegardes-sync`, `sauvegardes-lecture` | périmétré, impact = **toutes** les stacks principales du catalogue (`backups.operate` / `backups.read` sur chacune, ou `tous`) ; un objet non résolu dans le catalogue refuse l'opération (impact non établi) |
-| `applications-lecture`, `deblocage-ressource`, `deploiement*` | **à classer** (refusées) : alias `ressources.yaml` → serveur + uuid → `.coolify.yaml` → stack. La page Applications doit devenir une lecture filtrée plutôt qu'une tâche de lecture globale |
-| `crons-synchronisation` | **à classer** (refusée) : `plan.ressource` → stack ; refuser l'impact global indéterminé |
-| `keycloak-*` (11) | **à classer** (refusées) : realm + client → stacks ; gardes-fous et ré-authentification existants conservés |
-| `cluster-*` (3) | **à classer** (refusées) : cluster → stacks de tous ses membres ; instantané, confirmation forte et droits propres au cluster conservés |
-| `images-docker-analyse`, `images-docker-scan` | **à classer** (refusées) |
+| `deploiement`, `deblocage-ressource` | périmétré : alias `ressource` → équipe Coolify du serveur + uuid → `.coolify.yaml` → stack ; `applications.operate` sur cette stack ; alias inconnu ou liaison absente/en conflit = refus |
+| `crons-synchronisation` | périmétré : alias `plan.ressource` résolu de même ; `crons.operate` |
+| `applications-lecture` | impact = toutes les stacks (`applications.read` sur `tous`) : pas encore de lecture filtrée par stack |
+| `images-docker-analyse`, `images-docker-scan` | toutes les stacks (`docker-images.operate`) |
+| `keycloak-lecture` | toutes les stacks (`keycloak.read`) |
+| `keycloak-*` autres (plan, adoption, suppression, injection, application, liens), `cluster-*`, `deploiement-retour-arriere` | **non classées** (refusées) : gardes-fous et step-up à rouvrir un par un |
 
 Les tâches enfants héritent de l'impact de leur parent. Une tâche d'impact inconnu ou globale n'est visible dans les exécutions
 qu'avec `admin.pipelines` (décision de sécurité, §10). Les tâches de l'écoute GitHub, du minuteur et du démarrage n'ont pas
