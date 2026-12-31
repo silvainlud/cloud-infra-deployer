@@ -1,7 +1,7 @@
 // Éléments communs à la liste des images Docker et à la page de détail : états, âges, logo selon l'image, résumé des analyses.
 import { AlertTriangle, Check, CircleHelp, Clock3, Download, Hourglass, Package, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 import Avertissements from "../components/Avertissements";
-import { logoFor } from "../diagram/logos";
+import { AppLogo } from "../components/AppLogo";
 import type { DockerImage, DockerImageUpdateStatus, ScanSlot, TreatmentState, VulnSeverity } from "../types";
 
 export const STATUT: Record<DockerImageUpdateStatus, { label: string; tone: string; icon: typeof Check }> = {
@@ -34,22 +34,21 @@ export function ageFr(seconds: number) {
 /** Identifiant d'URL d'une entrée (`stack/service`, segments encodés un à un). */
 export const idPath = (id: string) => id.split("/").map(encodeURIComponent).join("/");
 
-/** Logo d'après le dépôt de l'image (`ghcr.io/immich-app/immich-server` → immich), puis le service, puis la stack. */
-export function imageLogo(image: Pick<DockerImage, "repository" | "service" | "stack">): string | undefined {
+/** Noms essayés pour le logo : dernier segment du dépôt (`ghcr.io/immich-app/immich-server` → immich-server), son parent, le service, puis la stack. */
+export function imageLogoNames(image: Pick<DockerImage, "repository" | "service" | "stack">): string[] {
   const parts = image.repository.split("/");
-  for (const c of [parts[parts.length - 1], parts[parts.length - 2], image.service, ...image.stack.split("/").reverse()]) {
-    if (!c) continue;
-    const l = logoFor(c);
-    if (l) return l;
-  }
-  return undefined;
+  return [parts[parts.length - 1], parts[parts.length - 2], image.service, ...image.stack.split("/").reverse()].filter((n): n is string => !!n);
+}
+
+/** Logo de l'image : embarqué, sinon CDN selfh.st, sinon pictogramme neutre. */
+export function ImageLogoImg({ image, size }: { image: Pick<DockerImage, "repository" | "service" | "stack">; size: number }) {
+  return <AppLogo names={imageLogoNames(image)} fallback={<Package size={size * 0.5} className="text-base-content/50" />} style={{ width: size * 0.62, height: size * 0.62 }} />;
 }
 
 export function ImageLogo({ image, size = 40 }: { image: Pick<DockerImage, "repository" | "service" | "stack">; size?: number }) {
-  const logo = imageLogo(image);
   return (
     <span className="shrink-0 grid place-items-center rounded-box bg-base-200" style={{ width: size, height: size }} aria-hidden>
-      {logo ? <img src={logo} alt="" className="object-contain" style={{ width: size * 0.62, height: size * 0.62 }} /> : <Package size={size * 0.5} className="text-base-content/50" />}
+      <ImageLogoImg image={image} size={size} />
     </span>
   );
 }

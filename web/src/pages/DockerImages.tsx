@@ -7,7 +7,7 @@ import { api, ApiError } from "../api";
 import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
 import type { DockerImage, DockerImageInventory } from "../types";
-import { ageFr, idPath, ImageLogo, imageLogo, POLITIQUE, ScanChips, SOURCE_AGE, STATUT, StatutCompact } from "./dockerImagesShared";
+import { ageFr, idPath, ImageLogo, ImageLogoImg, POLITIQUE, ScanChips, SOURCE_AGE, STATUT, StatutCompact } from "./dockerImagesShared";
 
 /** Ligne d'une image dans sa stack : logo, référence, versions, état, analyses. Tout est cliquable vers la page de détail. */
 function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerImage; operator: boolean; onRefresh: () => void; refreshing: boolean }) {
@@ -59,13 +59,13 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
 function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: string; images: DockerImage[]; operator: boolean; onRefresh: (id: string) => void; refreshing?: string }) {
   const updates = images.filter((i) => i.status === "update_available").length;
   const [server, ...rest] = stack.split("/");
-  const logos = [...new Set(images.map(imageLogo).filter((l): l is string => !!l))];
+  const vitrine = [...new Map(images.map((i) => [i.repository, i])).values()].slice(0, 4);
   return (
     <section className="rounded-box border border-base-300 bg-base-100" data-testid="stack-images">
       <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
         <div className="flex items-center -space-x-1.5" aria-hidden>
-          {logos.slice(0, 4).map((l) => <span key={l} className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><img src={l} alt="" className="w-5 h-5 object-contain" /></span>)}
-          {!logos.length && <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><PackageOpen size={16} className="text-base-content/50" /></span>}
+          {vitrine.map((i) => <span key={i.repository} className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><ImageLogoImg image={i} size={32} /></span>)}
+          {!vitrine.length && <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><PackageOpen size={16} className="text-base-content/50" /></span>}
         </div>
         <div>
           <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>
