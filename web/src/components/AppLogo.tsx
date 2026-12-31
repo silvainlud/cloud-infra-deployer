@@ -1,8 +1,28 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { logoFor } from "../diagram/logos";
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { iconNamesFor } from "../diagram/logos";
 
 /** Icônes selfh.st/icons servies par jsDelivr (dépôt `selfhst/icons`) : `<base>/<nom>.svg`, noms en minuscules séparés par `-`. */
 export const ICONS_CDN = "https://cdn.jsdelivr.net/gh/selfhst/icons@main/svg";
+
+// --- Icônes personnalisées : fichier `icon.<extension>` à la racine d'une stack ou sous-stack du dépôt (GET /api/icones) ---
+let custom: Record<string, string> | null = null;
+let loading = false;
+const listeners = new Set<() => void>();
+
+function loadCustom() {
+  if (custom || loading) return;
+  loading = true;
+  fetch("/api/icones", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : { icones: {} }))
+    .catch(() => ({ icones: {} }))
+    .then((d: { icones?: Record<string, string> }) => { custom = d.icones ?? {}; listeners.forEach((l) => l()); });
+}
+
+/** Adresse de l'icône personnalisée de la stack (chemin du dépôt, ex. `data2/immich`), si elle en a une. */
+export function useStackIcon(stack: string | undefined): string | undefined {
+  const all = useSyncExternalStore((l) => { loadCustom(); listeners.add(l); return () => { listeners.delete(l); }; }, () => custom);
+  return stack && all?.[stack] ? `/api/icones/${stack.split("/").map(encodeURIComponent).join("/")}?e=${all[stack]}` : undefined;
+}
 
 /** Adresses déjà refusées (404, hors ligne, bloquées) : inutile de les redemander pendant la session. */
 const failed = new Set<string>();
@@ -26,14 +46,15 @@ export function cdnIcons(names: string[]): string[] {
   return out;
 }
 
-/** Logo embarqué d'abord (premier nom reconnu), sinon icônes du CDN l'une après l'autre, sinon `fallback`. Échec silencieux (hors ligne, 404, CSP). */
-export function AppLogo({ names, fallback, alt = "", className = "", style, remote = true }: { names: string[]; fallback: ReactNode; alt?: string; className?: string; style?: CSSProperties; remote?: boolean }) {
-  const key = names.join("|");
-  const candidates = useMemo(() => {
-    const local = names.map((n) => logoFor(n)).find((l): l is string => !!l);
-    return local ? [local] : remote ? cdnIcons(names) : [];
+/** Icône personnalisée de la stack (`icon.<extension>` du dépôt) d'abord, sinon icônes du CDN selfh.st l'une après l'autre (par nom), sinon `fallback`. Échec silencieux (hors ligne, 404, CSP). */
+export function AppLogo({ stack, names, fallback, alt = "", className = "", style, remote = true }: { stack?: string; names: string[]; fallback: ReactNode; alt?: string; className?: string; style?: CSSProperties; remote?: boolean }) {
+  const own = useStackIcon(stack);
+  const key = `${own ?? ""}#${names.join("|")}`;
+  const candidates = useMemo(
+    () => [...(own ? [own] : []), ...(remote ? cdnIcons(names.flatMap(iconNamesFor)) : [])],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, remote]);
+    [key, remote],
+  );
   const [skipped, setSkipped] = useState(0);
   useEffect(() => setSkipped(0), [key]);
   const src = candidates.slice(skipped).find((u) => !failed.has(u));

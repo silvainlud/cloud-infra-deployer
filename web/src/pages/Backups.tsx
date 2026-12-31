@@ -4,7 +4,6 @@ import { PageHero } from "../components/PageHero";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
-import { logoFor } from "../diagram/logos";
 import { AppLogo } from "../components/AppLogo";
 import { fmtDate } from "../format";
 import { useAsync } from "../hooks";
@@ -70,15 +69,16 @@ function logoNamesOfJob(j: BackupJob): string[] {
   }
   return cands.flatMap((c) => [c, c.split("/").pop() ?? c]);
 }
-const engineLogo = (j: BackupJob) => (j.db_type ? logoFor(ENGINE[j.db_type.toLowerCase()] ?? j.db_type) : undefined);
+/** Nom d'icône du moteur de la base sauvegardée (pastille). */
+const engineName = (j: BackupJob) => (j.db_type ? ENGINE[j.db_type.toLowerCase()] ?? j.db_type : undefined);
 
 function ResLogo({ job, size = 40 }: { job: BackupJob; size?: number }) {
-  const eng = job.kind === "base" ? engineLogo(job) : undefined;
+  const eng = job.kind === "base" ? engineName(job) : undefined;
   const Fallback = job.tool === "databasus" ? Database : FolderArchive;
   return (
     <span className="relative shrink-0 grid place-items-center rounded-box bg-base-200" style={{ width: size, height: size }}>
-      <AppLogo names={logoNamesOfJob(job)} fallback={<Fallback size={size * 0.5} className="text-base-content/50" />} style={{ width: size * 0.62, height: size * 0.62 }} />
-      {eng && <img src={eng} alt={job.db_type} title={job.db_type} className="absolute -right-1 -bottom-1 rounded-full bg-base-100 p-0.5 border border-base-300" style={{ width: size * 0.42, height: size * 0.42 }} />}
+      <AppLogo stack={job.stack ?? undefined} names={logoNamesOfJob(job)} fallback={<Fallback size={size * 0.5} className="text-base-content/50" />} style={{ width: size * 0.62, height: size * 0.62 }} />
+      {eng && <AppLogo names={[eng]} fallback={null} alt={job.db_type} className="absolute -right-1 -bottom-1 rounded-full bg-base-100 p-0.5 border border-base-300" style={{ width: size * 0.42, height: size * 0.42 }} />}
     </span>
   );
 }
@@ -89,11 +89,11 @@ const resName = (key: string) => (key.split("/").pop() ?? key).replace(/[-_]/g, 
 
 /** Logos distincts des ressources d'un namespace (aperçu sur sa carte). */
 function LogoStrip({ jobs, max = 6 }: { jobs: BackupJob[]; max?: number }) {
-  const apps = useMemo(() => [...new Map(jobs.map((j) => [resKey(j), logoNamesOfJob(j)])).entries()], [jobs]);
+  const apps = useMemo(() => [...new Map(jobs.map((j) => [resKey(j), j])).entries()], [jobs]);
   if (apps.length === 0) return null;
   return (
     <div className="flex items-center -space-x-1.5" aria-hidden>
-      {apps.slice(0, max).map(([k, names]) => <span key={k} className="grid place-items-center w-7 h-7 rounded-full bg-base-100 border border-base-300"><AppLogo names={names} fallback={<FolderArchive size={14} className="text-base-content/50" />} className="w-4 h-4" /></span>)}
+      {apps.slice(0, max).map(([k, j]) => <span key={k} className="grid place-items-center w-7 h-7 rounded-full bg-base-100 border border-base-300"><AppLogo stack={j.stack ?? undefined} names={logoNamesOfJob(j)} fallback={<FolderArchive size={14} className="text-base-content/50" />} className="w-4 h-4" /></span>)}
       {apps.length > max && <span className="grid place-items-center w-7 h-7 rounded-full bg-base-200 border border-base-300 text-[10px] font-medium">+{apps.length - max}</span>}
     </div>
   );
@@ -363,7 +363,7 @@ function GlobalStatus({ view }: { view: BackupsView }) {
           );
         })}
         <div className="rounded-box bg-base-200/60 p-3 space-y-1.5">
-          <div className="flex items-center gap-2"><span className="badge badge-sm badge-accent badge-soft gap-1"><img src={logoFor("healthchecks")} alt="" className="w-3 h-3" />Healthchecks</span><span className="text-xs text-base-content/55">Surveillance des récurrences</span></div>
+          <div className="flex items-center gap-2"><span className="badge badge-sm badge-accent badge-soft gap-1"><AppLogo names={["healthchecks"]} fallback={null} className="w-3 h-3" />Healthchecks</span><span className="text-xs text-base-content/55">Surveillance des récurrences</span></div>
           {(() => {
             const hc = (["up", "late", "down", "new", "paused", "unknown"] as const).map((st) => [st, jobs.filter((j) => j.healthcheck.state === st).length] as const).filter(([, n]) => n > 0);
             return <div className="flex flex-wrap gap-1.5 text-xs">{hc.length === 0 ? <span className="text-base-content/45">aucun check</span> : hc.map(([st, n]) => <span key={st} className={`badge badge-xs badge-soft ${st === "up" ? "badge-success" : st === "late" ? "badge-warning" : st === "down" ? "badge-error" : "badge-ghost"}`}>{n} {HC_LABEL[st].toLowerCase()}</span>)}</div>;

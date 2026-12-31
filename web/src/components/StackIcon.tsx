@@ -8,5 +8,5 @@ export default function StackIcon({ stack, service, server, size = 20 }: { stack
   const parts = stack.split("/");
   const candidates = [parts[parts.length - 1], service ?? "", ...parts.slice(0, -1).reverse()].filter(Boolean);
   const tint = server ? SERVER_TINT[server] ?? "text-primary" : "text-primary";
-  return <NodeIcon name={candidates[0] ?? stack} names={candidates} kind="stack" size={size} className={tint} />;
+  return <NodeIcon name={candidates[0] ?? stack} names={candidates} stack={stack} kind="stack" size={size} className={tint} />;
 }

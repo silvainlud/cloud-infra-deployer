@@ -6,7 +6,7 @@ import rehypeHighlight from "rehype-highlight";
 import { Link, useParams } from "react-router-dom";
 import { useFilAriane } from "../components/FilAriane";
 import { PageHero } from "../components/PageHero";
-import { logoFor } from "../diagram/logos";
+import { AppLogo } from "../components/AppLogo";
 
 const TITRES: Record<string, string> = {
   "README": "📚 Documentation",
@@ -62,9 +62,8 @@ const ICONES: Record<string, { icon: LucideIcon; logo?: string }> = {
 
 function GuideIcon({ page }: { page: string }) {
   const { icon: Icon, logo } = ICONES[page] ?? { icon: Gauge };
-  const image = logo ? logoFor(logo) : undefined;
   return <span className="documentation-guide-icon" aria-hidden="true">
-    {image ? <img src={image} alt="" /> : <Icon size={20} />}
+    {logo ? <AppLogo names={[logo]} fallback={<Icon size={20} />} /> : <Icon size={20} />}
   </span>;
 }
 

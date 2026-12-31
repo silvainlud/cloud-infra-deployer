@@ -4,6 +4,7 @@ import { AlertTriangle, CircleHelp, GitPullRequest, PackageOpen, RefreshCw, Sear
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
+import { useStackIcon } from "../components/AppLogo";
 import { PageHero } from "../components/PageHero";
 import { useAsync } from "../hooks";
 import type { DockerImage, DockerImageInventory } from "../types";
@@ -60,12 +61,15 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
   const updates = images.filter((i) => i.status === "update_available").length;
   const [server, ...rest] = stack.split("/");
   const vitrine = [...new Map(images.map((i) => [i.repository, i])).values()].slice(0, 4);
+  const icone = useStackIcon(stack);
   return (
     <section className="rounded-box border border-base-300 bg-base-100" data-testid="stack-images">
       <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
         <div className="flex items-center -space-x-1.5" aria-hidden>
-          {vitrine.map((i) => <span key={i.repository} className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><ImageLogoImg image={i} size={32} /></span>)}
-          {!vitrine.length && <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><PackageOpen size={16} className="text-base-content/50" /></span>}
+          {icone
+            ? <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><img src={icone} alt="" className="w-5 h-5 object-contain" /></span>
+            : vitrine.map((i) => <span key={i.repository} className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><ImageLogoImg image={i} size={32} /></span>)}
+          {!icone && !vitrine.length && <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300"><PackageOpen size={16} className="text-base-content/50" /></span>}
         </div>
         <div>
           <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>

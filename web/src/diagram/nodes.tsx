@@ -78,7 +78,7 @@ export function StackNode({ data }: NodeProps) {
     <div className={`w-full h-full rounded-xl border-2 bg-base-100 shadow-sm px-3 py-2 flex flex-col justify-between cursor-pointer hover:shadow-md ${d.open ? "border-primary" : severityBorder(s)} ${ring(d)}`}>
       <Handles />
       <div className="flex items-center gap-2.5 min-w-0">
-        <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} kind="stack" size={22} /></span>
+        <span className="shrink-0 grid place-items-center w-9 h-9 rounded-lg bg-white ring-1 ring-base-300"><NodeIcon name={s.name} stack={s.id} kind="stack" size={22} /></span>
         <div className="min-w-0 flex-1">
           <div className="font-semibold text-sm truncate leading-tight" title={d.domains?.length ? `${s.id}\n${d.domains.join("\n")}` : s.id}>{s.name}</div>
           <div className="lod-meta text-[11px] text-base-content/60">{s.containers.length} conteneur{s.containers.length > 1 ? "s" : ""}</div>
@@ -111,7 +111,7 @@ export function StackGroupNode({ data }: NodeProps) {
     <div className={`w-full h-full rounded-xl border-2 ${d.overlay ? "bg-base-100 shadow-2xl border-primary stack-overlay" : `bg-base-100/80 ${severityBorder(s)}`} ${ring(d)}`}>
       <Handles />
       <div className="flex items-center gap-2 px-3 h-[46px] border-b border-base-300 cursor-pointer" title="Double-clic pour replier">
-        <NodeIcon name={s.name} kind="stack" size={18} />
+        <NodeIcon name={s.name} stack={s.id} kind="stack" size={18} />
         <span className="font-semibold text-sm truncate flex-1">{s.name}</span>
         {s.exposed && <Globe size={13} className="text-warning" />}
         <StateDot state={d.state} />

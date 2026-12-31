@@ -1,19 +1,17 @@
-/** Logos embarqués (sous-ensemble de dashboard-icons, voir logos/README.md), résolus par nom de stack ou de conteneur. */
-const files = import.meta.glob("./logos/*.{svg,png}", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
-const byKey: Record<string, string> = Object.fromEntries(
-  Object.entries(files).map(([path, url]) => [path.replace(/^.*\//, "").replace(/\.\w+$/, ""), url]),
-);
+/**
+ * Correspondances nom de stack ou de conteneur → nom d'icône selfh.st (les icônes sont chargées depuis le CDN, voir components/AppLogo.tsx).
+ * Sert quand le nom du dossier ou du conteneur diffère du nom de l'icône (`paperless` → `paperless-ngx`).
+ */
 
-/** Nom exact → clé du logo. */
+/** Nom exact → nom d'icône. */
 const ALIAS: Record<string, string> = {
-  postgres: "postgresql", postgresql: "postgresql",
-  redis: "redis", valkey: "redis",
+  postgres: "postgresql",
+  valkey: "redis",
   paperless: "paperless-ngx", webserver: "paperless-ngx",
   pelican: "pelican-panel",
   "healthcheck-io": "healthchecks",
   "informaniak-discord-bot": "discord",
   "deploy-gateway": "github",
-  github: "github",
 };
 
 /** Préfixes ou fragments significatifs (`tailscale-keycloak`, `immich-server`, `healthchecks-web-auth`…). */
@@ -28,11 +26,9 @@ const PATTERNS: [RegExp, string][] = [
   [/discord/, "discord"],
 ];
 
-export function logoFor(name: string): string | undefined {
+/** Noms d'icône à essayer pour un nom de stack ou de conteneur : correspondance connue d'abord, puis le nom lui-même. */
+export function iconNamesFor(name: string): string[] {
   const n = name.toLowerCase().split("/").pop() ?? "";
-  if (byKey[n]) return byKey[n];
-  const alias = ALIAS[n];
-  if (alias && byKey[alias]) return byKey[alias];
-  for (const [re, key] of PATTERNS) if (re.test(n) && byKey[key]) return byKey[key];
-  return undefined;
+  const known = ALIAS[n] ?? PATTERNS.find(([re]) => re.test(n))?.[1];
+  return known ? [known, n] : [n];
 }

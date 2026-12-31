@@ -361,7 +361,7 @@ function ResourceView({ model, stack, status, res, coolifyAvailable, onPick, onB
   const st = STATE_STYLE[res.state];
   return (
     <Frame>
-      <Header title={res.name} sub={`Ressource Coolify · ${res.kind}`} icon={<NodeIcon name={stack.name} kind="stack" size={26} />} onClose={onClose} onCenter={() => onPick(stack.id)}
+      <Header title={res.name} sub={`Ressource Coolify · ${res.kind}`} icon={<NodeIcon name={stack.name} stack={stack.id} kind="stack" size={26} />} onClose={onClose} onCenter={() => onPick(stack.id)}
         crumbs={[{ label: stack.server, onClick: () => onPick(`srv:${stack.server}`) }, { label: stack.name, onClick: onBack }, { label: res.name }]}>
         <span className={`badge badge-md gap-1.5 bg-base-200 border-0 font-semibold ${st.text}`}><StateDot state={res.state} />{st.label}</span>
       </Header>
@@ -582,7 +582,7 @@ export default function DetailPanel({ model, selection, status, coolifyAvailable
   const st = stackStatus ? STATE_STYLE[stackStatus.state] : STATE_STYLE.unknown;
   return (
     <Frame>
-      <Header title={title} sub={container ? containerRole(container.name, container.db) : sub} icon={<NodeIcon name={iconName} kind={kind} size={26} />} onClose={onClose} onCenter={() => onPick(stack?.id ?? container?.id ?? id)}
+      <Header title={title} sub={container ? containerRole(container.name, container.db) : sub} icon={<NodeIcon name={iconName} stack={stack?.id} kind={kind} size={26} />} onClose={onClose} onCenter={() => onPick(stack?.id ?? container?.id ?? id)}
         crumbs={container ? [
           { label: model.stacks.get(container.stack)?.server ?? "", onClick: () => onPick(`srv:${model.stacks.get(container.stack)?.server}`) },
           { label: leaf(container.stack), onClick: () => onPick(container.stack) },

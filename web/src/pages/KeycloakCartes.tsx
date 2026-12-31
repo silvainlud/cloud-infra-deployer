@@ -5,7 +5,7 @@ import { createContext, useContext, useState } from "react";
 import { Link } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import StackIcon from "../components/StackIcon";
-import { logoFor } from "../diagram/logos";
+import { AppLogo } from "../components/AppLogo";
 import { RAISONS_SYSTEME, type LigneClient, type LigneVariable } from "../keycloakApi";
 
 export type Famille = "gere" | "non_lie" | "a_examiner" | "systeme";
@@ -24,11 +24,10 @@ export function IconeClient({ l, taille = 22 }: { l: LigneClient; taille?: numbe
   const ressource = l.ressource ?? (l.classe.classe === "gere" ? l.classe.ressource : null);
   if (ressource) return <StackIcon stack={ressource} server={ressource.split("/")[0]} size={taille} />;
   const id = l.client.client_id.toLowerCase();
-  const hit = [id, ...id.split(/[-_.]/)].find((c) => c.length > 2 && logoFor(c));
-  if (hit) return <img src={logoFor(hit)} alt="" width={taille} height={taille} className="object-contain" draggable={false} />;
-  if (l.client.bearer_only) return <ServerCog size={taille} className="text-base-content/60" />;
-  if (l.client.public) return <Globe size={taille} className="text-info" />;
-  return <KeyRound size={taille} className="text-primary" />;
+  const repli = l.client.bearer_only ? <ServerCog size={taille} className="text-base-content/60" />
+    : l.client.public ? <Globe size={taille} className="text-info" />
+    : <KeyRound size={taille} className="text-primary" />;
+  return <AppLogo names={[id, ...id.split(/[-_.]/).filter((c) => c.length > 2)]} fallback={repli} style={{ width: taille, height: taille }} />;
 }
 
 export function Pastille({ children, ton = "ghost", titre, teinte }: { children: React.ReactNode; ton?: "ghost" | "ok" | "info" | "warn"; titre?: string; teinte?: "primary" | "info" | "secondary" | "neutre" }) {
