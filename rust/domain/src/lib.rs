@@ -12,6 +12,7 @@ pub mod crons;
 pub mod deploy;
 pub mod diagram;
 pub mod docker_images;
+pub mod domaines;
 pub mod finding;
 pub mod identity;
 pub mod keycloak;
