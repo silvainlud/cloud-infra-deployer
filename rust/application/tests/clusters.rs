@@ -432,9 +432,9 @@ async fn snapshot_redemarrage_reste_la_cible_si_le_depot_change_apres_le_plan() 
     assert_eq!(
         actions(&e),
         vec![
-            "u-srv/c/web:redemarrer",
-            "u-srv/b/web:redemarrer",
-            "u-srv/a/web:redemarrer"
+            "u-srv/c/web:deployer",
+            "u-srv/b/web:deployer",
+            "u-srv/a/web:deployer"
         ]
     );
 }
@@ -451,8 +451,8 @@ async fn redemarrage_nominal_keycloak_secondaire_d_abord() {
     assert_eq!(
         actions(&e),
         [
-            format!("{KC_PROJECT}:redemarrer"),
-            format!("{KC_DATA2}:redemarrer")
+            format!("{KC_PROJECT}:deployer"),
+            format!("{KC_DATA2}:deployer")
         ]
     );
     assert!(e.monde.max_hors_simultanes() <= 1);
@@ -492,9 +492,9 @@ async fn redemarrage_trois_membres_dans_l_ordre_unique_de_la_definition() {
     assert_eq!(
         actions(&e),
         [
-            "u-srv/c/web:redemarrer",
-            "u-srv/b/web:redemarrer",
-            "u-srv/a/web:redemarrer"
+            "u-srv/c/web:deployer",
+            "u-srv/b/web:deployer",
+            "u-srv/a/web:deployer"
         ]
     );
     assert!(e.monde.max_hors_simultanes() <= 1);
@@ -526,10 +526,8 @@ async fn groupes_optionnels_exclus_par_defaut_et_inclus_a_la_demande() {
     let a = actions(&e);
     assert!(!a.iter().any(|x| x.contains("redis")), "{a:?}");
     let (web, db) = (
-        a.iter()
-            .position(|x| x == "u-srv/a/web:redemarrer")
-            .unwrap(),
-        a.iter().position(|x| x == "u-srv/a/db:redemarrer").unwrap(),
+        a.iter().position(|x| x == "u-srv/a/web:deployer").unwrap(),
+        a.iter().position(|x| x == "u-srv/a/db:deployer").unwrap(),
     );
     assert!(web < db);
     assert_eq!(
@@ -562,8 +560,8 @@ async fn groupes_optionnels_exclus_par_defaut_et_inclus_a_la_demande() {
     .await;
     assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
     let a = actions(&e);
-    assert!(a.contains(&"u-srv/a/db:redemarrer".to_string()));
-    assert!(a.contains(&"u-srv/b/redis:redemarrer".to_string()));
+    assert!(a.contains(&"u-srv/a/db:deployer".to_string()));
+    assert!(a.contains(&"u-srv/b/redis:deployer".to_string()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -637,7 +635,7 @@ async fn restart_refuse_arrete_avant_tout_autre_membre_et_sans_fuite() {
     // Ordre c, b, a : c fait, b refusé, a jamais appelé.
     assert_eq!(
         actions(&e),
-        ["u-srv/c/web:redemarrer", "u-srv/b/web:redemarrer"]
+        ["u-srv/c/web:deployer", "u-srv/b/web:deployer"]
     );
     assert_eq!(
         etape(&r, "Membre b : action Coolify").status,
@@ -808,7 +806,7 @@ async fn reparation_d_un_membre_en_panne_et_jamais_du_dernier_sain() {
         "{:?}",
         r.report.map(|x| x.summary)
     );
-    assert_eq!(actions(&e), [format!("{KC_DATA2}:redemarrer")]);
+    assert_eq!(actions(&e), [format!("{KC_DATA2}:deployer")]);
     // Toucher le seul membre sain pour réparer l'autre : refusé.
     let e = env(
         vec![def("keycloak", KEYCLOAK)],
@@ -2000,4 +1998,53 @@ async fn action_github_refusee_hors_mode_ecriture_sans_liste_blanche() {
         )
         .await;
     assert!(matches!(r, Err(TaskError::Forbidden(_))), "{r:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn redemarrer_redeploie_et_suit_chaque_deploiement_jusqu_a_son_etat_final() {
+    let e = env(vec![def("grappe", TROIS)], ModeEcriture::Ecriture, vec![]);
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Succeeded, "{:?}", r.report);
+    // Chaque ressource a reçu un déploiement Coolify (jamais un simple restart) et chaque déploiement a été suivi.
+    assert!(
+        actions(&e).iter().all(|a| a.ends_with(":deployer")),
+        "{:?}",
+        actions(&e)
+    );
+    assert!(r
+        .events
+        .iter()
+        .any(|x| x.message.contains("déploiement dep-") || x.message.contains("déploiement")));
+    assert!(etape(&r, "Membre c : action Coolify")
+        .detail
+        .contains("redéployée(s) dans Coolify"));
+    // L'audit dit que « redémarrer » redéploie.
+    assert!(e
+        .audit
+        .dernieres(50)
+        .unwrap()
+        .iter()
+        .any(|x| x.entree.action == "cluster.demarrage"
+            && x.entree.diff_redige.contains("redéploiement Coolify")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn deploiement_en_echec_arrete_au_premier_membre_sans_toucher_les_suivants() {
+    let (e, r) = echec(ComportementMonde::DeploiementEchoue, "u-srv/b/web").await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert!(r.report.unwrap().summary.contains("déploiement failed"));
+    // Échec fatal du déploiement : une seule tentative, jamais de relance, les membres suivants ne sont jamais appelés.
+    assert_eq!(e.monde.appels("u-srv/b/web"), 1);
+    assert_eq!(e.monde.appels("u-srv/a/web"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn deploiement_trop_long_echoue_au_delai_coolify() {
+    let court = TROIS.replace("coolify: 120", "coolify: 5");
+    let e = env(vec![def("grappe", &court)], ModeEcriture::Ecriture, vec![]);
+    e.monde
+        .arret("u-srv/c/web", std::time::Duration::from_secs(600));
+    let r = lancer(&e, params("grappe", json!({}))).await;
+    assert_eq!(r.status, RunStatus::Failed);
+    assert_eq!(e.monde.appels("u-srv/b/web"), 0);
 }

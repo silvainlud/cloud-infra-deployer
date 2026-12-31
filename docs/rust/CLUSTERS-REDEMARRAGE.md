@@ -47,11 +47,16 @@ clients Keycloak (`KEYCLOAK-CLIENTS.md`).
 
 ## 3. Une seule action : redémarrer
 
-Il n'y a qu'**une** action, `redemarrer` : redémarrage des conteneurs de la ressource (API `restart` de Coolify), sans reconstruction ni nouveau commit.
-Côté Coolify, redémarrer et redéployer s'appliquent à la même ressource et à la même opération ; l'ancienne distinction (mode `redeployer`, appel de
-déploiement, commit visé, comparaison des commits) a été retirée pour éviter toute confusion de l'opérateur. Aucune entrée `mode` : une ancienne valeur
-`redemarrer` ou `redeployer` reçue d'un client est ignorée, et les anciennes tâches et lignes d'audit restent lisibles telles quelles. La route `restart` de
-Coolify 4.7.13 (méthode, réponse, suivi) est **à vérifier** : le port (§12) la cache derrière une seule méthode.
+Il n'y a qu'**une** action, `redemarrer`, et un seul mot dans l'interface. **Redémarrer un cluster redéploie ses ressources dans Coolify** : ce n'est pas
+un simple reboot des conteneurs. Pour chaque ressource du membre (hors groupes optionnels non inclus), le deployer appelle l'endpoint de déploiement de Coolify
+(`POST /api/v1/deploy?uuid=<uuid>&force=true`, repli sur GET si POST est refusé), jamais l'endpoint `restart` ; `force=true` reconstruit et recrée les
+conteneurs. Le `deployment_uuid` renvoyé est **obligatoire** (sans lui, l'opération échoue : jamais de faux succès) et il est suivi jusqu'à son état final
+(`finished` = succès ; `failed` ou `cancelled-by-user` = arrêt au premier échec, sans relance ; au-delà de `delais.coolify` = échec). L'aperçu, l'audit
+(« redemarrer (redéploiement Coolify) … ») et les textes d'aide le disent. L'ancienne distinction (mode `redeployer`, commit visé, comparaison des commits)
+reste retirée : aucune entrée `mode` (une ancienne valeur `redemarrer` ou `redeployer` reçue d'un client est ignorée) ; les anciennes tâches et lignes
+d'audit restent lisibles. Les contrôles préalables (Automatic Deploy, déploiements en cours) et les contrôles de santé et de convergence après chaque membre
+sont inchangés. La route `deploy` de Coolify 4.7.13 (méthode, forme de la réponse) est **à vérifier au premier essai réel** : le port (§12) la cache derrière
+une seule méthode, dans `HttpCoolifyCluster`.
 
 ## 4. Déclenchement, droits, ré-authentification
 
@@ -227,8 +232,8 @@ Tracées avec `RunContext::step_with`, éléments de type `membre` et `ressource
 4. **Contrôles préalables bloquants** : cluster complet (ou réparation, §7.4) ; file Coolify vide ; « Automatic Deploy »
    désactivé sur les ressources visées (champ `is_auto_deploy_enabled` de `GET /api/v1/<type>/<uuid>`, ou sous `settings` ; s'il est absent, nul ou inattendu, la valeur reste **inconnue** : avertissement non bloquant qui nomme la route et le champ, et renvoie à la vérification manuelle dans Coolify, Configuration > Advanced > Auto Deploy ; un 403 ou un 404 bloque avec son code HTTP); si une
    ressource « à impact » est incluse, contrôles supplémentaires déclarés par la définition (ex. dernière sauvegarde récente).
-5. **Par membre, dans l'ordre, une sous-étape par phase** (le suivant ne commence qu'à la fin du précédent) : *action Coolify* (restart, suivi
-   jusqu'à `finished`, délai `coolify`) → *santé* (`coolify_sante`, délai `sante`) → *contrôles du membre* → *convergence du groupe* (délai
+5. **Par membre, dans l'ordre, une sous-étape par phase** (le suivant ne commence qu'à la fin du précédent) : *action Coolify* (redéploiement, suivi
+   du déploiement jusqu'à `finished`, délai `coolify`) → *santé* (`coolify_sante`, délai `sante`) → *contrôles du membre* → *convergence du groupe* (délai
    `convergence`) → *stabilisation* (pause `stabilisation`, puis relecture de la santé de **tous** les membres ; un membre qui retombe arrête la tâche).
 6. **Vérification finale** : cluster complet, groupe convergé, mêmes versions (avertissement si elles diffèrent).
 7. **Rapport** : résumé, durée par membre, commit/version avant et après, taille du groupe, constats ; résultat structuré
@@ -237,7 +242,7 @@ Tracées avec `RunContext::step_with`, éléments de type `membre` et `ressource
 ### 8.2 Règles d'arrêt
 
 - Le **premier** échec d'une étape bloquante arrête la tâche : statut `failed`, constat d'erreur, **aucun membre suivant n'est touché**.
-- **Une seule relance automatique**, pour un membre non revenu sain dans les délais : second appel Coolify (`restart`) sur la **même** ressource, tracé
+- **Une seule relance automatique**, pour un membre non revenu sain dans les délais : second redéploiement Coolify sur la **même** ressource, tracé
   « Nouvelle tentative ». Jamais de boucle. `delais.total` est un arrêt dur.
 - À l'arrêt, le rapport dit l'état du cluster en clair (« membre A sain, non touché ; membre B en échec depuis 10:42 ; le service est porté par A ») avec le
   lien du déploiement Coolify ; l'interface propose « Reprendre ».
@@ -331,8 +336,8 @@ toutes les `surveillance.intervalle_min` minutes (15) pendant `surveillance.dure
 | Couche | Ajout | Emplacement (à créer) |
 |---|---|---|
 | `domain` | `cluster` : définition (`Cluster`, `Membre`, `Ressource`, validation stricte), états (`EtatControle`, `EtatMembre`, `Groupe`), règles pures (ordre, cluster complet, réparation, compatibilité de version, `PlanRedemarrage` et `plan()` qui refuse un cluster incomplet ou une définition invalide), constantes `PIPELINE_CLUSTER_LECTURE`, `PIPELINE_CLUSTER_REDEMARRAGE`. Aucun accès réseau ni disque. | `rust/domain/src/cluster/` |
-| `application` | ports `CoolifyCluster` (`restart`, `statut_deploiement`, `statut_application`, `deploiements_en_cours`), `Controles` (évalue un contrôle typé), `DepotClusters` (lit les définitions et la liaison stack → uuid) ; `ClusterService` (plan, exécution, reprise) ; pipelines `ClusterReadPipeline` et `ClusterRestartPipeline` ; doublures en mémoire ; extension `conflicts_with` | `rust/application/src/cluster/` |
-| `adapters` | `HttpCoolifyCluster` (réutilise le client de `HttpCoolifyDeployer`, ajoute `restart`) ; `HttpControles` (reqwest, GET, délais courts, sans redirection) ; lecture du dépôt par le lecteur existant (`keycloak_fs.rs`) ; audit chaîné | `rust/adapters/src/` |
+| `application` | ports `CoolifyCluster` (`redemarrer` = redéployer, `statut_deploiement`, `statut_application`, `deploiements_en_cours`), `Controles` (évalue un contrôle typé), `DepotClusters` (lit les définitions et la liaison stack → uuid) ; `ClusterService` (plan, exécution, reprise) ; pipelines `ClusterReadPipeline` et `ClusterRestartPipeline` ; doublures en mémoire ; extension `conflicts_with` | `rust/application/src/cluster/` |
+| `adapters` | `HttpCoolifyCluster` (réutilise le client de `HttpCoolifyDeployer`, ajoute le redéploiement `deploy` avec `force=true`) ; `HttpControles` (reqwest, GET, délais courts, sans redirection) ; lecture du dépôt par le lecteur existant (`keycloak_fs.rs`) ; audit chaîné | `rust/adapters/src/` |
 | `web` | `GET /api/clusters`, `GET /api/clusters/{nom}` ; admission des deux pipelines (droits, mode, ré-authentification, confirmation, seuils) ; pages React (§13) | `rust/web/src/`, `web/` |
 
 Le service reçoit `Clock` et les ports ; **aucune attente n'utilise le temps réel** (horloge injectée, `tokio::time::pause` dans les tests). Le nom de la
@@ -381,7 +386,7 @@ Tout s'écrit sur doublures d'abord ; rien n'est vérifié contre le vrai Coolif
   suite, pour **prouver la généricité**.
 - **Application** (`FakeCoolifyCluster` scriptée, `FakeControles` à scénarios horodatés, horloge simulée) : déroulement nominal dans les deux modes, avec et
   sans groupe optionnel, avec **2 et 3 membres** ; **invariant : jamais plus de `max_indisponibles` membres non sains à un instant** (intervalles enregistrés,
-  test de propriété sur latences aléatoires) ; échecs à chaque phase (restart refusé, déploiement `failed`, jamais sain, contrôle qui oscille, groupe qui ne
+  test de propriété sur latences aléatoires) ; échecs à chaque phase (redéploiement refusé, déploiement `failed`, jamais sain, contrôle qui oscille, groupe qui ne
   converge pas, sonde injoignable distinguée de membre malade) ; une relance puis arrêt, **membre suivant jamais appelé après un échec** ; délai total ;
   interruption à chaque point puis reprise ; commits différents entre membres ; file Coolify non vide ; « Automatic Deploy » actif ; convergence non mesurée ;
   conflits dans les deux sens (famille `keycloak`, `traefik-*`, `sauvegardes-synchronisation` avec et sans groupe à impact).
@@ -411,7 +416,7 @@ Acté le 27/12 : le workflow `deploy-keycloak.yml` de cloud-infra **garde son no
 
 Recommandation après chaque question ; rien n'est implémenté tant que les réponses 1, 2, 4, 6 et 14 manquent.
 
-1. **Sens de « redémarrer »** : décidé le 27/12 — une seule action, le redémarrage des conteneurs (même opération côté Coolify que le redéploiement).
+1. **Sens de « redémarrer »** : décidé le 27/12 — une seule action, un redémarrage qui redéploie les ressources dans Coolify (précisé le 31/12 : pas un simple reboot).
 2. **Ordre des membres** : un seul ordre par cluster dans la définition (Keycloak : `project` d'abord, le secondaire).
 3. **Ressources de données (bases) dans la première version** ? *Décidé : groupe optionnel `database` de Keycloak (primaire avec impact écriture, réplique sans), exclu par défaut.*
 4. **Joignabilité** : le conteneur du deployer (project) joint-il les membres sur le tailnet (Keycloak : `100.64.0.14` et `100.64.0.12`, ports 8080 et 9000) ?

@@ -1,6 +1,6 @@
 name: Redémarrer un cluster (deployer)
 description: >
-  Redémarre un cluster complet (Keycloak…) membre par membre par la gateway du deployer et suit l'opération jusqu'à sa fin ; échoue si elle échoue.
+  Redémarre un cluster complet (Keycloak…) membre par membre par la gateway du deployer (redémarrer = redéployer chaque ressource dans Coolify) et suit l'opération jusqu'à sa fin ; échoue si elle échoue.
   L'appelant choisit les groupes optionnels à inclure (aucun par défaut : par exemple « database » ne se redémarre que si c'est nécessaire).
   Authentification par le jeton OIDC GitHub : le workflow doit être déclaré dans le bloc `github` de la définition du cluster (dépôt, ref,
   environnement, workflow exact). Aucun runner dédié : un runner GitHub standard suffit. Le mode d'écriture du deployer

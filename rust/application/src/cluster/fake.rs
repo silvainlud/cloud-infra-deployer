@@ -255,7 +255,7 @@ impl FakeCoolifyCluster {
                 code: 403,
                 op: action.into(),
                 method: "POST".into(),
-                path: format!("/api/v1/applications/{uuid}/restart"),
+                path: "/api/v1/deploy".into(),
                 message: "jeton sans droit deploy".into(),
             });
         }
@@ -289,8 +289,16 @@ impl FakeCoolifyCluster {
 #[async_trait]
 impl CoolifyCluster for FakeCoolifyCluster {
     async fn redemarrer(&self, l: &Liaison) -> Result<Option<String>, CoolifyError> {
-        self.lancer(&l.uuid, "redemarrer")?;
-        Ok(None)
+        // « Redémarrer » = redéployer : un déploiement Coolify est créé (il échoue si le membre se comporte en `DeploiementEchoue`).
+        self.lancer(&l.uuid, "deployer")?;
+        let mut g = self.0 .0.lock().unwrap();
+        let n = g.seq;
+        let m = g.membres.get_mut(&l.uuid).unwrap();
+        let id = format!("dep-{}-{n}", l.uuid);
+        let echec = m.comportement == ComportementMonde::DeploiementEchoue;
+        let fin = Instant::now() + m.arret;
+        m.deploiements.insert(id.clone(), (fin, echec));
+        Ok(Some(id))
     }
     async fn statut_deploiement(
         &self,

@@ -28,13 +28,22 @@ fn note(e: &Etat, m: &axum::http::Method, p: &str) {
     e.appels.lock().unwrap().push(format!("{m} {p}"));
 }
 
-async fn restart(
+/// `POST|GET /api/v1/deploy?uuid=&force=` : « redémarrer » = redéployer (jamais l'endpoint restart).
+async fn deploy(
     State(e): State<Etat>,
     m: axum::http::Method,
     h: HeaderMap,
-    Path((dir, uuid)): Path<(String, String)>,
+    axum::extract::Query(q): axum::extract::Query<BTreeMap<String, String>>,
 ) -> axum::response::Response {
-    note(&e, &m, &format!("/api/v1/{dir}/{uuid}/restart"));
+    let uuid = q.get("uuid").cloned().unwrap_or_default();
+    note(
+        &e,
+        &m,
+        &format!(
+            "/api/v1/deploy?uuid={uuid}&force={}",
+            q.get("force").cloned().unwrap_or_default()
+        ),
+    );
     if h.get("authorization").and_then(|v| v.to_str().ok()) != Some(&format!("Bearer {JETON}")) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -45,10 +54,14 @@ async fn restart(
         )
             .into_response();
     }
+    if uuid == "sans-deploiement" {
+        return Json(json!({"deployments": []})).into_response();
+    }
     if *e.restart_en_get_seulement.lock().unwrap() && m != axum::http::Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
-    Json(json!({"message": "Restart request queued.", "deployment_uuid": "dep-1"})).into_response()
+    Json(json!({"deployments": [{"message": "Deployment request queued.", "resource_uuid": uuid, "deployment_uuid": "dep-1"}]}))
+        .into_response()
 }
 
 async fn ressource(
@@ -98,7 +111,7 @@ async fn deployments(State(e): State<Etat>, m: axum::http::Method) -> Json<Value
 async fn demarrer_coolify() -> (HttpCoolifyCluster, Etat) {
     let etat = Etat::default();
     let app = Router::new()
-        .route("/api/v1/{dir}/{uuid}/restart", any(restart))
+        .route("/api/v1/deploy", any(deploy))
         .route("/api/v1/deployments", get(deployments))
         .route("/api/v1/{dir}/{uuid}", get(ressource))
         .with_state(etat.clone());
@@ -174,15 +187,15 @@ async fn coolify_redemarre_lit_et_compte_les_deploiements() {
     c.redemarrer(&l("db-1", "database")).await.unwrap();
     let a = e.appels.lock().unwrap().clone();
     assert!(
-        a.contains(&"POST /api/v1/applications/res-1/restart".to_string()),
+        a.contains(&"POST /api/v1/deploy?uuid=res-1&force=true".to_string()),
         "{a:?}"
     );
     assert!(a.contains(&"GET /api/v1/services/svc-1".to_string()));
-    assert!(a.contains(&"POST /api/v1/databases/db-1/restart".to_string()));
-    // Surface minimale : aucune route hors des trois ci-dessus (jamais de DELETE, ni de variables).
+    assert!(a.contains(&"POST /api/v1/deploy?uuid=db-1&force=true".to_string()));
+    // Un vrai redéploiement (force) : jamais l'endpoint restart, jamais de DELETE ni de variables.
     assert!(
         a.iter()
-            .all(|x| x.contains("/restart") || x.starts_with("GET ")),
+            .all(|x| x.contains("/api/v1/deploy?") || x.starts_with("GET ")),
         "{a:?}"
     );
 }
@@ -196,8 +209,8 @@ async fn coolify_repli_sur_get_si_post_refuse() {
     assert_eq!(
         a,
         [
-            "POST /api/v1/applications/res-1/restart",
-            "GET /api/v1/applications/res-1/restart"
+            "POST /api/v1/deploy?uuid=res-1&force=true",
+            "GET /api/v1/deploy?uuid=res-1&force=true"
         ]
     );
 }
@@ -216,6 +229,11 @@ async fn coolify_erreurs_sans_fuite_de_jeton_ni_de_corps() {
     }
     // Le résumé n'emporte jamais le corps de la réponse.
     assert!(!court.contains(CORPS_ERREUR));
+    // Coolify ne crée aucun déploiement : l'opération échoue (jamais un faux succès).
+    assert!(c
+        .redemarrer(&l("sans-deploiement", "application"))
+        .await
+        .is_err());
     // Type inconnu et équipe absente : refus clairs, sans appel.
     assert!(c.redemarrer(&l("x", "server")).await.is_err());
     let inconnue = Liaison {

@@ -1230,7 +1230,7 @@ impl ClusterService {
         avertissements.append(&mut avert);
         if d.apercu {
             let resume = format!(
-                "aperçu : redémarrage {} (aucune écriture) — {}",
+                "aperçu : redémarrage (redéploiement Coolify de chaque ressource) {} (aucune écriture) — {}",
                 plan.membres().join(" → "),
                 if plan.impact() {
                     "ressource à impact incluse"
@@ -1256,7 +1256,7 @@ impl ClusterService {
             &d.cluster,
             "",
             format!(
-                "redemarrer {}{}{}",
+                "redemarrer (redéploiement Coolify) {}{}{}",
                 plan.membres().join(", "),
                 if d.groupes_optionnels.is_empty() {
                     String::new()
@@ -1292,7 +1292,7 @@ impl ClusterService {
                 "cluster.membre",
                 &d.cluster,
                 &a.membre,
-                format!("redemarrer (avant : {av})"),
+                format!("redemarrer, redéploiement Coolify (avant : {av})"),
                 "tentative",
             )
             .map_err(|e| ko("Audit", e))?;
@@ -1404,6 +1404,38 @@ impl ClusterService {
         Ok((resume, commit, avertissements))
     }
 
+    /// Suit un déploiement Coolify jusqu'à son état final : `finished` réussit ; `failed` et `cancelled-by-user` arrêtent l'opération (fatal,
+    /// sans nouvelle tentative) ; au-delà du délai Coolify, échec.
+    async fn suivre_deploiement(
+        &self,
+        ctx: &RunContext,
+        etape: &str,
+        l: &Liaison,
+        uuid: &str,
+        delai_s: u64,
+        total: Instant,
+    ) -> Result<(), AppError> {
+        self.attendre(
+            ctx,
+            etape,
+            &format!("déploiement {}", short(uuid)),
+            Duration::from_secs(delai_s),
+            total,
+            || async {
+                match self.coolify.statut_deploiement(l, uuid).await {
+                    Ok(s) if s.status == "finished" => Ok(()),
+                    Ok(s) if matches!(s.status.as_str(), "failed" | "cancelled-by-user") => {
+                        Err(format!("FATAL:déploiement {} ({})", s.status, short(uuid)))
+                    }
+                    Ok(s) => Err(format!("déploiement {}", s.status)),
+                    Err(e) => Err(e.summary()),
+                }
+            },
+        )
+        .await
+        .map_err(AppError::Other)
+    }
+
     /// Traite un membre : renvoie sa description après l'opération.
     async fn membre(
         &self,
@@ -1420,7 +1452,8 @@ impl ClusterService {
             etape: nom_etape(id, phase),
             cause,
         };
-        // Action Coolify : redémarrage ou déploiement de chaque ressource, dans l'ordre du plan.
+        // Action Coolify : « redémarrer » redéploie chaque ressource (déploiement Coolify, conteneurs recréés), dans l'ordre du plan ; le
+        // déploiement créé est suivi jusqu'à son état final.
         let appel = || async move {
             let mut deploiements: Vec<(Liaison, Option<String>)> = vec![];
             for r in &a.ressources {
@@ -1436,41 +1469,16 @@ impl ClusterService {
                 let dep = appel().await.map_err(AppError::Other)?;
                 for (l, dep_uuid) in &dep {
                     if let Some(u) = dep_uuid {
-                        let l = l.clone();
-                        let u = u.clone();
-                        self.attendre(
-                            ctx,
-                            &nom,
-                            &format!("déploiement {}", short(&u)),
-                            Duration::from_secs(dl.coolify),
-                            total,
-                            || async {
-                                match self.coolify.statut_deploiement(&l, &u).await {
-                                    Ok(s) if s.status == "finished" => Ok(()),
-                                    Ok(s)
-                                        if matches!(
-                                            s.status.as_str(),
-                                            "failed" | "cancelled-by-user"
-                                        ) =>
-                                    {
-                                        Err(format!(
-                                            "FATAL:déploiement {} ({})",
-                                            s.status,
-                                            short(&u)
-                                        ))
-                                    }
-                                    Ok(s) => Err(format!("déploiement {}", s.status)),
-                                    Err(e) => Err(e.summary()),
-                                }
-                            },
-                        )
-                        .await
-                        .map_err(AppError::Other)?;
+                        self.suivre_deploiement(ctx, &nom, l, u, dl.coolify, total)
+                            .await?;
                     }
                 }
                 Ok((
                     dep,
-                    StepOutcome::ok(format!("{} ressource(s) redémarrée(s)", a.ressources.len())),
+                    StepOutcome::ok(format!(
+                        "{} ressource(s) redéployée(s) dans Coolify",
+                        a.ressources.len()
+                    )),
                 ))
             })
             .await
@@ -1507,7 +1515,11 @@ impl ClusterService {
                 if !e.contains("délai total") {
                     ctx.warn(&nom, format!("Nouvelle tentative : le membre {id} n'est pas revenu sain ({e}) ; second redémarrage de ses ressources"));
                     for res in &a.ressources {
-                        self.coolify.redemarrer(&liaisons[&res.stack]).await.map_err(|e| AppError::Other(e.summary()))?;
+                        let l = &liaisons[&res.stack];
+                        let dep = self.coolify.redemarrer(l).await.map_err(|e| AppError::Other(e.summary()))?;
+                        if let Some(u) = dep {
+                            self.suivre_deploiement(ctx, &nom, l, &u, dl.coolify, total).await?;
+                        }
                     }
                     r = self
                         .attendre(ctx, &nom, "santé Coolify (nouvelle tentative)", Duration::from_secs(dl.sante), total, || sante(def))

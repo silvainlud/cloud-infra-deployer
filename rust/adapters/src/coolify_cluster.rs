@@ -1,15 +1,14 @@
-//! Surface Coolify du redémarrage de clusters : redémarrer, déployer, lire l'état d'une ressource **désignée par une définition valide**.
+//! Surface Coolify du redémarrage de clusters : « redémarrer » (= redéployer, endpoint deploy), lire l'état d'une ressource **désignée par une définition valide**.
 //! Aucune autre route n'est appelée. Un jeton par équipe (`COOLIFY_<NOM>_TOKEN`), jamais journalisé : les erreurs sont celles de
 //! `CoolifyError` (le message n'est jamais repris tel quel par l'application, voir `CoolifyError::summary`).
 //!
-//! **À vérifier sur Coolify 4.7.13** : méthode et réponse de `restart`, champ de l'API pour « Automatic Deploy », forme de la liste des
+//! **À vérifier sur Coolify 4.7.13** : méthode et réponse de `deploy` (`force=true`), champ de l'API pour « Automatic Deploy », forme de la liste des
 //! déploiements en cours. Les formes ci-dessous sont celles documentées de l'API v4 ; chaque écart se corrige ici, nulle part ailleurs.
 
 use crate::coolify_deployer::HttpCoolifyDeployer;
 use async_trait::async_trait;
 use deployer_application::cluster::{CoolifyCluster, Liaison, StatutRessource};
 use deployer_application::deploy::{CoolifyDeployer, CoolifyDeployment, CoolifyError};
-use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -97,32 +96,11 @@ fn deploiement_auto(v: &serde_json::Value, chemin: &str) -> (Option<bool>, Optio
 
 #[async_trait]
 impl CoolifyCluster for HttpCoolifyCluster {
+    /// « Redémarrer » = **redéployer** : `POST /api/v1/deploy?uuid=<uuid>&force=true` (repli GET), jamais l'endpoint `restart`. `force=true`
+    /// reconstruit et recrée les conteneurs ; le `deployment_uuid` renvoyé est obligatoire (suivi jusqu'à `finished`).
     async fn redemarrer(&self, l: &Liaison) -> Result<Option<String>, CoolifyError> {
-        #[derive(Deserialize, Default)]
-        struct R {
-            #[serde(default)]
-            deployment_uuid: Option<String>,
-        }
-        let c = self.client(l)?;
-        let path = format!("{}/restart", Self::chemin(l)?);
-        let mut r = c
-            .call("redémarrage", reqwest::Method::POST, &path, None)
-            .await;
-        // L'API documentée a varié (GET puis POST) : repli sur GET si POST est refusé (404/405), comme pour le déploiement.
-        if matches!(
-            &r,
-            Err(CoolifyError::Http {
-                code: 404 | 405,
-                ..
-            })
-        ) {
-            r = c
-                .call("redémarrage", reqwest::Method::GET, &path, None)
-                .await;
-        }
-        let data = r?;
-        let rep: R = serde_json::from_slice(&data).unwrap_or_default();
-        Ok(rep.deployment_uuid.filter(|u| !u.is_empty()))
+        Self::chemin(l)?; // seuls les types de ressource pris en charge
+        self.client(l)?.deploy_force(&l.uuid, true).await.map(Some)
     }
 
     async fn statut_deploiement(

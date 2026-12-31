@@ -335,7 +335,7 @@ export default function ClusterRedemarrage() {
             ))}
           </ol>
           <p className="text-sm text-base-content/70" data-testid="recap-groupes">{groupesChoisis.length > 0 ? <>Groupes optionnels inclus : {groupesChoisis.map((g) => g.titre).join(", ")}.</> : avecGroupes ? "Aucun groupe optionnel inclus : ressources de base seulement." : null}</p>
-          <p className="text-sm text-base-content/70">Chaque membre doit redevenir sain et le groupe converger avant de passer au suivant ; le premier échec arrête tout et la tâche pourra être reprise.</p>
+          <p className="text-sm text-base-content/70">Redémarrer redéploie chaque ressource dans Coolify (déploiement forcé, conteneurs recréés), pas un simple reboot. Chaque membre doit redevenir sain et le groupe converger avant de passer au suivant ; le premier échec arrête tout et la tâche pourra être reprise.</p>
           {seuilAtteint && <div role="alert" className="alert alert-warning text-sm"><AlertTriangle size={16} /><span>{d.etat!.operations_24h} opération(s) sur les dernières 24 h (seuil {d.etat!.seuil_par_jour}) : confirmation forte requise.</span></div>}
           <div className="flex gap-2">
             <button className="btn btn-ghost cursor-pointer" onClick={() => setEtape("verif")}><ArrowLeft size={16} />Retour</button>

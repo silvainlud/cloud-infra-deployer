@@ -154,6 +154,52 @@ impl HttpCoolifyDeployer {
     }
 }
 
+impl HttpCoolifyDeployer {
+    /// L'API documentée actuelle est `POST /api/v1/deploy?uuid=…` ; les versions plus anciennes n'acceptent que GET :
+    /// repli sur GET si POST est refusé (404/405). `force=true` : reconstruction et recréation des conteneurs.
+    pub async fn deploy_force(&self, uuid: &str, force: bool) -> Result<String, CoolifyError> {
+        #[derive(Deserialize)]
+        struct Item {
+            #[serde(default)]
+            deployment_uuid: String,
+            #[serde(default)]
+            resource_uuid: String,
+        }
+        #[derive(Deserialize)]
+        struct Reply {
+            #[serde(default)]
+            deployments: Vec<Item>,
+        }
+        let q: String = url::form_urlencoded::byte_serialize(uuid.as_bytes()).collect();
+        let path = format!("/api/v1/deploy?uuid={q}&force={force}");
+        let mut data = self
+            .call("déclenchement", reqwest::Method::POST, &path, None)
+            .await;
+        if matches!(
+            &data,
+            Err(CoolifyError::Http {
+                code: 404 | 405,
+                ..
+            })
+        ) {
+            data = self
+                .call("déclenchement", reqwest::Method::GET, &path, None)
+                .await;
+        }
+        let reply: Reply = serde_json::from_slice(&data?)
+            .map_err(|_| CoolifyError::Other("déclenchement: réponse illisible".into()))?;
+        reply
+            .deployments
+            .into_iter()
+            .find(|d| {
+                !d.deployment_uuid.is_empty()
+                    && (d.resource_uuid.is_empty() || d.resource_uuid == uuid)
+            })
+            .map(|d| d.deployment_uuid)
+            .ok_or_else(|| CoolifyError::Other("déploiement non créé".into()))
+    }
+}
+
 #[async_trait]
 impl CoolifyDeployer for HttpCoolifyDeployer {
     async fn get_env(&self, uuid: &str, name: &str) -> Result<Option<String>, CoolifyError> {
@@ -193,48 +239,8 @@ impl CoolifyDeployer for HttpCoolifyDeployer {
         .map(|_| ())
     }
 
-    /// L'API documentée actuelle est `POST /api/v1/deploy?uuid=…` ; les versions plus anciennes n'acceptent que GET :
-    /// repli sur GET si POST est refusé (404/405).
     async fn deploy(&self, uuid: &str) -> Result<String, CoolifyError> {
-        #[derive(Deserialize)]
-        struct Item {
-            #[serde(default)]
-            deployment_uuid: String,
-            #[serde(default)]
-            resource_uuid: String,
-        }
-        #[derive(Deserialize)]
-        struct Reply {
-            #[serde(default)]
-            deployments: Vec<Item>,
-        }
-        let q: String = url::form_urlencoded::byte_serialize(uuid.as_bytes()).collect();
-        let path = format!("/api/v1/deploy?uuid={q}&force=false");
-        let mut data = self
-            .call("déclenchement", reqwest::Method::POST, &path, None)
-            .await;
-        if matches!(
-            &data,
-            Err(CoolifyError::Http {
-                code: 404 | 405,
-                ..
-            })
-        ) {
-            data = self
-                .call("déclenchement", reqwest::Method::GET, &path, None)
-                .await;
-        }
-        let reply: Reply = serde_json::from_slice(&data?)
-            .map_err(|_| CoolifyError::Other("déclenchement: réponse illisible".into()))?;
-        reply
-            .deployments
-            .into_iter()
-            .find(|d| {
-                !d.deployment_uuid.is_empty()
-                    && (d.resource_uuid.is_empty() || d.resource_uuid == uuid)
-            })
-            .map(|d| d.deployment_uuid)
-            .ok_or_else(|| CoolifyError::Other("déploiement non créé".into()))
+        self.deploy_force(uuid, false).await
     }
 
     async fn deployment(&self, deploy_uuid: &str) -> Result<CoolifyDeployment, CoolifyError> {

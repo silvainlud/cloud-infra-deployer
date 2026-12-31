@@ -48,7 +48,8 @@ pub struct StatutRessource {
 /// Surface Coolify du redémarrage : redémarrer, déployer, lire. Rien d'autre. Un seul jeton par équipe (`COOLIFY_<NOM>_TOKEN`).
 #[async_trait]
 pub trait CoolifyCluster: Send + Sync {
-    /// Redémarre les conteneurs de la ressource (sans reconstruction). Renvoie l'uuid du déploiement si Coolify en crée un.
+    /// « Redémarrer » une ressource = la **redéployer** dans Coolify (déploiement forcé : conteneurs recréés, pas un simple reboot). Renvoie l'uuid
+    /// du déploiement créé, que l'appelant suit jusqu'à son état final.
     async fn redemarrer(&self, l: &Liaison) -> Result<Option<String>, CoolifyError>;
     async fn statut_deploiement(
         &self,
