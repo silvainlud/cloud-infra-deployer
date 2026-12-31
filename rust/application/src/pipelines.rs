@@ -507,13 +507,36 @@ impl Pipeline for ConsistencyPipeline {
                 Ok((inv.clone(), o))
             })
             .await?;
+        // Domaines Coolify, accès par route (labels des compose déclarés) et DNS Headscale : lecture seule, jamais de correction.
+        let vpn_dns = ctx
+            .step_with("Domaines Coolify et DNS Headscale", async {
+                let composes = self.repo.routage_compose().await?;
+                let inv = self.coolify.domaines(&teams).await;
+                let vue = deployer_domain::domaines::construire_vue(&catalog, &inv, &composes);
+                let hs = self.repo.headscale().await;
+                let n_vpn = vue.routes.iter().filter(|r| r.acces.est_restreint_vpn()).count();
+                let o = StepOutcome::ok(format!(
+                    "{} domaine(s) lu(s) dans Coolify, {n_vpn} restreint(s) au VPN, {} équipe(s) illisible(s)",
+                    vue.routes.len(),
+                    vue.equipes_indisponibles.len()
+                ));
+                Ok((deployer_domain::domaines::verifier_vpn_dns(&vue, &hs), o))
+            })
+            .await?;
         // Les règles sont évaluées ensemble (elles se recoupent), puis publiées une étape par groupe de règles.
-        let findings = check_consistency(&ConsistencyInput {
+        let mut findings = check_consistency(&ConsistencyInput {
             catalog: &catalog,
             diagram: &diagram,
             coolify: &inventory,
         });
-        let groups: [(&str, &str, fn(&str) -> bool); 4] = [
+        findings.extend(vpn_dns);
+        findings.sort_by(|a, b| {
+            b.severity
+                .cmp(&a.severity)
+                .then_with(|| a.code.cmp(&b.code))
+                .then_with(|| a.subject.cmp(&b.subject))
+        });
+        let groups: [(&str, &str, fn(&str) -> bool); 5] = [
             (
                 "Vérification : diagramme réseau",
                 "extrémités et flux du diagramme",
@@ -528,6 +551,11 @@ impl Pipeline for ConsistencyPipeline {
                 "Vérification : ressources Coolify",
                 "présence, nom et santé des ressources",
                 |c| c.starts_with("coolify"),
+            ),
+            (
+                "Vérification : VPN et DNS Headscale",
+                "domaines restreints au VPN déclarés dans le DNS Headscale",
+                |c| c.starts_with("vpn-dns"),
             ),
             ("Vérification : autres règles", "règles restantes", |_| true),
         ];
