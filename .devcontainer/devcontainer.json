@@ -4,12 +4,14 @@
   "features": {
     "ghcr.io/devcontainers/features/rust:1": { "profile": "default", "components": "clippy,rustfmt" },
     "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    "ghcr.io/devcontainers/features/java:1": { "version": "21", "installMaven": "true", "mavenVersion": "3.9.9" },
     "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": true, "dockerDashComposeVersion": "v2" }
   },
   "overrideFeatureInstallOrder": [
     "ghcr.io/devcontainers/features/docker-in-docker",
     "ghcr.io/devcontainers/features/rust",
-    "ghcr.io/devcontainers/features/node"
+    "ghcr.io/devcontainers/features/node",
+    "ghcr.io/devcontainers/features/java"
   ],
   "runArgs": ["--dns=100.100.100.100", "--dns=192.168.1.1"],
   "containerEnv": {
@@ -36,6 +38,7 @@
         "timonwong.shellcheck",
         "jetmartin.bats",
         "rust-lang.rust-analyzer",
+        "vscjava.vscode-java-pack",
         "tamasfe.even-better-toml",
         "bradlc.vscode-tailwindcss",
         "dbaeumer.vscode-eslint"

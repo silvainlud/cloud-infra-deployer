@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .PHONY: dev undev help check legacy-test vet test bats lint \
-	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev test-e2e e2e-rapport docker
+	rust-fmt rust-lint rust-test rust-build rust-run kc-test kc-build web-install web-build web-dev test-e2e e2e-rapport docker
 
 help: ## Liste les cibles
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -21,6 +21,13 @@ bats:
 
 lint:
 	shellcheck -x -S warning scripts/*.sh tests/lancer.sh
+
+# --- Extension Keycloak (keycloak-extension/, JDK 21 + Maven ; Keycloak 26.8.2 en dépendance provided) ---
+kc-test: ## Tests de l'extension Keycloak (mvn test)
+	cd keycloak-extension && mvn --batch-mode --no-transfer-progress test
+
+kc-build: ## Jar de l'extension Keycloak (keycloak-extension/target/deployer-keycloak-extension.jar)
+	cd keycloak-extension && mvn --batch-mode --no-transfer-progress verify
 
 # --- Rust (rust/) ---
 rust-fmt: ## cargo fmt --check

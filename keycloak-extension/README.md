@@ -28,6 +28,8 @@ Le deployer revérifie tout (version, périmètre, cohérence rôles/portée, r�
 
 ## Construction
 
+Prérequis : **JDK 21** (cible du pom, `maven.compiler.release`) et **Maven ≥ 3.9**. Ils sont fournis par le devcontainer du dépôt (feature Java 21 + Maven) et par le workflow `.github/workflows/keycloak-extension.yml` (Temurin 21) : mêmes versions partout. Raccourcis depuis la racine : `make kc-test`, `make kc-build`. Un JDK plus récent (ex. 25) convient pour construire : le jar vise Java 21.
+
 ```bash
 cd keycloak-extension
 mvn package            # produit target/deployer-keycloak-extension.jar (Keycloak 26.8.2 par défaut)
