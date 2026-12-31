@@ -1,6 +1,7 @@
 //! Page Images Docker : montage du service d'inventaire, des pipelines d'analyse et de la lecture de l'inventaire.
 //!
 //! Configuration (variables d'environnement du deployer) :
+//! * `DEPLOYER_DOCKER_IMAGES_AUTO` : `1` rétablit l'analyse périodique en mode local (`DEPLOYER_AUTH_DEV=1`), où elle est coupée ;
 //! * `DEPLOYER_DOCKER_IMAGES_INTERVAL` : fréquence commune des recherches et analyses (`30m`, `24h`, `2d`), 24 h par défaut ;
 //!   une valeur invalide arrête le démarrage au lieu d'être remplacée ;
 //! * `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` : pipelines enfants simultanées, 2 par défaut ;
@@ -206,10 +207,13 @@ pub fn register(pipelines: PipelineRegistry, runtime: &ImagesRuntime) -> Pipelin
 
 /// Relie les pipelines au répartiteur puis lance l'actualisation périodique : au démarrage puis quand elle est due, sans jamais
 /// rejouer en boucle un échec récent. Une exécution déjà en cours n'est pas doublée (clé d'exclusion de la pipeline).
-pub fn start(runtime: &ImagesRuntime, runs: Arc<RunService>) {
+pub fn start(runtime: &ImagesRuntime, runs: Arc<RunService>, auto: bool) {
     runtime
         .children
         .set(Arc::new(RunServiceChildren(runs.clone())));
+    if !auto {
+        return;
+    }
     let service = runtime.service.clone();
     let check = Duration::from_secs(300).min(
         runtime

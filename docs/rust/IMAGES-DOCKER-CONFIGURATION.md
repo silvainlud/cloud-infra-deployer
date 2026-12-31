@@ -8,6 +8,7 @@ Les règles `docker-images.yaml` (propres au dépôt d'infrastructure) sont déc
 
 | Variable | Rôle |
 | --- | --- |
+| `DEPLOYER_DOCKER_IMAGES_AUTO` | `1` rétablit l'analyse périodique en mode local (`DEPLOYER_AUTH_DEV=1`), où elle est coupée : chaque redémarrage la relancerait ; le bouton « Actualiser » reste disponible |
 | `DEPLOYER_DOCKER_IMAGES_INTERVAL` | fréquence d'actualisation (`30m`, `24h`, `2d`), 24 h par défaut |
 | `DEPLOYER_DOCKER_IMAGES_SCAN_CONCURRENCY` | analyses simultanées, 2 par défaut (32 au plus) |
 | `DEPLOYER_DOCKER_IMAGES_PLATFORM` | plateforme analysée, `linux/amd64` |

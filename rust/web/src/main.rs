@@ -498,7 +498,14 @@ async fn serve() {
         }
     }
     let runs = RunService::new(pipelines, store, Arc::new(SystemClock));
-    deployer_web::images_api::start(&images.runtime, runs.clone());
+    // Analyse périodique des images : coupée en mode local (`DEPLOYER_AUTH_DEV=1`), où chaque redémarrage la relancerait ; le bouton
+    // « Actualiser » reste disponible. `DEPLOYER_DOCKER_IMAGES_AUTO=1` la rétablit.
+    let auto_images =
+        !cfg.auth_dev || std::env::var("DEPLOYER_DOCKER_IMAGES_AUTO").as_deref() == Ok("1");
+    if !auto_images {
+        tracing::info!("analyse périodique des images Docker désactivée en mode local (DEPLOYER_DOCKER_IMAGES_AUTO=1 pour l'activer)");
+    }
+    deployer_web::images_api::start(&images.runtime, runs.clone(), auto_images);
     clusters.service.observer_taches(&runs);
     clusters.service.demarrer_lectures();
     let gateway_runs = runs.clone();
