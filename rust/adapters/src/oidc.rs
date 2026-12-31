@@ -280,7 +280,12 @@ impl OidcClient {
         refresh_token: &str,
         expected_subject: &str,
     ) -> Result<TokenAccess, OidcError> {
-        let d = self.discovery().await?.clone();
+        // Découverte impossible = Keycloak injoignable : erreur d'indisponibilité (la session n'est pas détruite, les droits ne sont pas prolongés).
+        let d = self
+            .discovery()
+            .await
+            .map_err(|e| OidcError::Unavailable(e.to_string()))?
+            .clone();
         let mut form = vec![
             ("grant_type", "refresh_token".to_string()),
             ("refresh_token", refresh_token.to_string()),
@@ -651,6 +656,19 @@ mod tests {
             "2",
         )
         .is_ok());
+    }
+
+    #[tokio::test]
+    async fn refresh_with_unreachable_keycloak_is_unavailable_not_rejected() {
+        let client = OidcClient::new(OidcConfig {
+            issuer: "http://127.0.0.1:1/realms/x".into(),
+            client_id: "deployer".into(),
+            client_secret: None,
+            redirect_url: "http://127.0.0.1/cb".into(),
+            groups_claim: "groups".into(),
+        });
+        let err = client.refresh_access("r", "sujet").await.unwrap_err();
+        assert!(matches!(err, OidcError::Unavailable(_)), "{err:?}");
     }
 
     #[tokio::test]

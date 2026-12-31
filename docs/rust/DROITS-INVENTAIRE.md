@@ -7,8 +7,8 @@ Complète [`DROITS-PERIMETRES.md`](DROITS-PERIMETRES.md) (§7, §8 étape 1). É
 - Réglage `DEPLOYER_DROITS_MODELE` : absent ou `historique` (rôle unique viewer/operator, comportement actuel) ou `perimetres`
   (permissions par périmètre lues dans le claim `deployer_acces`). Toute autre valeur : le service refuse de démarrer.
   C'est le **seul** commutateur de la bascule ; l'ancien modèle n'est retiré qu'après validation (§8, voir `DROITS-BASCULE.md`).
-- En modèle `perimetres` : une route qui utilise encore l'extracteur `Authed` répond `403 non_classee` ; une tâche absente de
-  `application/src/access.rs` est refusée de même. **Une route ou une tâche non classée n'est jamais ouverte.**
+- En modèle `perimetres` : toutes les routes passent par l'extracteur `Access` (l'ancien `Authed` est supprimé) ; une tâche absente de
+  `application/src/access.rs` (ou des `cluster-*`, classés côté web) est refusée `403 non_classee`. **Une route ou une tâche non classée n'est jamais ouverte.**
 - Extracteur `Access` (`rust/web/src/access.rs`) : session valide ; instantané de droits non expiré (sinon relecture par le jeton de
   renouvellement, `401 droits_expires` si impossible, `503 keycloak_indisponible` si Keycloak ne répond pas : aucune liste vide
   prise pour une lecture réussie, aucun droit prolongé). Les droits expirent au plus tard avec le jeton d'identité (`exp`).
@@ -31,11 +31,13 @@ Complète [`DROITS-PERIMETRES.md`](DROITS-PERIMETRES.md) (§7, §8 étape 1). É
 | `GET /api/tasks`, `/{id}`, `/{id}/result` | `executions.read`, filtrées avant total et pagination | fait |
 | `POST /api/tasks` | admission par classement de la tâche (ci-dessous) | fait pour les tâches classées |
 | `GET /api/depot` | `executions.read` (au moins un périmètre) ou `admin.pipelines` | fait |
-| `POST /api/step-up*`, `/api/step-up-test*` | — | **refusées** : l'intention compare les groupes de la session ; à adapter (instantané des droits) avant d'ouvrir |
+| `POST /api/step-up`, `GET /api/step-up/{id}` | session ; la préparation applique **les mêmes contrôles que l'admission de la tâche** (classement, permission sur chaque stack touchée, gardes propres du cluster, ré-authentification) avant et après l'instantané | fait |
+| `POST /api/step-up-test*` | `admin.pipelines` (diagnostic global) | fait |
 | `GET /api/docker-images*`, `POST …/assistant/*` | `docker-images.read` filtrée par stack de l'utilisation ; publication : `docker-images.operate` sur **chaque** stack sélectionnée | fait |
 | `GET /api/keycloak`, `/inventaire`, `/liens`, `/clients/{realm}/{client}` | `keycloak.read`, filtrées par la ressource déclarée du client (`keycloak.yaml`) ; client sans ressource ou non résolu : invisible (404 pour la fiche) | fait |
 | `GET /api/keycloak/{brouillon,plan,derive,variables}` | transversales : `keycloak.read` sur `tous` | fait |
 | `GET /api/keycloak/audit` | `keycloak.admin` sur `tous` | fait |
+| `POST /api/depot/webhook` | signature GitHub, hors droits utilisateur | inchangée |
 | `GET /api/clusters`, `/{nom}` | `clusters.read` sur **toutes** les stacks des ressources de tous les membres ; sinon invisible (404) ; `peut_lancer` toujours faux en modèle `perimetres` | fait (lecture) |
 | `GET /api/clusters/audit` | `admin.pipelines` | fait |
 | `/api/openapi.json`, `/api/docs` | développement local seulement | inchangées |
@@ -56,7 +58,11 @@ L'écoute GitHub (`gateway`) n'est pas concernée : elle reste régie par les re
 | `applications-lecture` | impact = toutes les stacks (`applications.read` sur `tous`) : pas encore de lecture filtrée par stack |
 | `images-docker-analyse`, `images-docker-scan` | toutes les stacks (`docker-images.operate`) |
 | `keycloak-lecture` | toutes les stacks (`keycloak.read`) |
-| `keycloak-*` autres (plan, adoption, suppression, injection, application, liens), `cluster-*`, `deploiement-retour-arriere` | **non classées** (refusées) : gardes-fous et step-up à rouvrir un par un |
+| `keycloak-plan`, `-application`, `-injection`, `-lien-*`, `-resync` | `keycloak.operate` sur **toutes** les stacks (ou `tous`), mêmes niveaux que l'ancien rôle opérateur Keycloak ; `keycloak-application` garde le step-up ; impact = toutes les stacks (aucune résolution par client à ce jour) |
+| `keycloak-adoption`, `-suppression`, `-suppression-preparation` | `keycloak.admin` sur toutes les stacks ; connexion récente exigée comme avant |
+| `cluster-lecture` | `clusters.read` sur **toutes** les stacks du cluster visé ; cluster inconnu : refus |
+| `cluster-redemarrage` (et aperçu) | `clusters.operate` sur toutes les stacks des ressources de tous les membres du cluster **et** gardes propres inchangés : groupes de la définition reconnus par le deployer, mode off/lecture/écriture, ré-authentification, confirmation forte, exclusions, step-up avec instantané ; impact enregistré avec l'exécution. Les clusters Keycloak (membres data2/project) relèvent du périmètre dont dépendent leurs ressources |
+| `deploiement-retour-arriere` | **non classée** (refusée) : tâche déclenchée par l'écoute GitHub, jamais depuis l'interface |
 
 Les tâches enfants héritent de l'impact de leur parent. Une tâche d'impact inconnu ou globale n'est visible dans les exécutions
 qu'avec `admin.pipelines` (décision de sécurité, §10). Les tâches de l'écoute GitHub, du minuteur et du démarrage n'ont pas

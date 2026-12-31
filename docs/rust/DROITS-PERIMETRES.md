@@ -1,14 +1,18 @@
 # Droits par section et par périmètre
 
-> **Statut : implémentation partielle, inactive par défaut** (réglage
+> **Statut : implémentation complète côté code, inactive par défaut** (réglage
 > `DEPLOYER_DROITS_MODELE`, voir `DROITS-INVENTAIRE.md` et `DROITS-BASCULE.md`).
 > Faits : domaine (catalogue, périmètres, claim, décision, résolution,
-> délégation), application côté serveur des sections sans pipeline
-> périmétré, filtrage des exécutions et du diagramme, synchronisation des
-> rôles (sur doublure), mapper Java (`keycloak-extension/`, non validé sur un
-> Keycloak réel). À faire : routes Keycloak, clusters, images Docker,
-> applications, crons, sauvegardes filtrées par stack ; adaptateur HTTP
-> d'administration Keycloak ; API et page de gestion des accès ; bascule.
+> délégation), application côté serveur de toutes les routes et tâches de
+> l'interface (extracteur unique `Access`, routes et tâches non classées
+> refusées, test de couverture), filtrage des exécutions, du diagramme, de
+> Keycloak, des clusters, des images Docker, step-up migré, synchronisation
+> des rôles et des groupes par défaut, adaptateur et API de gestion des
+> groupes (membres gérés dans Keycloak), aperçu des stacks, filtrage de la
+> navigation, mapper Java (`keycloak-extension/`, non validé sur un Keycloak
+> réel). Restent refusées : le retour arrière de déploiement (écoute GitHub).
+> À faire : validation sur un Keycloak et un Coolify réels, puis bascule
+> (l'ancien modèle n'est retiré qu'après validation par le propriétaire).
 > Les noms de droits et de groupes ci-dessous sont proposés et ne correspondent
 > pas encore à une configuration Keycloak existante. Les droits peuvent varier
 > selon le périmètre d'une même personne. L'interface doit proposer deux

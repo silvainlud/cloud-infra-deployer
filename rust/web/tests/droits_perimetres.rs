@@ -1034,3 +1034,43 @@ mod acces {
         assert!(!post(admin_all, "cluster-redemarrage").await.0.is_success());
     }
 }
+
+/// Couverture : toute route montée dans le code figure dans `ROUTES` (donc dans l'OpenAPI et dans le test « aucun succès sans droit »).
+/// Une route ajoutée sans être déclarée fait échouer ce test.
+#[test]
+fn every_mounted_route_is_declared() {
+    let declared: std::collections::BTreeSet<String> = deployer_web::routes::ROUTES
+        .iter()
+        .chain(deployer_web::gateway::ROUTES)
+        .map(|(_, p)| p.to_string())
+        .collect();
+    // hors liste : documentation locale, route de fichiers (`{*chemin}` documentée comme `{chemin}`), écoute GitHub documentée à part
+    let exceptions = ["/api/docs", "/api/openapi.json", "/api/icones/{*chemin}"];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut missing = vec![];
+    for entry in std::fs::read_dir(src).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find(".route(") {
+            rest = &rest[i + 7..];
+            let arg = rest.trim_start();
+            if let Some(a) = arg.strip_prefix('"') {
+                let route = &a[..a.find('"').unwrap()];
+                if route.starts_with("/api/")
+                    && !declared.contains(route)
+                    && !exceptions.contains(&route)
+                {
+                    missing.push(format!("{} : {route}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "routes montées non déclarées : {missing:?}"
+    );
+}

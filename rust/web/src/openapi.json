@@ -1665,6 +1665,146 @@
         }
       }
     },
+    "/api/keycloak/audit": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "auditerKeycloak",
+        "summary": "Journal d'audit des écritures Keycloak",
+        "description": "Réservé à `keycloak.admin` sur tous les périmètres (administrateur Keycloak en modèle historique) ; indique si la chaîne de hachage est intacte.",
+        "responses": {
+          "200": {
+            "description": "Inventaire",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
+    "/api/keycloak/brouillon": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireBrouillonKeycloak",
+        "summary": "Brouillon des liens Keycloak",
+        "description": "Suivi du brouillon des liens : nombre, aperçu du diff de la pull request, publication possible, dernière pull request. `keycloak.read` sur tous les périmètres.",
+        "responses": {
+          "200": {
+            "description": "Inventaire",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
+    "/api/keycloak/derive": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireDeriveKeycloak",
+        "summary": "Dérive entre le dépôt et Keycloak",
+        "description": "Écarts constatés, lecture seule. `keycloak.read` sur tous les périmètres.",
+        "responses": {
+          "200": {
+            "description": "Inventaire",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
+    "/api/keycloak/plan": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lirePlanKeycloak",
+        "summary": "Dernier plan Keycloak calculé",
+        "description": "Dernier plan de `keycloak-plan` (aucun calcul ici) ; `expire` si son heure est passée. `keycloak.read` sur tous les périmètres.",
+        "responses": {
+          "200": {
+            "description": "Inventaire",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
+    "/api/keycloak/variables": {
+      "get": {
+        "tags": [
+          "Keycloak"
+        ],
+        "operationId": "lireVariablesKeycloak",
+        "summary": "État des variables injectées",
+        "description": "`ok` / `divergent` / `absent`, jamais de valeur. `keycloak.read` sur tous les périmètres.",
+        "responses": {
+          "200": {
+            "description": "Inventaire",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "404": {
+            "description": "Fonctionnalité Keycloak non configurée"
+          }
+        }
+      }
+    },
     "/api/keycloak/liens": {
       "get": {
         "tags": [
