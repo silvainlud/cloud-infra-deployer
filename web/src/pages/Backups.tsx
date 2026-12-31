@@ -1,6 +1,7 @@
 import { CheckCircle2, CircleHelp, Clock, Database, ExternalLink, FolderArchive, History, Info, Loader2, Network, PauseCircle, RefreshCw, Search, ShieldCheck, TriangleAlert, X, XCircle } from "lucide-react";
 import { useFilAriane } from "../components/FilAriane";
-import { PageHero } from "../components/PageHero";
+import { EtatVide, PageHero } from "../components/PageHero";
+import { ErreurChargement } from "../components/PageErreur";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../api";
@@ -576,8 +577,16 @@ export default function Backups({ me }: { me: Me }) {
   useFilAriane(nsId ? view?.namespaces.find((n) => n.id === nsId)?.nom ?? nsId : undefined);
   const setSel = (id: string | null) => setSp((p) => { const n = new URLSearchParams(p); if (id) n.set("job", id); else n.delete("job"); return n; }, { replace: true });
 
-  if (read.data === null) return <div className="alert" data-testid="sauvegardes-inactives">Le volet sauvegardes n'est pas configuré (<code>jobs.yaml</code> du dépôt cloud-infra introuvable).</div>;
-  if (data.error && !view) return <div role="alert" className="alert alert-error"><TriangleAlert size={16} />Impossible de charger les sauvegardes : {data.error.message}</div>;
+  if (read.data === null)
+    return (
+      <div className="space-y-6">
+        <PageHero icon={FolderArchive} titre="Sauvegardes" sousTitre="Jobs, exécutions et fraîcheur des sauvegardes" />
+        <EtatVide icon={FolderArchive} titre="Le volet sauvegardes n'est pas configuré" testId="sauvegardes-inactives">
+          Le fichier <code>jobs.yaml</code> du dépôt cloud-infra est introuvable. Vérifiez que le dépôt est bien cloné et à jour (voir le diagnostic), puis rechargez la page.
+        </EtatVide>
+      </div>
+    );
+  if (data.error && !view) return <ErreurChargement erreur={data.error} reload={data.reload} />;
   if (!view) return <div className="grid place-items-center py-24"><span className="loading loading-spinner loading-lg" /></div>;
 
   const down = (Object.entries(view.tools) as [string, ToolReach][]).filter(([, r]) => r !== "ok");
