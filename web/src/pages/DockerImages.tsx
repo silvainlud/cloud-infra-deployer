@@ -56,8 +56,12 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
   );
 }
 
-/** Regroupement par ressource (stack) : logos, serveur, nombre de mises à jour, puis les images de la stack. */
-function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: string; images: DockerImage[]; operator: boolean; onRefresh: (id: string) => void; refreshing?: string }) {
+/** Une stack d'un groupe (`serveur/parent/enfant`) : un intertitre avec son nom, puis ses images. */
+type Section = [stack: string, images: DockerImage[]];
+
+/** Regroupement par ressource : logos, serveur, nombre de mises à jour, puis les images. Les sous-stacks d'un même parent (`project/riftbound/batch`, `…/front`) sont réunies sous le parent, chacune avec son intertitre. */
+function StackCard({ stack, sections, operator, onRefresh, refreshing }: { stack: string; sections: Section[]; operator: boolean; onRefresh: (id: string) => void; refreshing?: string }) {
+  const images = sections.flatMap(([, list]) => list);
   const updates = images.filter((i) => i.status === "update_available").length;
   const [server, ...rest] = stack.split("/");
   const vitrine = [...new Map(images.map((i) => [i.repository, i])).values()].slice(0, 4);
@@ -77,9 +81,19 @@ function StackCard({ stack, images, operator, onRefresh, refreshing }: { stack: 
         </div>
         {updates > 0 && <span className="badge badge-info badge-sm">{updates} mise{updates > 1 ? "s" : ""} à jour</span>}
       </header>
-      <div className="divide-y divide-base-300">
-        {images.map((image) => <ImageCard key={image.id} image={image} operator={operator} onRefresh={() => onRefresh(image.id)} refreshing={refreshing === image.id} />)}
-      </div>
+      {sections.map(([sub, list]) => (
+        <div key={sub} data-testid="sous-stack">
+          {sub !== stack && (
+            <div className="flex items-center gap-2 px-4 py-1.5 bg-base-200/30 border-b border-base-300 text-sm font-medium" data-testid="intertitre-sous-stack">
+              <span>{sub.slice(stack.length + 1)}</span>
+              {list.some((i) => i.status === "update_available") && <span className="badge badge-info badge-xs">{list.filter((i) => i.status === "update_available").length} mise{list.filter((i) => i.status === "update_available").length > 1 ? "s" : ""} à jour</span>}
+            </div>
+          )}
+          <div className="divide-y divide-base-300">
+            {list.map((image) => <ImageCard key={image.id} image={image} operator={operator} onRefresh={() => onRefresh(image.id)} refreshing={refreshing === image.id} />)}
+          </div>
+        </div>
+      ))}
     </section>
   );
 }
@@ -136,9 +150,17 @@ export default function DockerImages() {
       byStack.set(image.stack, [...(byStack.get(image.stack) ?? []), image]);
     }
     const count = (l: DockerImage[]) => l.filter((i) => i.status === "update_available").length;
-    return [...byStack.entries()]
-      .map(([stack, list]) => [stack, [...list].sort((a, b) => a.service.localeCompare(b.service))] as [string, DockerImage[]])
-      .sort((a, b) => count(b[1]) - count(a[1]) || a[0].localeCompare(b[0]));
+    // Une stack `serveur/parent/enfant` rejoint le groupe `serveur/parent` ; les autres forment leur propre groupe.
+    const parentOf = (stack: string) => { const s = stack.split("/"); return s.length >= 3 ? s.slice(0, -1).join("/") : stack; };
+    const byGroup = new Map<string, Section[]>();
+    for (const [stack, list] of byStack.entries()) {
+      const key = parentOf(stack);
+      byGroup.set(key, [...(byGroup.get(key) ?? []), [stack, [...list].sort((a, b) => a.service.localeCompare(b.service))]]);
+    }
+    const total = (sections: Section[]) => count(sections.flatMap(([, l]) => l));
+    return [...byGroup.entries()]
+      .map(([key, sections]) => [key, sections.sort((a, b) => a[0].localeCompare(b[0]))] as [string, Section[]])
+      .sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0]));
   }, [images, query, status]);
   const updates = images.filter((image) => image.status === "update_available").length;
 
@@ -192,7 +214,7 @@ export default function DockerImages() {
 
           {groups.length ? (
             <div className="space-y-4">
-              {groups.map(([stack, list]) => <StackCard key={stack} stack={stack} images={list} operator={operator} onRefresh={(id) => void refresh(id)} refreshing={refreshing} />)}
+              {groups.map(([stack, sections]) => <StackCard key={stack} stack={stack} sections={sections} operator={operator} onRefresh={(id) => void refresh(id)} refreshing={refreshing} />)}
             </div>
           ) : (
             <div className="rounded-box border border-base-300 bg-base-100">
