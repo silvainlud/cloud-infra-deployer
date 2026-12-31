@@ -410,7 +410,7 @@ async fn task_admission_is_classified_and_checked_per_impact() {
         ]),
         5,
     );
-    let (st, body) = post_task(&e, &all, "deploiement").await;
+    let (st, body) = post_task(&e, &all, "deploiement-retour-arriere").await;
     assert_eq!(
         (st, body["code"].as_str()),
         (StatusCode::FORBIDDEN, Some("non_classee"))
