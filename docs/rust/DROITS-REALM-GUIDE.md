@@ -1,0 +1,214 @@
+# Guide : configurer le realm Keycloak dédié aux droits par périmètre
+
+> **Statut : guide rédigé à partir du code et des documents du dépôt, jamais exécuté sur un Keycloak réel.** Les libellés de la
+> console d'administration (Keycloak 26.8.2) sont donnés de mémoire : les points non vérifiés sont marqués **⚠ non vérifié**.
+> Rien ici ne bascule le deployer : tant que `DEPLOYER_DROITS_MODELE` n'est pas positionné, le comportement actuel est inchangé.
+> Contexte : `DROITS-PERIMETRES.md` (§6, §8), `DROITS-BASCULE.md`, `keycloak-provider/README.md`.
+
+Convention : `<realm>` = le nom du nouveau realm (à choisir ; ce guide ne le présume pas), `<keycloak>` = `https://auth.silvain.eu`,
+`<deployer>` = l'URL publique du deployer. Ne jamais utiliser le realm `master`.
+
+## 0. Ce qui est automatique et ce qui est manuel
+
+| Élément | Qui |
+|---|---|
+| Realm, client de connexion `deployer`, mapper, durées de jeton | **à la main** (ce guide) |
+| Rôles du client `deployer` (23 permissions + marqueur `deployer.catalogue.v1`) | **automatique** : synchronisés par le deployer (`access_sync`). Ne pas les créer à la main : un rôle absent du catalogue est **supprimé** (avec ses affectations) à la synchronisation |
+| Groupes Lecteur/Opérateur périmétrés, groupes personnalisés, membres | page de gestion des accès (à venir) ; en attendant, **à la main** (§6) |
+| Groupe de droits globaux (attribut `deployer_global`) | **toujours à la main** (non délégué à l'interface, décision de sécurité) |
+| Provider Java sur chaque nœud Keycloak | **à la main** (§8) |
+
+⚠ État du code : la synchronisation au démarrage et l'adaptateur d'administration Keycloak ne sont **pas encore branchés**
+(`access_sync` est testé sur doublure seulement). Tant qu'ils ne le sont pas, les rôles du client n'existent pas : voir §5 pour la
+solution d'attente.
+
+## 1. Créer le realm
+
+1. Console d'administration → liste des realms → *Create realm*.
+2. *Realm name* : `<realm>` ; *Enabled* : On → *Create*.
+3. *Realm settings → General* : *User profile enabled* reste On (défaut Keycloak 26) ; *Unmanaged attributes* : **Disabled**
+   (les attributs `perimetre` sont portés par les **groupes**, pas par les utilisateurs : le mapper ne lit jamais d'attribut utilisateur).
+4. *Realm settings → Login* : désactiver *User registration*, *Forgot password* selon votre politique ; ne pas activer l'e-mail comme identifiant
+   si les comptes viennent d'une fédération (le `sub` change entre realms : voir `DROITS-BASCULE.md`, jamais de fusion par e-mail).
+5. *Realm settings → Sessions* : *SSO Session Idle/Max* au choix. Le renouvellement des droits par le deployer utilise le jeton de
+   renouvellement : tant que la session SSO vit, les droits sont relus ; à son expiration, le deployer coupe la session (401).
+6. *Realm settings → Tokens* : **Access Token Lifespan** et surtout la durée du **jeton d'identité**. Le client `deployer` lit les droits
+   dans le jeton d'identité et les considère valides **jusqu'à son `exp`** (retrait de droit pris en compte au plus tard à l'échéance).
+   Valeur de départ proposée : **5 minutes** (décision à valider par l'utilisateur, `DROITS-PERIMETRES.md` §10 q.3). Le jeton d'identité
+   suit en pratique la durée du jeton d'accès du client : ⚠ non vérifié, relever l'`exp` d'un jeton réel (§9).
+
+## 2. Client OIDC de connexion (`deployer`)
+
+*Clients → Create client*.
+
+- *Client type* : OpenID Connect ; *Client ID* : **`deployer`** (valeur de `OIDC_CLIENT_ID` ; le mapper et le catalogue visent ce client).
+- *Capability config* : *Client authentication* **On** ; *Authorization* Off ; *Standard flow* **On** ; *Direct access grants*, *Implicit flow*,
+  *Service accounts roles*, *Device grant* **Off**.
+- *Login settings* : *Valid redirect URIs* : exactement `<deployer>/auth/callback` (c'est `OIDC_REDIRECT_URL`) ; pas de joker.
+  *Valid post logout redirect URIs* : `<deployer>/` ; *Web origins* : vide ; *Root/Home URL* : `<deployer>`.
+- *Advanced → Advanced settings* : **Proof Key for Code Exchange Code Challenge Method = `S256`** (le deployer envoie toujours
+  `code_challenge_method=S256`). Access Token Lifespan du client : surcharge possible ici plutôt qu'au niveau du realm.
+- *Credentials* : *Client Id and Secret*. Copier le secret **directement** dans la variable Coolify `OIDC_CLIENT_SECRET`, sans le conserver ailleurs.
+- *Client scopes* : scopes par défaut `openid`, `profile`, `email` suffisent (le deployer demande `openid profile email`).
+  **Audience** : le jeton d'identité porte `aud = deployer` par défaut (le deployer vérifie `aud` contenant `OIDC_CLIENT_ID` ; si `azp` est
+  présent il doit valoir le client, et un `aud` multiple exige `azp = deployer`). Ne pas ajouter d'audience supplémentaire sans raison.
+- *Client scopes → `deployer-dedicated` → Add mapper → By configuration → « Deployer – droits par périmètre »* (une fois le provider installé,
+  §8) : *Name* `deployer_acces` ; *Deployer client id* (`deployer.client.id`) = **`deployer`** ; **Add to ID token : On** (obligatoire : le deployer ne
+  lit pas le jeton d'accès) ; *Add to access token* / *userinfo* : Off (inutile, évite de grossir les jetons). Le claim produit s'appelle `deployer_acces`.
+- Retirer l'ancien mapper *Group Membership* `groups` de ce client : il n'est utile qu'au modèle historique (`DEPLOYER_VIEWER_GROUPS`,
+  `DEPLOYER_OPERATOR_GROUPS`). ⚠ Le garder tant que `DEPLOYER_DROITS_MODELE` n'est pas `perimetres`, et le retirer au retrait de l'ancien modèle.
+- Ré-authentification (actions sensibles Keycloak/clusters) : le deployer envoie `prompt=login`, `max_age=0` et demande l'`acr` ; le realm doit
+  gérer le niveau de ré-authentification utilisé aujourd'hui (voir `KEYCLOAK-CLIENTS.md`). ⚠ À reproduire à l'identique dans le nouveau realm avant d'ouvrir.
+
+## 3. Client de service pour l'administration des groupes
+
+**Pas encore consommé par le code** : l'adaptateur HTTP d'administration Keycloak n'existe pas. Ce client est à créer pour préparer la phase 5 ;
+le nom du client et les variables ci-dessous sont **provisoires**, à confirmer à l'écriture de l'adaptateur.
+
+*Clients → Create client* : *Client ID* **`deployer-droits`** (provisoire) ; *Client authentication* On ; *Service accounts roles* On ; tous les flux
+(standard, implicit, direct access, device) **Off** ; aucune redirect URI. Pas de lien avec `deployer-acces` (qui sert à lire les clients dans les realms existants :
+`KEYCLOAK-ACCES.md`).
+
+- *Client scopes → Add client scope* → **`kc-admin-api`** → **Default** (obligatoire depuis Keycloak 26.8.2, sinon l'API Admin répond 401 : même
+  piège que `KEYCLOAK-ACCES.md`).
+- *Service accounts roles → Assign role → Filter by clients → `realm-management`*, **au minimum** (⚠ non vérifié : à confirmer en exécutant l'adaptateur,
+  puis réduire si possible) :
+
+| Rôle `realm-management` | Pourquoi |
+|---|---|
+| `query-groups`, `query-users` | rechercher groupes et utilisateurs (sélection des membres) |
+| `view-users` | lire groupes, membres, attributs de groupe |
+| `manage-users` | créer/modifier/supprimer les groupes, leurs attributs (`perimetre`), les membres, et affecter des rôles de client aux groupes |
+| `view-clients` | lire le client `deployer` et ses rôles |
+| `manage-clients` | créer/mettre à jour/supprimer les **rôles du client `deployer`** (synchronisation du catalogue) |
+
+  Ne pas donner `realm-admin`. `manage-clients` et `manage-users` sont puissants (voir les limites décrites en `KEYCLOAK-CLIENTS.md` §9) : un secret compromis
+  permet de se donner tous les droits ; le secret va directement dans Coolify, jamais dans le dépôt. ⚠ Un jeton de service valide 60 s, sans jeton de renouvellement
+  (*Advanced* → durée du jeton d'accès 60 s).
+- Le **mapper `deployer_acces` ne va pas sur ce client** : il sert à la connexion des personnes (§2). Ce client n'a besoin d'aucun mapper.
+- Variables Coolify prévues (⚠ noms provisoires, non lus aujourd'hui) : `KEYCLOAK_DROITS_CLIENT_ID=deployer-droits`, `KEYCLOAK_DROITS_SECRET=…`,
+  adresse via `KEYCLOAK_BASE_URL` et realm = celui de `OIDC_ISSUER`.
+
+## 4. Rôles du client `deployer`
+
+**Ne rien créer à la main.** Le catalogue (`deployer_domain::access::catalog`, `CATALOG_VERSION` = 1) définit : `applications.read|operate`,
+`executions.read|operate`, `backups.read|operate`, `crons.read|operate`, `docker-images.read|operate`, `clusters.read|operate`, `keycloak.read|operate|admin`,
+`diagram.read` (périmétrés) ; `admin.pipelines`, `admin.traefik`, `coolify-links.read|write`, `confirmations.read|write`, `access.manage` (globaux) ;
+plus le rôle marqueur `deployer.catalogue.v1` (ne jamais l'affecter). Un rôle inconnu du catalogue qui apparaît dans le claim est ignoré côté deployer.
+
+## 5. Attendre la synchronisation : solution d'attente (⚠ à valider avec vous)
+
+Tant que la synchronisation au démarrage n'est pas branchée, deux options :
+
+1. **Attendre** (recommandé) : le premier démarrage en mode `perimetres` créera les rôles.
+2. Créer à la main, *une seule fois*, **exactement** les 23 noms de la liste du §4 + `deployer.catalogue.v1` dans *Clients → deployer → Roles* ; les
+   descriptions seront corrigées par la synchronisation (sans recréer les rôles). Toute faute de frappe sera **supprimée** par la synchronisation.
+
+## 6. Groupes, attributs et affectations
+
+Les groupes de Keycloak portent des **attributs** natifs (*Groups → groupe → Attributes*) : ils ne dépendent pas du profil utilisateur
+(*User profile* concerne les utilisateurs). ⚠ non vérifié sur 26.8.2 ; si les attributs de groupe étaient restreints, ils doivent être déclarés autorisés.
+
+**Groupes périmétrés** (un groupe = un périmètre) :
+
+| Groupe (nom explicite et unique) | Attribut | Rôles de client `deployer` affectés **au groupe** |
+|---|---|---|
+| `LOSC - Lecteurs` | `perimetre` = `losc` | `applications.read`, `executions.read`, `backups.read`, `crons.read`, `docker-images.read`, `clusters.read`, `keycloak.read`, `diagram.read` |
+| `LOSC - Opérateurs` | `perimetre` = `losc` | les rôles de Lecteur + `applications.operate`, `executions.operate`, `backups.operate`, `crons.operate`, `docker-images.operate`, `clusters.operate` (**pas** `keycloak.operate/admin`) |
+
+- Le périmètre est le **nom exact de la stack principale** dans cloud-infra (2ᵉ segment du chemin `<serveur>/<stack>/…`) ; une seule valeur par groupe ;
+  `tous` (minuscules) est réservé à l'accès à toutes les stacks, à n'accorder qu'à des personnes de confiance.
+- Affecter les rôles **au groupe** (*Groups → groupe → Role mapping → Assign role → Filter by clients → deployer*), **jamais à l'utilisateur** : le mapper ne lit
+  que les rôles directs du groupe. Pas de rôle composite, pas de sous-groupe porteur d'héritage (non pris en compte).
+- Un utilisateur peut appartenir à plusieurs groupes de périmètres différents (Opérateur `losc`, Lecteur `rcl`) : aucun produit croisé.
+
+**Groupe de droits globaux** (à la main uniquement) :
+
+| Groupe | Attribut | Rôles |
+|---|---|---|
+| `Global - Administration` (exemple) | `deployer_global` = `true`, **aucun** attribut `perimetre` | au choix parmi `admin.pipelines`, `admin.traefik`, `coolify-links.*`, `confirmations.*`, `access.manage` |
+
+Un groupe qui porte à la fois `perimetre` et `deployer_global` est écarté par le mapper. Un groupe sans aucun de ces attributs est ignoré.
+Les droits globaux ne passent pas par les groupes périmétrés (le deployer écarte un groupe dont les rôles ne correspondent pas à sa portée).
+
+## 7. Premier administrateur et compte de secours
+
+1. Créer **deux** utilisateurs dans le realm (ou fédérer/importer selon la décision de `DROITS-BASCULE.md`) : votre compte et un compte de secours.
+   Le compte de secours : mot de passe long conservé hors ligne, MFA si possible, **non utilisé** au quotidien ; sa connexion doit déclencher une alerte.
+2. Les mettre dans `Global - Administration` avec **`access.manage`** (et `admin.pipelines` si besoin) pour gérer les accès ; ajouter `tous` n'est nécessaire
+   que pour voir toutes les stacks : créer un groupe `Tous - Opérateurs` (`perimetre` = `tous`) pour votre compte seulement.
+3. Ne jamais mettre un compte de secours dans les groupes historiques (`deployer-admins`, `deployer-viewers`) : ils n'ont plus de rôle en mode `perimetres`.
+4. Vérifier qu'aucun utilisateur n'est dans *Default groups* du realm (sinon tous les nouveaux comptes reçoivent des droits).
+
+## 8. Installer le provider Java sur tous les membres du cluster Keycloak
+
+Voir `keycloak-provider/README.md`. En résumé, **sur chaque nœud** (serveurs `data2` et `project`, version identique, **26.8.2**) :
+
+```bash
+cd keycloak-provider
+mvn package                               # target/deployer-keycloak-mapper.jar (dépendances Keycloak 26.8.2 en scope provided)
+# copier le jar dans /opt/keycloak/providers/ (image personnalisée ou volume), puis :
+/opt/keycloak/bin/kc.sh build             # en conteneur : reconstruire l'image, puis redémarrer le nœud
+```
+
+- Redémarrer les nœuds **un par un** (cluster) ; vérifier *Server info → Providers → `protocol-mapper`* : `deployer-access-mapper` doit être listé.
+- Un nœud sans le provider ferait échouer l'émission du jeton pour les sessions qu'il traite : installer partout **avant** d'ajouter le mapper au client.
+- ⚠ **Non vérifié** : la compilation contre 26.8.2 (seule 26.5.2 était disponible hors ligne), et tout comportement à l'exécution. Voir la liste de validation du README.
+
+## 9. Vérifier un jeton
+
+1. Se connecter (réalm de test, instance de test du deployer) puis récupérer le jeton d'identité (par exemple via *Clients → deployer → Client scopes →
+   Evaluate → Generated ID token*, qui affiche le jeton **sans** connexion réelle, pour l'utilisateur choisi).
+2. Le claim attendu (contrat version 1, cf. `rust/domain/testdata/acces/claim-mapper-v1.json`) :
+
+```json
+"deployer_acces": {"version": 1, "groupes": [
+  {"id": "<uuid du groupe>", "groupe": "LOSC - Opérateurs", "perimetre": "losc", "roles": ["applications.operate", "applications.read"]},
+  {"id": "<uuid>", "groupe": "Global - Administration", "perimetre": null, "roles": ["access.manage"]}
+]}
+```
+
+   Contrôler : `perimetre` est une chaîne (stack ou `tous`) pour un groupe périmétré, `null` pour un groupe global ; rôles triés ; **aucun** rôle d'un autre client ;
+   `aud` = `deployer` ; `iss` = `<keycloak>/realms/<realm>` ; `exp` cohérent avec la durée voulue.
+3. Décoder localement sans envoyer le jeton à un service tiers :
+
+```bash
+printf '%s' "$ID_TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | python3 -m json.tool
+```
+
+   (ajouter du remplissage `=` si `base64` se plaint). Ne jamais coller un jeton réel dans un outil en ligne.
+4. Tests à faire avec le mapper (⚠ non vérifiés) : sous-groupe sans héritage du parent ; rôle composite ignoré ; deux groupes → deux entrées ;
+   retrait d'un rôle → claim recalculé au renouvellement ; attribut utilisateur `perimetre` sans effet.
+
+## 10. Variables d'environnement du deployer
+
+Existantes (lues par `rust/web/src/config.rs`) :
+
+| Variable | Valeur |
+|---|---|
+| `OIDC_ISSUER` | `<keycloak>/realms/<realm>` |
+| `OIDC_CLIENT_ID` | `deployer` |
+| `OIDC_CLIENT_SECRET` | secret du client (Coolify uniquement) |
+| `OIDC_REDIRECT_URL` | `<deployer>/auth/callback` (`https://` ⇒ cookies sécurisés) |
+| `OIDC_GROUPS_CLAIM` | `groups` (défaut ; utilisé seulement par le modèle historique) |
+| `DEPLOYER_DROITS_MODELE` | absent ou `historique` = modèle actuel ; **`perimetres`** = nouveau modèle ; toute autre valeur = refus de démarrer |
+| `DEPLOYER_VIEWER_GROUPS`, `DEPLOYER_OPERATOR_GROUPS`, `DEPLOYER_KEYCLOAK_*_GROUPS` | modèle historique uniquement ; sans effet en `perimetres` |
+| `DEPLOYER_KEYCLOAK_MODE`, `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_*` | accès du deployer aux realms existants (`KEYCLOAK-ACCES.md`), inchangés |
+
+Provisoires (⚠ pas encore lues par le code) : `KEYCLOAK_DROITS_CLIENT_ID`, `KEYCLOAK_DROITS_SECRET` (§3).
+
+⚠ À ce jour, `DEPLOYER_DROITS_MODELE=perimetres` **ferme** les routes Keycloak, clusters, images Docker, applications et crons (non encore classées) :
+ne pas l'activer en production avant la fin de l'inventaire (`DROITS-INVENTAIRE.md`).
+
+## 11. Checklist de validation avant la bascule
+
+- [ ] Realm `<realm>` créé, hors `master` ; durée des jetons décidée et appliquée.
+- [ ] Client `deployer` : redirect URI exacte, PKCE S256, secret dans Coolify, scopes standard, mapper `deployer_acces` (ID token seulement).
+- [ ] Provider installé et listé sur **tous** les nœuds, même version 26.8.2 ; jeton de test conforme au §9.
+- [ ] Rôles du client = catalogue exact (créés par la synchronisation, ou saisis à l'identique) ; marqueur `deployer.catalogue.v1` présent.
+- [ ] Groupes Lecteur/Opérateur par stack, groupe global, groupe `tous` pour l'administrateur ; rôles affectés aux groupes, aucun à l'utilisateur ; aucun *Default group*.
+- [ ] Deux comptes d'administration (dont secours) ; correspondance des `sub` validée (`DROITS-BASCULE.md`).
+- [ ] Client `deployer-droits` : `kc-admin-api` en Default, rôles minimaux, secret en Coolify (quand l'adaptateur existe).
+- [ ] Instance de test en `perimetres` : connexion/déconnexion, refus hors périmètre, utilisateur sans groupe = aucun droit, expiration, arrêt de Keycloak = `503 keycloak_indisponible`.
+- [ ] Ré-authentification (`prompt=login`, `acr`) reproduite avant l'ouverture aux actions sensibles.
+- [ ] Toutes les routes classées (`DROITS-INVENTAIRE.md`) ; sauvegarde et politique de l'historique décidées ; plan de retour arrière lu.
