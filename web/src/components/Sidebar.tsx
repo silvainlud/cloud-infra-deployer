@@ -1,5 +1,5 @@
 import Logo from "./Logo";
-import { BookOpen, Boxes, ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, Sun, Timer, Waypoints, Wrench, X } from "lucide-react";
+import { BookOpen, Boxes, ChevronDown, DatabaseBackup, FileCheck2, History, LayoutDashboard, KeyRound, Link2, ListChecks, LogOut, Menu, Monitor, Moon, Network, Package, PanelLeftClose, PanelLeftOpen, Rocket, ShieldCheck, Sun, Timer, Waypoints, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { api } from "../api";
@@ -32,6 +32,9 @@ const GROUPES: { id: string; label: string; icon: typeof Rocket; children: Entre
     { to: "/confirmations", label: "Confirmations", icon: ListChecks },
   ] },
 ];
+
+/** Gestion des accès : visible seulement avec le droit global `access.manage` (aide visuelle ; le serveur décide). */
+const GROUPE_ACCES = { id: "administration", label: "Administration", icon: ShieldCheck, children: [{ to: "/acces", label: "Accès", icon: ShieldCheck }] } satisfies (typeof GROUPES)[number];
 
 const THEMES: { id: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { id: "light", label: "Clair", icon: Sun },
@@ -237,7 +240,7 @@ export function Sidebar({ me, depot, drawer, onClose }: { me: Me; depot: ReturnT
       <nav className={`flex-1 py-3 space-y-1 ${collapsed ? "px-2 overflow-visible" : "px-3 overflow-y-auto"}`} aria-label="Principal" onKeyDown={clavierNav}>
         <NavItem {...ACCUEIL} collapsed={collapsed} onNavigate={nav} />
         <NavItem {...DOCUMENTATION} collapsed={collapsed} onNavigate={nav} />
-        {GROUPES.map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
+        {(me.acces?.globaux?.includes("access.manage") ? [...GROUPES, GROUPE_ACCES] : GROUPES).map((g) => <GroupeMenu key={g.id} groupe={g} collapsed={collapsed} onNavigate={nav} />)}
       </nav>
       <div className={`shrink-0 border-t border-base-300 py-2 space-y-1 ${collapsed ? "px-2" : "px-3"}`}>
         <NavItem to="/diagnostic" label="Diagnostic" icon={Wrench} collapsed={collapsed} onNavigate={nav} />

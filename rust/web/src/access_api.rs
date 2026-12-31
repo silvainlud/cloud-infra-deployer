@@ -81,6 +81,7 @@ fn group_json(g: &ManagedGroup) -> Value {
         "id": g.id, "nom": g.name, "perimetre": g.scope.as_str(),
         "permissions": g.permissions.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
         "membres": g.members.len(),
+        "sujets": g.members.iter().collect::<Vec<_>>(),
         "profil": profil,
     })
 }

@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
 import { useAsync } from "./hooks";
+import Acces from "./pages/Acces";
+import AccesGroupe from "./pages/AccesGroupe";
+import AccesNouveau from "./pages/AccesNouveau";
 import Applications from "./pages/Applications";
 import Backups from "./pages/Backups";
 import DiagramPage from "./pages/DiagramPage";
@@ -82,6 +85,9 @@ function Shell({ me }: { me: Me }) {
           <Route path="/liens-coolify/lier" element={<LierStacks me={me} />} />
           <Route path="/confirmations" element={<Confirmations me={me} />} />
           <Route path="/confirmations/valider" element={<ValiderConfirmations me={me} />} />
+          <Route path="/acces" element={<Acces />} />
+          <Route path="/acces/nouveau" element={<AccesNouveau />} />
+          <Route path="/acces/:id" element={<AccesGroupe />} />
           <Route path="/documentation" element={<Documentation />} />
           <Route path="/documentation/lire/*" element={<Documentation />} />
           <Route path="/documentation/*" element={<Documentation />} />

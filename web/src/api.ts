@@ -4,7 +4,7 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
   try { r = await fetch(path, { credentials: "same-origin", ...init, headers: { "X-Requested-With": "deployer", ...init?.headers } }); }
   catch (e) { if (e instanceof DOMException && e.name === "AbortError") throw e; throw new ApiError(0, "Deployer est injoignable : vérifiez la connexion (VPN) puis réessayez."); }

@@ -2,7 +2,7 @@ export type Severity = "info" | "warning" | "error";
 export type RunStatus = "running" | "succeeded" | "failed" | "interrupted";
 export interface Finding { code: string; severity: Severity; subject: string; message: string }
 export interface Identity { subject: string; name: string; email: string | null; picture?: string | null; groups: string[] }
-export interface Me { identity: Identity; role: "viewer" | "operator" | null; step_up_test?: boolean }
+export interface Me { identity: Identity; role: "viewer" | "operator" | null; step_up_test?: boolean; acces?: { modele: string; globaux?: string[]; perimetres?: Record<string, string[]> } }
 export interface PipelineInput { name: string; kind: string; required: boolean; description: string }
 export interface Pipeline { id: string; title: string; description: string; launchable: boolean; read_only: boolean; inputs?: PipelineInput[] }
 /** Application déployable (ressource de ressources.yaml) et dernier changement de version lancé depuis l'interface. */
