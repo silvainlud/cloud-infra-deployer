@@ -322,7 +322,7 @@ export default function Keycloak() {
           ? <SqueletteCartes n={3} />
           : <div data-testid="pas-d-inventaire"><EtatVide icone={KeyRound} titre="Aucun inventaire chargé" texte="Le chargement automatique n'a pas abouti : « Actualiser » relève les clients de chaque realm couvert, sans rien modifier. Rien n'est écrit." /></div>)
       ) : realms.length === 0 ? (
-        <EtatVide icone={Boxes} titre="Aucun realm pour l'instant" texte={<>Rien n'est encore couvert : déclarez un realm dans le fichier central <code>keycloak.yaml</code> du dépôt.</>} />
+        <EtatVide icone={Boxes} titre="Aucun client Keycloak dans votre périmètre" texte={<>Aucun realm ne contient de client rattaché à vos périmètres. Si un realm devrait apparaître, vérifiez sa déclaration dans le fichier central <code>keycloak.yaml</code> du dépôt.</>} />
       ) : !realm ? (
         <div className="space-y-4" data-testid="niveau-realms">
           {precedent && realms.some((r) => r.realm === precedent) && (

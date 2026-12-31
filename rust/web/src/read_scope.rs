@@ -51,7 +51,7 @@ pub(crate) fn filter_keycloak(result: &mut Value, admits: &dyn Fn(&str) -> bool,
         .pointer_mut("/inventaire/realms")
         .and_then(Value::as_array_mut)
     {
-        for realm in realms {
+        for realm in realms.iter_mut() {
             if let Some(clients) = realm.get_mut("clients").and_then(Value::as_array_mut) {
                 clients.retain(|c| {
                     c.get("ressource")
@@ -62,6 +62,14 @@ pub(crate) fn filter_keycloak(result: &mut Value, admits: &dyn Fn(&str) -> bool,
             if !global {
                 realm["erreur"] = Value::Null;
             }
+        }
+        // Un realm sans client dans la portée est invisible (nom et totaux compris) ; `tous` garde tout.
+        if !global {
+            realms.retain(|r| {
+                r.get("clients")
+                    .and_then(Value::as_array)
+                    .is_some_and(|c| !c.is_empty())
+            });
         }
     }
     if let Some(inv) = result.get_mut("inventaire").and_then(Value::as_object_mut) {
@@ -156,6 +164,21 @@ mod tests {
         filter_keycloak(&mut v, &only_riftbound, false);
         let clients = v["inventaire"]["realms"][0]["clients"].as_array().unwrap();
         assert_eq!(clients.len(), 1);
+        // un realm sans client visible disparaît ; avec `tous` il reste
+        let mut w = json!({"inventaire": {"problemes": [], "realms": [
+            {"realm": "vide", "erreur": null, "clients": [{"ressource": "data2/paperless"}]},
+            {"realm": "plein", "erreur": null, "clients": [{"ressource": "project/riftbound/api"}]}]}});
+        let mut all = w.clone();
+        filter_keycloak(&mut w, &only_riftbound, false);
+        let names: Vec<_> = w["inventaire"]["realms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["realm"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["plein"]);
+        filter_keycloak(&mut all, &|_| true, true);
+        assert_eq!(all["inventaire"]["realms"].as_array().unwrap().len(), 2);
         assert!(v["inventaire"]["problemes"].as_array().unwrap().is_empty());
         assert!(!v.to_string().contains("paperless"));
     }

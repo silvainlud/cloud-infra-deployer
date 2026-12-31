@@ -383,6 +383,10 @@ async fn inventaire(State(st): State<Shared>, a: Access) -> Result<Json<Value>, 
                     r.erreur = None;
                 }
             }
+            // Un realm sans client dans la portée n'existe pas pour ce lecteur (ni nom, ni total) ; `tous` garde tout.
+            if !f.global() {
+                i.realms.retain(|r| !r.clients.is_empty());
+            }
         }
     }
     Ok(Json(json!({"mode": kc.service.mode, "inventaire": inv})))
