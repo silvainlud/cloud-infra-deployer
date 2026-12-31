@@ -359,6 +359,50 @@ fn read_docker_images(root: &Path) -> Result<Vec<DockerImageDeclaration>, AppErr
     Ok(out)
 }
 
+/// Labels de routage du compose que Coolify déploie pour chaque stack (le premier des noms usuels), sous `src/`.
+fn walk_routage(
+    dir: &Path,
+    rel: &str,
+    out: &mut Vec<deployer_domain::domaines::RoutageCompose>,
+) -> Result<(), AppError> {
+    for name in [
+        "compose.yaml",
+        "compose.yml",
+        "docker-compose.yaml",
+        "docker-compose.yml",
+    ] {
+        let p = dir.join(name);
+        if !p.is_file() {
+            continue;
+        }
+        let fichier = format!("src/{rel}/{name}");
+        out.push(match std::fs::read_to_string(&p) {
+            Ok(t) => deployer_domain::domaines::lire_routage_compose(rel, &fichier, &t),
+            Err(_) => deployer_domain::domaines::RoutageCompose {
+                stack: rel.to_string(),
+                fichier,
+                erreur: Some("fichier illisible".into()),
+                ..Default::default()
+            },
+        });
+        break;
+    }
+    let mut subs: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|e| io(e, dir))?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    subs.sort_by_key(|e| e.file_name());
+    for e in subs {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "config" || name == "node_modules" {
+            continue;
+        }
+        walk_routage(&e.path(), &format!("{rel}/{name}"), out)?;
+    }
+    Ok(())
+}
+
 /// Révision courte du dépôt, lue dans `.git` (dossier ou worktree) sans lancer git ; `None` si indisponible.
 fn revision(root: &Path) -> Option<String> {
     crate::repo_revision::read_revision(root).map(|r| r.sha.chars().take(12).collect())
@@ -382,6 +426,34 @@ impl InfraRepo for FsInfraRepo {
         tokio::task::spawn_blocking(move || read_docker_images(&root))
             .await
             .map_err(|e| AppError::Other(e.to_string()))?
+    }
+
+    async fn routage_compose(
+        &self,
+    ) -> Result<Vec<deployer_domain::domaines::RoutageCompose>, AppError> {
+        let src = self.root.join("src");
+        tokio::task::spawn_blocking(move || {
+            let mut out = vec![];
+            let mut servers: Vec<_> = std::fs::read_dir(&src)
+                .map_err(|e| io(e, &src))?
+                .filter_map(Result::ok)
+                .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
+                .collect();
+            servers.sort_by_key(|e| e.file_name());
+            for s in servers {
+                let name = s.file_name().to_string_lossy().to_string();
+                walk_routage(&s.path(), &name, &mut out)?;
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))?
+    }
+
+    async fn headscale(&self) -> deployer_domain::domaines::Headscale {
+        let p = self.root.join(deployer_domain::domaines::FICHIER_HEADSCALE);
+        let text = tokio::fs::read_to_string(&p).await.ok();
+        deployer_domain::domaines::lire_headscale(text.as_deref())
     }
 
     async fn link_files(&self) -> Result<Vec<deployer_domain::coolify_link::LinkFile>, AppError> {
@@ -707,5 +779,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn routing_labels_and_headscale_are_read_from_the_declared_compose_files() {
+        let d = tempfile::tempdir().unwrap();
+        write(
+            d.path(),
+            "src/data2/dozzle/compose.yaml",
+            "services:\n  tailscale-dozzle:\n    labels:\n      - coolify.traefik.middlewares=private-app@file\n",
+        );
+        write(d.path(), "src/data2/cassé/compose.yaml", "services: [");
+        write(
+            d.path(),
+            "commun/headscale/ips-tailnet.yaml",
+            "domaines:\n  data2:\n    - dozzle.silvain.eu\n",
+        );
+        let repo = FsInfraRepo::new(d.path());
+        let r = repo.routage_compose().await.unwrap();
+        let dz = r.iter().find(|c| c.stack == "data2/dozzle").unwrap();
+        assert_eq!(dz.fichier, "src/data2/dozzle/compose.yaml");
+        assert!(dz.services["tailscale-dozzle"]
+            .middlewares_coolify
+            .is_some());
+        assert!(r
+            .iter()
+            .find(|c| c.stack == "data2/cassé")
+            .unwrap()
+            .erreur
+            .is_some());
+        assert!(matches!(
+            repo.headscale().await,
+            deployer_domain::domaines::Headscale::Domaines(s) if s.contains("dozzle.silvain.eu")
+        ));
+        std::fs::remove_file(d.path().join("commun/headscale/ips-tailnet.yaml")).unwrap();
+        assert!(matches!(
+            repo.headscale().await,
+            deployer_domain::domaines::Headscale::NonVerifiable(_)
+        ));
     }
 }

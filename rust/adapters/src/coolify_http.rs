@@ -3,6 +3,9 @@
 use async_trait::async_trait;
 use deployer_application::CoolifyReader;
 use deployer_domain::coolify_link::{Named, Observed, ObservedInventory};
+use deployer_domain::domaines::{
+    lire_exposition, DomaineCoolify, InventaireDomaines, Lecture, RessourceDomaines,
+};
 use deployer_domain::{CoolifyInventory, CoolifyKind, CoolifyResource};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -25,11 +28,15 @@ pub struct HttpCoolify {
     http: reqwest::Client,
     /// Lecture détaillée par équipe, gardée quelques secondes : la page lance plusieurs lectures à la fois et Coolify limite le débit (429).
     observed_cache: tokio::sync::Mutex<ObservedCache>,
+    /// Domaines par équipe, gardés `DOMAINS_TTL` : jamais resservis au-delà (un résultat périmé ne prouve rien) ni conservés après un échec.
+    domains_cache:
+        tokio::sync::Mutex<BTreeMap<String, (std::time::Instant, Vec<RessourceDomaines>)>>,
     /// Attente de base avant de réessayer après un 429 (doublée à chaque essai, avec un peu de gigue).
     retry_base: Duration,
 }
 
 const OBSERVED_TTL: Duration = Duration::from_secs(30);
+const DOMAINS_TTL: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]
 struct Item {
@@ -66,6 +73,78 @@ impl Item {
             .as_ref()
             .and_then(name)
             .or_else(|| self.destination.as_ref()?.get("server").and_then(name))
+    }
+}
+
+/// Ressource d'une liste Coolify, limitée aux champs utiles à la lecture des domaines (jamais les variables ni le compose brut).
+#[derive(Deserialize)]
+struct DomainItem {
+    uuid: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    fqdn: Option<String>,
+    /// Applications `dockercompose` : `{"service":{"domain":"https://…"}}` (objet, tableau ou texte JSON selon la version).
+    #[serde(default)]
+    docker_compose_domains: Option<serde_json::Value>,
+    #[serde(default)]
+    build_pack: Option<String>,
+}
+
+/// Détail d'un service Coolify : ses sous-services (`applications`) portent les domaines.
+#[derive(Deserialize)]
+struct ServiceDetail {
+    #[serde(default)]
+    applications: Option<Vec<SubService>>,
+}
+
+#[derive(Deserialize)]
+struct SubService {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    fqdn: Option<String>,
+}
+
+fn expositions(service: Option<&str>, brut: &[String]) -> Result<Vec<DomaineCoolify>, String> {
+    brut.iter()
+        .map(|d| {
+            lire_exposition(d)
+                .map(|exposition| DomaineCoolify {
+                    service: service.map(String::from),
+                    exposition,
+                })
+                .map_err(|e| format!("domaine « {d} » : {e}"))
+        })
+        .collect()
+}
+
+/// Domaines d'une application d'après `docker_compose_domains`. `Err` : format non pris en charge par cette version de Coolify.
+fn domaines_compose(v: &serde_json::Value) -> Result<Vec<(String, Vec<String>)>, String> {
+    let owned;
+    let v = match v {
+        serde_json::Value::String(t) if t.trim().is_empty() => return Ok(vec![]),
+        serde_json::Value::String(t) => {
+            owned = serde_json::from_str::<serde_json::Value>(t)
+                .map_err(|_| "docker_compose_domains illisible".to_string())?;
+            &owned
+        }
+        other => other,
+    };
+    let dom = |o: &serde_json::Value| split_domains(o.get("domain").and_then(|d| d.as_str()));
+    match v {
+        serde_json::Value::Null => Ok(vec![]),
+        serde_json::Value::Object(m) => Ok(m.iter().map(|(k, o)| (k.clone(), dom(o))).collect()),
+        serde_json::Value::Array(l) => l
+            .iter()
+            .map(|o| {
+                o.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|n| (n.to_string(), dom(o)))
+                    .ok_or_else(|| "docker_compose_domains : service sans nom".to_string())
+            })
+            .collect(),
+        _ => Err("docker_compose_domains : format inattendu".into()),
     }
 }
 
@@ -173,6 +252,7 @@ impl HttpCoolify {
             teams,
             http,
             observed_cache: Default::default(),
+            domains_cache: Default::default(),
             retry_base: Duration::from_secs(1),
         }
     }
@@ -343,6 +423,75 @@ impl HttpCoolify {
         out
     }
 
+    /// Lit les domaines d'une équipe : applications (`fqdn`, `docker_compose_domains`), services (détail, par sous-service), bases (aucun).
+    async fn domains_team(
+        &self,
+        team: &str,
+        a: &TeamAccess,
+    ) -> Result<Vec<RessourceDomaines>, String> {
+        let apps: Vec<DomainItem> = self.get_json(a, "/api/v1/applications").await?;
+        let services: Vec<DomainItem> = self.get_json(a, "/api/v1/services").await?;
+        let dbs: Vec<DomainItem> = self.get_json(a, "/api/v1/databases").await?;
+        let mk = |i: &DomainItem, kind, lecture, domaines| RessourceDomaines {
+            team: team.to_string(),
+            uuid: i.uuid.clone(),
+            name: i.name.clone(),
+            kind,
+            lecture,
+            domaines,
+        };
+        let mut out = vec![];
+        for i in &apps {
+            let res = if i.build_pack.as_deref() == Some("dockercompose") {
+                match i.docker_compose_domains.as_ref().map(domaines_compose) {
+                    None => Ok(vec![]),
+                    Some(Err(e)) => Err(e),
+                    Some(Ok(l)) => l
+                        .iter()
+                        .map(|(svc, d)| expositions(Some(svc), d))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(|v| v.into_iter().flatten().collect()),
+                }
+            } else {
+                // Application mono-conteneur : pas de service Compose à désigner.
+                expositions(None, &split_domains(i.fqdn.as_deref()))
+            };
+            out.push(match res {
+                Ok(d) => mk(i, CoolifyKind::Application, Lecture::Complete, d),
+                Err(e) => mk(
+                    i,
+                    CoolifyKind::Application,
+                    Lecture::NonVerifiable(e),
+                    vec![],
+                ),
+            });
+        }
+        for i in &services {
+            let res: Result<Vec<DomaineCoolify>, String> = async {
+                let d: ServiceDetail = self
+                    .get_json(a, &format!("/api/v1/services/{}", i.uuid))
+                    .await?;
+                let subs = d.applications.ok_or_else(|| {
+                    "détail du service sans sous-services : version de Coolify non prise en charge".to_string()
+                })?;
+                let mut v = vec![];
+                for sub in subs {
+                    v.extend(expositions(Some(&sub.name), &split_domains(sub.fqdn.as_deref()))?);
+                }
+                Ok(v)
+            }
+            .await;
+            out.push(match res {
+                Ok(d) => mk(i, CoolifyKind::Service, Lecture::Complete, d),
+                Err(e) => mk(i, CoolifyKind::Service, Lecture::NonVerifiable(e), vec![]),
+            });
+        }
+        for i in &dbs {
+            out.push(mk(i, CoolifyKind::Database, Lecture::Complete, vec![]));
+        }
+        Ok(out)
+    }
+
     /// État de toutes les ressources des équipes demandées (applications, services, bases), en lecture seule.
     pub async fn snapshot(&self, teams: &[String]) -> StatusSnapshot {
         let mut snap = StatusSnapshot::default();
@@ -478,6 +627,39 @@ impl CoolifyReader for HttpCoolify {
                 inv.unreachable.insert(t.clone(), e);
             }
         }
+        inv
+    }
+
+    async fn domaines(&self, teams: &[String]) -> InventaireDomaines {
+        let mut inv = InventaireDomaines::default();
+        // Verrou tenu pendant la lecture : des demandes simultanées n'interrogent Coolify qu'une fois par équipe.
+        let mut cache = self.domains_cache.lock().await;
+        for t in teams {
+            let Some(access) = self.teams.get(t) else {
+                inv.equipes_indisponibles.insert(
+                    t.clone(),
+                    "équipe non configurée (variables COOLIFY_<NOM>_URL / _TOKEN)".into(),
+                );
+                continue;
+            };
+            if let Some((at, res)) = cache.get(t) {
+                if at.elapsed() < DOMAINS_TTL {
+                    inv.ressources.extend(res.iter().cloned());
+                    continue;
+                }
+            }
+            cache.remove(t);
+            match self.domains_team(t, access).await {
+                Ok(res) => {
+                    inv.ressources.extend(res.iter().cloned());
+                    cache.insert(t.clone(), (std::time::Instant::now(), res));
+                }
+                Err(e) => {
+                    inv.equipes_indisponibles.insert(t.clone(), e);
+                }
+            }
+        }
+        inv.lu_a = chrono::Utc::now().to_rfc3339();
         inv
     }
 
@@ -801,5 +983,79 @@ mod tests {
             first, 4,
             "applications, services, databases et projets, une fois chacun"
         );
+    }
+
+    #[tokio::test]
+    async fn domains_are_read_per_resource_type_and_sub_service() {
+        let base = serve(vec![
+            (
+                "/api/v1/applications",
+                r#"[{"uuid":"a1","name":"api","fqdn":"https://Api.Example.test:8081,https://api.example.test/ws:8081","token":"SECRET"},
+                    {"uuid":"a2","name":"stack","build_pack":"dockercompose","docker_compose_domains":"{\"web\":{\"domain\":\"https://w.example.test:80\"}}"},
+                    {"uuid":"a3","name":"sans","fqdn":""}]"#,
+            ),
+            (
+                "/api/v1/services",
+                r#"[{"uuid":"s1","name":"immich"},{"uuid":"s2","name":"ancien"},{"uuid":"s3","name":"cassé"}]"#,
+            ),
+            (
+                "/api/v1/services/s1",
+                r#"{"applications":[{"name":"immich-server","fqdn":"https://immich.example.test:2283"},{"name":"redis","fqdn":null}],"databases":[]}"#,
+            ),
+            ("/api/v1/services/s2", r#"{"name":"ancien"}"#),
+            ("/api/v1/databases", r#"[{"uuid":"d1","name":"pg"}]"#),
+        ]);
+        let inv = client(base)
+            .domaines(&["projet".into(), "absente".into()])
+            .await;
+        assert!(inv.equipes_indisponibles.contains_key("absente"));
+        assert!(!inv.equipes_indisponibles.contains_key("projet"));
+        let get = |u: &str| inv.ressources.iter().find(|r| r.uuid == u).unwrap();
+        let api = get("a1");
+        assert_eq!(api.lecture, Lecture::Complete);
+        assert_eq!(api.domaines.len(), 2);
+        assert_eq!(api.domaines[0].exposition.hote, "api.example.test");
+        assert_eq!(
+            api.domaines[0].exposition.port_interne.as_deref(),
+            Some("8081")
+        );
+        assert_eq!(api.domaines[0].service, None);
+        let stack = get("a2");
+        assert_eq!(stack.domaines[0].service.as_deref(), Some("web"));
+        let s1 = get("s1");
+        assert_eq!(s1.domaines.len(), 1);
+        assert_eq!(s1.domaines[0].service.as_deref(), Some("immich-server"));
+        // Complète sans domaine ≠ non vérifiable (version de Coolify sans sous-services, détail en 404).
+        assert_eq!(get("a3").lecture, Lecture::Complete);
+        assert!(get("a3").domaines.is_empty());
+        assert!(matches!(get("s2").lecture, Lecture::NonVerifiable(_)));
+        assert!(matches!(get("s3").lecture, Lecture::NonVerifiable(_)));
+        assert_eq!(get("d1").lecture, Lecture::Complete);
+        assert!(!format!("{inv:?}").contains("SECRET"));
+    }
+
+    #[tokio::test]
+    async fn a_failing_listing_makes_the_team_unavailable_and_nothing_stale_is_served() {
+        let (base, _) = serve_limited(usize::MAX, vec![]);
+        let inv = client(base).domaines(&["projet".into()]).await;
+        assert!(inv.ressources.is_empty());
+        assert!(inv.equipes_indisponibles["projet"].contains("429"));
+    }
+
+    #[tokio::test]
+    async fn repeated_domain_reads_share_one_reading_per_team() {
+        let (base, hits) = serve_limited(
+            0,
+            vec![
+                ("/api/v1/applications", "[]"),
+                ("/api/v1/services", "[]"),
+                ("/api/v1/databases", "[]"),
+            ],
+        );
+        let c = client(base);
+        let t = ["projet".to_string()];
+        let _ = tokio::join!(c.domaines(&t), c.domaines(&t));
+        let _ = c.domaines(&t).await;
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

@@ -18,6 +18,18 @@ pub trait InfraRepo: Send + Sync {
     async fn revision(&self) -> Result<Option<crate::depot::RepoRevision>, AppError> {
         Ok(None)
     }
+    /// Labels de routage Traefik **déclarés** par les compose du dépôt (configuration déclarée, pas l'état déployé).
+    async fn routage_compose(
+        &self,
+    ) -> Result<Vec<deployer_domain::domaines::RoutageCompose>, AppError> {
+        Ok(vec![])
+    }
+    /// Section `domaines` du DNS Headscale du dépôt ; non vérifiable si le fichier est absent ou invalide.
+    async fn headscale(&self) -> deployer_domain::domaines::Headscale {
+        deployer_domain::domaines::Headscale::NonVerifiable(
+            "lecture du dépôt indisponible".to_string(),
+        )
+    }
     /// Tous les `.coolify.yaml` du dépôt (texte brut, dossier relatif à `src/`), pour la conformité des liaisons.
     async fn link_files(&self) -> Result<Vec<deployer_domain::coolify_link::LinkFile>, AppError> {
         Ok(vec![])
@@ -47,6 +59,23 @@ pub trait CoolifyReader: Send + Sync {
         vec![]
     }
     async fn inventory(&self, teams: &[String]) -> CoolifyInventory;
+    /// Domaines configurés dans Coolify (applications, services Compose et leurs sous-services). Une équipe illisible est consignée
+    /// dans `equipes_indisponibles` ; une ressource dont les domaines ne se lisent pas est « non vérifiable », jamais « sans domaine ».
+    async fn domaines(&self, teams: &[String]) -> deployer_domain::domaines::InventaireDomaines {
+        deployer_domain::domaines::InventaireDomaines {
+            ressources: vec![],
+            equipes_indisponibles: teams
+                .iter()
+                .map(|t| {
+                    (
+                        t.clone(),
+                        "lecture des domaines Coolify indisponible".to_string(),
+                    )
+                })
+                .collect(),
+            lu_a: chrono::Utc::now().to_rfc3339(),
+        }
+    }
     /// Ressources avec Base Directory, serveur, projet et environnement (contrôle des `.coolify.yaml`). Lecture seule.
     async fn observed(&self, teams: &[String]) -> deployer_domain::coolify_link::ObservedInventory {
         deployer_domain::coolify_link::ObservedInventory {

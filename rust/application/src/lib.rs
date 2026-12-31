@@ -10,6 +10,7 @@ pub mod confirmations;
 pub mod crons;
 pub mod deploy;
 pub mod depot;
+pub mod domaines;
 pub mod error;
 pub mod images;
 pub mod keycloak;
