@@ -109,6 +109,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "run_parent",
         include_str!("../../migrations/0015_run_parent.sql"),
     ),
+    (
+        16,
+        "run_impact",
+        include_str!("../../migrations/0016_run_impact.sql"),
+    ),
 ];
 
 /// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.

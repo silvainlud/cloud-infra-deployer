@@ -79,6 +79,32 @@ async fn a_full_run_round_trips_with_events_report_and_nanoseconds() {
 }
 
 #[tokio::test]
+async fn the_impact_of_a_run_is_stored_sorted_and_unknown_stays_unknown() {
+    let store = SqliteRunStore::new(SqliteDb::open_in_memory().unwrap());
+    let scoped = full_run("run-impact", "p", t(0)).with_impact(Some(vec![
+        "rcl".into(),
+        "losc".into(),
+        "losc".into(),
+    ]));
+    store.save(&scoped).await.unwrap();
+    assert_eq!(
+        store.get("run-impact").await.unwrap().unwrap().impact,
+        Some(vec!["losc".to_string(), "rcl".to_string()])
+    );
+    // aucun impact connu (ou liste vide) : reste inconnu, jamais élargi
+    store
+        .save(&full_run("run-global", "p", t(1)))
+        .await
+        .unwrap();
+    store
+        .save(&full_run("run-vide", "p", t(2)).with_impact(Some(vec![])))
+        .await
+        .unwrap();
+    assert_eq!(store.get("run-global").await.unwrap().unwrap().impact, None);
+    assert_eq!(store.get("run-vide").await.unwrap().unwrap().impact, None);
+}
+
+#[tokio::test]
 async fn the_parent_of_a_child_run_is_stored() {
     let store = SqliteRunStore::new(SqliteDb::open_in_memory().unwrap());
     let child = full_run("enfant", "p", t(1)).with_parent(Some("parent".into()));
@@ -137,13 +163,13 @@ async fn concurrent_saves_from_many_tasks_are_all_kept() {
 fn migrations_apply_on_an_empty_database_and_are_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("d.db");
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 15);
-    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 15);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 16);
+    assert_eq!(SqliteDb::open(&path).unwrap().schema_version().unwrap(), 16);
     let c = rusqlite::Connection::open(&path).unwrap();
     let n: i64 = c
         .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 15);
+    assert_eq!(n, 16);
     let mode: String = c
         .query_row("PRAGMA journal_mode", [], |r| r.get(0))
         .unwrap();
@@ -171,7 +197,7 @@ async fn a_version_1_database_is_upgraded_and_keeps_its_data() {
         .unwrap();
     }
     let db = SqliteDb::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 15);
+    assert_eq!(db.schema_version().unwrap(), 16);
     let store = SqliteRunStore::new(db);
     // Fusion des pipelines de déploiement : l'historique de la page Applications passe sous `deploiement`.
     let fusionne = store.get("ancien-deploiement").await.unwrap().unwrap();
@@ -346,7 +372,7 @@ fn operations_are_stored_listed_newest_first_and_purged() {
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}", "{\"v\":1}"]);
     assert_eq!(s.load("crons", 1), vec!["{\"v\":4}"]);
     assert_eq!(s.load("traefik", 10).len(), 1);
-    assert_eq!(db.schema_version().unwrap(), 15);
+    assert_eq!(db.schema_version().unwrap(), 16);
     db.purge(now, 90).unwrap();
     assert_eq!(s.load("crons", 10), vec!["{\"v\":4}"]);
 }

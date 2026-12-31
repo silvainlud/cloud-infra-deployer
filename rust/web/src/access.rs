@@ -126,6 +126,39 @@ impl Access {
         }
     }
 
+    pub(crate) fn has_global(&self, p: Permission) -> bool {
+        self.grants.check_global(p, self.now).is_allowed()
+    }
+
+    /// Visibilité des tâches (exécutions) : `None` en modèle historique. Une tâche n'est visible que si tous ses impacts sont
+    /// autorisés en lecture d'exécutions ; globale ou d'impact inconnu : seulement avec `admin.pipelines`.
+    pub(crate) fn run_visibility(&self) -> Option<deployer_application::RunVisibility> {
+        let v = self.visible(Permission::ExecutionsRead)?;
+        Some(deployer_application::RunVisibility {
+            allowed: match v {
+                Visible::AllResolved => None,
+                Visible::Only(set) => Some(set.into_iter().map(|s| s.to_string()).collect()),
+            },
+            include_unscoped: self.has_global(Permission::AdminPipelines),
+        })
+    }
+
+    /// Opération dont l'impact est établi (tâche) : refus `403` si un seul périmètre touché n'est pas autorisé, sans dire lequel.
+    pub(crate) fn require_action(
+        &self,
+        p: Permission,
+        impact: &Impact,
+        legacy: Action,
+    ) -> Result<(), ApiError> {
+        match self.require_impact(p, impact, legacy) {
+            Err(ApiError(StatusCode::NOT_FOUND, ..)) => Err(denied(
+                "droit_manquant",
+                "l'opération affecte des périmètres pour lesquels vous n'avez pas ce droit, ou son impact est indéterminé",
+            )),
+            other => other,
+        }
+    }
+
     /// Étendue visible d'une section périmétrée. `None` : modèle historique, pas de filtrage par périmètre.
     pub(crate) fn visible(&self, p: Permission) -> Option<Visible> {
         match self.model {
@@ -163,6 +196,65 @@ impl Access {
                 matches!(self.grants.visible(p, self.now), Visible::AllResolved)
                     || matches!(self.grants.visible(p, self.now), Visible::Only(s) if s.contains(n))
             }
+        }
+    }
+}
+
+/// Admission d'une tâche en modèle périmétré : classement de la pipeline, impact résolu, droits sur chaque stack touchée.
+/// Renvoie l'impact à enregistrer avec la tâche (`None` : tâche globale). Impact non résolu : refus, jamais de filtrage silencieux.
+pub(crate) async fn admit_pipeline(
+    st: &Shared,
+    a: &Access,
+    pipeline: &str,
+    params: &serde_json::Value,
+) -> Result<Option<Vec<String>>, ApiError> {
+    use deployer_application::access::{pipeline_access, PipelineAccess};
+    match pipeline_access(pipeline, params) {
+        PipelineAccess::Unclassified => Err(denied(
+            "non_classee",
+            "cette tâche n'est pas encore disponible avec les droits par périmètre",
+        )),
+        PipelineAccess::Global(p) => {
+            a.require_global(p, Action::LaunchPipeline)?;
+            Ok(None)
+        }
+        PipelineAccess::Scoped { permission, refs } => {
+            let catalog = st.queries.catalog().await?;
+            let (impact, failures) = deployer_domain::access::Resolver::new(&catalog)
+                .impact(refs.iter().map(String::as_str));
+            for f in failures {
+                tracing::warn!(reference = %f.reference, motif = %f.reason, pipeline, "droits : impact de la tâche non résolu");
+            }
+            a.require_action(permission, &impact, Action::LaunchPipeline)?;
+            Ok(impact
+                .stacks()
+                .map(|s| s.iter().map(|n| n.to_string()).collect()))
+        }
+        PipelineAccess::AllStacks(p) => {
+            let catalog = st.queries.catalog().await?;
+            let resolver = deployer_domain::access::Resolver::new(&catalog);
+            let mut stacks = Vec::new();
+            let mut unresolved = false;
+            for path in catalog.nodes.keys() {
+                match resolver.stack_node(path) {
+                    Ok(None) => {}
+                    Ok(Some(s)) => stacks.push(s),
+                    Err(f) => {
+                        unresolved = true;
+                        tracing::warn!(reference = %f.reference, motif = %f.reason, pipeline, "droits : objet non résolu, l'opération globale est refusée");
+                    }
+                }
+            }
+            // Une opération sur tout le dépôt touche aussi les objets non résolus : son impact n'est pas établi.
+            let impact = if unresolved {
+                Impact::Unresolved
+            } else {
+                Impact::of(stacks)
+            };
+            a.require_action(p, &impact, Action::LaunchPipeline)?;
+            Ok(impact
+                .stacks()
+                .map(|s| s.iter().map(|n| n.to_string()).collect()))
         }
     }
 }

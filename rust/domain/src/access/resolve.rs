@@ -60,6 +60,15 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Comme `node`, mais un dossier de serveur sans compose (`src/<serveur>`, simple conteneur de stacks) n'est pas un objet :
+    /// `Ok(None)`, sans échec ni périmètre. Un compose posé directement à ce niveau n'a pas de stack principale : non résolu.
+    pub fn stack_node(&self, path: &str) -> Result<Option<StackName>, Failure> {
+        if !path.contains('/') && self.catalog.nodes.get(path).is_some_and(|n| !n.has_compose) {
+            return Ok(None);
+        }
+        self.node(path).map(Some)
+    }
+
     /// Référence `<serveur>/<chemin>` éventuellement suivie de `#<service>[:<chemin>]` ou de `/<service>`.
     /// Un service inconnu du dossier rend la référence non résolue (impossible d'affirmer à quoi elle renvoie).
     pub fn reference(&self, raw: &str) -> Result<StackName, Failure> {
@@ -137,8 +146,9 @@ pub fn visible_paths(
     let mut paths = BTreeSet::new();
     let mut failures = Vec::new();
     for path in catalog.nodes.keys() {
-        match r.node(path) {
-            Ok(s) => {
+        match r.stack_node(path) {
+            Ok(None) => {}
+            Ok(Some(s)) => {
                 let ok = match visible {
                     Visible::AllResolved => true,
                     Visible::Only(set) => set.contains(&s),

@@ -42,11 +42,13 @@ pub fn filter_diagram(
     };
     let mut hidden_paths: Vec<String> = Vec::new();
     for (path, node) in &catalog.nodes {
-        match resolver.node(path) {
-            Ok(s) if is_visible(visible, &s) => {
+        match resolver.stack_node(path) {
+            // Dossier de serveur : ses services agrègent ceux de toutes ses stacks, donc ceux d'objets masqués.
+            Ok(None) => {}
+            Ok(Some(s)) if is_visible(visible, &s) => {
                 kept.nodes.insert(path.clone(), node.clone());
             }
-            Ok(_) => hidden_paths.push(path.clone()),
+            Ok(Some(_)) => hidden_paths.push(path.clone()),
             Err(f) => {
                 hidden_paths.push(path.clone());
                 unresolved.push(f);
@@ -264,6 +266,19 @@ mod tests {
         // serveur ↔ externe sans stack : pas de périmètre, donc masqué
         assert!(out.diagram.flux.iter().all(|f| f.vers != "project"));
         assert_eq!(out.diagram.flux.len(), 4);
+    }
+
+    #[test]
+    fn server_level_directories_never_leak_hidden_services() {
+        let (d, mut c) = fixture();
+        let (p, mut n) = node("data2");
+        n.has_compose = false;
+        n.all_services = ["service-secret-masque".to_string()].into();
+        c.nodes.insert(p, n);
+        let out = filter_diagram(&d, &c, &[], &Visible::AllResolved);
+        assert!(!out.catalog.nodes.contains_key("data2"));
+        assert!(!format!("{:?}", out.catalog).contains("service-secret-masque"));
+        assert!(out.unresolved.iter().all(|f| f.reference != "data2"));
     }
 
     #[test]

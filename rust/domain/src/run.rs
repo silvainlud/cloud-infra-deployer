@@ -134,6 +134,10 @@ pub struct Run {
     /// Tâche parente quand celle-ci est une tâche enfant (lancée par une autre tâche) ; `None` pour une tâche racine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// Stacks principales affectées, fixées à l'admission (droits par périmètre, DROITS-PERIMETRES.md §5) : ni déduites des
+    /// entrées après coup, ni modifiables. `None` : tâche globale ou d'impact inconnu (visible seulement avec `admin.pipelines`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact: Option<Vec<String>>,
 }
 
 impl Run {
@@ -150,7 +154,21 @@ impl Run {
             params: serde_json::Value::Null,
             resume: None,
             parent_id: None,
+            impact: None,
         }
+    }
+
+    /// Fixe l'impact (liste triée et dédoublonnée) ; une liste vide vaut « inconnu ».
+    pub fn with_impact(mut self, impact: Option<Vec<String>>) -> Self {
+        self.impact = impact.map(|mut v| {
+            v.sort();
+            v.dedup();
+            v
+        });
+        if self.impact.as_ref().is_some_and(Vec::is_empty) {
+            self.impact = None;
+        }
+        self
     }
 
     pub fn with_parent(mut self, parent_id: Option<String>) -> Self {

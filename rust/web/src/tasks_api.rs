@@ -8,13 +8,14 @@
 //! des appels directs.
 
 use crate::auth::{cookie_value, Session, StepUpAction, COOKIE};
-use crate::routes::{require_header, ApiError, Authed, Shared};
+use crate::routes::{require_header, ApiError, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use deployer_application::{RunQuery, RunSort, TaskError};
+use deployer_domain::access::Permission;
 use deployer_domain::{Action, RunStatus, Trigger};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -151,7 +152,7 @@ pub(crate) async fn authorize_task(
 
 async fn submit(
     State(st): State<Shared>,
-    Authed(s): Authed,
+    a: crate::access::Access,
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
@@ -163,10 +164,30 @@ async fn submit(
             format!("corps JSON invalide (attendu {{\"pipeline\": …, \"params\": …}}) : {e}"),
         )
     })?;
-    let actor = authorize_task(&st, &s, &headers, &req).await?;
+    let s = a.session.clone();
+    let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
+    // Droits par périmètre : classement, impact résolu et permission sur chaque stack touchée ; sinon rôle historique.
+    let impact = if perimetres {
+        crate::access::admit_pipeline(&st, &a, &req.pipeline, &req.params).await?
+    } else {
+        None
+    };
+    let actor = if perimetres {
+        actor_of(&s)
+    } else {
+        authorize_task(&st, &s, &headers, &req).await?
+    };
     let critique = req.pipeline == deployer_domain::keycloak::PIPELINE_APPLICATION
         || (req.pipeline == deployer_domain::cluster::PIPELINE_CLUSTER_REDEMARRAGE
             && req.params.get("apercu").and_then(Value::as_bool) != Some(true));
+    if critique && perimetres {
+        // Les tâches à validation renforcée ne sont pas encore classées : jamais ouvertes par le seul nouveau modèle.
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "non_classee",
+            "cette tâche n'est pas encore disponible avec les droits par périmètre".into(),
+        ));
+    }
     let snapshot = if critique {
         // Vérifier le mot réellement soumis avant de comparer l'action liée à l'intention.
         if let Err(e) = st.runs.preparer_action_step_up(&req.pipeline, &req.params) {
@@ -246,6 +267,10 @@ async fn submit(
         match if let Some(snapshot) = snapshot {
             st.runs
                 .submit_cluster_avec_snapshot(trigger, req.params, snapshot)
+                .await
+        } else if perimetres {
+            st.runs
+                .submit_scoped(&req.pipeline, trigger, req.params, impact)
                 .await
         } else {
             st.runs.submit(&req.pipeline, trigger, req.params).await
@@ -443,6 +468,7 @@ impl ListQuery {
                 ascending,
                 limit: self.limit.unwrap_or(50).clamp(1, 200),
                 offset: self.offset.unwrap_or(0),
+                visibility: None,
             },
             with_result,
         ))
@@ -452,10 +478,13 @@ impl ListQuery {
 /// Recherche de tâches : filtres, tri et pagination. Sans le résultat ni les traces (légère) ; `avec=resultat` joint le résultat.
 async fn list(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let (query, with_result) = q.parse()?;
+    a.require_feature(Permission::ExecutionsRead, Action::View)?;
+    let (mut query, with_result) = q.parse()?;
+    // Filtré avant le total et la pagination : aucune tâche hors périmètre n'est comptée.
+    query.visibility = a.run_visibility();
     let page = st.runs.search(&query).await?;
     let items: Vec<Value> = page
         .items
@@ -474,13 +503,32 @@ async fn list(
     ))
 }
 
+/// Tâche lue par identifiant : hors périmètre, elle est indiscernable d'une tâche inexistante (404).
+async fn visible_run(
+    st: &Shared,
+    a: &crate::access::Access,
+    id: &str,
+) -> Result<deployer_domain::Run, ApiError> {
+    let run = st.runs.get(id).await?;
+    if a.run_visibility().is_some_and(|v| !v.admits(&run)) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "introuvable",
+            format!("run {id} introuvable"),
+        ));
+    }
+    Ok(run)
+}
+
 /// Exécution complète : entrées, traces (info, avertissements, erreurs), rapport, étapes (le workflow) et constats.
 async fn read(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let mut run = json!(st.runs.get(&id).await?);
+    a.require_feature(Permission::ExecutionsRead, Action::View)?;
+    let run = visible_run(&st, &a, &id).await?;
+    let mut run = json!(run);
     if let Some(l) = &st.operations.links {
         l.enrich(&mut run);
     }
@@ -490,10 +538,11 @@ async fn read(
 /// Résultat d'une tâche : `202` tant qu'elle tourne, `200` une fois finie (réussie ou échouée : voir `statut`).
 async fn result(
     State(st): State<Shared>,
-    _a: Authed,
+    a: crate::access::Access,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let run = st.runs.get(&id).await?;
+    a.require_feature(Permission::ExecutionsRead, Action::View)?;
+    let run = visible_run(&st, &a, &id).await?;
     Ok(result_response(&run, None))
 }
 

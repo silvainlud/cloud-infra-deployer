@@ -57,11 +57,13 @@ fn env() -> Env {
     let repo = Arc::new(FsInfraRepo::new(dir.path()));
     let sessions = Sessions::default().with_model(AccessModel::Perimetres);
     let runs = RunService::new(
-        PipelineRegistry::default(),
+        PipelineRegistry::default().with(Arc::new(deployer_application::ConsistencyPipeline {
+            repo: repo.clone(),
+            coolify: Arc::new(NoCoolify),
+        })),
         Arc::new(MemRunStore::default()),
         Arc::new(SystemClock),
     );
-    let _ = NoCoolify;
     let state = AppState {
         diagram_status: Arc::new(deployer_web::status::StatusService::new(
             repo.clone(),
@@ -352,4 +354,162 @@ async fn me_reports_scopes_without_cross_product() {
         .collect();
     assert!(losc.contains(&"applications.operate") && losc.contains(&"applications.read"));
     assert_eq!(autre, vec!["applications.read"]);
+}
+
+async fn post_task(e: &Env, sid: &str, pipeline: &str) -> (StatusCode, serde_json::Value) {
+    let req = Request::post("/api/tasks")
+        .header(header::COOKIE, format!("deployer_session={sid}"))
+        .header("x-requested-with", "deployer")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({"pipeline": pipeline}).to_string(),
+        ))
+        .unwrap();
+    let resp = e.app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn task_admission_is_classified_and_checked_per_impact() {
+    let e = env();
+    // lecteur d'exécutions seulement : ne lance rien
+    let reader = login(
+        &e,
+        serde_json::json!([grp("a", "tous".into(), &["executions.read"])]),
+        5,
+    );
+    assert_eq!(
+        post_task(&e, &reader, "verification-coherence").await.0,
+        StatusCode::FORBIDDEN
+    );
+    // pipeline non classée : refusée même avec tous les droits périmétrés et globaux
+    let all = login(
+        &e,
+        serde_json::json!([
+            grp(
+                "a",
+                "tous".into(),
+                &[
+                    "applications.operate",
+                    "executions.operate",
+                    "keycloak.admin",
+                    "clusters.operate",
+                    "crons.operate"
+                ]
+            ),
+            grp(
+                "g",
+                serde_json::Value::Null,
+                &["admin.pipelines", "admin.traefik", "access.manage"]
+            )
+        ]),
+        5,
+    );
+    let (st, body) = post_task(&e, &all, "deploiement").await;
+    assert_eq!(
+        (st, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("non_classee"))
+    );
+    // globale : droit global requis
+    let admin = login(
+        &e,
+        serde_json::json!([grp("g", serde_json::Value::Null, &["admin.pipelines"])]),
+        5,
+    );
+    assert_eq!(
+        post_task(&e, &admin, "verification-coherence").await.0,
+        StatusCode::ACCEPTED
+    );
+    // opération sur tout le dépôt : un seul périmètre ne suffit pas, `tous` oui (la pipeline n'existe pas ici : 404 après admission)
+    let losc = login(
+        &e,
+        serde_json::json!([grp("a", "losc".into(), &["backups.operate"])]),
+        5,
+    );
+    assert_eq!(
+        post_task(&e, &losc, "sauvegardes-sync").await.0,
+        StatusCode::FORBIDDEN
+    );
+    let tous = login(
+        &e,
+        serde_json::json!([grp("a", "tous".into(), &["backups.operate"])]),
+        5,
+    );
+    assert_eq!(
+        post_task(&e, &tous, "sauvegardes-sync").await.0,
+        StatusCode::NOT_FOUND
+    );
+    let tout_sauf_un = login(
+        &e,
+        serde_json::json!([
+            grp("a", "losc".into(), &["backups.operate"]),
+            grp("b", "rcl".into(), &["backups.operate"])
+        ]),
+        5,
+    );
+    assert_eq!(
+        post_task(&e, &tout_sauf_un, "sauvegardes-sync").await.0,
+        StatusCode::FORBIDDEN,
+        "secret n'est pas couvert"
+    );
+}
+
+#[tokio::test]
+async fn executions_are_filtered_before_count_and_hidden_by_id() {
+    let e = env();
+    let admin = login(
+        &e,
+        serde_json::json!([grp("g", serde_json::Value::Null, &["admin.pipelines"])]),
+        5,
+    );
+    let (st, run) = post_task(&e, &admin, "verification-coherence").await;
+    assert_eq!(st, StatusCode::ACCEPTED);
+    let id = run["id"].as_str().unwrap().to_string();
+
+    // exécution globale : invisible pour un lecteur d'exécutions, même sur `tous`, y compris par identifiant et dans le total
+    let tous = login(
+        &e,
+        serde_json::json!([grp("a", "tous".into(), &["executions.read"])]),
+        5,
+    );
+    let (st, list) = get(&e, "/api/tasks", Some(&tous)).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list["total"], 0);
+    assert_eq!(
+        get(&e, &format!("/api/tasks/{id}"), Some(&tous)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&e, &format!("/api/tasks/{id}/result"), Some(&tous))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // sans droit sur les exécutions : 403 (fonctionnalité), pas 404
+    assert_eq!(
+        get(&e, "/api/tasks", Some(&admin)).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // administrateur de pipelines + lecture des exécutions : voit les tâches globales
+    let both = login(
+        &e,
+        serde_json::json!([
+            grp("a", "losc".into(), &["executions.read"]),
+            grp("g", serde_json::Value::Null, &["admin.pipelines"])
+        ]),
+        5,
+    );
+    let (_, list) = get(&e, "/api/tasks", Some(&both)).await;
+    assert_eq!(list["total"], 1);
+    assert_eq!(
+        get(&e, &format!("/api/tasks/{id}"), Some(&both)).await.0,
+        StatusCode::OK
+    );
 }

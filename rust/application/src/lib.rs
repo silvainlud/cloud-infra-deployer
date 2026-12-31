@@ -1,5 +1,6 @@
 //! Couche application : ports (traits) et cas d'usage. Dépend du domaine, jamais des adaptateurs.
 
+pub mod access;
 pub mod backups;
 pub mod cluster;
 pub mod compliance;
@@ -24,5 +25,5 @@ pub use pipelines::{
     ConsistencyPipeline, Pipeline, PipelineRegistry, RunContext, StepOutcome, StepTimer,
 };
 pub use ports::{Clock, CoolifyReader, InfraRepo, RepoSync, RunStore, SystemClock};
-pub use runs::{RunPage, RunQuery, RunService, RunSort, TaskError};
+pub use runs::{RunPage, RunQuery, RunService, RunSort, RunVisibility, TaskError};
 pub use views::{DiagramView, QueryService};

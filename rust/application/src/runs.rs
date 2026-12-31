@@ -95,6 +95,29 @@ pub struct RunQuery {
     pub ascending: bool,
     pub limit: usize,
     pub offset: usize,
+    /// Visibilité par périmètre (appliquée avant le total et la pagination) ; `None` : aucune restriction (modèle historique).
+    pub visibility: Option<RunVisibility>,
+}
+
+/// Tâches visibles pour un utilisateur (DROITS-PERIMETRES.md §5 « Exécutions ») : une tâche n'est visible que si **tous** ses
+/// impacts sont autorisés ; une tâche globale ou d'impact inconnu ne l'est qu'avec `include_unscoped`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunVisibility {
+    /// Stacks principales autorisées ; `None` : toutes (`tous`), sous réserve d'un impact connu.
+    pub allowed: Option<std::collections::BTreeSet<String>>,
+    pub include_unscoped: bool,
+}
+
+impl RunVisibility {
+    pub fn admits(&self, r: &Run) -> bool {
+        match &r.impact {
+            Some(impact) if !impact.is_empty() => match &self.allowed {
+                None => true,
+                Some(set) => impact.iter().all(|s| set.contains(s)),
+            },
+            _ => self.include_unscoped,
+        }
+    }
 }
 
 /// Une page de résultats et le nombre total de tâches qui correspondent (avant pagination).
@@ -118,6 +141,7 @@ impl RunQuery {
             (None, false) => r.parent_id.is_none(),
         };
         family
+            && self.visibility.as_ref().is_none_or(|v| v.admits(r))
             && (self.pipelines.is_empty() || self.pipelines.contains(&r.pipeline))
             && !self.exclude_pipelines.contains(&r.pipeline)
             && (self.statuses.is_empty() || self.statuses.contains(&r.status))
@@ -274,7 +298,19 @@ impl RunService {
         trigger: Trigger,
         params: serde_json::Value,
     ) -> Result<String, TaskError> {
-        self.dispatch(pipeline_id, trigger, None, params, None, None)
+        self.dispatch(pipeline_id, trigger, None, params, None, None, None)
+            .await
+    }
+
+    /// Comme `submit`, en enregistrant l'impact (stacks principales) fixé à l'admission pour le filtrage par périmètre.
+    pub async fn submit_scoped(
+        self: &Arc<Self>,
+        pipeline_id: &str,
+        trigger: Trigger,
+        params: serde_json::Value,
+        impact: Option<Vec<String>>,
+    ) -> Result<String, TaskError> {
+        self.dispatch(pipeline_id, trigger, None, params, None, None, impact)
             .await
     }
 
@@ -293,6 +329,7 @@ impl RunService {
             params,
             None,
             Some(parent_id.to_string()),
+            None,
         )
         .await
     }
@@ -312,6 +349,7 @@ impl RunService {
             params,
             Some(snapshot),
             None,
+            None,
         )
         .await
     }
@@ -328,7 +366,7 @@ impl RunService {
             kind: "github".into(),
             actor: claims.repository.clone(),
         };
-        self.dispatch(pipeline_id, trigger, Some(claims), params, None, None)
+        self.dispatch(pipeline_id, trigger, Some(claims), params, None, None, None)
             .await
     }
 
@@ -340,7 +378,17 @@ impl RunService {
         params: serde_json::Value,
         cluster_snapshot: Option<crate::cluster::SnapshotRedemarrage>,
         parent_id: Option<String>,
+        impact: Option<Vec<String>>,
     ) -> Result<String, TaskError> {
+        // Une tâche enfant hérite de l'impact de sa tâche parente (jamais d'un impact plus large ni inconnu).
+        let impact = impact.or_else(|| {
+            let parent = parent_id.as_deref()?;
+            self.live
+                .lock()
+                .unwrap()
+                .get(parent)
+                .and_then(|l| l.run.lock().unwrap().impact.clone())
+        });
         // 1. répartition
         let pipeline = self
             .pipelines
@@ -387,7 +435,8 @@ impl RunService {
         let run = Arc::new(Mutex::new(
             Run::new(id.clone(), pipeline_id, trigger, now)
                 .with_params(pipeline.stored_params(&params))
-                .with_parent(parent_id),
+                .with_parent(parent_id)
+                .with_impact(impact),
         ));
         {
             let mut live = self.live.lock().unwrap();
