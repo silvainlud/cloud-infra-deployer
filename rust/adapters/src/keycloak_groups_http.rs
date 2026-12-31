@@ -386,4 +386,81 @@ impl DefaultGroupAdmin for HttpGroupAdmin {
             .map_err(sync_err)?;
         Ok(add.len())
     }
+
+    async fn upgrade_profile_groups(&self, profiles: &[DefaultGroup]) -> Result<usize, SyncError> {
+        let (token, client) = self.session().await.map_err(sync_err)?;
+        let mut u = self.u(&["groups"]).map_err(sync_err)?;
+        u.query_pairs_mut()
+            .append_pair("briefRepresentation", "false")
+            .append_pair("first", "0")
+            .append_pair("max", &(MAX_GROUPS + 1).to_string());
+        let groups: Vec<GroupJson> = self.get(&token, u, "groupes").await.map_err(sync_err)?;
+        if groups.len() > MAX_GROUPS {
+            return Err(SyncError("trop de groupes : lecture incomplète".into()));
+        }
+        let mut added = 0;
+        for g in groups {
+            if g.attributes.contains_key(ATTR_MIGRATION) || scope_of(&g).is_none() {
+                continue;
+            }
+            let Some(profile) = profiles
+                .iter()
+                .filter(|p| p.key != "administrator")
+                .find(|p| {
+                    let label = if p.key == "viewer" {
+                        "Viewer"
+                    } else {
+                        "Operator"
+                    };
+                    let scope = scope_of(&g)
+                        .map(|s| s.as_str().to_string())
+                        .unwrap_or_default();
+                    g.name == format!("Deployer | {scope} - {label}")
+                })
+            else {
+                continue;
+            };
+            let have = self
+                .group_perms(&token, &client, &g.id)
+                .await
+                .map_err(sync_err)?;
+            let mut base = profile.permissions.clone();
+            base.remove(&Permission::KeycloakRead);
+            let add: BTreeSet<Permission> = [Permission::KeycloakRead]
+                .into_iter()
+                .filter(|p| !have.contains(p))
+                .collect();
+            if base.is_subset(&have) && !add.is_empty() {
+                let body = self
+                    .role_reps(&token, &client, &add)
+                    .await
+                    .map_err(sync_err)?;
+                let u = self
+                    .u(&["groups", &g.id, "role-mappings", "clients", &client])
+                    .map_err(sync_err)?;
+                self.send(self.http.post(u).json(&body), &token, "ajout de rôles")
+                    .await
+                    .map_err(sync_err)?;
+                tracing::info!(groupe = %g.name, "droits : keycloak.read ajouté au groupe de profil existant");
+                added += add.len();
+            }
+            // Marqueur : la décision est prise une fois (droits réduits volontairement ou rôle retiré plus tard : jamais remis).
+            let gu = self.u(&["groups", &g.id]).map_err(sync_err)?;
+            let mut full: Value = self
+                .get(&token, gu.clone(), "groupe")
+                .await
+                .map_err(sync_err)?;
+            full["attributes"][ATTR_MIGRATION] = json!(["keycloak-read-1"]);
+            self.send(
+                self.http.put(gu).json(&full),
+                &token,
+                "marqueur de migration",
+            )
+            .await
+            .map_err(sync_err)?;
+        }
+        Ok(added)
+    }
 }
+
+const ATTR_MIGRATION: &str = "deployer_migration";

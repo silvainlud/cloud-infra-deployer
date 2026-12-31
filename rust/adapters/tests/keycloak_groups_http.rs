@@ -310,3 +310,71 @@ async fn an_existing_default_group_only_gains_missing_roles_never_loses_any() {
     }
     assert_eq!(admin.add_missing_roles(&viewer).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn profile_groups_gain_keycloak_read_once_and_custom_groups_are_untouched() {
+    use deployer_application::access_sync::DefaultGroupAdmin;
+    use deployer_domain::access::defaults::default_groups;
+    let kc: S = Default::default();
+    let base = serve(kc.clone()).await;
+    let admin = HttpGroupAdmin::new(RolesConfig {
+        base,
+        realm: "r".into(),
+        target_client_id: "deployer".into(),
+        service_client_id: "svc".into(),
+        service_secret: "s".into(),
+    })
+    .unwrap();
+    let profiles = default_groups();
+    let viewer = profiles.iter().find(|g| g.key == "viewer").unwrap();
+    let mut without_kr = viewer.permissions.clone();
+    without_kr.remove(&Permission::KeycloakRead);
+    let mk = |name: &str, scope: &str, perms: BTreeSet<Permission>| {
+        let admin = &admin;
+        let (name, scope) = (name.to_string(), scope.to_string());
+        async move {
+            admin
+                .apply(&Change::Create {
+                    name,
+                    scope: Scope::parse(&scope).unwrap(),
+                    permissions: perms,
+                })
+                .await
+                .unwrap();
+        }
+    };
+    mk("Deployer | losc - Viewer", "losc", without_kr.clone()).await;
+    mk("Deployer | losc - Perso", "losc", without_kr.clone()).await;
+    let reduced: BTreeSet<_> = [Permission::BackupsRead].into();
+    mk("Deployer | rcl - Viewer", "rcl", reduced).await;
+    assert_eq!(admin.upgrade_profile_groups(&profiles).await.unwrap(), 1);
+    {
+        let k = kc.lock().unwrap();
+        let roles = |n: &str| {
+            let id = k.groups.iter().find(|(_, g)| g["name"] == n).unwrap().0;
+            k.roles[id].clone()
+        };
+        assert!(roles("Deployer | losc - Viewer").contains("keycloak.read"));
+        assert!(
+            !roles("Deployer | losc - Perso").contains("keycloak.read"),
+            "groupe personnalisé inchangé"
+        );
+        assert!(
+            !roles("Deployer | rcl - Viewer").contains("keycloak.read"),
+            "droits réduits volontairement : inchangé"
+        );
+    }
+    // un administrateur retire ensuite le rôle : il n'est pas remis, et aucune écriture au second passage
+    {
+        let mut k = kc.lock().unwrap();
+        let id = k
+            .groups
+            .iter()
+            .find(|(_, g)| g["name"] == "Deployer | losc - Viewer")
+            .unwrap()
+            .0
+            .clone();
+        k.roles.get_mut(&id).unwrap().remove("keycloak.read");
+    }
+    assert_eq!(admin.upgrade_profile_groups(&profiles).await.unwrap(), 0);
+}

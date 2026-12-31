@@ -1284,3 +1284,15 @@ async fn unresolved_objects_are_for_access_managers_only() {
     assert_eq!(st, StatusCode::OK, "{v}");
     assert!(v["objets"].is_array());
 }
+
+#[tokio::test]
+async fn keycloak_read_on_one_scope_shows_the_keycloak_page_read_only() {
+    let e = env();
+    let sid = login(
+        &e,
+        serde_json::json!([grp("a", "losc".into(), &["keycloak.read"])]),
+        5,
+    );
+    let (_, me) = get(&e, "/api/me", Some(&sid)).await;
+    assert_eq!(me["menu"], serde_json::json!({"keycloak": {"agir": false}}));
+}

@@ -59,6 +59,13 @@ pub trait DefaultGroupAdmin: Send + Sync {
     async fn add_missing_roles(&self, _group: &DefaultGroup) -> Result<usize, SyncError> {
         Ok(0)
     }
+    /// Montée de version, **une seule fois par groupe** (marqueur d'attribut), des groupes périmétrés de profil : un groupe nommé
+    /// exactement `Deployer | <périmètre> - Viewer|Operator`, à périmètre valide, dont les rôles contiennent déjà tous ceux du profil
+    /// sauf `keycloak.read`, reçoit ce rôle. Un groupe aux droits volontairement réduits, personnalisé ou renommé n'est jamais touché ;
+    /// un rôle retiré ensuite à la main n'est pas remis (marqueur). Renvoie le nombre de rôles ajoutés.
+    async fn upgrade_profile_groups(&self, _profiles: &[DefaultGroup]) -> Result<usize, SyncError> {
+        Ok(0)
+    }
 }
 
 /// Coordination entre instances : `None` si une autre synchronisation est en cours.
@@ -265,6 +272,10 @@ impl RoleSync {
             }
             tracing::info!(groupe = %g.name, "droits : groupe par défaut créé (sans membre)");
             applied += 1;
+        }
+        match admin.upgrade_profile_groups(&default_groups()).await {
+            Ok(n) => applied += n,
+            Err(e) => return fail(e.0, applied),
         }
         SyncState::Synchronized { changes: applied }
     }
@@ -634,6 +645,7 @@ mod tests {
         incomplete: Mutex<bool>,
         /// Rôles manquants à ajouter (une fois) aux groupes existants.
         missing: Mutex<usize>,
+        profile_missing: Mutex<usize>,
     }
 
     #[async_trait]
@@ -661,6 +673,9 @@ mod tests {
         }
         async fn add_missing_roles(&self, _group: &DefaultGroup) -> Result<usize, SyncError> {
             Ok(std::mem::take(&mut *self.missing.lock().unwrap()))
+        }
+        async fn upgrade_profile_groups(&self, _p: &[DefaultGroup]) -> Result<usize, SyncError> {
+            Ok(std::mem::take(&mut *self.profile_missing.lock().unwrap()))
         }
     }
 
