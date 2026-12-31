@@ -120,18 +120,34 @@ export type ResourceHealth = "healthy" | "unhealthy" | "unknown";
 export interface ResourceStatus {
   path: string; team: string; uuid: string; kind: "application" | "service" | "database"; name: string;
   state: ResourceState; health: ResourceHealth; raw_status: string | null; updated_at: string | null; last_online_at: string | null; url: string | null;
-  /** Domaines d'exposition (`fqdn` Coolify) ; vides si Coolify n'en renvoie pas. */
+  /** URL des domaines configurés dans Coolify (sans port) ; vide si aucun domaine ou si la lecture est non vérifiable. */
   domains: string[];
-  /** Domaines fusionnés : Coolify en priorité, sinon `endpoint.md`. */
-  exposures: { url: string; port: string | null; service: string | null; source: "coolify" | "endpoint.md" }[];
-  /** Middlewares Traefik documentés dans `endpoint.md`. */
-  middlewares: string[];
+  /** Routes (domaines Coolify) et leur accès par route, d'après le compose déclaré dans le dépôt. */
+  exposures: Exposure[];
+  /** `complete` : la liste est exhaustive (vide = aucun domaine configuré) ; `non_verifiable` : jamais « aucun domaine ». */
+  domaines_lecture: { etat: "complete" } | { etat: "non_verifiable"; cause: string };
+}
+export interface AccesRoute {
+  /** `inconnu` : association ou lecture impossible, la route n'est jamais classée publique. */
+  etat: "connu" | "inconnu"; cause: string | null; routeur: string | null; middlewares: string[];
+  reseau: "public" | "restreint_vpn" | null; auth: "aucune" | "oidc_forward_auth" | null; middlewares_inconnus: string[];
+}
+export interface Exposure {
+  url: string;
+  /** Port interne indiqué dans Coolify (jamais un port public déduit). */
+  port: string | null;
+  /** Service Compose, seulement si Coolify l'identifie avec certitude. */
+  service: string | null; source: "coolify"; acces: AccesRoute;
+  /** Compose déclaré consulté pour l'accès (configuration déclarée, pas l'état déployé). */
+  fichier: string | null;
 }
 export interface DiagramStatus {
   generated_at: string;
   /** Équipes Coolify illisibles (équipe → raison) : leurs stacks restent « état inconnu ». */
   unreachable: Record<string, string>;
   resources: ResourceStatus[];
+  /** Lecture des domaines : instant, équipes dont les domaines n'ont pas pu être lus, révision du dépôt dont viennent les compose. */
+  domaines: { lu_a: string; indisponibles: Record<string, string>; revision: string | null };
 }
 
 // --- Sauvegardes (Databasus, Zerobyte, Healthchecks) : contrat de la tâche de lecture sauvegardes-lecture et de la tâche sauvegardes-sync (POST /api/tasks) ---

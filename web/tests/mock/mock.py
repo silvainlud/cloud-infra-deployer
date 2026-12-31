@@ -4,21 +4,15 @@ sys.path.insert(0, os.path.dirname(__file__))
 import bmock, rmock, cmock
 import re
 import urllib.parse
-ENDP='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra/src/'
+def acces(p):
+    mw=['private-app@file'] if p=='data2/dozzle' else []
+    return {'etat':'connu','cause':None,'routeur':None,'middlewares':mw,'reseau':'restreint_vpn' if mw else 'public','auth':'aucune','middlewares_inconnus':[]}
 def expo(p):
-    out=[]
-    if p.startswith('project') and not p.endswith(('backups-agent','dozzle-agent')):
-        return [{'url':'https://%s.silvain.eu'%p.split('/')[-1],'port':None,'source':'coolify'}]
-    f=ENDP+p+'/endpoint.md'
-    if os.path.exists(f):
-        for line in open(f):
-            if line.startswith('|') and '://' in line:
-                for u in re.findall(r'`(https?://[^`]+)`',line)[0].split(','):
-                    m=re.match(r'(.*?)(?::(\d+))?$',u)
-                    out.append({'url':m.group(1),'port':m.group(2),'source':'endpoint.md'})
-    return out
-def mws(p):
-    return ['private-app@file'] if p=='data2/dozzle' else []
+    # Domaines simulés d'après le nom de la stack (la source réelle est Coolify, plus aucun Markdown).
+    if p.endswith(('backups-agent','dozzle-agent','beeper','backups')):
+        return []
+    port=':8080' if 'headscale' in p else ''
+    return [{'url':'https://%s.silvain.eu'%p.split('/')[-1],'port':port[1:] or None,'service':None,'source':'coolify','acces':acces(p),'fichier':'src/%s/compose.yaml'%p}]
 ROOT='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra'
 DIST='/home/ludwig/Documents/Dev/Silvain.EU/cloud-infra-deployer/web/dist'
 d=yaml.safe_load(open(f'{ROOT}/diagrammes/reseau.yaml'))
@@ -46,9 +40,9 @@ for p,n in nodes.items():
 for p in sorted(nodes):
     if nodes[p]['has_compose'] and len(p.split('/'))>=2:
         st=random.choices(['running','running','running','running','degraded','stopped','unknown'])[0]
-        res.append({'path':p,'team':p.split('/')[0],'uuid':'u-'+p.replace('/','-'),'kind':'service','name':p.split('/')[-1],'state':st,'health':{'running':'healthy','degraded':'unhealthy','stopped':'unknown','unknown':'unknown'}[st],'raw_status':st+':x','updated_at':'2026-12-24T09:12:00Z','last_online_at':'2026-12-25T13:50:00Z','url':'https://coolify.example/project/x/environment/y/service/'+p,'exposures':expo(p),'middlewares':mws(p),'domains':([] if p.endswith(('beeper','backups','dozzle-agent')) else ['https://%s.silvain.eu%s'%(p.split('/')[-1], ':8080' if 'headscale' in p else '')])})
+        res.append({'path':p,'team':p.split('/')[0],'uuid':'u-'+p.replace('/','-'),'kind':'service','name':p.split('/')[-1],'state':st,'health':{'running':'healthy','degraded':'unhealthy','stopped':'unknown','unknown':'unknown'}[st],'raw_status':st+':x','updated_at':'2026-12-24T09:12:00Z','last_online_at':'2026-12-25T13:50:00Z','url':'https://coolify.example/project/x/environment/y/service/'+p,'exposures':expo(p),'domaines_lecture':{'etat':'complete'},'domains':([] if p.endswith(('beeper','backups','dozzle-agent')) else ['https://%s.silvain.eu%s'%(p.split('/')[-1], ':8080' if 'headscale' in p else '')])})
 view={'diagram':d,'catalog':{'nodes':nodes,'revision':'abc123'},'findings':[{'code':'x','severity':'warning','subject':'data2/dozzle','message':'constat de démonstration'},{'code':'y','severity':'error','subject':'project/bield','message':'exemple'}],'findings_run':'run-1'}
-status={'generated_at':'2026-12-25T13:55:00Z','unreachable':{},'resources':res}
+status={'generated_at':'2026-12-25T13:55:00Z','unreachable':{},'resources':res,'domaines':{'lu_a':'2026-12-25T13:55:00Z','indisponibles':{},'revision':'abc123'}}
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(s,*a,**k): super().__init__(*a,directory=DIST,**k)
     def log_message(s,*a): pass

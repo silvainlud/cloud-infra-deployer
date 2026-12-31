@@ -23,6 +23,8 @@ interface DynMiddleware { nom: string; protocole: string; type: string; parametr
 interface DynFile { fichier: string; genre: "yaml" | "autre"; taille: number; erreur?: string; routeurs?: DynRouter[]; services?: DynService[]; middlewares?: DynMiddleware[]; autres?: { section: string; nom: string }[] }
 interface Dynamic { present: boolean; racine: string; note?: string; lots?: { lot: string; fichiers: DynFile[] }[] }
 interface Depot {
+  domaines?: { etat: "lu" | "indisponible"; cause?: string; lu_a?: string; indisponibles?: Record<string, string>; revision?: string | null; composes_illisibles?: Record<string, string>; provenance?: string };
+  headscale?: { etat: "lu" | "non_verifiable"; cause?: string; fichier: string };
   serveurs: { serveur: string; routes: Route_[] }[];
   synchronisation: { fichier: string; cibles: string[]; depots?: string[]; refs?: string[]; environnements?: string[]; workflows?: string[]; historique?: number } | null;
   dynamique?: Dynamic;
@@ -52,7 +54,9 @@ function PastilleInfo({ ton, icon: Icon, label, detail, testId, data, children }
 function Acces({ r }: { r: Route_ }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5" data-testid="acces" data-reseau={r.reseau} data-auth={r.auth}>
-      {r.reseau === "restreint_vpn"
+      {r.acces === "inconnu"
+        ? <PastilleInfo ton="warn" icon={CircleHelp} label="Accès inconnu" detail={r.acces_cause ?? "association ou lecture impossible : la route n'est pas classée publique"} testId="icone-acces-inconnu">Accès inconnu</PastilleInfo>
+        : r.reseau === "restreint_vpn"
         ? <PastilleInfo ton="ok" icon={Lock} label="Accès restreint · VPN requis" detail="réservé au réseau Headscale (middleware private-app)" testId="icone-vpn">VPN requis</PastilleInfo>
         : <PastilleInfo ton="warn" icon={Globe} label="Public" detail="aucun middleware d'accès : joignable depuis Internet" testId="icone-public">Public</PastilleInfo>}
       {r.auth === "oidc_forward_auth" && <PastilleInfo ton="primary" icon={KeyRound} label="Authentification OIDC" detail="un middleware forwardAuth (oauth2-proxy, Keycloak) authentifie l'utilisateur par-dessus" testId="icone-oidc">OIDC</PastilleInfo>}
@@ -70,9 +74,20 @@ const opAccent = (s: string) => (s === "reussi" ? "ui-ok" : s === "echec" ? "ui-
 /* ---------- Routes ---------- */
 function Routes({ d }: { d: Depot }) {
   const [ouverte, setOuverte] = useState<{ id: string; r: Route_; serveur: string }>();
-  if (!d.serveurs.length) return <EtatVide icon={RouteOff} titre="Aucune route trouvée">Aucun <code>endpoint.md</code> trouvé dans le dépôt.</EtatVide>;
+  const dom = d.domaines;
+  const bandeau = (
+    <div className="space-y-1 text-sm" data-testid="domaines-source">
+      <p className="text-base-content/70">Domaines lus dans Coolify{dom?.lu_a ? <> à {new Date(dom.lu_a).toLocaleTimeString("fr-FR")}</> : null} ; accès d'après les labels des compose du dépôt{dom?.revision ? <> (révision <code>{dom.revision}</code>)</> : null}, configuration déclarée : le routage effectivement déployé n'est pas vérifié.</p>
+      {dom?.etat === "indisponible" && <p className="text-warning" data-testid="domaines-indisponibles"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables : {dom.cause}</p>}
+      {Object.entries(dom?.indisponibles ?? {}).map(([t, c]) => <p key={t} className="text-warning" data-testid="equipe-indisponible"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Équipe Coolify « {t} » non lue ({c}) : ses domaines sont non vérifiables, pas absents.</p>)}
+      {Object.entries(dom?.composes_illisibles ?? {}).map(([t, c]) => <p key={t} className="text-warning"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Compose de {t} illisible : {c}</p>)}
+      {d.headscale?.etat === "non_verifiable" && <p className="text-warning" data-testid="headscale-non-verifiable"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />DNS Headscale non vérifiable : {d.headscale.cause}</p>}
+    </div>
+  );
+  if (!d.serveurs.length) return <div className="space-y-3" data-testid="routes">{bandeau}<EtatVide icon={RouteOff} titre="Aucune route trouvée">Aucun domaine Coolify rattaché à une stack du dépôt{dom?.etat === "indisponible" || Object.keys(dom?.indisponibles ?? {}).length ? " (lecture incomplète : voir ci-dessus)" : ""}.</EtatVide></div>;
   return (
     <div className="ui-sections" data-testid="routes">
+      {bandeau}
       {d.serveurs.map((s) => {
         const byStack = new Map<string, Route_[]>();
         s.routes.forEach((r) => byStack.set(r.stack, [...(byStack.get(r.stack) ?? []), r]));
@@ -90,8 +105,8 @@ function Routes({ d }: { d: Depot }) {
                       onClick={ouvrir} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); ouvrir(); } }}
                       className={`border border-base-300 bg-base-100 px-3 py-2.5 text-sm space-y-1.5 ui-carte ui-statique ui-entree cursor-pointer hover:bg-base-200/50 ${accentRoute(r)} ${ouverte?.id === id ? "ui-selectionnee" : ""}`}>
                       {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all" onClick={(e) => e.stopPropagation()}>{r.domaine}</a>
-                        : r.etat === "aucune_exposition" ? <span className="text-base-content/70" data-testid="aucune-exposition">non publiée (déclaré dans <code>{r.fichier}</code>)</span>
-                        : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null} : voir <code>{r.fichier ?? "endpoint.md"}</code></span>}
+                        : r.etat === "aucun_domaine" ? <span className="text-base-content/70" data-testid="aucune-exposition">aucun domaine configuré dans Coolify{r.ressource ? <> pour <code>{r.ressource}</code></> : null}</span>
+                        : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.ressource ? <> pour <code>{r.ressource}</code></> : null}{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
                         {r.service && <span className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
                         {r.port && <span className="ui-pastille" data-ton="neutre">port {r.port}</span>}

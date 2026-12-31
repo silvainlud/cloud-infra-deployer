@@ -1,4 +1,4 @@
-import type { DiagramStatus, ResourceState, ResourceStatus } from "../types";
+import type { DiagramStatus, ResourceState, ResourceStatus, AccesRoute } from "../types";
 
 export const STATE_STYLE: Record<ResourceState, { label: string; dot: string; text: string }> = {
   running: { label: "En marche", dot: "bg-success", text: "text-success" },
@@ -31,19 +31,22 @@ export function indexStatus(status: DiagramStatus | undefined): Map<string, Stac
   return out;
 }
 
-export interface Domain { url: string; host: string; path: string; port: string | null; service: string | null; source: "coolify" | "endpoint.md" }
+export interface Domain { url: string; host: string; path: string; port: string | null; service: string | null; source: "coolify"; acces: AccesRoute }
 
-/** Domaines d'exposition d'une stack, dédoublonnés (Coolify, sinon `endpoint.md`). */
+/** Domaines d'exposition d'une stack (Coolify), dédoublonnés par URL, service et port. */
 export function domainsOf(st: StackStatus | undefined): Domain[] {
   const seen = new Set<string>(), out: Domain[] = [];
   for (const r of st?.resources ?? []) for (const e of r.exposures ?? []) {
     const url = /^https?:\/\//.test(e.url) ? e.url : `https://${e.url}`;
-    const key = url + (e.port ?? "");
+    const key = `${url}|${e.service ?? ""}|${e.port ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    try { const u = new URL(url); out.push({ url, host: u.hostname, path: u.pathname === "/" ? "" : u.pathname, port: e.port, service: e.service ?? null, source: e.source }); } catch { out.push({ url, host: e.url, path: "", port: e.port, service: e.service ?? null, source: e.source }); }
+    try { const u = new URL(url); out.push({ url, host: u.hostname, path: u.pathname === "/" ? "" : u.pathname, port: e.port, service: e.service ?? null, source: e.source, acces: e.acces }); } catch { out.push({ url, host: e.url, path: "", port: e.port, service: e.service ?? null, source: e.source, acces: e.acces }); }
   }
   return out;
 }
 
-export const middlewaresOf = (st: StackStatus | undefined) => [...new Set((st?.resources ?? []).flatMap((r) => r.middlewares ?? []))];
+/** Un domaine est public seulement si son accès est connu et sans `private-app` ; inconnu reste inconnu. */
+export const accesDe = (d: Domain): "public" | "prive" | "inconnu" => (d.acces.etat !== "connu" ? "inconnu" : d.acces.reseau === "restreint_vpn" ? "prive" : "public");
+/** Domaines de la stack dont la lecture Coolify est non vérifiable (cause incluse) : jamais présentés comme « aucun domaine ». */
+export const lecturesNonVerifiables = (st: StackStatus | undefined) => (st?.resources ?? []).flatMap((r) => (r.domaines_lecture.etat === "non_verifiable" ? [r.domaines_lecture.cause] : []));

@@ -6,7 +6,7 @@ import StackIcon from "../../components/StackIcon";
 import { accentRoute, type Accent, type Route_ } from "./route";
 
 const BANDE: Record<Accent, string> = { "ui-ok": "border-t-success", "ui-info": "border-t-info", "ui-examiner": "border-t-warning", "ui-neutre": "border-t-base-300" };
-const ETAT: Record<Accent, string> = { "ui-ok": "Accès restreint", "ui-info": "Public", "ui-examiner": "À examiner", "ui-neutre": "Non publiée" };
+const ETAT: Record<Accent, string> = { "ui-ok": "Accès restreint", "ui-info": "Public", "ui-examiner": "À examiner", "ui-neutre": "Sans domaine" };
 const TON: Record<Accent, string> = { "ui-ok": "ok", "ui-info": "info", "ui-examiner": "warn", "ui-neutre": "neutre" };
 
 function Ligne({ k, children, testId }: { k: string; children: ReactNode; testId?: string }) {
@@ -54,20 +54,24 @@ export default function DrawerRoute({ route: r, serveur, onClose }: { route: Rou
           <Ligne k="Domaine" testId="drawer-domaine">
             {r.domaine
               ? <a className="link link-primary inline-flex items-center gap-1 break-all" href={r.domaine} target="_blank" rel="noreferrer noopener">{r.domaine}<ExternalLink size={12} aria-hidden /></a>
-              : r.etat === "aucune_exposition" ? "Non publiée : aucune exposition déclarée"
-              : <span className="inline-flex items-center gap-1"><TriangleAlert size={13} aria-hidden />URL non renseignée{r.espace_reserve ? <> (<code>{r.espace_reserve}</code>)</> : null}</span>}
+              : r.etat === "aucun_domaine" ? "Aucun domaine configuré dans Coolify"
+              : <span className="inline-flex items-center gap-1"><TriangleAlert size={13} aria-hidden />Domaines non vérifiables{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
           </Ligne>
           <Ligne k="Stack"><span className="font-mono">{r.stack}</span></Ligne>
           <Ligne k="Serveur"><span className="inline-flex items-center gap-1"><Server size={13} aria-hidden />{serveur}</span></Ligne>
-          <Ligne k="Service">{r.service ? <span className="font-mono">{r.service}</span> : <span className="text-base-content/70">non renseigné</span>}</Ligne>
-          <Ligne k="Port">{r.port ?? <span className="text-base-content/70">non renseigné</span>}</Ligne>
+          <Ligne k="Service">{r.service ? <span className="font-mono">{r.service}</span> : <span className="text-base-content/70">non identifié par Coolify</span>}</Ligne>
+          <Ligne k="Routeur">{r.routeur ? <span className="font-mono">{r.routeur}</span> : <span className="text-base-content/70">généré par Coolify ou non identifié</span>}</Ligne>
+          <Ligne k="Port interne">{r.port ?? <span className="text-base-content/70">non renseigné</span>}</Ligne>
           <Ligne k="Accès" testId="drawer-acces">
-            {r.reseau === "restreint_vpn"
+            {r.acces === "inconnu"
+              ? <span className="inline-flex flex-wrap items-center gap-1.5"><span className="ui-pastille" data-ton="warn"><TriangleAlert size={12} aria-hidden />Inconnu</span><span className="text-xs text-base-content/70">{r.acces_cause ?? "non vérifiable"}</span></span>
+              : r.reseau === "restreint_vpn"
               ? <span className="inline-flex flex-wrap items-center gap-1.5"><span className="ui-pastille" data-ton="ok"><Lock size={12} aria-hidden />VPN requis</span><span className="text-xs text-base-content/70">réservé au réseau Headscale (middleware private-app)</span></span>
-              : <span className="inline-flex flex-wrap items-center gap-1.5"><span className="ui-pastille" data-ton="warn"><Globe size={12} aria-hidden />Public</span><span className="text-xs text-base-content/70">joignable depuis Internet</span></span>}
+              : <span className="inline-flex flex-wrap items-center gap-1.5"><span className="ui-pastille" data-ton="warn"><Globe size={12} aria-hidden />Public</span><span className="text-xs text-base-content/70">aucun middleware d'accès sur la route déclarée</span></span>}
           </Ligne>
           <Ligne k="Authentification">
-            {r.auth === "oidc_forward_auth"
+            {r.acces === "inconnu" ? <span className="text-base-content/70">non vérifiable</span>
+              : r.auth === "oidc_forward_auth"
               ? <span className="inline-flex flex-wrap items-center gap-1.5"><span className="ui-pastille" data-ton="primary"><KeyRound size={12} aria-hidden />OIDC</span><span className="text-xs text-base-content/70">forwardAuth (oauth2-proxy, Keycloak)</span></span>
               : <span className="text-base-content/70">aucune au niveau Traefik</span>}
           </Ligne>
@@ -84,9 +88,12 @@ export default function DrawerRoute({ route: r, serveur, onClose }: { route: Rou
               </span>
             )}
           </Ligne>
-          <Ligne k="Source"><span className="inline-flex items-center gap-1 break-all"><FileText size={13} aria-hidden /><code>{r.fichier ?? "endpoint.md"}</code></span></Ligne>
+          <Ligne k="Source">
+            <span className="block">Domaine : Coolify{r.equipe ? <> (équipe <code>{r.equipe}</code>{r.ressource ? <>, ressource <code>{r.ressource}</code></> : null})</> : null}</span>
+            <span className="inline-flex items-center gap-1 break-all"><FileText size={13} aria-hidden />Accès : {r.fichier ? <code>{r.fichier}</code> : "aucun compose consulté"}</span>
+          </Ligne>
         </dl>
-        <p className="px-4 pb-4 text-xs text-base-content/70">Points d'entrée et TLS ne figurent pas dans les <code>endpoint.md</code> : ils sont décrits par les fichiers dynamiques (onglet « Fichiers dynamiques »).</p>
+        <p className="px-4 pb-4 text-xs text-base-content/70">L'accès est la configuration <strong>déclarée</strong> par le compose du dépôt, pas une preuve du routage déployé. Points d'entrée et TLS sont décrits par les fichiers dynamiques (onglet « Fichiers dynamiques »).</p>
       </aside>
     </div>
   );

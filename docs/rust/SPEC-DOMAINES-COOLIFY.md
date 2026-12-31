@@ -1,6 +1,6 @@
 # Spécification : domaines Coolify et cohérence DNS Headscale
 
-> **Statut : proposée, non implémentée.** Cette évolution prépare la suppression
+> **Statut : implémentée côté deployer (commits locaux), à valider sur cloud-infra réel avant la suppression des fichiers.** Cette évolution prépare la suppression
 > des fichiers `endpoint.md` / `endpoints.md` de cloud-infra. Elle ne modifie
 > pas Coolify, Headscale, les compose ou cloud-infra par elle-même.
 
@@ -226,3 +226,14 @@ Ajouter des tests unitaires des associations et de la règle DNS, des tests
 d'adaptateur avec réponses Coolify représentatives des types supportés, puis
 des tests API/interface et de sauvegarde couvrant ces scénarios. Vérifier
 les contrats existants et l'absence de fuite de secrets.
+
+## 9. Décisions d'implémentation (valeurs les plus sûres retenues)
+
+- **Modèle** : `rust/domain/src/domaines.rs` (exposition, accès par route, contrôle VPN/DNS, URL de service). Lecture Coolify : `HttpCoolify::domaines` (applications : `fqdn` ou `docker_compose_domains` ; services : détail `/api/v1/services/{uuid}` → `applications[]`, un sous-service par domaine ; bases : aucun). Un détail sans `applications` est « non vérifiable » (version Coolify non prise en charge), jamais « sans domaine ». **À vérifier sur l'instance réelle** (§8.1).
+- **Port** : seul le port interne indiqué dans Coolify est conservé ; aucun port public n'est déduit.
+- **Accès** : labels du seul compose que Coolify déploie (`compose.yaml`/`.yml`, pas d'override). Routeur explicite dont la règle `Host()` (et `Path*` éventuel) vise le domaine, sinon label `coolify.traefik.middlewares`, sinon aucun middleware (public). Variables `${X:-défaut}` résolues par leur défaut ; sans défaut, accès inconnu. Plusieurs routeurs aux middlewares différents, service non identifié, compose illisible, ressource non liée ou liaison ambiguë : accès **inconnu**. Application Coolify hors Compose : accès inconnu.
+- **Fraîcheur** : cache de 20 s par équipe, jamais resservi après échec ; un échec rend l'équipe/ressource « non vérifiable » (pas de résultat périmé). Rafraîchissement = prochaine lecture.
+- **Cohérence** : `vpn-dns-headscale-manquant` (erreur, par stack/service/hôte) et `vpn-dns-non-verifiable` (avertissement : équipe, ressource, accès inconnu ou fichier DNS illisible), étape « VPN et DNS Headscale ».
+- **API** : `GET /api/diagram/status` (`exposures[].acces`, `domaines_lecture`, `domaines`) et `GET /api/traefik` (`depot.serveurs[].routes[]` : `acces`, `acces_cause`, `etat` = `url`/`aucun_domaine`/`non_verifiable`, `depot.domaines`, `depot.headscale`). Champ `middlewares` global de ressource supprimé ; `source` vaut toujours `coolify`. Mise à jour web et déployer livrées ensemble.
+- **Sauvegardes** : l'URL explicite prime ; sinon exposition Coolify du service (origine `schéma://hôte`), ambiguïté signalée, jamais de choix arbitraire. Hors ligne : `urls: None` ; options `--coolify` des commandes `valider-sauvegardes`/`sync-sauvegardes`. La gateway utilise `ressources.yaml` (inchangé).
+- **Reste à faire** : valider sur cloud-infra réel, comparer avec Coolify, puis proposer séparément la suppression des `endpoint.md`.
