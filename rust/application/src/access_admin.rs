@@ -96,15 +96,25 @@ fn describe(c: &Change) -> (String, String) {
 
 impl AccessAdmin {
     pub fn new(admin: Arc<dyn GroupAdmin>, audit: Arc<dyn AccessAudit>) -> Self {
-        Self { admin, audit, write: tokio::sync::Mutex::new(()) }
+        Self {
+            admin,
+            audit,
+            write: tokio::sync::Mutex::new(()),
+        }
     }
 
     pub async fn groups(&self) -> Result<Vec<ManagedGroup>, AccessAdminError> {
-        self.admin.list_groups().await.map_err(AccessAdminError::Backend)
+        self.admin
+            .list_groups()
+            .await
+            .map_err(AccessAdminError::Backend)
     }
 
     pub async fn search_users(&self, q: &str) -> Result<Vec<UserRef>, AccessAdminError> {
-        self.admin.search_users(q).await.map_err(AccessAdminError::Backend)
+        self.admin
+            .search_users(q)
+            .await
+            .map_err(AccessAdminError::Backend)
     }
 
     /// Décide puis applique. Toute décision (acceptée, refusée, échouée) est auditée.
@@ -129,24 +139,31 @@ impl AccessAdmin {
         let groups = match self.admin.list_groups().await {
             Ok(g) => g,
             Err(e) => {
-                self.audit.record(&entry("echec", 0, Some(format!("lecture : {e}"))));
+                self.audit
+                    .record(&entry("echec", 0, Some(format!("lecture : {e}"))));
                 return Err(AccessAdminError::Backend(e));
             }
         };
         let effect = match decide(actor, actor_subject, &groups, change, now) {
             Ok(e) => e,
             Err(r) => {
-                self.audit.record(&entry("refuse", 0, Some(format!("{r:?}"))));
+                self.audit
+                    .record(&entry("refuse", 0, Some(format!("{r:?}"))));
                 return Err(AccessAdminError::Refused(r));
             }
         };
         match self.admin.apply(change).await {
             Ok(_) => {
-                self.audit.record(&entry("ok", effect.affected_members, None));
+                self.audit
+                    .record(&entry("ok", effect.affected_members, None));
                 Ok(effect)
             }
             Err(e) => {
-                self.audit.record(&entry("echec", effect.affected_members, Some(e.to_string())));
+                self.audit.record(&entry(
+                    "echec",
+                    effect.affected_members,
+                    Some(e.to_string()),
+                ));
                 Err(AccessAdminError::Backend(e))
             }
         }
@@ -194,17 +211,30 @@ mod tests {
         "2026-01-01T00:00:00Z".parse().unwrap()
     }
     fn actor() -> AccessGrants {
-        let g = |id: &str, scope: GrantScope, p: BTreeSet<Permission>| GroupGrant { id: id.into(), name: id.into(), scope, permissions: p };
+        let g = |id: &str, scope: GrantScope, p: BTreeSet<Permission>| GroupGrant {
+            id: id.into(),
+            name: id.into(),
+            scope,
+            permissions: p,
+        };
         AccessGrants::from_groups(
             &[
                 g("g", GrantScope::Global, [Permission::AccessManage].into()),
-                g("l", GrantScope::Scoped(Scope::parse("losc").unwrap()), expand([Permission::BackupsOperate])),
+                g(
+                    "l",
+                    GrantScope::Scoped(Scope::parse("losc").unwrap()),
+                    expand([Permission::BackupsOperate]),
+                ),
             ],
             now() + chrono::Duration::minutes(5),
         )
     }
     fn create(scope: &str, p: Permission) -> Change {
-        Change::Create { name: "LOSC - Sauvegardes".into(), scope: Scope::parse(scope).unwrap(), permissions: [p].into() }
+        Change::Create {
+            name: format!("Deployer | {scope} - Sauvegardes"),
+            scope: Scope::parse(scope).unwrap(),
+            permissions: [p].into(),
+        }
     }
 
     #[tokio::test]
@@ -212,7 +242,14 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let log = Arc::new(Log::default());
         let svc = AccessAdmin::new(fake.clone(), log.clone());
-        svc.apply(&actor(), "alice", &create("losc", Permission::BackupsRead), now()).await.unwrap();
+        svc.apply(
+            &actor(),
+            "alice",
+            &create("losc", Permission::BackupsRead),
+            now(),
+        )
+        .await
+        .unwrap();
         assert_eq!(fake.applied.lock().unwrap().len(), 1);
         assert_eq!(log.0.lock().unwrap()[0].outcome, "ok");
     }
@@ -222,8 +259,15 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let log = Arc::new(Log::default());
         let svc = AccessAdmin::new(fake.clone(), log.clone());
-        for c in [create("rcl", Permission::BackupsRead), create("losc", Permission::ClustersOperate), create("tous", Permission::BackupsRead)] {
-            assert!(matches!(svc.apply(&actor(), "alice", &c, now()).await, Err(AccessAdminError::Refused(_))));
+        for c in [
+            create("rcl", Permission::BackupsRead),
+            create("losc", Permission::ClustersOperate),
+            create("tous", Permission::BackupsRead),
+        ] {
+            assert!(matches!(
+                svc.apply(&actor(), "alice", &c, now()).await,
+                Err(AccessAdminError::Refused(_))
+            ));
         }
         assert!(fake.applied.lock().unwrap().is_empty());
         assert!(log.0.lock().unwrap().iter().all(|e| e.outcome == "refuse"));
@@ -231,10 +275,20 @@ mod tests {
 
     #[tokio::test]
     async fn backend_failure_is_reported_and_audited_never_as_success() {
-        let fake = Arc::new(Fake { fail_apply: true, ..Default::default() });
+        let fake = Arc::new(Fake {
+            fail_apply: true,
+            ..Default::default()
+        });
         let log = Arc::new(Log::default());
         let svc = AccessAdmin::new(fake, log.clone());
-        let r = svc.apply(&actor(), "alice", &create("losc", Permission::BackupsRead), now()).await;
+        let r = svc
+            .apply(
+                &actor(),
+                "alice",
+                &create("losc", Permission::BackupsRead),
+                now(),
+            )
+            .await;
         assert!(matches!(r, Err(AccessAdminError::Backend(_))));
         assert_eq!(log.0.lock().unwrap()[0].outcome, "echec");
     }

@@ -2,10 +2,9 @@
 //! ré-authentification récente, confirmation forte). Les pipelines sont d'audience « interface » : l'écoute exposée à GitHub (8081) ne les
 //! lance jamais. Spec `docs/rust/CLUSTERS-REDEMARRAGE.md` §4, §12 et §13.
 
-use crate::auth::Session;
 use crate::access::Access;
+use crate::auth::Session;
 use crate::routes::{ApiError, Shared};
-use deployer_domain::access::{Impact, Permission};
 use axum::extract::{Path as CheminUrl, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
@@ -20,6 +19,7 @@ use deployer_application::cluster::{
 };
 use deployer_application::keycloak::AuditStore;
 use deployer_application::{PipelineRegistry, SystemClock};
+use deployer_domain::access::{Impact, Permission};
 use deployer_domain::cluster::{
     cle_env, Cluster, Exigence, ModeEcriture, PIPELINE_CLUSTER_REDEMARRAGE,
     PIPELINE_CLUSTER_REDEMARRAGE_GITHUB,
@@ -357,10 +357,7 @@ async fn impact_du_cluster(st: &Shared, def: &Cluster) -> Result<Impact, ApiErro
     Ok(impact)
 }
 
-async fn liste_clusters(
-    State(st): State<Shared>,
-    a: Access,
-) -> Result<Json<Value>, ApiError> {
+async fn liste_clusters(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiError> {
     a.require_feature(Permission::ClustersRead, Action::View)?;
     let s = a.session.clone();
     let cw = actif(&st)?;
@@ -368,7 +365,9 @@ async fn liste_clusters(
     let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
     let mut visibles = Vec::new();
     for c in lus.clusters.values() {
-        if perimetres && !a.allows_impact(Permission::ClustersRead, &impact_du_cluster(&st, c).await?) {
+        if perimetres
+            && !a.allows_impact(Permission::ClustersRead, &impact_du_cluster(&st, c).await?)
+        {
             continue;
         }
         visibles.push(c);
@@ -411,13 +410,22 @@ async fn un_cluster(
             // Hors périmètre ou inexistant : même réponse, rien n'est révélé.
             ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into())
         } else {
-            ApiError(StatusCode::NOT_FOUND, "cluster_inconnu", format!("cluster {nom} inconnu"))
+            ApiError(
+                StatusCode::NOT_FOUND,
+                "cluster_inconnu",
+                format!("cluster {nom} inconnu"),
+            )
         }
     };
     let Some(def) = lus.clusters.get(&nom) else {
         return Err(introuvable());
     };
-    if perimetres && !a.allows_impact(Permission::ClustersRead, &impact_du_cluster(&st, def).await?) {
+    if perimetres
+        && !a.allows_impact(
+            Permission::ClustersRead,
+            &impact_du_cluster(&st, def).await?,
+        )
+    {
         return Err(introuvable());
     }
     let runs = st.runs.list(300).await.unwrap_or_default();

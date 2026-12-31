@@ -719,7 +719,7 @@
             "Droits"
           ],
           "summary": "Créer un groupe périmétré",
-          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Corps : `nom` (explicite, unique), `perimetre` (nom exact de stack ou `tous`), `profil` (`lecteur`/`operateur`) ou `permissions`. Anti-escalade : seuls des droits détenus sur ce périmètre.",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Corps : `perimetre` (nom exact de stack ou `tous`), `nom` (type de droits, libre ; facultatif avec un profil : « Viewer » ou « Operator »), `profil` (`lecteur`/`operateur`) ou `permissions`. Le groupe est nommé `Deployer | <périmètre> - <nom>` (unique, insensible à la casse). Anti-escalade : seuls des droits détenus sur ce périmètre.",
           "responses": {
             "200": {
               "description": "Fait"
@@ -759,7 +759,7 @@
             "Droits"
           ],
           "summary": "Modifier un groupe",
-          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Champs facultatifs : `nom`, `perimetre`, `permissions`. Affecte tous les membres ; refusé si l'acteur en est membre.",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Champs facultatifs : `nom` (type de droits), `perimetre` (recompose le nom `Deployer | <périmètre> - <type>`), `permissions`. Affecte tous les membres ; refusé si l'acteur en est membre.",
           "responses": {
             "200": {
               "description": "Fait"

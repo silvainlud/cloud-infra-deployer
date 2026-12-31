@@ -44,7 +44,7 @@ export default function Acces() {
       {vue.loading && !d && <div className="grid place-items-center py-10"><span className="loading loading-spinner loading-lg" /></div>}
       {d && d.groupes.length === 0 && (
         <EtatVide icon={ShieldCheck} titre="Aucun groupe géré">
-          Créez un groupe Lecteur ou Opérateur pour une stack. Les droits globaux (pipelines, Traefik, conformité, accès) se gèrent directement dans Keycloak.
+          Créez un groupe Lecteur ou Opérateur pour une stack. Les groupes universels `Deployer | Viewer`, `Deployer | Operator` et `Deployer | Administrator` (tous périmètres, droits globaux compris) sont créés par le deployer et se gèrent directement dans Keycloak.
         </EtatVide>
       )}
       {d && d.groupes.length > 0 && (

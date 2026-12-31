@@ -53,3 +53,15 @@ historique) : déployer cette version ne change rien tant que la variable n'est 
 Renommer une stack principale dans cloud-infra change son périmètre : les groupes portant l'ancien nom perdent leurs ressources
 (l'objet devient non résolu s'il n'est plus rattaché). Procédure : renommer le dossier, mettre à jour l'attribut `perimetre` des
 groupes concernés (page de gestion des accès), vérifier les warnings `objet non résolu`. Aucun renommage automatique des attributs.
+
+
+## Groupes par défaut et synchronisation avant la bascule
+
+- Le deployer crée dans le realm dédié `Deployer | Viewer`, `Deployer | Operator` et `Deployer | Administrator` (groupes universels, sans membre) après les rôles :
+  voir `DROITS-PERIMETRES.md` §6.1 bis et `DROITS-REALM-GUIDE.md` §6, §7, §10.
+- `DEPLOYER_DROITS_SYNC_SEULE=true` + `KEYCLOAK_DROITS_ISSUER` (explicite) permettent de les créer **avant** la bascule ; à la bascule, retirer `KEYCLOAK_DROITS_ISSUER`
+  (il doit être identique à `OIDC_ISSUER`) puis poser `DEPLOYER_DROITS_MODELE=perimetres`.
+- Correspondance des accès actuels : `deployer-admins` → `Deployer | Operator` ou `Deployer | Administrator` selon la personne (décision humaine, jamais automatique) ;
+  `deployer-viewers` → `Deployer | Viewer`.
+- Le jar de l'extension Keycloak doit être **reconstruit et redéployé** sur tous les nœuds avant d'utiliser ces groupes (nouvel attribut `deployer_universel`) : un ancien jar
+  ignore le groupe, donc personne n'y aurait de droit.

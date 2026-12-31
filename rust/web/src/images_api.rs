@@ -14,8 +14,6 @@
 
 use crate::access::{visible_paths, Access};
 use crate::routes::{require_header, ApiError, Shared};
-use deployer_domain::access::{Impact, Permission};
-use std::collections::BTreeSet;
 use async_trait::async_trait;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -30,10 +28,12 @@ use deployer_application::images::{
     RunServiceChildren, VariableLookup, PIPELINE_ANALYSE,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, RunService, SystemClock};
+use deployer_domain::access::{Impact, Permission};
 use deployer_domain::docker_images::duration::refresh_interval;
 use deployer_domain::{Action, Trigger};
 use serde::Deserialize;
 use serde_json::json;
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -304,7 +304,11 @@ async fn entry(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     if let Some(v) = visible_stacks(&st, &a).await? {
         if !v.contains(stack_of(&query.id)) {
-            return Err(ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into()));
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "introuvable",
+                "introuvable".into(),
+            ));
         }
     }
     let service = service(&st)?;
@@ -362,14 +366,26 @@ async fn require_operator(
                 }
                 Err(f) => {
                     tracing::warn!(reference = %f.reference, motif = %f.reason, "droits : image non résolue");
-                    return Err(ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into()));
+                    return Err(ApiError(
+                        StatusCode::NOT_FOUND,
+                        "introuvable",
+                        "introuvable".into(),
+                    ));
                 }
             }
         }
         if stacks.is_empty() {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "demande_invalide", "aucune sélection".into()));
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "demande_invalide",
+                "aucune sélection".into(),
+            ));
         }
-        a.require_impact(Permission::DockerImagesOperate, &Impact::Stacks(stacks), Action::ProposeChanges)?;
+        a.require_impact(
+            Permission::DockerImagesOperate,
+            &Impact::Stacks(stacks),
+            Action::ProposeChanges,
+        )?;
     }
     Ok(if s.identity.name.is_empty() {
         s.identity.subject.clone()

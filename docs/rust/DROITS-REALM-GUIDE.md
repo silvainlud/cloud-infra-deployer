@@ -113,16 +113,25 @@ Les groupes de Keycloak portent des **attributs** natifs (*Groups → groupe →
 
 **Groupes périmétrés** (un groupe = un périmètre) :
 
-| Groupe (nom explicite et unique) | Attribut | Rôles de client `deployer` affectés **au groupe** |
+| Groupe (`Deployer | <périmètre> - <type>`, unique) | Attribut | Rôles de client `deployer` affectés **au groupe** |
 |---|---|---|
-| `LOSC - Lecteurs` | `perimetre` = `losc` | `applications.read`, `executions.read`, `backups.read`, `crons.read`, `docker-images.read`, `clusters.read`, `keycloak.read`, `diagram.read` |
-| `LOSC - Opérateurs` | `perimetre` = `losc` | les rôles de Lecteur + `applications.operate`, `executions.operate`, `backups.operate`, `crons.operate`, `docker-images.operate`, `clusters.operate` (**pas** `keycloak.operate/admin`) |
+| `Deployer | losc - Viewer` | `perimetre` = `losc` | `applications.read`, `executions.read`, `backups.read`, `crons.read`, `docker-images.read`, `clusters.read`, `keycloak.read`, `diagram.read` |
+| `Deployer | losc - Operator` | `perimetre` = `losc` | les rôles de Lecteur + `applications.operate`, `executions.operate`, `backups.operate`, `crons.operate`, `docker-images.operate`, `clusters.operate` (**pas** `keycloak.operate/admin`) |
 
 - Le périmètre est le **nom exact de la stack principale** dans cloud-infra (2ᵉ segment du chemin `<serveur>/<stack>/…`) ; une seule valeur par groupe ;
   `tous` (minuscules) est réservé à l'accès à toutes les stacks, à n'accorder qu'à des personnes de confiance.
 - Affecter les rôles **au groupe** (*Groups → groupe → Role mapping → Assign role → Filter by clients → deployer*), **jamais à l'utilisateur** : le mapper ne lit
   que les rôles directs du groupe. Pas de rôle composite, pas de sous-groupe porteur d'héritage (non pris en compte).
 - Un utilisateur peut appartenir à plusieurs groupes de périmètres différents (Opérateur `losc`, Lecteur `rcl`) : aucun produit croisé.
+
+**Groupes par défaut, créés par le deployer** (rien à faire à la main, voir `DROITS-PERIMETRES.md` §6.1 bis) : `Deployer | Viewer`, `Deployer | Operator`,
+`Deployer | Administrator`. Créés **sans membre** au démarrage, après les rôles (modèle `perimetres` ou synchronisation seule, §10), avec les attributs
+`deployer_universel=true` (couvre tous les périmètres, droits globaux compris) et `deployer_default=<viewer|operator|administrator>` (identifiant technique stable :
+ne les renommez pas par erreur, mais un renommage ne crée pas de doublon). Leurs droits : Viewer = toutes les lectures ; Operator = Viewer + actions
+courantes (hors écriture Keycloak) ; Administrator = tout le catalogue. Ils ne sont **jamais modifiés** par le deployer ; ajoutez-y les personnes dans Keycloak
+(*Groups → groupe → Members*), jamais de droit à l'utilisateur. Un groupe de même nom sans `deployer_default` fait échouer la création : ajoutez l'attribut ou renommez-le.
+
+Les groupes périmétrés personnalisés se créent depuis la page Accès et se nomment automatiquement `Deployer | <périmètre> - <type>` (exemples ci-dessous).
 
 **Groupe de droits globaux** (à la main uniquement) :
 
@@ -137,8 +146,10 @@ Les droits globaux ne passent pas par les groupes périmétrés (le deployer éc
 
 1. Créer **deux** utilisateurs dans le realm (ou fédérer/importer selon la décision de `DROITS-BASCULE.md`) : votre compte et un compte de secours.
    Le compte de secours : mot de passe long conservé hors ligne, MFA si possible, **non utilisé** au quotidien ; sa connexion doit déclencher une alerte.
-2. Les mettre dans `Global - Administration` avec **`access.manage`** (et `admin.pipelines` si besoin) pour gérer les accès ; ajouter `tous` n'est nécessaire
-   que pour voir toutes les stacks : créer un groupe `Tous - Opérateurs` (`perimetre` = `tous`) pour votre compte seulement.
+2. **Amorçage sans œuf-et-poule** : au premier démarrage (modèle `perimetres` ou synchronisation seule), le deployer crée les rôles puis le groupe vide
+   `Deployer | Administrator`. Ajoutez-y **à la main dans Keycloak** (*Groups → `Deployer | Administrator` → Members → Add member*) votre compte et le compte de
+   secours : ils reçoivent tout le catalogue dont `access.manage`, sans passer par la page Accès. Reconnectez-vous (nouveau jeton) : la page Accès apparaît et
+   vous créez les groupes périmétrés. Avant cet ajout, personne n'a de droit (403), ce qui est voulu. Pour les autres personnes : `Deployer | Viewer` / `Operator`.
 3. Ne jamais mettre un compte de secours dans les groupes historiques (`deployer-admins`, `deployer-viewers`) : ils n'ont plus de rôle en mode `perimetres`.
 4. Vérifier qu'aucun utilisateur n'est dans *Default groups* du realm (sinon tous les nouveaux comptes reçoivent des droits).
 
@@ -195,6 +206,9 @@ Vérifié dans le code (`rust/web/src/config.rs`, `access.rs`, `access_boot.rs`,
 | `DEPLOYER_DROITS_MODELE` | `perimetres` (absent ou `historique` = modèle actuel ; autre valeur = refus de démarrer) | non | `stack.env` au moment de la bascule (jamais avant) |
 | `KEYCLOAK_DROITS_SECRET` | secret du client `deployer-droits` (§3) | **oui** | variable Coolify **et** ligne `KEYCLOAK_DROITS_SECRET: ${KEYCLOAK_DROITS_SECRET:-}` à ajouter dans `environment:` de `compose.yaml` (sinon le conteneur ne la reçoit pas), + `.env.example` |
 | `KEYCLOAK_DROITS_CLIENT_ID` | `deployer-droits` (défaut ; à poser seulement si le client porte un autre nom) | non | `stack.env` |
+| `DEPLOYER_DROITS_SYNC_SEULE` | `true` : exécute la synchronisation (rôles puis groupes par défaut) **sans** activer le modèle `perimetres`, pour que rôles et groupes existent avant la bascule | non | `stack.env`, seulement avec les deux suivantes |
+| `KEYCLOAK_DROITS_ISSUER` | `<adresse>/realms/<realm dédié>` : **obligatoire en synchronisation seule** (jamais déduit de `OIDC_ISSUER`, qui désigne encore l'ancien realm : la synchronisation écrit et supprime des rôles dans la cible). Refusé s'il diffère de `OIDC_ISSUER` en modèle `perimetres` : le retirer à la bascule. | non | `stack.env` |
+| `KEYCLOAK_DROITS_CIBLE_CLIENT_ID` | client dont les rôles sont synchronisés (défaut : `OIDC_CLIENT_ID`) | non | `stack.env` |
 
 Sans `KEYCLOAK_DROITS_SECRET` : le deployer démarre, journalise « catalogue de rôles non synchronisé » et la page Accès (`/api/acces/*`) répond « gestion des accès non configurée » (503) ;
 les rôles doivent alors être créés à la main (§5).
@@ -217,7 +231,8 @@ les rôles doivent alors être créés à la main (§5).
 
 **(e) Ordre d'activation sûr** (la connexion actuelle n'est pas touchée tant que les deux dernières étapes ne sont pas faites) :
 
-1. Realm dédié, client `deployer`, jar de l'extension déployé, mapper ajouté au client, client `deployer-droits` créé (§1 à §3, §8), groupe global d'administration créé à la main (§7) : **aucun changement de variable**.
+1. Realm dédié, client `deployer`, jar de l'extension déployé (⚠ **reconstruit** : il doit connaître `deployer_universel`), mapper ajouté au client, client `deployer-droits` créé (§1 à §3, §8) : **aucun changement de variable**.
+   *Option* : créer dès maintenant rôles et groupes par défaut dans le realm dédié, sans bascule : `DEPLOYER_DROITS_SYNC_SEULE=true`, `KEYCLOAK_DROITS_ISSUER`, `KEYCLOAK_DROITS_SECRET`, redéploiement ; le modèle reste `historique`. Puis ajouter votre compte à `Deployer | Administrator` (§7).
 2. Dans cloud-infra : ajouter `KEYCLOAK_DROITS_SECRET` à `compose.yaml` (`environment:`) et `.env.example` ; saisir le secret dans Coolify ; redéployer sans changer le modèle (sans effet visible).
 3. Valider le claim sur un vrai jeton du nouveau realm (§9) **avant** de basculer.
 4. Bascule, en une seule modification : `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` du nouveau realm + `DEPLOYER_DROITS_MODELE=perimetres`, puis redéploiement. La synchronisation crée les rôles au démarrage ; affecter alors les rôles

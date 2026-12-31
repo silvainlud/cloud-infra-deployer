@@ -562,10 +562,15 @@ async fn serve() {
             })
         }
     };
-    if deployer_web::access::access_model(&process_env).is_ok_and(|m| m == deployer_web::AccessModel::Perimetres) {
-        deployer_web::access_boot::start(&process_env);
+    let perimetres = deployer_web::access::access_model(&process_env)
+        .is_ok_and(|m| m == deployer_web::AccessModel::Perimetres);
+    let sync_only = !perimetres && deployer_web::access_boot::sync_only(&process_env);
+    if perimetres || sync_only {
+        deployer_web::access_boot::start(&process_env, sync_only);
     }
-    let access_admin = if deployer_web::access::access_model(&process_env).is_ok_and(|m| m == deployer_web::AccessModel::Perimetres) {
+    let access_admin = if deployer_web::access::access_model(&process_env)
+        .is_ok_and(|m| m == deployer_web::AccessModel::Perimetres)
+    {
         deployer_web::access_boot::admin(&process_env)
     } else {
         None

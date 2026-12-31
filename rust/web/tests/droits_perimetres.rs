@@ -530,7 +530,16 @@ async fn clusters_and_images_need_their_own_read_permission() {
         serde_json::json!([grp("d", "losc".into(), &["diagram.read"])]),
         5,
     );
-    for path in ["/api/clusters", "/api/clusters/keycloak", "/api/docker-images", "/api/depot", "/api/keycloak", "/api/keycloak/inventaire", "/api/keycloak/liens", "/api/keycloak/audit"] {
+    for path in [
+        "/api/clusters",
+        "/api/clusters/keycloak",
+        "/api/docker-images",
+        "/api/depot",
+        "/api/keycloak",
+        "/api/keycloak/inventaire",
+        "/api/keycloak/liens",
+        "/api/keycloak/audit",
+    ] {
         let (st, body) = get(&e, path, Some(&only_diagram)).await;
         assert_eq!(st, StatusCode::FORBIDDEN, "{path}");
         assert_eq!(body["code"], "droit_manquant", "{path}");
@@ -541,7 +550,9 @@ async fn clusters_and_images_need_their_own_read_permission() {
 
 mod acces {
     use super::*;
-    use deployer_application::access_admin::{AccessAdmin, AdminError, GroupAdmin, TracingAudit, UserRef};
+    use deployer_application::access_admin::{
+        AccessAdmin, AdminError, GroupAdmin, TracingAudit, UserRef,
+    };
     use deployer_domain::access::delegation::{Change, ManagedGroup};
     use deployer_domain::access::Scope;
     use std::sync::Mutex;
@@ -561,12 +572,25 @@ mod acces {
             Ok(None)
         }
         async fn search_users(&self, _: &str) -> Result<Vec<UserRef>, AdminError> {
-            Ok(vec![UserRef { subject: "u2".into(), name: "Bob".into() }])
+            Ok(vec![UserRef {
+                subject: "u2".into(),
+                name: "Bob".into(),
+            }])
         }
     }
 
-    async fn send(e: &Env, method: &str, path: &str, sid: &str, body: Option<serde_json::Value>, header_ok: bool) -> (StatusCode, serde_json::Value) {
-        let mut r = Request::builder().method(method).uri(path).header(header::COOKIE, format!("deployer_session={sid}"));
+    async fn send(
+        e: &Env,
+        method: &str,
+        path: &str,
+        sid: &str,
+        body: Option<serde_json::Value>,
+        header_ok: bool,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut r = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, format!("deployer_session={sid}"));
         if header_ok {
             r = r.header("x-requested-with", "deployer");
         }
@@ -580,7 +604,10 @@ mod acces {
         let resp = e.app.clone().oneshot(r.body(body).unwrap()).await.unwrap();
         let status = resp.status();
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        )
     }
 
     fn manager(e: &Env) -> String {
@@ -596,45 +623,116 @@ mod acces {
 
     fn with_fake() -> (Env, Arc<Fake>) {
         let fake = Arc::new(Fake::default());
-        let e = env_with_admin(Some(Arc::new(AccessAdmin::new(fake.clone(), Arc::new(TracingAudit)))));
+        let e = env_with_admin(Some(Arc::new(AccessAdmin::new(
+            fake.clone(),
+            Arc::new(TracingAudit),
+        ))));
         (e, fake)
     }
 
     #[tokio::test]
     async fn without_access_manage_or_service_nothing_is_reachable() {
         let (e, _) = with_fake();
-        let reader = login(&e, serde_json::json!([grp("l", "losc".into(), &["backups.operate"])]), 5);
+        let reader = login(
+            &e,
+            serde_json::json!([grp("l", "losc".into(), &["backups.operate"])]),
+            5,
+        );
         let (st, body) = get(&e, "/api/acces/groupes", Some(&reader)).await;
-        assert_eq!((st, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("droit_manquant")));
+        assert_eq!(
+            (st, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("droit_manquant"))
+        );
         let e2 = env();
         let m = manager(&e2);
         let (st, body) = get(&e2, "/api/acces/groupes", Some(&m)).await;
-        assert_eq!((st, body["code"].as_str()), (StatusCode::SERVICE_UNAVAILABLE, Some("gestion_acces_non_configuree")));
+        assert_eq!(
+            (st, body["code"].as_str()),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("gestion_acces_non_configuree")
+            )
+        );
     }
 
     #[tokio::test]
     async fn create_is_checked_for_header_escalation_and_applied_within_rights() {
         let (e, fake) = with_fake();
         let m = manager(&e);
-        let payload = |scope: &str, perms: serde_json::Value| serde_json::json!({"nom": "LOSC - Sauvegardes", "perimetre": scope, "permissions": perms});
+        let payload = |scope: &str, perms: serde_json::Value| serde_json::json!({"nom": "Sauvegardes", "perimetre": scope, "permissions": perms});
         // en-tête anti-CSRF
-        let (st, _) = send(&e, "POST", "/api/acces/groupes", &m, Some(payload("losc", serde_json::json!(["backups.read"]))), false).await;
+        let (st, _) = send(
+            &e,
+            "POST",
+            "/api/acces/groupes",
+            &m,
+            Some(payload("losc", serde_json::json!(["backups.read"]))),
+            false,
+        )
+        .await;
         assert_eq!(st, StatusCode::BAD_REQUEST);
         // escalade : profil Opérateur (applications.operate…) non détenu ; autre périmètre ; `tous`
-        for (scope, perms) in [("losc", serde_json::json!(["applications.operate"])), ("rcl", serde_json::json!(["backups.read"])), ("tous", serde_json::json!(["backups.read"]))] {
-            let (st, body) = send(&e, "POST", "/api/acces/groupes", &m, Some(payload(scope, perms)), true).await;
-            assert_eq!((st, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("escalade")), "{scope}");
+        for (scope, perms) in [
+            ("losc", serde_json::json!(["applications.operate"])),
+            ("rcl", serde_json::json!(["backups.read"])),
+            ("tous", serde_json::json!(["backups.read"])),
+        ] {
+            let (st, body) = send(
+                &e,
+                "POST",
+                "/api/acces/groupes",
+                &m,
+                Some(payload(scope, perms)),
+                true,
+            )
+            .await;
+            assert_eq!(
+                (st, body["code"].as_str()),
+                (StatusCode::FORBIDDEN, Some("escalade")),
+                "{scope}"
+            );
         }
-        let (st, _) = send(&e, "POST", "/api/acces/groupes", &m, Some(serde_json::json!({"nom": "x", "perimetre": "losc", "profil": "operateur"})), true).await;
+        let (st, _) = send(
+            &e,
+            "POST",
+            "/api/acces/groupes",
+            &m,
+            Some(serde_json::json!({"nom": "x", "perimetre": "losc", "profil": "operateur"})),
+            true,
+        )
+        .await;
         assert!(st == StatusCode::UNPROCESSABLE_ENTITY || st == StatusCode::FORBIDDEN);
         assert!(fake.applied.lock().unwrap().is_empty());
         // dans ses droits
-        let (st, _) = send(&e, "POST", "/api/acces/groupes", &m, Some(payload("losc", serde_json::json!(["backups.read"]))), true).await;
+        let (st, _) = send(
+            &e,
+            "POST",
+            "/api/acces/groupes",
+            &m,
+            Some(payload("losc", serde_json::json!(["backups.read"]))),
+            true,
+        )
+        .await;
         assert_eq!(st, StatusCode::CREATED);
         assert_eq!(fake.applied.lock().unwrap().len(), 1);
+        match &fake.applied.lock().unwrap()[0] {
+            Change::Create { name, .. } => assert_eq!(name, "Deployer | losc - Sauvegardes"),
+            other => panic!("{other:?}"),
+        }
         // droit global : jamais délégable ici
-        let (st, body) = send(&e, "POST", "/api/acces/groupes", &m, Some(payload("losc", serde_json::json!(["admin.traefik"]))), true).await;
-        assert_eq!((st, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("droit_global")));
+        let (st, body) = send(
+            &e,
+            "POST",
+            "/api/acces/groupes",
+            &m,
+            Some(payload("losc", serde_json::json!(["admin.traefik"]))),
+            true,
+        )
+        .await;
+        assert_eq!(
+            (st, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("droit_global"))
+        );
     }
 
     #[tokio::test]
@@ -642,7 +740,7 @@ mod acces {
         let (e, fake) = with_fake();
         fake.groups.lock().unwrap().push(ManagedGroup {
             id: "g1".into(),
-            name: "LOSC - Lecteurs".into(),
+            name: "Deployer | losc - Lecteurs".into(),
             scope: Scope::parse("losc").unwrap(),
             permissions: [deployer_domain::access::Permission::BackupsRead].into(),
             members: ["x".to_string()].into(),
@@ -650,18 +748,43 @@ mod acces {
         let m = manager(&e);
         // s'ajouter soi-même (le sujet de la session de test est « u »)
         let (st, body) = send(&e, "PUT", "/api/acces/groupes/g1/membres/u", &m, None, true).await;
-        assert_eq!((st, body["code"].as_str()), (StatusCode::FORBIDDEN, Some("auto_modification")));
-        let (st, _) = send(&e, "PUT", "/api/acces/groupes/inconnu/membres/u2", &m, None, true).await;
+        assert_eq!(
+            (st, body["code"].as_str()),
+            (StatusCode::FORBIDDEN, Some("auto_modification"))
+        );
+        let (st, _) = send(
+            &e,
+            "PUT",
+            "/api/acces/groupes/inconnu/membres/u2",
+            &m,
+            None,
+            true,
+        )
+        .await;
         assert_eq!(st, StatusCode::NOT_FOUND);
-        let (st, _) = send(&e, "PUT", "/api/acces/groupes/g1/membres/u2", &m, None, true).await;
+        let (st, _) = send(
+            &e,
+            "PUT",
+            "/api/acces/groupes/g1/membres/u2",
+            &m,
+            None,
+            true,
+        )
+        .await;
         assert_eq!(st, StatusCode::OK);
         let (st, body) = get(&e, "/api/acces/groupes", Some(&m)).await;
         assert_eq!(st, StatusCode::OK);
-        assert_eq!(body["groupes"][0]["nom"], "LOSC - Lecteurs");
+        assert_eq!(body["groupes"][0]["nom"], "Deployer | losc - Lecteurs");
         let (st, body) = get(&e, "/api/acces/utilisateurs?q=bo", Some(&m)).await;
-        assert_eq!((st, body["utilisateurs"][0]["subject"].as_str()), (StatusCode::OK, Some("u2")));
+        assert_eq!(
+            (st, body["utilisateurs"][0]["subject"].as_str()),
+            (StatusCode::OK, Some("u2"))
+        );
         // nom en double
-        let (st, body) = send(&e, "POST", "/api/acces/groupes", &m, Some(serde_json::json!({"nom": "losc - lecteurs", "perimetre": "losc", "permissions": ["backups.read"]})), true).await;
-        assert_eq!((st, body["code"].as_str()), (StatusCode::CONFLICT, Some("nom_deja_pris")));
+        let (st, body) = send(&e, "POST", "/api/acces/groupes", &m, Some(serde_json::json!({"nom": "lecteurs", "perimetre": "losc", "permissions": ["backups.read"]})), true).await;
+        assert_eq!(
+            (st, body["code"].as_str()),
+            (StatusCode::CONFLICT, Some("nom_deja_pris"))
+        );
     }
 }

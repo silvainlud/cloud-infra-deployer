@@ -88,4 +88,29 @@ class AccessClaimBuilderTest {
         assertEquals(List.of("a.read"), gs.get(0).get("roles"));
         assertEquals(List.of(), groupes(AccessClaimBuilder.build(List.of())));
     }
+
+    @Test
+    void groupeUniverselExpliciteCouvreTousLesPerimetresEtPeutMelangerLesDroits() {
+        var gs = groupes(AccessClaimBuilder.build(List.of(
+            g("u", Map.of("deployer_universel", List.of("true"), "deployer_default", List.of("administrator")),
+                "applications.operate", "access.manage"))));
+        assertEquals(1, gs.size());
+        assertEquals("tous", gs.get(0).get("perimetre"));
+        assertEquals(Boolean.TRUE, gs.get(0).get("universel"));
+        assertEquals(List.of("access.manage", "applications.operate"), gs.get(0).get("roles"));
+    }
+
+    @Test
+    void marquageUniverselInvalideOuMelleAUnPerimetreNeDonneAucunDroit() {
+        for (var attrs : List.<Map<String, List<String>>>of(
+            Map.of("deployer_universel", List.of("TRUE")),
+            Map.of("deployer_universel", List.of("true", "true")),
+            Map.of("deployer_universel", List.of()),
+            Map.of("deployer_universel", List.of("true"), "perimetre", List.of("losc")),
+            Map.of("deployer_universel", List.of("true"), "deployer_global", List.of("true")))) {
+            assertTrue(groupes(AccessClaimBuilder.build(List.of(g("x", attrs, "applications.read")))).isEmpty(), attrs.toString());
+        }
+        // sans marquage, l'absence d'attribut n'accorde rien (même avec un nom « Deployer | Administrator »)
+        assertTrue(groupes(AccessClaimBuilder.build(List.of(g("x", Map.of("deployer_default", List.of("administrator")), "access.manage")))).isEmpty());
+    }
 }

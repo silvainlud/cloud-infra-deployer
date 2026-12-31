@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 struct Kc {
-    groups: BTreeMap<String, Value>,       // id -> {name, attributes}
+    groups: BTreeMap<String, Value>,           // id -> {name, attributes}
     roles: BTreeMap<String, BTreeSet<String>>, // groupe -> noms de rôles
     members: BTreeMap<String, BTreeSet<String>>,
 }
@@ -101,8 +101,14 @@ async fn serve(kc: S) -> String {
 #[tokio::test]
 async fn create_update_members_and_delete_round_trip_and_unmanaged_groups_are_invisible() {
     let kc: S = Default::default();
-    kc.lock().unwrap().groups.insert("autre".into(), json!({"name": "Global - Admin", "attributes": {"deployer_global": ["true"]}}));
-    kc.lock().unwrap().groups.insert("double".into(), json!({"name": "Ambigu", "attributes": {"perimetre": ["a", "b"]}}));
+    kc.lock().unwrap().groups.insert(
+        "autre".into(),
+        json!({"name": "Global - Admin", "attributes": {"deployer_global": ["true"]}}),
+    );
+    kc.lock().unwrap().groups.insert(
+        "double".into(),
+        json!({"name": "Ambigu", "attributes": {"perimetre": ["a", "b"]}}),
+    );
     let base = serve(kc.clone()).await;
     let admin = HttpGroupAdmin::new(RolesConfig {
         base,
@@ -116,26 +122,106 @@ async fn create_update_members_and_delete_round_trip_and_unmanaged_groups_are_in
     assert!(admin.list_groups().await.unwrap().is_empty());
     let perms: BTreeSet<Permission> = [Permission::BackupsRead, Permission::BackupsOperate].into();
     let id = admin
-        .apply(&Change::Create { name: "LOSC - Sauvegardes".into(), scope: Scope::parse("losc").unwrap(), permissions: perms.clone() })
+        .apply(&Change::Create {
+            name: "LOSC - Sauvegardes".into(),
+            scope: Scope::parse("losc").unwrap(),
+            permissions: perms.clone(),
+        })
         .await
         .unwrap()
         .unwrap();
-    admin.apply(&Change::AddMember { id: id.clone(), subject: "u1".into() }).await.unwrap();
+    admin
+        .apply(&Change::AddMember {
+            id: id.clone(),
+            subject: "u1".into(),
+        })
+        .await
+        .unwrap();
     let g = admin.list_groups().await.unwrap();
     assert_eq!(g.len(), 1);
-    assert_eq!((g[0].name.as_str(), g[0].scope.as_str()), ("LOSC - Sauvegardes", "losc"));
+    assert_eq!(
+        (g[0].name.as_str(), g[0].scope.as_str()),
+        ("LOSC - Sauvegardes", "losc")
+    );
     assert_eq!(g[0].permissions, perms);
     assert_eq!(g[0].members, BTreeSet::from(["u1".to_string()]));
     // modification des permissions : diff seulement, le périmètre est conservé
     admin
-        .apply(&Change::Update { id: id.clone(), name: None, scope: None, permissions: Some([Permission::BackupsRead].into()) })
+        .apply(&Change::Update {
+            id: id.clone(),
+            name: None,
+            scope: None,
+            permissions: Some([Permission::BackupsRead].into()),
+        })
         .await
         .unwrap();
-    assert_eq!(admin.list_groups().await.unwrap()[0].permissions, BTreeSet::from([Permission::BackupsRead]));
-    admin.apply(&Change::RemoveMember { id: id.clone(), subject: "u1".into() }).await.unwrap();
+    assert_eq!(
+        admin.list_groups().await.unwrap()[0].permissions,
+        BTreeSet::from([Permission::BackupsRead])
+    );
+    admin
+        .apply(&Change::RemoveMember {
+            id: id.clone(),
+            subject: "u1".into(),
+        })
+        .await
+        .unwrap();
     assert!(admin.list_groups().await.unwrap()[0].members.is_empty());
     admin.apply(&Change::Delete { id }).await.unwrap();
     assert!(admin.list_groups().await.unwrap().is_empty());
     // les groupes non gérés n'ont jamais été touchés
     assert_eq!(kc.lock().unwrap().groups.len(), 2);
+}
+
+#[tokio::test]
+async fn default_groups_are_universal_recognised_by_key_and_invisible_to_the_ui_adapter() {
+    use deployer_application::access_sync::DefaultGroupAdmin;
+    use deployer_domain::access::defaults::default_groups;
+    let kc: S = Default::default();
+    let base = serve(kc.clone()).await;
+    let admin = HttpGroupAdmin::new(RolesConfig {
+        base,
+        realm: "r".into(),
+        target_client_id: "deployer".into(),
+        service_client_id: "svc".into(),
+        service_secret: "s".into(),
+    })
+    .unwrap();
+    assert!(admin.inventory().await.unwrap().keys.is_empty());
+    for g in default_groups() {
+        DefaultGroupAdmin::create(&admin, &g).await.unwrap();
+    }
+    let inv = admin.inventory().await.unwrap();
+    assert_eq!(
+        inv.keys.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["administrator", "operator", "viewer"]
+    );
+    assert!(inv.names.contains("Deployer | Administrator"));
+    {
+        let k = kc.lock().unwrap();
+        let (id, g) = k
+            .groups
+            .iter()
+            .find(|(_, g)| g["name"] == "Deployer | Viewer")
+            .unwrap();
+        // marquage explicite « universel » et clé technique, jamais d'attribut de périmètre ni de marquage global
+        assert_eq!(g["attributes"]["deployer_universel"], json!(["true"]));
+        assert_eq!(g["attributes"]["deployer_default"], json!(["viewer"]));
+        assert!(g["attributes"].get("perimetre").is_none());
+        assert!(g["attributes"].get("deployer_global").is_none());
+        assert!(k.roles[id].contains("applications.read"));
+        assert!(!k.roles[id].contains("applications.operate"));
+        let admin_id = k
+            .groups
+            .iter()
+            .find(|(_, g)| g["name"] == "Deployer | Administrator")
+            .unwrap()
+            .0;
+        assert!(
+            k.roles[admin_id].contains("access.manage")
+                && k.roles[admin_id].contains("keycloak.admin")
+        );
+    }
+    // jamais vus comme groupes gérés par l'interface
+    assert!(admin.list_groups().await.unwrap().is_empty());
 }

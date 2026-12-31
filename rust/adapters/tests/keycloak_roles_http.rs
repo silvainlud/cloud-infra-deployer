@@ -87,12 +87,22 @@ fn cfg(base: String) -> RolesConfig {
 async fn sync_against_fake_keycloak_creates_updates_deletes_and_is_idempotent() {
     let roles: Roles = Arc::new(Mutex::new(BTreeMap::new()));
     roles.lock().unwrap().insert("obsolete.role".into(), None);
-    roles.lock().unwrap().insert("diagram.read".into(), Some("ancienne description".into()));
-    let base = serve(json!([{"id": "uuid-1", "clientId": "deployer"}]), roles.clone()).await;
+    roles
+        .lock()
+        .unwrap()
+        .insert("diagram.read".into(), Some("ancienne description".into()));
+    let base = serve(
+        json!([{"id": "uuid-1", "clientId": "deployer"}]),
+        roles.clone(),
+    )
+    .await;
     let admin = Arc::new(HttpRoleAdmin::new(cfg(base)).unwrap());
     let sync = RoleSync::new(admin, Arc::new(LocalLock::default()));
     let first = sync.run().await;
-    assert!(matches!(first, SyncState::Synchronized { changes } if changes > 0), "{first:?}");
+    assert!(
+        matches!(first, SyncState::Synchronized { changes } if changes > 0),
+        "{first:?}"
+    );
     {
         let r = roles.lock().unwrap();
         assert!(!r.contains_key("obsolete.role"));
@@ -104,7 +114,11 @@ async fn sync_against_fake_keycloak_creates_updates_deletes_and_is_idempotent() 
 
 #[tokio::test]
 async fn ambiguous_or_missing_target_client_refuses_everything() {
-    for clients in [json!([]), json!([{"id": "a", "clientId": "deployer"}, {"id": "b", "clientId": "deployer"}]), json!([{"id": "a", "clientId": "deployer-autre"}])] {
+    for clients in [
+        json!([]),
+        json!([{"id": "a", "clientId": "deployer"}, {"id": "b", "clientId": "deployer"}]),
+        json!([{"id": "a", "clientId": "deployer-autre"}]),
+    ] {
         let base = serve(clients, Arc::new(Mutex::new(BTreeMap::new()))).await;
         let admin = HttpRoleAdmin::new(cfg(base)).unwrap();
         assert!(admin.verify_target().await.is_err());

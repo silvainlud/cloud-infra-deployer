@@ -17,6 +17,9 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>groupe de droits périmétrés : attribut {@code perimetre} présent avec exactement une valeur valide ;</li>
  *   <li>groupe de droits globaux : attribut {@code deployer_global} = {@code true} et aucun attribut {@code perimetre} ;</li>
+ *   <li>groupe universel (couvre tous les périmètres, peut porter droits périmétrés et globaux) : attribut
+ *       {@code deployer_universel} = {@code true} (exactement une valeur) et ni {@code perimetre} ni {@code deployer_global} ;
+ *       l'entrée porte {@code perimetre = "tous"} et {@code universel = true}. Jamais déduit d'un attribut absent ;</li>
  *   <li>tout autre groupe (sans ces attributs) n'est pas un groupe de droits du deployer : ignoré, sans erreur ;</li>
  *   <li>seuls les rôles du <em>client du deployer</em>, affectés <em>directement</em> au groupe, sont transmis : pas de
  *       rôles composites ni de rôles hérités du groupe parent, afin de ne créer aucun droit implicite.</li>
@@ -28,6 +31,7 @@ public final class AccessClaimBuilder {
     public static final int VERSION = 1;
     public static final String ATTR_SCOPE = "perimetre";
     public static final String ATTR_GLOBAL = "deployer_global";
+    public static final String ATTR_UNIVERSAL = "deployer_universel";
     public static final int MAX_GROUPS = 64;
     public static final int MAX_ROLES_PER_GROUP = 64;
 
@@ -61,12 +65,36 @@ public final class AccessClaimBuilder {
         return v != null && v.size() == 1 && "true".equals(v.get(0)) && !attributes.containsKey(ATTR_SCOPE);
     }
 
+    private static boolean isUniversal(Map<String, List<String>> attributes) {
+        List<String> v = attributes == null ? null : attributes.get(ATTR_UNIVERSAL);
+        return v != null && v.size() == 1 && "true".equals(v.get(0))
+            && !attributes.containsKey(ATTR_SCOPE) && !attributes.containsKey(ATTR_GLOBAL);
+    }
+
     /** Une entrée par groupe de droits reconnu, dans l'ordre d'identifiant (déterministe). Jamais {@code null}. */
     public static Map<String, Object> build(List<GroupData> groups) {
         final List<Map<String, Object>> out = new ArrayList<>();
         groups.stream()
             .sorted((a, b) -> a.id().compareTo(b.id()))
             .forEach(g -> {
+                boolean declaredUniversal = g.attributes() != null && g.attributes().containsKey(ATTR_UNIVERSAL);
+                if (declaredUniversal) {
+                    if (!isUniversal(g.attributes())) {
+                        return; // marquage universel invalide ou mêlé à un autre attribut de périmètre : aucun droit
+                    }
+                    List<String> uroles = g.clientRoles().stream().distinct().sorted().toList();
+                    if (uroles.size() > MAX_ROLES_PER_GROUP) {
+                        return;
+                    }
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("id", g.id());
+                    entry.put("groupe", g.name());
+                    entry.put("perimetre", ALL);
+                    entry.put("universel", true);
+                    entry.put("roles", uroles);
+                    out.add(entry);
+                    return;
+                }
                 boolean global = isGlobal(g.attributes());
                 boolean scoped = g.attributes() != null && g.attributes().containsKey(ATTR_SCOPE);
                 boolean declaredGlobal = g.attributes() != null && g.attributes().containsKey(ATTR_GLOBAL);

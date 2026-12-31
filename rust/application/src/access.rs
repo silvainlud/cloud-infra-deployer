@@ -43,9 +43,7 @@ pub fn pipeline_access(pipeline: &str, _params: &serde_json::Value) -> PipelineA
             permission: Permission::CronsOperate,
             param: "plan.ressource",
         },
-        crate::deploy::READ_APPLICATIONS => {
-            AllStacks(Permission::ApplicationsRead)
-        }
+        crate::deploy::READ_APPLICATIONS => AllStacks(Permission::ApplicationsRead),
         crate::backups::overview::PIPELINE_ID => AllStacks(Permission::BackupsOperate),
         crate::backups::overview::READ_PIPELINE_ID => AllStacks(Permission::BackupsRead),
         // Analyses d'images : travaillent sur toutes les utilisations d'images du dépôt.

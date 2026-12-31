@@ -8,6 +8,8 @@
 use crate::keycloak_roles_http::{HttpRoleAdmin, RolesConfig};
 use async_trait::async_trait;
 use deployer_application::access_admin::{AdminError, GroupAdmin, UserRef};
+use deployer_application::access_sync::{DefaultGroupAdmin, DefaultInventory, SyncError};
+use deployer_domain::access::defaults::{DefaultGroup, ATTR_DEFAULT, ATTR_UNIVERSAL};
 use deployer_domain::access::delegation::{Change, ManagedGroup};
 use deployer_domain::access::{Permission, Scope};
 use serde::Deserialize;
@@ -91,17 +93,47 @@ impl HttpGroupAdmin {
         self.inner.url(&all).map_err(se)
     }
 
-    async fn get<T: serde::de::DeserializeOwned>(&self, token: &str, u: url::Url, what: &str) -> Result<T, AdminError> {
-        let r = self.http.get(u).bearer_auth(token).send().await.map_err(|e| err(format!("{what} : {}", e.without_url())))?;
-        HttpRoleAdmin::check(r, what).await.map_err(se)?.json().await.map_err(|_| err(format!("{what} illisible")))
+    async fn get<T: serde::de::DeserializeOwned>(
+        &self,
+        token: &str,
+        u: url::Url,
+        what: &str,
+    ) -> Result<T, AdminError> {
+        let r = self
+            .http
+            .get(u)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| err(format!("{what} : {}", e.without_url())))?;
+        HttpRoleAdmin::check(r, what)
+            .await
+            .map_err(se)?
+            .json()
+            .await
+            .map_err(|_| err(format!("{what} illisible")))
     }
 
-    async fn send(&self, rb: reqwest::RequestBuilder, token: &str, what: &str) -> Result<reqwest::Response, AdminError> {
-        let r = rb.bearer_auth(token).send().await.map_err(|e| err(format!("{what} : {}", e.without_url())))?;
+    async fn send(
+        &self,
+        rb: reqwest::RequestBuilder,
+        token: &str,
+        what: &str,
+    ) -> Result<reqwest::Response, AdminError> {
+        let r = rb
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| err(format!("{what} : {}", e.without_url())))?;
         HttpRoleAdmin::check(r, what).await.map_err(se)
     }
 
-    async fn role_reps(&self, token: &str, client: &str, perms: &BTreeSet<Permission>) -> Result<Vec<Value>, AdminError> {
+    async fn role_reps(
+        &self,
+        token: &str,
+        client: &str,
+        perms: &BTreeSet<Permission>,
+    ) -> Result<Vec<Value>, AdminError> {
         let mut out = vec![];
         for p in perms {
             let u = self.u(&["clients", client, "roles", p.as_str()])?;
@@ -111,25 +143,45 @@ impl HttpGroupAdmin {
         Ok(out)
     }
 
-    async fn group_perms(&self, token: &str, client: &str, gid: &str) -> Result<BTreeSet<Permission>, AdminError> {
+    async fn group_perms(
+        &self,
+        token: &str,
+        client: &str,
+        gid: &str,
+    ) -> Result<BTreeSet<Permission>, AdminError> {
         let u = self.u(&["groups", gid, "role-mappings", "clients", client])?;
         let roles: Vec<RoleRep> = self.get(token, u, "rôles du groupe").await?;
         // Un rôle inconnu du catalogue n'est pas une permission : ignoré (le deployer ne l'accorde jamais).
-        Ok(roles.iter().filter_map(|r| Permission::parse(&r.name)).collect())
+        Ok(roles
+            .iter()
+            .filter_map(|r| Permission::parse(&r.name))
+            .collect())
     }
 
-    async fn set_perms(&self, token: &str, client: &str, gid: &str, want: &BTreeSet<Permission>) -> Result<(), AdminError> {
+    async fn set_perms(
+        &self,
+        token: &str,
+        client: &str,
+        gid: &str,
+        want: &BTreeSet<Permission>,
+    ) -> Result<(), AdminError> {
         let have = self.group_perms(token, client, gid).await?;
         let add: BTreeSet<Permission> = want.difference(&have).copied().collect();
         let del: BTreeSet<Permission> = have.difference(want).copied().collect();
         let u = self.u(&["groups", gid, "role-mappings", "clients", client])?;
         if !add.is_empty() {
             let body = self.role_reps(token, client, &add).await?;
-            self.send(self.http.post(u.clone()).json(&body), token, "ajout de rôles").await?;
+            self.send(
+                self.http.post(u.clone()).json(&body),
+                token,
+                "ajout de rôles",
+            )
+            .await?;
         }
         if !del.is_empty() {
             let body = self.role_reps(token, client, &del).await?;
-            self.send(self.http.delete(u).json(&body), token, "retrait de rôles").await?;
+            self.send(self.http.delete(u).json(&body), token, "retrait de rôles")
+                .await?;
         }
         Ok(())
     }
@@ -153,7 +205,9 @@ impl GroupAdmin for HttpGroupAdmin {
             let Some(scope) = scope_of(&g) else { continue };
             let permissions = self.group_perms(&token, &client, &g.id).await?;
             let mut mu = self.u(&["groups", &g.id, "members"])?;
-            mu.query_pairs_mut().append_pair("first", "0").append_pair("max", &(MAX_MEMBERS + 1).to_string());
+            mu.query_pairs_mut()
+                .append_pair("first", "0")
+                .append_pair("max", &(MAX_MEMBERS + 1).to_string());
             let members: Vec<UserJson> = self.get(&token, mu, "membres").await?;
             if members.len() > MAX_MEMBERS {
                 return Err(err("trop de membres : lecture incomplète"));
@@ -172,9 +226,19 @@ impl GroupAdmin for HttpGroupAdmin {
     async fn apply(&self, change: &Change) -> Result<Option<String>, AdminError> {
         let (token, client) = self.session().await?;
         match change {
-            Change::Create { name, scope, permissions } => {
+            Change::Create {
+                name,
+                scope,
+                permissions,
+            } => {
                 let body = json!({"name": name, "attributes": {"perimetre": [scope.as_str()]}});
-                let r = self.send(self.http.post(self.u(&["groups"])?).json(&body), &token, "création du groupe").await?;
+                let r = self
+                    .send(
+                        self.http.post(self.u(&["groups"])?).json(&body),
+                        &token,
+                        "création du groupe",
+                    )
+                    .await?;
                 let id = r
                     .headers()
                     .get("location")
@@ -185,12 +249,23 @@ impl GroupAdmin for HttpGroupAdmin {
                     .to_string();
                 if let Err(e) = self.set_perms(&token, &client, &id, permissions).await {
                     // Groupe créé sans ses rôles : on le retire plutôt que de le laisser à moitié configuré.
-                    let _ = self.send(self.http.delete(self.u(&["groups", &id])?), &token, "nettoyage").await;
+                    let _ = self
+                        .send(
+                            self.http.delete(self.u(&["groups", &id])?),
+                            &token,
+                            "nettoyage",
+                        )
+                        .await;
                     return Err(e);
                 }
                 Ok(Some(id))
             }
-            Change::Update { id, name, scope, permissions } => {
+            Change::Update {
+                id,
+                name,
+                scope,
+                permissions,
+            } => {
                 let u = self.u(&["groups", id])?;
                 let mut g: Value = self.get(&token, u.clone(), "groupe").await?;
                 if let Some(n) = name {
@@ -199,22 +274,38 @@ impl GroupAdmin for HttpGroupAdmin {
                 if let Some(s) = scope {
                     g["attributes"]["perimetre"] = json!([s.as_str()]);
                 }
-                self.send(self.http.put(u).json(&g), &token, "mise à jour du groupe").await?;
+                self.send(self.http.put(u).json(&g), &token, "mise à jour du groupe")
+                    .await?;
                 if let Some(p) = permissions {
                     self.set_perms(&token, &client, id, p).await?;
                 }
                 Ok(None)
             }
             Change::Delete { id } => {
-                self.send(self.http.delete(self.u(&["groups", id])?), &token, "suppression du groupe").await?;
+                self.send(
+                    self.http.delete(self.u(&["groups", id])?),
+                    &token,
+                    "suppression du groupe",
+                )
+                .await?;
                 Ok(None)
             }
             Change::AddMember { id, subject } => {
-                self.send(self.http.put(self.u(&["users", subject, "groups", id])?), &token, "ajout du membre").await?;
+                self.send(
+                    self.http.put(self.u(&["users", subject, "groups", id])?),
+                    &token,
+                    "ajout du membre",
+                )
+                .await?;
                 Ok(None)
             }
             Change::RemoveMember { id, subject } => {
-                self.send(self.http.delete(self.u(&["users", subject, "groups", id])?), &token, "retrait du membre").await?;
+                self.send(
+                    self.http.delete(self.u(&["users", subject, "groups", id])?),
+                    &token,
+                    "retrait du membre",
+                )
+                .await?;
                 Ok(None)
             }
         }
@@ -227,7 +318,10 @@ impl GroupAdmin for HttpGroupAdmin {
         }
         let (token, _) = self.session().await?;
         let mut u = self.u(&["users"])?;
-        u.query_pairs_mut().append_pair("search", q).append_pair("max", "20").append_pair("briefRepresentation", "true");
+        u.query_pairs_mut()
+            .append_pair("search", q)
+            .append_pair("max", "20")
+            .append_pair("briefRepresentation", "true");
         let users: Vec<UserJson> = self.get(&token, u, "utilisateurs").await?;
         Ok(users
             .into_iter()
@@ -239,10 +333,78 @@ impl GroupAdmin for HttpGroupAdmin {
                     .join(" ");
                 let full = full.trim().to_string();
                 UserRef {
-                    name: if full.is_empty() { u.username.unwrap_or_default() } else { full },
+                    name: if full.is_empty() {
+                        u.username.unwrap_or_default()
+                    } else {
+                        full
+                    },
                     subject: u.id,
                 }
             })
             .collect())
+    }
+}
+
+fn sync_err(e: AdminError) -> SyncError {
+    SyncError(e.0)
+}
+
+/// Groupes par défaut : reconnus par l'attribut `deployer_default` (jamais par le nom), créés une seule fois, jamais modifiés.
+#[async_trait]
+impl DefaultGroupAdmin for HttpGroupAdmin {
+    async fn inventory(&self) -> Result<DefaultInventory, SyncError> {
+        let (token, _) = self.session().await.map_err(sync_err)?;
+        let mut u = self.u(&["groups"]).map_err(sync_err)?;
+        u.query_pairs_mut()
+            .append_pair("briefRepresentation", "false")
+            .append_pair("first", "0")
+            .append_pair("max", &(MAX_GROUPS + 1).to_string());
+        let groups: Vec<GroupJson> = self.get(&token, u, "groupes").await.map_err(sync_err)?;
+        if groups.len() > MAX_GROUPS {
+            return Err(SyncError("trop de groupes : lecture incomplète".into()));
+        }
+        let mut inv = DefaultInventory::default();
+        for g in groups {
+            if let Some([key]) = g.attributes.get(ATTR_DEFAULT).map(Vec::as_slice) {
+                inv.keys.insert(key.clone());
+            }
+            inv.names.insert(g.name);
+        }
+        Ok(inv)
+    }
+
+    async fn create(&self, group: &DefaultGroup) -> Result<(), SyncError> {
+        let (token, client) = self.session().await.map_err(sync_err)?;
+        let body = json!({"name": group.name, "attributes": {
+            ATTR_DEFAULT: [group.key], ATTR_UNIVERSAL: ["true"]}});
+        let r = self
+            .send(
+                self.http
+                    .post(self.u(&["groups"]).map_err(sync_err)?)
+                    .json(&body),
+                &token,
+                "création du groupe par défaut",
+            )
+            .await
+            .map_err(sync_err)?;
+        let id = r
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|l| l.rsplit('/').next())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| SyncError("identifiant du groupe créé absent".into()))?
+            .to_string();
+        if let Err(e) = self
+            .set_perms(&token, &client, &id, &group.permissions)
+            .await
+        {
+            // Jamais de groupe par défaut à moitié configuré : retiré, il sera recréé complet au prochain démarrage.
+            if let Ok(u) = self.u(&["groups", &id]) {
+                let _ = self.send(self.http.delete(u), &token, "nettoyage").await;
+            }
+            return Err(sync_err(e));
+        }
+        Ok(())
     }
 }

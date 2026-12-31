@@ -298,7 +298,11 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsRead]),
+                &create(
+                    "Deployer | losc - LOSC - Sauvegardes",
+                    "losc",
+                    &[Permission::BackupsRead]
+                ),
                 now()
             ),
             Err(Refusal::NotAllowed)
@@ -312,7 +316,11 @@ mod tests {
             &a,
             "u",
             &[],
-            &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsOperate]),
+            &create(
+                "Deployer | losc - LOSC - Sauvegardes",
+                "losc",
+                &[Permission::BackupsOperate]
+            ),
             now()
         )
         .is_ok());
@@ -321,7 +329,11 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsRead]),
+                &create(
+                    "Deployer | losc - LOSC - Sauvegardes",
+                    "losc",
+                    &[Permission::BackupsRead]
+                ),
                 now()
             )
             .is_ok(),
@@ -332,7 +344,11 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("Deployer | losc - LOSC - Apps", "losc", &[Permission::ApplicationsRead]),
+                &create(
+                    "Deployer | losc - LOSC - Apps",
+                    "losc",
+                    &[Permission::ApplicationsRead]
+                ),
                 now()
             ),
             Err(Refusal::Escalation { .. })
@@ -342,7 +358,11 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("Deployer | rcl - RCL - Sauvegardes", "rcl", &[Permission::BackupsRead]),
+                &create(
+                    "Deployer | rcl - RCL - Sauvegardes",
+                    "rcl",
+                    &[Permission::BackupsRead]
+                ),
                 now()
             ),
             Err(Refusal::Escalation { .. })
@@ -353,7 +373,11 @@ mod tests {
                     &a,
                     "u",
                     &[],
-                    &create("Deployer | tous - Tous - Sauvegardes", "tous", &[Permission::BackupsRead]),
+                    &create(
+                        "Deployer | tous - Tous - Sauvegardes",
+                        "tous",
+                        &[Permission::BackupsRead]
+                    ),
                     now()
                 ),
                 Err(Refusal::Escalation { .. })
@@ -367,7 +391,11 @@ mod tests {
                 &reader,
                 "u",
                 &[],
-                &create("Deployer | losc - LOSC - X", "losc", &[Permission::BackupsOperate]),
+                &create(
+                    "Deployer | losc - LOSC - X",
+                    "losc",
+                    &[Permission::BackupsOperate]
+                ),
                 now()
             ),
             Err(Refusal::Escalation { .. })
@@ -381,7 +409,11 @@ mod tests {
             &a,
             "u",
             &[],
-            &create("Deployer | tous - Tous - Sauvegardes", "tous", &[Permission::BackupsRead]),
+            &create(
+                "Deployer | tous - Tous - Sauvegardes",
+                "tous",
+                &[Permission::BackupsRead]
+            ),
             now()
         )
         .is_ok());
@@ -389,7 +421,11 @@ mod tests {
             &a,
             "u",
             &[],
-            &create("Deployer | losc - LOSC - Sauvegardes", "losc", &[Permission::BackupsOperate]),
+            &create(
+                "Deployer | losc - LOSC - Sauvegardes",
+                "losc",
+                &[Permission::BackupsOperate]
+            ),
             now()
         )
         .is_ok());
@@ -404,12 +440,24 @@ mod tests {
             Permission::CoolifyLinksRead,
         ] {
             assert!(matches!(
-                decide(&a, "u", &[], &create("Deployer | losc - Nom valide", "losc", &[p]), now()),
+                decide(
+                    &a,
+                    "u",
+                    &[],
+                    &create("Deployer | losc - Nom valide", "losc", &[p]),
+                    now()
+                ),
                 Err(Refusal::GlobalPermissionNotDelegable(_))
             ));
         }
         assert_eq!(
-            decide(&a, "u", &[], &create("Deployer | losc - Nom valide", "losc", &[]), now()),
+            decide(
+                &a,
+                "u",
+                &[],
+                &create("Deployer | losc - Nom valide", "losc", &[]),
+                now()
+            ),
             Err(Refusal::EmptyPermissions)
         );
     }
@@ -444,7 +492,11 @@ mod tests {
                 &a,
                 "u",
                 &existing,
-                &create("Deployer | losc - losc - sauvegardes", "losc", &[Permission::BackupsRead]),
+                &create(
+                    "Deployer | losc - losc - sauvegardes",
+                    "losc",
+                    &[Permission::BackupsRead]
+                ),
                 now()
             ),
             Err(Refusal::DuplicateName)
@@ -647,7 +699,11 @@ mod tests {
                 &a,
                 "u",
                 &[],
-                &create("Deployer | losc - Nom valide", "losc", &[Permission::BackupsRead]),
+                &create(
+                    "Deployer | losc - Nom valide",
+                    "losc",
+                    &[Permission::BackupsRead]
+                ),
                 now() + Duration::minutes(6)
             ),
             Err(Refusal::Expired)

@@ -22,12 +22,14 @@ export default function AccesNouveau() {
   const d = vue.data;
   const profil = d?.profils.find((p) => p.cle === mode);
   const droits = mode === "personnalise" ? choix : profil?.permissions ?? [];
-  const nomOk = nom.trim().length >= 3 && nom.trim().length <= 80;
+  const type = nom.trim() || (mode === "lecteur" ? "Viewer" : mode === "operateur" ? "Operator" : "");
+  const nomComplet = `Deployer | ${perimetre || "<périmètre>"} - ${type || "<type de droits>"}`;
+  const typeOk = type.length > 0 && nomComplet.length <= 80;
   const perimetreOk = /^(tous|[A-Za-z0-9][A-Za-z0-9._-]{0,62})$/.test(perimetre);
   const creer = async () => {
     setEnvoi(true); setErreur(undefined);
     try {
-      await accesApi.creer({ nom: nom.trim(), perimetre, ...(mode === "personnalise" ? { permissions: choix } : { profil: mode }) });
+      await accesApi.creer({ ...(nom.trim() ? { nom: nom.trim() } : {}), perimetre, ...(mode === "personnalise" ? { permissions: choix } : { profil: mode }) });
       nav("/acces");
     } catch (e) { setErreur((e as Error).message); setEnvoi(false); }
   };
@@ -39,12 +41,10 @@ export default function AccesNouveau() {
       {erreur && <div role="alert" className="alert alert-error">{erreur}</div>}
       {etape === 1 && (
         <section className="card bg-base-100 border border-base-300"><div className="card-body gap-4">
-          <label className="form-control gap-1"><span className="font-medium">Nom explicite et unique</span>
-            <input className="input input-bordered" value={nom} onChange={(e) => setNom(e.target.value)} placeholder="LOSC - Sauvegardes" maxLength={80} /></label>
           <label className="form-control gap-1"><span className="font-medium">Périmètre</span>
             <input className="input input-bordered" value={perimetre} onChange={(e) => setPerimetre(e.target.value.trim())} placeholder="losc" />
             <span className="text-xs text-base-content/60">Nom exact de la stack principale dans cloud-infra, ou « tous » (réservé à qui détient déjà ces droits sur tous les périmètres).</span></label>
-          <div className="flex justify-end"><button className="btn btn-primary" disabled={!nomOk || !perimetreOk} onClick={() => setEtape(2)}>Continuer</button></div>
+          <div className="flex justify-end"><button className="btn btn-primary" disabled={!perimetreOk} onClick={() => setEtape(2)}>Continuer</button></div>
         </div></section>
       )}
       {etape === 2 && (
@@ -70,14 +70,18 @@ export default function AccesNouveau() {
               ))}
             </fieldset>
           )}
+          <label className="form-control gap-1"><span className="font-medium">Type de droits{mode === "personnalise" ? "" : " (facultatif)"}</span>
+            <input className="input input-bordered" value={nom} onChange={(e) => setNom(e.target.value)} maxLength={60}
+              placeholder={mode === "lecteur" ? "Viewer" : mode === "operateur" ? "Operator" : "Sauvegardes"} />
+            <span className="text-xs text-base-content/60">Nom du groupe : <code>{nomComplet}</code> (préfixe et périmètre imposés, nom unique).</span></label>
           <div className="flex justify-between"><button className="btn btn-ghost" onClick={() => setEtape(1)}>Précédent</button>
-            <button className="btn btn-primary" disabled={mode === "personnalise" && choix.length === 0} onClick={() => setEtape(3)}>Continuer</button></div>
+            <button className="btn btn-primary" disabled={!typeOk || (mode === "personnalise" && choix.length === 0)} onClick={() => setEtape(3)}>Continuer</button></div>
         </div></section>
       )}
       {etape === 3 && (
         <section className="card bg-base-100 border border-base-300"><div className="card-body gap-3">
           <h2 className="font-semibold text-lg">Récapitulatif</h2>
-          <p><strong>{nom.trim()}</strong> · périmètre <code>{perimetre}</code> · {mode === "personnalise" ? "droits personnalisés" : mode === "lecteur" ? "profil Lecteur" : "profil Opérateur"}</p>
+          <p><strong>{nomComplet}</strong> · périmètre <code>{perimetre}</code> · {mode === "personnalise" ? "droits personnalisés" : mode === "lecteur" ? "profil Lecteur" : "profil Opérateur"}</p>
           <div className="flex flex-wrap gap-1.5">{droits.map((p) => <span key={p} className="ui-pastille" data-ton="neutre">{p}</span>)}</div>
           <p className="text-xs text-base-content/60">Vous ne pouvez accorder que des droits que vous détenez sur ce périmètre ; le serveur le vérifie.</p>
           <div className="flex justify-between"><button className="btn btn-ghost" onClick={() => setEtape(2)} disabled={envoi}>Précédent</button>

@@ -111,7 +111,9 @@ mod tests {
         assert!(v.is_subset(o) && o.is_subset(a));
         assert!(v.iter().all(|p| p.as_str().ends_with(".read")));
         assert!(v.contains(&Permission::CoolifyLinksRead) && v.contains(&Permission::DiagramRead));
-        assert!(o.contains(&Permission::ApplicationsOperate) && o.contains(&Permission::BackupsOperate));
+        assert!(
+            o.contains(&Permission::ApplicationsOperate) && o.contains(&Permission::BackupsOperate)
+        );
         // L'opérateur n'écrit pas dans Keycloak, ne gère pas les accès, n'administre rien de global.
         for p in [
             Permission::KeycloakOperate,
@@ -134,8 +136,14 @@ mod tests {
 
     #[test]
     fn scoped_names_roundtrip() {
-        assert_eq!(scoped_name("losc", " Opérateurs "), "Deployer | losc - Opérateurs");
-        assert_eq!(scoped_kind("Deployer | losc - Opérateurs", "losc"), Some("Opérateurs"));
+        assert_eq!(
+            scoped_name("losc", " Opérateurs "),
+            "Deployer | losc - Opérateurs"
+        );
+        assert_eq!(
+            scoped_kind("Deployer | losc - Opérateurs", "losc"),
+            Some("Opérateurs")
+        );
         assert_eq!(scoped_kind("Deployer | losc - Opérateurs", "rcl"), None);
         assert_eq!(scoped_kind("Deployer | losc - ", "losc"), None);
         assert_eq!(scoped_kind("LOSC - Opérateurs", "losc"), None);

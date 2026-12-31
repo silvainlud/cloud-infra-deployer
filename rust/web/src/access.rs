@@ -138,7 +138,9 @@ impl Access {
     pub(crate) fn allows_all(&self, p: Permission) -> bool {
         match self.model {
             AccessModel::Historique => true,
-            AccessModel::Perimetres => matches!(self.grants.visible(p, self.now), Visible::AllResolved),
+            AccessModel::Perimetres => {
+                matches!(self.grants.visible(p, self.now), Visible::AllResolved)
+            }
         }
     }
 

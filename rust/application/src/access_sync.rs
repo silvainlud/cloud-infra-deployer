@@ -6,6 +6,7 @@
 
 use async_trait::async_trait;
 use deployer_domain::access::catalog::{self, PlanError, RemoteRole, RoleSpec, SyncPlan};
+use deployer_domain::access::defaults::{default_groups, DefaultGroup};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +36,24 @@ pub trait RoleAdmin: Send + Sync {
     async fn update_description(&self, name: &str, description: &str) -> Result<(), SyncError>;
     /// Supprime le rôle : Keycloak retire aussi ses affectations et ses composites.
     async fn delete_role(&self, name: &str) -> Result<(), SyncError>;
+}
+
+/// Groupes de premier niveau déjà présents côté Keycloak, vus sous l'angle des groupes par défaut.
+#[derive(Debug, Clone, Default)]
+pub struct DefaultInventory {
+    /// Valeurs de l'attribut `deployer_default` rencontrées (identifiant technique stable).
+    pub keys: std::collections::BTreeSet<String>,
+    /// Noms de tous les groupes de premier niveau (Keycloak refuse deux groupes de même nom au même niveau).
+    pub names: std::collections::BTreeSet<String>,
+}
+
+/// Création des groupes par défaut. Jamais de modification ni de suppression d'un groupe existant, jamais de retrait de membre.
+#[async_trait]
+pub trait DefaultGroupAdmin: Send + Sync {
+    /// Erreur si la lecture est incomplète (aucune décision sur un état partiel).
+    async fn inventory(&self) -> Result<DefaultInventory, SyncError>;
+    /// Crée le groupe (attributs, rôles) ; en cas d'échec partiel, ne laisse pas de groupe à moitié configuré.
+    async fn create(&self, group: &DefaultGroup) -> Result<(), SyncError>;
 }
 
 /// Coordination entre instances : `None` si une autre synchronisation est en cours.
@@ -75,6 +94,7 @@ pub struct RoleSync {
     admin: Arc<dyn RoleAdmin>,
     lock: Arc<dyn SyncLock>,
     wanted: Vec<RoleSpec>,
+    groups: Option<Arc<dyn DefaultGroupAdmin>>,
     state: Mutex<SyncState>,
 }
 
@@ -92,8 +112,15 @@ impl RoleSync {
             admin,
             lock,
             wanted,
+            groups: None,
             state: Mutex::new(SyncState::NeverRun),
         }
+    }
+
+    /// Crée aussi, après le catalogue, les groupes par défaut (`Deployer | Viewer|Operator|Administrator`) qui manquent.
+    pub fn with_default_groups(mut self, groups: Arc<dyn DefaultGroupAdmin>) -> Self {
+        self.groups = Some(groups);
+        self
     }
 
     pub fn state(&self) -> SyncState {
@@ -178,7 +205,7 @@ impl RoleSync {
         }
         // Contrôle final : l'état relu doit être conforme, sinon ce n'est pas une synchronisation réussie.
         match self.read_plan().await {
-            Ok(p) if p.is_noop() => SyncState::Synchronized { changes: applied },
+            Ok(p) if p.is_noop() => self.ensure_default_groups(applied).await,
             Ok(_) => fail(
                 "verification",
                 SyncError("l'état relu après écriture n'est pas conforme au catalogue".into()),
@@ -191,6 +218,42 @@ impl RoleSync {
             },
             Err(other) => other,
         }
+    }
+
+    /// Étape finale : les rôles existent et sont conformes. Crée les groupes par défaut absents (reconnus par `deployer_default`).
+    async fn ensure_default_groups(&self, mut applied: usize) -> SyncState {
+        let Some(admin) = &self.groups else {
+            return SyncState::Synchronized { changes: applied };
+        };
+        let fail = |message: String, applied: usize| SyncState::Failed {
+            stage: "groupes".into(),
+            message,
+            applied,
+        };
+        let inv = match admin.inventory().await {
+            Ok(i) => i,
+            Err(e) => return fail(e.0, applied),
+        };
+        for g in default_groups() {
+            if inv.keys.contains(g.key) {
+                continue;
+            }
+            if inv.names.contains(&g.name) {
+                return fail(
+                    format!(
+                        "un groupe nommé « {} » existe sans l'attribut deployer_default={} : ajoutez l'attribut ou renommez le groupe",
+                        g.name, g.key
+                    ),
+                    applied,
+                );
+            }
+            if let Err(e) = admin.create(&g).await {
+                return fail(e.0, applied);
+            }
+            tracing::info!(groupe = %g.name, "droits : groupe par défaut créé (sans membre)");
+            applied += 1;
+        }
+        SyncState::Synchronized { changes: applied }
     }
 
     async fn read_plan(&self) -> Result<SyncPlan, SyncState> {
@@ -547,5 +610,135 @@ mod tests {
         assert_eq!(s.state(), SyncState::NeverRun);
         s.run().await;
         assert!(s.state().is_ok());
+    }
+
+    /// Doublure des groupes : nom, clé `deployer_default` et membres de chaque groupe de premier niveau.
+    #[derive(Default)]
+    struct FakeGroups {
+        groups: Mutex<Vec<(String, Option<String>, Vec<String>)>>,
+        created: Mutex<Vec<String>>,
+        fail_create: Mutex<bool>,
+        incomplete: Mutex<bool>,
+    }
+
+    #[async_trait]
+    impl DefaultGroupAdmin for FakeGroups {
+        async fn inventory(&self) -> Result<DefaultInventory, SyncError> {
+            if *self.incomplete.lock().unwrap() {
+                return Err(SyncError("lecture des groupes incomplète".into()));
+            }
+            let g = self.groups.lock().unwrap();
+            Ok(DefaultInventory {
+                keys: g.iter().filter_map(|(_, k, _)| k.clone()).collect(),
+                names: g.iter().map(|(n, _, _)| n.clone()).collect(),
+            })
+        }
+        async fn create(&self, group: &DefaultGroup) -> Result<(), SyncError> {
+            if *self.fail_create.lock().unwrap() {
+                return Err(SyncError("refus Keycloak".into()));
+            }
+            self.created.lock().unwrap().push(group.name.clone());
+            self.groups
+                .lock()
+                .unwrap()
+                .push((group.name.clone(), Some(group.key.into()), vec![]));
+            Ok(())
+        }
+    }
+
+    fn sync_with_groups(f: &Arc<Fake>, g: &Arc<FakeGroups>) -> RoleSync {
+        sync(f).with_default_groups(g.clone())
+    }
+
+    #[tokio::test]
+    async fn default_groups_are_created_after_the_catalogue_then_never_again() {
+        let f = Fake::with(&[]);
+        let g = Arc::new(FakeGroups::default());
+        let s = sync_with_groups(&f, &g);
+        let roles = catalog::catalog().len();
+        assert_eq!(
+            s.run().await,
+            SyncState::Synchronized { changes: roles + 3 }
+        );
+        assert_eq!(
+            *g.created.lock().unwrap(),
+            [
+                "Deployer | Viewer",
+                "Deployer | Operator",
+                "Deployer | Administrator"
+            ]
+        );
+        assert_eq!(s.run().await, SyncState::Synchronized { changes: 0 });
+        assert_eq!(
+            g.created.lock().unwrap().len(),
+            3,
+            "idempotent : aucun doublon"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_renamed_default_group_is_recognised_and_members_are_preserved() {
+        let f = Fake::conforming();
+        let g = Arc::new(FakeGroups::default());
+        g.groups.lock().unwrap().push((
+            "Nom changé à la main".into(),
+            Some("viewer".into()),
+            vec!["alice".into()],
+        ));
+        let s = sync_with_groups(&f, &g);
+        assert_eq!(s.run().await, SyncState::Synchronized { changes: 2 });
+        assert_eq!(
+            *g.created.lock().unwrap(),
+            ["Deployer | Operator", "Deployer | Administrator"]
+        );
+        let groups = g.groups.lock().unwrap();
+        assert_eq!(
+            groups[0].2,
+            ["alice"],
+            "membres intacts, groupe non modifié"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_name_clash_without_the_technical_key_is_refused_without_writing() {
+        let f = Fake::conforming();
+        let g = Arc::new(FakeGroups::default());
+        g.groups
+            .lock()
+            .unwrap()
+            .push(("Deployer | Viewer".into(), None, vec![]));
+        let s = sync_with_groups(&f, &g);
+        assert!(matches!(
+            s.run().await,
+            SyncState::Failed { stage, applied: 0, .. } if stage == "groupes"
+        ));
+        assert!(g.created.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn group_errors_are_never_reported_as_success() {
+        for (fail_create, incomplete) in [(true, false), (false, true)] {
+            let f = Fake::conforming();
+            let g = Arc::new(FakeGroups::default());
+            *g.fail_create.lock().unwrap() = fail_create;
+            *g.incomplete.lock().unwrap() = incomplete;
+            let s = sync_with_groups(&f, &g);
+            let r = s.run().await;
+            assert!(
+                matches!(&r, SyncState::Failed { stage, .. } if stage == "groupes"),
+                "{r:?}"
+            );
+            assert!(!s.state().is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn groups_are_skipped_when_the_catalogue_is_refused() {
+        let f = Fake::with(&[]);
+        *f.incomplete.lock().unwrap() = true;
+        let g = Arc::new(FakeGroups::default());
+        let s = sync_with_groups(&f, &g);
+        assert!(!s.run().await.is_ok());
+        assert!(g.created.lock().unwrap().is_empty());
     }
 }

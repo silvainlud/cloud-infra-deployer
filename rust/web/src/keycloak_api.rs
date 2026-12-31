@@ -5,11 +5,9 @@
 //! test `keycloak_8081`). Les liens client ↔ ressource ne sont pas en base : ils sont déduits des `keycloak.yaml` du dépôt. Les routes
 //! ci-dessous ne lisent que le dernier inventaire gardé en mémoire et le clone du dépôt : elles n'appellent pas Keycloak.
 
-use crate::auth::Session;
 use crate::access::Access;
+use crate::auth::Session;
 use crate::routes::{ApiError, Shared};
-use deployer_domain::access::{Permission, Visible};
-use deployer_domain::Action;
 use axum::extract::{Path as CheminUrl, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -26,7 +24,9 @@ use deployer_application::keycloak::{
     KeycloakService, KeycloakSuppressionPipeline, KeycloakSuppressionPreparationPipeline,
 };
 use deployer_application::{InfraRepo, PipelineRegistry, SystemClock};
+use deployer_domain::access::{Permission, Visible};
 use deployer_domain::keycloak::{KeycloakPolicy, KeycloakRole, Mode, Requirement};
+use deployer_domain::Action;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -277,7 +277,9 @@ impl Filtre {
         let Some(v) = a.visible(Permission::KeycloakRead) else {
             return Ok(Filtre { visible: None });
         };
-        Ok(Filtre { visible: Some((v, st.queries.catalog().await?)) })
+        Ok(Filtre {
+            visible: Some((v, st.queries.catalog().await?)),
+        })
     }
 
     /// Vrai : modèle historique, ou client rattaché à une stack visible.
@@ -313,7 +315,11 @@ async fn exiger_tout(st: &Shared, a: &Access) -> Result<(), ApiError> {
     if Filtre::nouveau(st, a).await?.global() {
         Ok(())
     } else {
-        Err(ApiError(StatusCode::FORBIDDEN, "droit_manquant", "droit insuffisant".into()))
+        Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "droit_manquant",
+            "droit insuffisant".into(),
+        ))
     }
 }
 
@@ -386,7 +392,10 @@ async fn liens(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiEr
     let f = Filtre::nouveau(&st, &a).await?;
     let kc = actif(&st)?;
     let (liens, stacks, problemes) = kc.service.liens().await;
-    let liens: Vec<_> = liens.into_iter().filter(|l| f.admet(l.ressource.as_deref())).collect();
+    let liens: Vec<_> = liens
+        .into_iter()
+        .filter(|l| f.admet(l.ressource.as_deref()))
+        .collect();
     let problemes = if f.global() { problemes } else { vec![] };
     let declarations: Vec<Value> = stacks
         .iter()
@@ -435,7 +444,11 @@ async fn audit(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiEr
     if a.model() == crate::auth::AccessModel::Historique {
         authorize(&st, &a.session, Requirement::Keycloak(KeycloakRole::Admin))?;
     } else if !a.allows_all(Permission::KeycloakAdmin) {
-        return Err(ApiError(StatusCode::FORBIDDEN, "droit_manquant", "droit insuffisant".into()));
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "droit_manquant",
+            "droit insuffisant".into(),
+        ));
     }
     let kc = actif(&st)?;
     let entrees = kc.audit.dernieres(200)?;
@@ -493,7 +506,11 @@ async fn fiche_client(
             .find(|l| l.realm == realm && l.client_id == client_id)
             .and_then(|l| l.ressource.clone());
         if !f.admet(ressource.as_deref()) {
-            return Err(ApiError(StatusCode::NOT_FOUND, "introuvable", "introuvable".into()));
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "introuvable",
+                "introuvable".into(),
+            ));
         }
     }
     let f = kc

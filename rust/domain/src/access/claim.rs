@@ -112,9 +112,12 @@ pub fn parse_claim(value: &Value) -> Result<ParsedClaim, ClaimError> {
 
 fn parse_group(v: &Value) -> Result<GroupGrant, &'static str> {
     let o = v.as_object().ok_or("n'est pas un objet")?;
-    if o.keys()
-        .any(|k| !matches!(k.as_str(), "id" | "groupe" | "perimetre" | "roles" | "universel"))
-    {
+    if o.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "id" | "groupe" | "perimetre" | "roles" | "universel"
+        )
+    }) {
         return Err("champ inconnu");
     }
     let id = o
@@ -152,7 +155,7 @@ fn parse_group(v: &Value) -> Result<GroupGrant, &'static str> {
     }
     let reach_ok = universal
         || perms.iter().all(|p| match scope {
-        GrantScope::Global => p.reach() == Reach::Global,
+            GrantScope::Global => p.reach() == Reach::Global,
             GrantScope::Scoped(_) => p.reach() == Reach::Scoped,
         });
     if !reach_ok {
@@ -347,14 +350,19 @@ mod tests {
 
     #[test]
     fn universal_group_may_mix_scoped_and_global_rights_only_when_marked() {
-        let c = one(json!({"id":"u","groupe":"Deployer | Administrator","perimetre":"tous","universel":true,
-            "roles":["applications.operate","access.manage","admin.traefik"]}))
+        let c = one(
+            json!({"id":"u","groupe":"Deployer | Administrator","perimetre":"tous","universel":true,
+            "roles":["applications.operate","access.manage","admin.traefik"]}),
+        )
         .unwrap();
         assert!(c.issues.is_empty(), "{:?}", c.issues);
         let (scoped, global) = aggregate(&c.groups);
         assert!(scoped[&Scope::All].contains(&Permission::ApplicationsRead));
         assert!(!scoped[&Scope::All].contains(&Permission::AccessManage));
-        assert!(global.contains(&Permission::AccessManage) && global.contains(&Permission::AdminTraefik));
+        assert!(
+            global.contains(&Permission::AccessManage)
+                && global.contains(&Permission::AdminTraefik)
+        );
         // sans le marquage, le mélange invalide le groupe en entier
         let c = one(json!({"id":"u","groupe":"x","perimetre":"tous",
             "roles":["applications.read","access.manage"]}))

@@ -272,6 +272,33 @@ Opérateur ne les affaiblit pas. Ces profils ne donnent ni les droits globaux
 d'administration, de gestion des accès ou de conformité, ni un accès implicite
 à tous les périmètres.
 
+### 6.1 bis Groupes par défaut et convention de nom
+
+Le deployer crée **trois groupes universels**, sans périmètre déclaré, qui couvrent tous les périmètres et portent chacun leurs droits seuls :
+
+| Groupe | Droits |
+|---|---|
+| `Deployer | Viewer` | toutes les lectures : `.read` périmétrés et globaux (`coolify-links.read`, `confirmations.read`) |
+| `Deployer | Operator` | Viewer + `applications|executions|backups|crons|docker-images|clusters.operate` (**pas** `keycloak.operate/admin`, ni droit global d'écriture) |
+| `Deployer | Administrator` | tout le catalogue : Operator + `keycloak.operate|admin`, `admin.pipelines`, `admin.traefik`, `coolify-links.write`, `confirmations.write`, `access.manage` |
+
+Ce sont les points de départ pour affecter les personnes ; l'administrateur crée ensuite les groupes périmétrés dans la page Accès.
+
+- **Marquage explicite** : attribut de groupe `deployer_universel=true` (une seule valeur, ni `perimetre` ni `deployer_global`). Il est équivalent
+  à `tous` **et** autorise les droits globaux dans le même groupe. Il n'est jamais déduit d'un attribut absent ; un marquage invalide ou mêlé à
+  `perimetre`/`deployer_global` ne donne aucun droit. Le claim v1 porte alors `"perimetre": "tous", "universel": true` ; sans `universel`, un
+  groupe périmétré qui porte un droit global reste invalide. **Garantie affaiblie, et pourquoi** : jusqu'ici aucun groupe ne pouvait mêler droits
+  globaux et périmétrés ; seul le marquage `deployer_universel`, posé par un administrateur du realm, l'autorise. L'accès `tous` était déjà le plus
+  fort des périmètres, et `access.manage` ne peut toujours pas être délégué par l'interface (anti-escalade, `Refusal::GlobalPermissionNotDelegable`).
+- **Création** : au démarrage, après la synchronisation du catalogue de rôles (modèle `perimetres`, ou synchronisation seule), les groupes absents
+  sont créés **sans membre**. Reconnus par l'attribut technique `deployer_default` (`viewer`, `operator`, `administrator`), jamais par leur nom : un
+  groupe renommé à la main n'est pas recréé. Jamais modifiés, jamais supprimés, membres jamais retirés ; un groupe de même nom sans cet attribut fait
+  échouer l'étape (état « groupes » en échec, rien n'est écrasé). Un groupe par défaut supprimé est recréé (vide) au démarrage suivant.
+- **Gestion** : ces groupes n'ont pas d'attribut `perimetre` : la page Accès ne les liste ni ne les modifie ; membres et droits se gèrent dans Keycloak.
+- **Nom** : universels `Deployer | <type>` ; groupes périmétrés (page Accès) `Deployer | <périmètre> - <type de droits>`, préfixe et périmètre
+  imposés par le deployer, type libre (« Viewer » / « Operator » par défaut avec un profil), unique sans tenir compte de la casse. Changer le périmètre
+  d'un groupe recompose son nom.
+
 ### 6.2 Groupes personnalisés dans l'interface
 
 Si les deux profils ne suffisent pas, l'administrateur peut créer un groupe
@@ -729,8 +756,9 @@ sessions déjà ouvertes : voir la section 7.
    `deployer.catalogue.v1` : un deployer plus ancien ou plus récent ne supprime
    rien ; verrou de coordination obligatoire (verrou local fourni, verrou
    partagé à ajouter pour plusieurs instances).
-6. Droits globaux : uniquement par groupes `perimetre: null`, gérés dans
-   Keycloak et non par l'interface ; l'interface ne gère que les groupes
-   périmétrés ; accorder `tous` exige de le détenir.
+6. Droits globaux : uniquement par groupes `perimetre: null` ou par les trois
+   groupes universels par défaut (§6.1 bis), gérés dans Keycloak et non par
+   l'interface ; l'interface ne gère que les groupes périmétrés
+   (`Deployer | <périmètre> - <type>`) ; accorder `tous` exige de le détenir.
 7. Une exécution d'impact global ou inconnu n'est visible qu'avec
    `admin.pipelines` ; route ou tâche non classée : refusée.
