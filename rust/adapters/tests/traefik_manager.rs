@@ -34,10 +34,7 @@ proxy:
     project: { ports: ["8080:8080"] }
 "#;
 
-const TESTDATA: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../domain/testdata/traefik"
-);
+const TESTDATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../domain/testdata/traefik");
 
 fn testdata(name: &str) -> String {
     std::fs::read_to_string(format!("{TESTDATA}/{name}")).unwrap()

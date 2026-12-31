@@ -85,7 +85,7 @@ impl HttpRoleAdmin {
         Ok(Self { cfg, http, target: Mutex::new(None) })
     }
 
-    fn url(&self, segments: &[&str]) -> Result<url::Url, SyncError> {
+    pub(crate) fn url(&self, segments: &[&str]) -> Result<url::Url, SyncError> {
         let mut u = url::Url::parse(&self.cfg.base).map_err(|_| err("adresse invalide"))?;
         u.path_segments_mut()
             .map_err(|_| err("adresse invalide"))?
@@ -94,7 +94,7 @@ impl HttpRoleAdmin {
         Ok(u)
     }
 
-    async fn token(&self) -> Result<String, SyncError> {
+    pub(crate) async fn token(&self) -> Result<String, SyncError> {
         let u = self.url(&["realms", &self.cfg.realm, "protocol", "openid-connect", "token"])?;
         let r = self
             .http
@@ -113,7 +113,7 @@ impl HttpRoleAdmin {
         Ok(r.json::<Token>().await.map_err(|_| err("jeton illisible"))?.access_token)
     }
 
-    fn target_id(&self) -> Result<String, SyncError> {
+    pub(crate) fn target_id(&self) -> Result<String, SyncError> {
         self.target
             .lock()
             .unwrap()
@@ -128,7 +128,7 @@ impl HttpRoleAdmin {
         self.url(&seg)
     }
 
-    async fn check(r: reqwest::Response, what: &str) -> Result<reqwest::Response, SyncError> {
+    pub(crate) async fn check(r: reqwest::Response, what: &str) -> Result<reqwest::Response, SyncError> {
         if r.status().is_success() {
             Ok(r)
         } else {
