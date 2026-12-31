@@ -66,7 +66,10 @@ impl Access {
                     "droits_expires",
                     "droits expirés, reconnexion requise".into(),
                 )),
-                Decision::Denied(_) => Err(denied("droit_manquant", "droit insuffisant")),
+                Decision::Denied(_) => Err(denied(
+                    "droit_manquant",
+                    &format!("droit manquant : {}", p.as_str()),
+                )),
             },
         }
     }
@@ -82,7 +85,10 @@ impl Access {
                 "droits_expires",
                 "droits expirés, reconnexion requise".into(),
             )),
-            AccessModel::Perimetres => Err(denied("droit_manquant", "droit insuffisant")),
+            AccessModel::Perimetres => Err(denied(
+                "droit_manquant",
+                &format!("droit manquant : {}", p.as_str()),
+            )),
         }
     }
 
@@ -384,6 +390,9 @@ pub(crate) async fn admit_pipeline(
     params: &serde_json::Value,
 ) -> Result<Option<Vec<String>>, ApiError> {
     use deployer_application::access::{pipeline_access, PipelineAccess};
+    if pipeline == deployer_application::images::PIPELINE_ANALYSE {
+        return admit_images_analysis(st, a, params).await;
+    }
     match pipeline_access(pipeline, params) {
         PipelineAccess::Unclassified => Err(denied(
             "non_classee",
@@ -417,12 +426,14 @@ pub(crate) async fn admit_pipeline(
                 .stacks()
                 .map(|s| s.iter().map(|n| n.to_string()).collect()))
         }
-        // Lecture des applications : ouverte dès qu'une lecture est permise quelque part ; le résultat est restreint aux applications
-        // résolues dans le périmètre de l'appelant (voir `readable_application_aliases`). L'impact enregistré est cette portée.
-        PipelineAccess::AllStacks(Permission::ApplicationsRead) => {
-            a.require_feature(Permission::ApplicationsRead, Action::View)?;
-            let (_, stacks) = readable_application_aliases(st, a).await?;
-            Ok(Some(stacks))
+        // Catégorie A (lecture ou collecte dont le résultat est restreint à la portée de l'appelant) : ouverte dès qu'une lecture est
+        // permise quelque part ; l'impact enregistré est la portée de l'appelant (stacks résolues seulement). Le résultat est restreint par
+        // le serveur (alias pour les applications, filtre à la lecture pour Keycloak et les sauvegardes).
+        PipelineAccess::AllStacks(
+            p @ (Permission::ApplicationsRead | Permission::KeycloakRead | Permission::BackupsRead),
+        ) => {
+            a.require_feature(p, Action::View)?;
+            Ok(Some(visible_stack_names(st, a, p).await?))
         }
         PipelineAccess::AllStacks(p) => {
             let catalog = st.queries.catalog().await?;
@@ -451,6 +462,61 @@ pub(crate) async fn admit_pipeline(
                 .map(|s| s.iter().map(|n| n.to_string()).collect()))
         }
     }
+}
+
+/// Noms des stacks principales résolues que `p` couvre pour l'appelant (`tous` : toutes les stacks résolues ; objets non résolus exclus).
+pub(crate) async fn visible_stack_names(
+    st: &Shared,
+    a: &Access,
+    p: Permission,
+) -> Result<Vec<String>, ApiError> {
+    let Some(visible) = a.visible(p) else {
+        return Ok(vec![]);
+    };
+    let catalog = st.queries.catalog().await?;
+    let resolver = deployer_domain::access::Resolver::new(&catalog);
+    let mut out = BTreeSet::new();
+    for path in catalog.nodes.keys() {
+        if let Ok(Some(stack)) = resolver.stack_node(path) {
+            let ok = match &visible {
+                Visible::AllResolved => true,
+                Visible::Only(set) => set.contains(&stack),
+            };
+            if ok {
+                out.insert(stack.as_str().to_string());
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// Analyse des images Docker : travail limité aux utilisations d'images de la portée de l'appelant (`docker-images.operate`). Avec `entree`
+/// (`<dossier de stack>/<service>`), la stack de cette entrée doit être couverte : sinon refus précis. Sans `entree`, une opération sur
+/// toute la portée est admise dès un périmètre ; l'impact enregistré est cette portée.
+async fn admit_images_analysis(
+    st: &Shared,
+    a: &Access,
+    params: &serde_json::Value,
+) -> Result<Option<Vec<String>>, ApiError> {
+    const P: Permission = Permission::DockerImagesOperate;
+    a.require_feature(P, Action::LaunchPipeline)?;
+    if let Some(entry) = params.get("entree").and_then(|v| v.as_str()) {
+        let path = entry.rsplit_once('/').map_or(entry, |(p, _)| p);
+        let catalog = st.queries.catalog().await?;
+        let impact = match deployer_domain::access::Resolver::new(&catalog).stack_node(path) {
+            Ok(Some(stack)) => Impact::of([stack]),
+            Ok(None) => Impact::Unresolved,
+            Err(f) => {
+                tracing::warn!(reference = %f.reference, motif = %f.reason, "droits : entrée d'image non résolue");
+                Impact::Unresolved
+            }
+        };
+        a.require_action(P, &impact, Action::LaunchPipeline)?;
+        return Ok(impact
+            .stacks()
+            .map(|s| s.iter().map(|n| n.as_str().to_string()).collect()));
+    }
+    Ok(Some(visible_stack_names(st, a, P).await?))
 }
 
 /// Alias de `ressources.yaml` dont la stack (résolue par `.coolify.yaml`) est dans la portée de lecture des applications de l'appelant,

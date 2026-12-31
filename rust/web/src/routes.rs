@@ -64,6 +64,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/depot"),
     ("GET", "/api/acces/groupes"),
     ("GET", "/api/acces/apercu"),
+    ("GET", "/api/acces/non-resolus"),
     ("POST", "/api/acces/groupes"),
     ("PATCH", "/api/acces/groupes/{id}"),
     ("DELETE", "/api/acces/groupes/{id}"),

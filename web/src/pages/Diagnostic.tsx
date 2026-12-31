@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { PageHero } from "../components/PageHero";
-import MesDroitsCarte from "../components/MesDroitsCarte";
+import MesDroitsCarte, { NonResolusCarte } from "../components/MesDroitsCarte";
 import type { Me } from "../types";
 
 export default function Diagnostic({ me }: { me: Me }) {
@@ -47,6 +47,7 @@ export default function Diagnostic({ me }: { me: Me }) {
     <div className="space-y-4">
       <PageHero icon={Wrench} titre="Diagnostic" sousTitre="Outils de vérification du deployer." />
       <MesDroitsCarte />
+      {me.menu?.acces && <NonResolusCarte />}
       <section className="card bg-base-100 border border-base-300" data-testid="carte-step-up-test">
         <div className="card-body gap-3">
           <h2 className="card-title text-base"><Lock size={16} /> Test du step-up Keycloak</h2>

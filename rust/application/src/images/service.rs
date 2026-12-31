@@ -961,11 +961,22 @@ impl ImagesService {
     /// Phase « reader » (section 6.2) : résolutions, recherches de versions, identification des références, puis liste dédupliquée des
     /// analyses. `only` limite le travail à une entrée (relance ciblée). Les échecs d'une entrée n'arrêtent pas les autres.
     pub async fn prepare(&self, only: Option<&str>) -> Result<Preparation, AppError> {
+        self.prepare_scoped(only, None).await
+    }
+
+    /// Comme `prepare`, limité aux dossiers de stack `allowed` (droits par périmètre : l'appelant n'actualise et n'analyse que les
+    /// utilisations d'images de sa portée). `None` : aucune restriction.
+    pub async fn prepare_scoped(
+        &self,
+        only: Option<&str>,
+        allowed: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<Preparation, AppError> {
         let declarations: Vec<_> = self
             .repo
             .docker_images()
             .await?
             .into_iter()
+            .filter(|d| allowed.is_none_or(|a| a.contains(&d.stack)))
             .filter(|d| only.is_none_or(|id| format!("{}/{}", d.stack, d.service) == id))
             .collect();
         if let Some(id) = only {

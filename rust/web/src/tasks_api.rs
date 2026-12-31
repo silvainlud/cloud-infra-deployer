@@ -192,6 +192,16 @@ async fn submit(
         }
         req.params["alias_autorises"] = json!(aliases);
     }
+    if perimetres && req.pipeline == deployer_application::images::PIPELINE_ANALYSE {
+        // Portée fixée par le serveur : dossiers de stack couverts par `docker-images.operate`.
+        let paths = crate::access::visible_paths(&st, &a, Permission::DockerImagesOperate)
+            .await?
+            .unwrap_or_default();
+        if !req.params.is_object() {
+            req.params = json!({});
+        }
+        req.params["chemins_autorises"] = json!(paths);
+    }
     let actor = if perimetres {
         // Garde-fou conservé : adoption et suppression Keycloak exigent une connexion récente, quel que soit le modèle de droits.
         crate::keycloak_api::exiger_reauth(&st, &headers, &req.pipeline)?;
@@ -516,6 +526,12 @@ async fn list(
             v
         })
         .collect();
+    let mut items = items;
+    if with_result {
+        for (v, r) in items.iter_mut().zip(page.items.iter()) {
+            crate::read_scope::restrict(&st, &a, &r.pipeline, &mut v["resultat"]).await?;
+        }
+    }
     Ok(Json(
         json!({"total": page.total, "limit": query.limit, "offset": query.offset, "taches": items}),
     ))
@@ -546,7 +562,11 @@ async fn read(
 ) -> Result<Json<Value>, ApiError> {
     a.require_feature(Permission::ExecutionsRead, Action::View)?;
     let run = visible_run(&st, &a, &id).await?;
+    let pipeline = run.pipeline.clone();
     let mut run = json!(run);
+    if let Some(r) = run.pointer_mut("/report/result") {
+        crate::read_scope::restrict(&st, &a, &pipeline, r).await?;
+    }
     if let Some(l) = &st.operations.links {
         l.enrich(&mut run);
     }
@@ -560,7 +580,10 @@ async fn result(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     a.require_feature(Permission::ExecutionsRead, Action::View)?;
-    let run = visible_run(&st, &a, &id).await?;
+    let mut run = visible_run(&st, &a, &id).await?;
+    if let Some(report) = run.report.as_mut() {
+        crate::read_scope::restrict(&st, &a, &run.pipeline, &mut report.result).await?;
+    }
     Ok(result_response(&run, None))
 }
 

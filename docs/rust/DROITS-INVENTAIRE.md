@@ -52,12 +52,14 @@ L'écoute GitHub (`gateway`) n'est pas concernée : elle reste régie par les re
 | `confirmations-pull-request` | global, `confirmations.write` |
 | `liens-coolify-pull-request` | global, `coolify-links.write` |
 | `traefik-synchronisation`, `-restauration`, `-proxy` | global, `admin.traefik` |
-| `sauvegardes-sync`, `sauvegardes-lecture` | périmétré, impact = **toutes** les stacks principales du catalogue (`backups.operate` / `backups.read` sur chacune, ou `tous`) ; un objet non résolu dans le catalogue refuse l'opération (impact non établi) |
+| `sauvegardes-lecture` | **A** : admise dès un périmètre ; le résultat est restreint à la lecture aux jobs dont **toutes** les sources sont dans la portée (orphelins et avertissements : `tous` seulement) |
+| `sauvegardes-sync` | **C** : synchronisation globale indivisible, `backups.operate` sur toutes les stacks ; un objet non résolu refuse l'opération |
 | `deploiement`, `deblocage-ressource` | périmétré : alias `ressource` → équipe Coolify du serveur + uuid → `.coolify.yaml` → stack ; `applications.operate` sur cette stack ; alias inconnu ou liaison absente/en conflit = refus |
 | `crons-synchronisation` | périmétré : alias `plan.ressource` résolu de même ; `crons.operate` |
-| `applications-lecture` | impact = toutes les stacks (`applications.read` sur `tous`) : pas encore de lecture filtrée par stack |
-| `images-docker-analyse`, `images-docker-scan` | toutes les stacks (`docker-images.operate`) |
-| `keycloak-lecture` | toutes les stacks (`keycloak.read`) |
+| `applications-lecture` | **A** : admise dès un périmètre ; le serveur fixe `alias_autorises` (applications dont la stack est dans la portée) et le résultat enregistré ne contient que celles-là |
+| `images-docker-analyse` | **A** (sans `entree`) : admise dès un périmètre avec `docker-images.operate` ; le serveur fixe `chemins_autorises` (dossiers de stack de la portée) et l'analyse ne lit que ces utilisations ; **B** (avec `entree`) : la stack de l'entrée doit être couverte |
+| `images-docker-scan` | **C** : toutes les stacks (tâche enfant de l'analyse, non lancée à la main) |
+| `keycloak-lecture` | **A** : admise dès un périmètre ; le résultat est restreint à la lecture aux clients dont la ressource déclarée est dans la portée du lecteur (problèmes de configuration jamais montrés) |
 | `keycloak-plan`, `-application`, `-injection`, `-lien-*`, `-resync` | `keycloak.operate` sur **toutes** les stacks (ou `tous`), mêmes niveaux que l'ancien rôle opérateur Keycloak ; `keycloak-application` garde le step-up ; impact = toutes les stacks (aucune résolution par client à ce jour) |
 | `keycloak-adoption`, `-suppression`, `-suppression-preparation` | `keycloak.admin` sur toutes les stacks ; connexion récente exigée comme avant |
 | `cluster-lecture` | `clusters.read` sur **toutes** les stacks du cluster visé ; cluster inconnu : refus |
@@ -78,3 +80,30 @@ services agrègent ceux de stacks masquées.
 
 À brancher quand les routes concernées seront migrées : `jobs.yaml` (sources de sauvegarde), `keycloak.yaml` (fichier + injections),
 `config/clusters/*.yaml` (membres), alias `ressources.yaml`. Le résolveur et ses tests couvrent déjà les formes de référence.
+
+
+## Catégories de tâches et matrice d'admission
+
+- **A** : lecture ou collecte dont le résultat peut être restreint à la portée de l'appelant. Admise avec la permission sur **au moins un** périmètre ; l'impact enregistré est la portée de l'appelant ; le résultat stocké est restreint par le serveur (à l'exécution ou à chaque lecture) aux objets résolus de la portée du **lecteur** ; aucun objet non résolu n'est montré.
+- **B** : action ciblée sur une ressource : la permission est exigée sur toutes les stacks de **cette** ressource (alias → stack par `.coolify.yaml`, `entree` d'image…).
+- **C** : opération globale indivisible : permission sur **toutes** les stacks. Liste exhaustive et justifiée : `sauvegardes-sync` (réécrit tous les jobs), `keycloak-plan|application|injection|lien-*|resync|adoption|suppression` (modifient le realm ou le dépôt Keycloak sans résolution par client), `images-docker-scan` (enfant d'analyse), `verification-coherence` et les tâches globales (droit global).
+
+| Famille | Profil losc seul (permission requise seule) | `tous` | Autre domaine seulement | Aucun droit |
+|---|---|---|---|---|
+| applications-lecture (A) | admise, résultat losc | admise, tout résolu | 403 `droit_manquant : applications.read` | 403 |
+| sauvegardes-lecture (A) | admise, jobs losc | admise | 403 `droit_manquant : backups.read` | 403 |
+| keycloak-lecture (A) | admise, clients losc | admise | 403 `droit_manquant : keycloak.read` | 403 |
+| images-docker-analyse (A/B) | admise, utilisations losc | admise | 403 `droit_manquant : docker-images.operate` | 403 |
+| déploiement, déblocage, crons (B) | admise si l'alias est losc, sinon 403 `perimetre_non_couvert` ; alias non résolu : 403 `impact_indetermine` | admise | 403 `droit_manquant` | 403 |
+| sauvegardes-sync, keycloak-plan/adoption, images-docker-scan (C) | 403 `perimetre_non_couvert` | admise | 403 `droit_manquant` | 403 |
+| cluster-lecture / cluster-redemarrage (B) | selon les stacks du cluster, plus gardes propres | admise | 403 | 403 |
+
+Tests : `task_admission_matrix_by_category`, `droits_applications.rs`, `default_groups_as_emitted_by_the_mapper…` (profils par défaut, cohérence menu / routes), `read_scope` (filtres Keycloak et sauvegardes).
+
+## Résolution sur le dépôt cloud-infra réel (vérifiée le 31/12/2026)
+
+Rejouée sur `cloud-infra` (lecture seule, sans le modifier) : 41 dossiers du catalogue, 7 alias de `ressources.yaml`, toutes les sources de `src/data2/backups/jobs.yaml` (bases et fichiers, riftbound et keycloak compris), tous les `ressource:` des `keycloak.yaml`, toutes les utilisations d'images Docker : **tout se résout** vers la stack principale attendue (`riftbound`, `keycloak`, `losc`, `deployer`…).
+
+Défaut trouvé et corrigé : les alias ne se résolvaient jamais, car l'équipe de `ressources.yaml` (`PROJECT`, suffixe des variables d'environnement) était comparée à celle des `.coolify.yaml` (`projet`) ; la résolution se fait désormais par serveur et uuid. Une page Diagnostic réservée à `access.manage` (`GET /api/acces/non-resolus`) liste les dossiers, alias et clients Keycloak non résolus avec leur motif.
+
+Hors de la vérification : les clusters (`config/clusters/*.yaml`) et le diagramme n'ont pas été rejoués sur le dépôt réel dans cette passe ; les sources de sauvegardes inconnues du catalogue sont listées par les journaux (warning), pas encore par le Diagnostic.

@@ -148,7 +148,24 @@ impl Pipeline for ImagesAnalysePipeline {
     }
 
     fn validate(&self, params: &Value) -> Result<Value, Vec<String>> {
-        let value = validate_inputs(&self.spec().inputs, params)?;
+        // `chemins_autorises` : posé par le serveur (droits par périmètre), liste de dossiers de stack ; ne peut que restreindre.
+        let mut rest = params.clone();
+        let allowed = rest
+            .as_object_mut()
+            .and_then(|o| o.remove("chemins_autorises"));
+        let mut value = validate_inputs(&self.spec().inputs, &rest)?;
+        if let Some(list) = allowed {
+            if !list
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+            {
+                return Err(vec!["chemins_autorises : liste de chaînes attendue".into()]);
+            }
+            if value.is_null() {
+                value = json!({});
+            }
+            value["chemins_autorises"] = list;
+        }
         if let Some(entry) = value.get("entree").and_then(Value::as_str) {
             let ok = entry.len() <= 200
                 && entry.matches('/').count() >= 1
@@ -174,7 +191,20 @@ impl Pipeline for ImagesAnalysePipeline {
         // Reader : références, versions, identification des digests.
         let preparation = ctx
             .step_with("Lecture : références, versions et digests", async {
-                let preparation = self.service.prepare(only.as_deref()).await?;
+                let allowed: Option<std::collections::BTreeSet<String>> = ctx
+                    .params()
+                    .get("chemins_autorises")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    });
+                let preparation = self
+                    .service
+                    .prepare_scoped(only.as_deref(), allowed.as_ref())
+                    .await?;
                 let mut elements = Vec::new();
                 for note in &preparation.notes {
                     elements.push(StepElement {

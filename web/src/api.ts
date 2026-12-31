@@ -70,7 +70,8 @@ export async function searchTasks<R = unknown>(q: TaskQuery = {}): Promise<TaskS
 }
 
 /** Pipeline absente (volet non configuré) ou interdite : l'écran affiche « inactif » au lieu d'une erreur. */
-const inactive = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 403);
+/** Volet non monté : seule une pipeline inconnue (404) le dit. Un 403 est un refus de droits, à afficher tel quel (jamais « non configuré »). */
+const inactive = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 /** Une tâche `sauvegardes-sync` vue comme une opération : son résultat si elle est finie, sinon son statut. */
 function syncOpOf(t: TaskItem<SyncOp>): SyncOp {
@@ -82,6 +83,7 @@ function syncOpOf(t: TaskItem<SyncOp>): SyncOp {
 export const api = {
   me: () => request<Me>("/api/me"),
   mesDroits: () => request<MesDroits>("/api/me/droits"),
+  objetsNonResolus: () => request<{ total: number; objets: { type: string; reference: string; motif: string; uuid?: string; serveur?: string; ressource?: string }[] }>("/api/acces/non-resolus"),
   stepUpTestStart: () => request<{ url: string }>("/api/step-up-test", { method: "POST" }),
   stepUpTestResult: (id: string) => request<{ valide: boolean }>("/api/step-up-test/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }),
   stepUpStart: (pipeline: string, params: Record<string, unknown>) => request<StepUpPreparation>("/api/step-up", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) }),

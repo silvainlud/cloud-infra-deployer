@@ -103,3 +103,32 @@ export default function MesDroitsCarte() {
     </section>
   );
 }
+
+/** Diagnostic, réservé à `access.manage` : objets sans stack principale résolue (ce qui bloque des opérations ou rend des objets invisibles). */
+export function NonResolusCarte() {
+  const [d, setD] = useState<Awaited<ReturnType<typeof api.objetsNonResolus>>>();
+  const [erreur, setErreur] = useState<string>();
+  useEffect(() => { api.objetsNonResolus().then(setD).catch((e: Error) => setErreur(e.message)); }, []);
+  return (
+    <section className="card bg-base-100 border border-base-300" data-testid="carte-non-resolus">
+      <div className="card-body gap-3">
+        <h2 className="card-title text-base"><AlertTriangle size={16} /> Objets non rattachés à une stack</h2>
+        <p className="text-sm text-base-content/70">Ces objets ne se résolvent vers aucune stack principale : ils sont invisibles des périmètres et les opérations qui les touchent sont refusées (impact indéterminé). Corrigez les liaisons <code>.coolify.yaml</code>, les ressources de <code>keycloak.yaml</code> ou les dossiers du dépôt.</p>
+        {erreur && <div role="alert" className="alert alert-warning text-sm">{erreur}</div>}
+        {!d && !erreur && <span className="loading loading-spinner loading-sm" />}
+        {d && d.total === 0 && <p className="text-sm text-success flex items-center gap-1"><Check size={14} /> Tout se résout.</p>}
+        {d && d.total > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2" data-testid="non-resolus-liste">
+            {d.objets.map((o, i) => (
+              <div key={i} className="rounded-box border border-warning/40 bg-warning/5 p-3 text-sm">
+                <div className="flex items-center gap-2"><span className="badge badge-sm badge-outline">{o.type}</span><code className="break-all">{o.reference}</code></div>
+                <div className="text-xs mt-1">{o.motif}</div>
+                {(o.uuid || o.serveur || o.ressource) && <div className="text-xs text-base-content/60 mt-0.5">{[o.serveur, o.uuid, o.ressource].filter(Boolean).join(" · ")}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

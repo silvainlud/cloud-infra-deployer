@@ -1186,3 +1186,101 @@ async fn default_groups_as_emitted_by_the_mapper_give_the_expected_menu_and_rout
         }
     }
 }
+
+/// Matrice d'admission des tâches : une lecture/collecte à portée filtrable (catégorie A) est admise dès un seul périmètre et refusée
+/// sans le droit ; seules les opérations globales indivisibles (catégorie C) exigent tous les périmètres. Une tâche admise mais non
+/// montée dans ce banc répond 404 `pipeline_inconnue` (jamais 403) : c'est ainsi qu'on lit « admise ».
+#[tokio::test]
+async fn task_admission_matrix_by_category() {
+    let e = env();
+    // (tâche, permission requise, catégorie A : admise avec un seul périmètre)
+    let tasks = [
+        ("applications-lecture", "applications.read", true),
+        ("keycloak-lecture", "keycloak.read", true),
+        ("sauvegardes-lecture", "backups.read", true),
+        ("images-docker-analyse", "docker-images.operate", true),
+        ("sauvegardes-sync", "backups.operate", false),
+        ("keycloak-plan", "keycloak.operate", false),
+        ("keycloak-adoption", "keycloak.admin", false),
+        ("images-docker-scan", "docker-images.operate", false),
+    ];
+    for (pipeline, perm, one_scope_ok) in tasks {
+        let admitted = |st: StatusCode, v: &serde_json::Value| {
+            st != StatusCode::FORBIDDEN && v["code"] != "non_classee"
+        };
+        // un seul périmètre avec la bonne permission
+        let one = login(
+            &e,
+            serde_json::json!([grp("a", "losc".into(), &[perm])]),
+            30,
+        );
+        let (st, v) = acces_post_task(&e, &one, pipeline).await;
+        assert_eq!(
+            admitted(st, &v),
+            one_scope_ok,
+            "{pipeline} avec losc seul : {st} {v}"
+        );
+        if !one_scope_ok {
+            assert!(
+                [
+                    "perimetre_non_couvert",
+                    "droit_manquant",
+                    "impact_indetermine"
+                ]
+                .contains(&v["code"].as_str().unwrap_or("")),
+                "{pipeline} : refus explicite {v}"
+            );
+        }
+        // tous les périmètres avec la bonne permission : jamais refusée pour droits
+        let all = login(
+            &e,
+            serde_json::json!([grp("a", "tous".into(), &[perm])]),
+            30,
+        );
+        let (st, v) = acces_post_task(&e, &all, pipeline).await;
+        assert!(
+            admitted(st, &v) || v["code"] == "impact_indetermine",
+            "{pipeline} avec tous : {st} {v}"
+        );
+        // lecture seule d'un autre domaine : droit manquant nommé
+        let other = login(
+            &e,
+            serde_json::json!([grp("a", "losc".into(), &["diagram.read"])]),
+            30,
+        );
+        let (st, v) = acces_post_task(&e, &other, pipeline).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{pipeline} sans le droit : {v}");
+        assert_eq!(v["code"], "droit_manquant", "{pipeline} : {v}");
+        assert!(
+            v["message"].as_str().unwrap().contains(perm)
+                || pipeline.starts_with("images-docker-analyse"),
+            "{pipeline} : {v}"
+        );
+        // aucun droit
+        let none = login(&e, serde_json::json!([]), 30);
+        let (st, _) = acces_post_task(&e, &none, pipeline).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{pipeline} sans aucun droit");
+    }
+}
+
+#[tokio::test]
+async fn unresolved_objects_are_for_access_managers_only() {
+    let e = env();
+    let reader = login(
+        &e,
+        serde_json::json!([grp("a", "tous".into(), &["diagram.read"])]),
+        30,
+    );
+    assert_eq!(
+        get(&e, "/api/acces/non-resolus", Some(&reader)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let admin = login(
+        &e,
+        serde_json::json!([grp("g", serde_json::Value::Null, &["access.manage"])]),
+        30,
+    );
+    let (st, v) = get(&e, "/api/acces/non-resolus", Some(&admin)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert!(v["objets"].is_array());
+}

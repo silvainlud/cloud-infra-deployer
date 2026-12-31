@@ -24,6 +24,7 @@ pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/acces/groupes", get(list).post(create))
         .route("/api/acces/apercu", get(preview))
+        .route("/api/acces/non-resolus", get(unresolved))
         .route(
             "/api/acces/groupes/{id}",
             axum::routing::patch(update).delete(remove),
@@ -322,4 +323,54 @@ async fn preview(
     Ok(Json(
         json!({"perimetre": scope.as_str(), "stacks": p.stacks, "non_resolus": p.non_resolus, "suggestions": p.suggestions}),
     ))
+}
+
+/// Objets qui ne se rattachent à aucune stack principale (donc invisibles de tous les périmètres et refusés pour les opérations qui les
+/// touchent) : dossiers du catalogue, alias de `ressources.yaml`, clients Keycloak. Réservé à `access.manage` ; sert au Diagnostic pour
+/// que l'administrateur voie ce qui bloque sans lire les journaux. Jamais de secret.
+async fn unresolved(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiError> {
+    if a.model() != crate::auth::AccessModel::Perimetres {
+        return Err(err(
+            StatusCode::NOT_FOUND,
+            "gestion_acces_inactive",
+            "gestion des accès indisponible dans ce modèle de droits",
+        ));
+    }
+    a.require_global(Permission::AccessManage, Action::View)?;
+    let catalog = st.queries.catalog().await?;
+    let resolver = deployer_domain::access::Resolver::new(&catalog);
+    let mut items: Vec<Value> = vec![];
+    for path in catalog.nodes.keys() {
+        if let Err(f) = resolver.stack_node(path) {
+            items.push(json!({"type": "dossier", "reference": f.reference, "motif": f.reason}));
+        }
+    }
+    if let Some(service) = st.operations.deployments.as_ref() {
+        for (alias, res) in &service.config().resources {
+            if let Err(f) = resolver.coolify(&res.server, &res.uuid) {
+                items.push(json!({"type": "alias", "reference": alias, "uuid": res.uuid, "serveur": res.server, "motif": f.reason}));
+            }
+        }
+    }
+    if let Some(kc) = st.operations.keycloak.as_ref() {
+        if let Some(inv) = kc.service.dernier() {
+            for realm in &inv.realms {
+                for c in &realm.clients {
+                    match c.ressource.as_deref() {
+                        Some(r) => {
+                            if let Err(f) = resolver.reference(r) {
+                                items.push(json!({"type": "client_keycloak", "reference": c.client.client_id, "ressource": r, "motif": f.reason}));
+                            }
+                        }
+                        None => {
+                            if matches!(c.classe, deployer_domain::keycloak::Classe::Gere(_)) {
+                                items.push(json!({"type": "client_keycloak", "reference": c.client.client_id, "motif": "client géré sans ressource déclarée dans keycloak.yaml"}));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(Json(json!({"total": items.len(), "objets": items})))
 }

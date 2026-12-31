@@ -858,6 +858,111 @@
           "operationId": "supprimerGroupeAcces"
         }
       },
+    "/api/acces/non-resolus": {
+        "get": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Objets non rattachés à une stack",
+          "description": "Dossiers du catalogue, alias de ressources.yaml et clients Keycloak sans stack principale résolue, avec le motif. Réservé à access.manage (modèle périmétré). Jamais de secret.",
+          "parameters": [
+            {
+              "name": "perimetre",
+              "in": "query",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Aperçu"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible"
+            },
+            "422": {
+              "description": "Périmètre invalide"
+            }
+          },
+          "operationId": "listerObjetsNonResolus"
+        }
+      },
+      "/api/acces/groupes/{id}": {
+        "patch": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Modifier un groupe",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Champs facultatifs : `nom` (type de droits), `perimetre` (recompose le nom `Deployer | <périmètre> - <type>`), `permissions`. Refusé si l'acteur est membre du groupe (les membres s'affectent dans Keycloak).",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "operationId": "modifierGroupeAcces"
+        },
+        "delete": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Supprimer un groupe",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Refusé si l'acteur en est membre.",
+          "responses": {
+            "200": {
+              "description": "Fait"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible ou groupe introuvable"
+            },
+            "502": {
+              "description": "Keycloak n'a pas pu appliquer la demande"
+            },
+            "503": {
+              "description": "Catalogue non synchronisé ou compte de service non configuré"
+            }
+          },
+          "operationId": "supprimerGroupeAcces"
+        }
+      },
     "/api/tasks": {
       "post": {
         "tags": [
