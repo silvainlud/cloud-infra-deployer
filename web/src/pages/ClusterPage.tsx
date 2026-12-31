@@ -132,7 +132,7 @@ function Groupes({ d }: { d: DetailCluster }) {
 function indisponible(d: DetailCluster): string | null {
   if (d.mode_ecriture === "off") return "Les clusters sont désactivés sur ce service.";
   if (d.mode_ecriture === "lecture") return "Mode lecture : l'état et l'aperçu fonctionnent, le redémarrage est désactivé (DEPLOYER_CLUSTER_MODE=ecriture).";
-  if (!d.peut_lancer) return "Réservé aux administrateurs de ce cluster.";
+  if (!d.peut_lancer) return d.raison_refus ?? "Réservé aux administrateurs de ce cluster.";
   if (d.en_operation) return "Une opération est déjà en cours sur ce cluster.";
   return null;
 }

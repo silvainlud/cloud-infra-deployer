@@ -250,7 +250,7 @@ async fn submit(
         } else {
             authorize_task(&st, &s, &headers, &req).await?;
         }
-        authorize_snapshot(&st, &s, &req.pipeline, &snapshot)?;
+        authorize_snapshot(&st, &a, &s, &req.pipeline, &snapshot).await?;
         let expected = StepUpAction {
             pipeline: req.pipeline.clone(),
             params,
@@ -309,8 +309,9 @@ async fn submit(
     )
 }
 
-pub(crate) fn authorize_snapshot(
+pub(crate) async fn authorize_snapshot(
     st: &Shared,
+    a: &crate::access::Access,
     session: &Session,
     pipeline: &str,
     snapshot: &Value,
@@ -330,7 +331,15 @@ pub(crate) fn authorize_snapshot(
             "clusters_inactif",
             "Les clusters ne sont pas configurés.".into(),
         ))?;
-        if !cw.peut_lancer(st, session, snapshot.definition()) {
+        if a.model() == crate::auth::AccessModel::Perimetres {
+            // Modèle périmétré : `clusters.operate` sur toutes les stacks de la définition préparée (pas de groupes de la définition).
+            let impact = crate::cluster_api::impact_du_cluster(st, snapshot.definition()).await?;
+            a.require_action(
+                deployer_domain::access::Permission::ClustersOperate,
+                &impact,
+                deployer_domain::Action::LaunchPipeline,
+            )?;
+        } else if !cw.peut_lancer(st, session, snapshot.definition()) {
             return Err(ApiError(
                 StatusCode::FORBIDDEN,
                 "role_cluster_insuffisant",

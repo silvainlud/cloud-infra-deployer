@@ -533,7 +533,7 @@ async fn start_step_up(
     authorize_intention(&st, &a, &headers, &req).await?;
     let snapshot = crate::tasks_api::snapshot_action(&st, &req.pipeline, &req.params).await?;
     authorize_intention(&st, &a, &headers, &req).await?;
-    crate::tasks_api::authorize_snapshot(&st, &s, &req.pipeline, &snapshot)?;
+    crate::tasks_api::authorize_snapshot(&st, &a, &s, &req.pipeline, &snapshot).await?;
     let (url, pending) = client.begin_step_up(&config.acr).await.map_err(|e| {
         tracing::warn!(error = %e, "préparation step-up impossible");
         ApiError(

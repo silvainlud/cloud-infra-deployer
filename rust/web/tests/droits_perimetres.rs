@@ -1332,3 +1332,33 @@ fn grp_all(key: &str) -> serde_json::Value {
     let roles: Vec<&str> = g.permissions.iter().map(|p| p.as_str()).collect();
     serde_json::json!({"id": key, "groupe": key, "perimetre": "tous", "universel": true, "roles": roles})
 }
+
+/// L'administrateur « tout le catalogue » (groupe universel tel que le mapper l'émet) n'est refusé pour droits sur aucune tâche : une tâche
+/// non montée dans ce banc répond 404, jamais 403.
+#[tokio::test]
+async fn administrator_is_never_refused_for_rights_on_any_task() {
+    let e = env();
+    let sid = login(&e, serde_json::json!([grp_all("administrator")]), 30);
+    for pipeline in [
+        "applications-lecture",
+        "sauvegardes-lecture",
+        "sauvegardes-sync",
+        "keycloak-lecture",
+        "keycloak-plan",
+        "keycloak-application",
+        "keycloak-adoption",
+        "images-docker-analyse",
+        "images-docker-scan",
+        "cluster-lecture",
+        "cluster-redemarrage",
+        "verification-coherence",
+        "traefik-synchronisation",
+    ] {
+        let (st, v) = acces_post_task(&e, &sid, pipeline).await;
+        assert_ne!(
+            st,
+            StatusCode::FORBIDDEN,
+            "{pipeline} refusé pour droits à l'administrateur : {v}"
+        );
+    }
+}

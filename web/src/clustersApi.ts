@@ -22,7 +22,7 @@ export interface VueCluster {
 }
 export interface ResumeCluster {
   cluster: string; titre: string; membres: { id: string; titre: string }[]; dependance_du_deployer: boolean;
-  mode_ecriture: ModeEcritureCluster; peut_lancer: boolean; en_operation: EnOperationCluster | null; etat: VueCluster | null; lecture_en_echec: boolean;
+  mode_ecriture: ModeEcritureCluster; peut_lancer: boolean; raison_refus?: string | null; en_operation: EnOperationCluster | null; etat: VueCluster | null; lecture_en_echec: boolean;
 }
 export interface ListeClusters { mode: ModeEcritureCluster; problemes: string[]; clusters: ResumeCluster[] }
 export interface OperationCluster { id: string; statut: string; apercu: boolean; debut: string; fin: string | null; acteur: string; resume: string | null; reprenable: boolean }
@@ -38,7 +38,7 @@ export interface SurveillanceCluster {
   alerte: boolean; arret: string | null; historique: VerificationSurveillance[];
 }
 export interface DetailCluster {
-  definition: DefinitionCluster; etat: VueCluster | null; mode_ecriture: ModeEcritureCluster; peut_lancer: boolean;
+  definition: DefinitionCluster; etat: VueCluster | null; mode_ecriture: ModeEcritureCluster; peut_lancer: boolean; raison_refus?: string | null;
   en_operation: EnOperationCluster | null; lecture_en_echec: boolean; surveillance: SurveillanceCluster | null; derniers: OperationCluster[]; liens_coolify: Record<string, string>; ressources: Record<string, RessourceLiee>;
 }
 

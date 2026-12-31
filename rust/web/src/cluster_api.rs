@@ -242,7 +242,7 @@ pub(crate) async fn admettre(
             "le rôle lecteur est requis".into(),
         ));
     }
-    admettre_gardes(st, s, headers, pipeline, params, exigence).await
+    admettre_gardes(st, s, headers, pipeline, params, exigence, false).await
 }
 
 /// Modèle périmétré : la permission `clusters.operate` (ou `clusters.read` pour la lecture) est exigée sur **toutes** les stacks des
@@ -278,7 +278,8 @@ pub(crate) async fn admettre_perimetres(
     };
     let impact = impact_du_cluster(st, &def).await?;
     a.require_action(permission, &impact, Action::LaunchPipeline)?;
-    admettre_gardes(st, &a.session, headers, pipeline, params, exigence).await?;
+    // Les droits viennent des permissions (vérifiées ci-dessus sur l'impact) : plus de groupes de la définition en modèle périmétré.
+    admettre_gardes(st, &a.session, headers, pipeline, params, exigence, true).await?;
     Ok(impact
         .stacks()
         .map(|s| s.iter().map(|n| n.as_str().to_string()).collect()))
@@ -291,13 +292,14 @@ async fn admettre_gardes(
     pipeline: &str,
     params: &Value,
     exigence: Exigence,
+    perimetres: bool,
 ) -> Result<(), ApiError> {
     let cw = actif(st)?;
     if exigence == Exigence::Lecteur {
         return Ok(());
     }
     let refus = |c: &'static str, m: String| ApiError(StatusCode::FORBIDDEN, c, m);
-    if !cw.est_administrateur(st, s) {
+    if !perimetres && !cw.est_administrateur(st, s) {
         return Err(refus(
             "role_cluster_insuffisant",
             "le rôle administrateur du cluster est requis".into(),
@@ -311,7 +313,7 @@ async fn admettre_gardes(
     let Some(def) = cw.service.definition(nom) else {
         return Ok(());
     };
-    if !cw.peut_lancer(st, s, &def) {
+    if !perimetres && !cw.peut_lancer(st, s, &def) {
         return Err(refus(
             "role_cluster_insuffisant",
             "le rôle administrateur de ce cluster est requis (groupe de la définition, reconnu par le deployer)".into(),
@@ -393,7 +395,7 @@ fn resume_definition(c: &Cluster) -> Value {
 
 /// Stacks principales touchées par un cluster : toutes les ressources de tous ses membres (groupes optionnels compris : on ne
 /// déduit rien de ce qu'une opération inclura). Une ressource non résolue rend l'impact non résolu, donc invisible.
-async fn impact_du_cluster(st: &Shared, def: &Cluster) -> Result<Impact, ApiError> {
+pub(crate) async fn impact_du_cluster(st: &Shared, def: &Cluster) -> Result<Impact, ApiError> {
     let catalog = st.queries.catalog().await?;
     let refs: Vec<&str> = def
         .membres
@@ -407,9 +409,32 @@ async fn impact_du_cluster(st: &Shared, def: &Cluster) -> Result<Impact, ApiErro
     Ok(impact)
 }
 
+/// Éligibilité au lancement (bouton actif) : mêmes vérifications que l'admission. Modèle périmétré : `clusters.operate` sur toutes les
+/// stacks des membres (résolues), raison précise sinon ; modèle historique : groupes de la définition. Le mode d'écriture est affiché à part.
+async fn eligibilite(
+    st: &Shared,
+    a: &Access,
+    c: &Cluster,
+) -> Result<(bool, Option<String>), ApiError> {
+    if a.model() != crate::auth::AccessModel::Perimetres {
+        let cw = actif(st)?;
+        let ok = cw.peut_lancer(st, &a.session, c);
+        return Ok((
+            ok,
+            (!ok).then(|| "Réservé aux administrateurs de ce cluster.".to_string()),
+        ));
+    }
+    let impact = impact_du_cluster(st, c).await?;
+    Ok(
+        match a.require_action(Permission::ClustersOperate, &impact, Action::LaunchPipeline) {
+            Ok(()) => (true, None),
+            Err(e) => (false, Some(e.2)),
+        },
+    )
+}
+
 async fn liste_clusters(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiError> {
     a.require_feature(Permission::ClustersRead, Action::View)?;
-    let s = a.session.clone();
     let cw = actif(&st)?;
     let lus = cw.service.rafraichir().await;
     let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
@@ -422,6 +447,10 @@ async fn liste_clusters(State(st): State<Shared>, a: Access) -> Result<Json<Valu
         }
         visibles.push(c);
     }
+    let mut eligibles = BTreeMap::new();
+    for c in &visibles {
+        eligibles.insert(c.cluster.clone(), eligibilite(&st, &a, c).await?);
+    }
     let clusters: Vec<Value> = visibles
         .into_iter()
         .map(|c| {
@@ -431,7 +460,7 @@ async fn liste_clusters(State(st): State<Shared>, a: Access) -> Result<Json<Valu
                 "membres": c.membres.iter().map(|(k, m)| json!({"id": k, "titre": m.titre})).collect::<Vec<_>>(),
                 "dependance_du_deployer": c.dependance_du_deployer,
                 "mode_ecriture": cw.service.config().mode_de(&c.cluster),
-                "peut_lancer": !perimetres && cw.peut_lancer(&st, &s, c),
+                "peut_lancer": eligibles[&c.cluster].0, "raison_refus": eligibles[&c.cluster].1,
                 "en_operation": cw.service.en_operation(&c.cluster),
                 "lecture_en_echec": cw.service.lecture_en_echec(&c.cluster),
                 "etat": d,
@@ -451,7 +480,6 @@ async fn un_cluster(
     CheminUrl(nom): CheminUrl<String>,
 ) -> Result<Json<Value>, ApiError> {
     a.require_feature(Permission::ClustersRead, Action::View)?;
-    let s = a.session.clone();
     let cw = actif(&st)?;
     let lus = cw.service.rafraichir().await;
     let perimetres = a.model() == crate::auth::AccessModel::Perimetres;
@@ -559,11 +587,12 @@ async fn un_cluster(
             );
         }
     }
+    let eligible = eligibilite(&st, &a, def).await?;
     Ok(Json(json!({
         "definition": resume_definition(def),
         "etat": cw.service.dernier(&nom),
         "mode_ecriture": cw.service.config().mode_de(&nom),
-        "peut_lancer": !perimetres && cw.peut_lancer(&st, &s, def),
+        "peut_lancer": eligible.0, "raison_refus": eligible.1,
         "en_operation": cw.service.en_operation(&nom),
         "lecture_en_echec": cw.service.lecture_en_echec(&nom),
         "surveillance": cw.service.surveillance(&nom),

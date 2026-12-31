@@ -218,7 +218,7 @@ export default function ClusterRedemarrage() {
   if (detail.error && !d) return <ErreurChargement erreur={detail.error} reload={detail.reload} />;
   if (!d) return <div className="grid place-items-center py-10"><span className="loading loading-spinner loading-lg" /></div>;
   const retour = `/clusters/${encodeURIComponent(nom)}`;
-  const bloque = d.mode_ecriture !== "ecriture" ? "Le redémarrage est désactivé : l'aperçu reste possible en lecture seule." : !d.peut_lancer ? "Réservé aux administrateurs de ce cluster." : d.en_operation ? "Une opération est déjà en cours sur ce cluster." : null;
+  const bloque = d.mode_ecriture !== "ecriture" ? "Le redémarrage est désactivé : l'aperçu reste possible en lecture seule." : !d.peut_lancer ? (d.raison_refus ?? "Réservé aux administrateurs de ce cluster.") : d.en_operation ? "Une opération est déjà en cours sur ce cluster." : null;
   const reauth = refus instanceof ApiError && refus.code === "validation_supplementaire_requise";
   const motAttendu = MOT_CONFIRMATION;
   const actionPresentee = actionValidee ?? (phaseValidation === "preparee" ? intention?.preparation : undefined);
