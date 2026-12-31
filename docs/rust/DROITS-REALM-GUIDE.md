@@ -234,6 +234,73 @@ Ce que le deployer exige de Keycloak (code : `rust/adapters/src/oidc.rs`, `rust/
 adaptation (comparer l'instantané des droits plutôt que les groupes) et revue : tant que ce n'est pas fait, on ne peut ni appliquer un plan Keycloak ni redémarrer un cluster
 avec le nouveau modèle ; le flux ci-dessus n'est donc à valider qu'en préparation.
 
+### Schéma du flux complet (d'après `routes.rs`, `oidc.rs`, `auth.rs` ; non exécuté sur un vrai Keycloak)
+
+```text
+A. CONNEXION INITIALE (niveau 1) ----------------------------------------------------------------------------
+Navigateur            Deployer (web)                          Keycloak (realm dédié, flux Browser du client)
+    | GET /auth/login      |                                          |
+    |--------------------->| état, nonce, PKCE S256 (verifier gardé)  |
+    |<-- 302 autorisation -|  scope "openid profile email"            |
+    |------------------------------------------ GET auth -------------->  flux : LoA 1 (cookie / IdP / ...) [+ Restrict]
+    |<----------------------------------- 302 /auth/callback?code&state -
+    |--------------------->| POST token (code + code_verifier) ------>|
+    |                      |<-- id_token (+ refresh_token) -----------|
+    |                      | vérifie : signature JWKS, iss, aud=client, exp, nonce
+    |                      | lit le claim `deployer_acces` (mapper)  → AccessGrants valables jusqu'à `exp`
+    |<-- cookie de session-|  (session en mémoire ; aucun droit hors du jeton)
+
+B. RENOUVELLEMENT DES DROITS (sans action de l'utilisateur) --------------------------------------------------
+    requête API ──> droits expirés (`exp` passé) ? ── non ─> continue
+                                  └ oui ─> POST token (refresh_token) ─> Keycloak
+                                           ├ nouveau id_token : mêmes vérifications, nouveau claim ─> droits remplacés
+                                           ├ refus (session SSO finie, droits retirés) ─> 401, session terminée
+                                           └ Keycloak injoignable ─> 503 `keycloak_indisponible` (jamais de droits prolongés)
+
+C. STEP-UP : application d'un plan Keycloak / redémarrage réel de cluster (niveau 2) -------------------------
+Navigateur            Deployer (web)                          Keycloak
+    | POST /api/step-up    |  (pipeline + params, en-tête anti-CSRF)  |
+    |--------------------->| 1. contrôle droits + instantané (plan, membres) de l'action
+    |                      | 2. POST PAR (client_id, redirect, PKCE, nouvel état/nonce,
+    |                      |    claims={"id_token":{"acr":{"essential":true,"values":["2"]}}}) ->|
+    |                      |<-- request_uri, expires_in --------------|   (HTTPS obligatoire ; le navigateur ne peut pas
+    |                      | 3. intention gardée en mémoire :          |    modifier le niveau demandé)
+    |                      |    (session, action, instantané, TTL = DEPLOYER_STEP_UP_TTL_SECONDS, défaut 300 s,
+    |                      |     usage unique)
+    |<-- {id, url} --------|
+    |------------------------------------------ GET auth?request_uri ->  flux Browser dédié
+    |                                                                    ├ Niveau 1 : LoA 1 déjà prouvé (SSO) ─ ok
+    |                                                                    ├ Restrict … (si repris)
+    |                                                                    └ Niveau 2 : LoA 2, Max Age 0
+    |                                                                         └ Choix du 2ᵉ facteur : OTP | WebAuthn
+    |                                                                            (toujours redemandé malgré le SSO)
+    |<----------------------------------- 302 /auth/callback?code&state -
+    |--------------------->| POST token (code + verifier de l'intention) ->|
+    |                      |<-- id_token --------------------------------|
+    |                      | vérifie : signature, iss, aud, exp, nonce, **acr == "2" exactement**,
+    |                      |           même sujet que la session (sinon refus), intention connue et non expirée
+    |<-- 302 /step-up?intention=<id> (ou ?erreur=refuse) -
+    | POST /api/tasks {pipeline, params, step_up:<id>} + confirmation saisie (mot, empreinte)
+    |--------------------->| 4. consomme l'intention (usage unique), compare action + instantané recalculé
+    |                      |    (changement → 409 action_modifiee), droits courants, ré-authentification récente
+    |<-- 202 tâche --------|
+
+D. CAS D'ÉCHEC (tous = aucune action, aucune autorisation accordée) ------------------------------------------
+    PAR indisponible / non HTTPS / réponse invalide ..... 502 `step_up_indisponible`, pas d'intention créée
+    Facteur absent, annulé, échec, flux mal configuré ... retour sans code ou `acr` ≠ attendu -> `?erreur=refuse`, intention rejetée
+    Autre utilisateur au retour ......................... refus (sujet ≠ sujet de la session)
+    Intention expirée, déjà utilisée, inconnue .......... 403 `step_up_invalide`
+    Paramètres ou instantané modifiés ................... 409 `action_modifiee`, recommencer
+    Keycloak injoignable pendant l'échange .............. refus, journal (sans jeton) ; l'API refuse sans intention valide
+    Redémarrage du deployer ............................. sessions et intentions en mémoire perdues (une seule instance)
+
+Ré-authentification simple (actions Keycloak non critiques, `DEPLOYER_KEYCLOAK_REAUTH_MINUTES`) : même schéma que A avec
+`prompt=login` et `max_age=0` (connexion forcée, pas de second facteur) ; le deployer relit alors l'âge de la connexion.
+```
+
+Lecture : A fixe les droits (claim `deployer_acces`) ; B les rafraîchit sans interaction ; C ne **change pas** les droits (il prouve seulement un second
+facteur frais pour une action précise) ; D rappelle que tout échec refuse l'action. ⚠ En modèle `perimetres`, C est aujourd'hui refusé côté code (voir la limite ci-dessus).
+
 ## 11. Checklist de validation avant la bascule
 
 - [ ] Realm `<realm>` créé, hors `master` ; durée des jetons décidée et appliquée.

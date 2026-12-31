@@ -26,7 +26,7 @@ historique) : déployer cette version ne change rien tant que la variable n'est 
 
 ## Flux de step-up et de ré-authentification
 
-À reproduire dans le realm dédié par configuration standard (aucun authenticator personnalisé) : voir `DROITS-REALM-GUIDE.md` §10 bis et `GUIDE-KEYCLOAK-STEP-UP.md`. Prérequis de bascule : les routes `/api/step-up*` et les tâches critiques doivent être rouvertes côté code (elles sont refusées en modèle `perimetres`), sinon plus aucun plan Keycloak ni redémarrage réel de cluster n'est possible après la bascule.
+À reproduire dans le realm dédié par configuration standard (aucun authenticator personnalisé) : voir `DROITS-REALM-GUIDE.md` §10 bis (avec le schéma complet du flux) et `GUIDE-KEYCLOAK-STEP-UP.md`. Prérequis de bascule : les routes `/api/step-up*` et les tâches critiques doivent être rouvertes côté code (elles sont refusées en modèle `perimetres`), sinon plus aucun plan Keycloak ni redémarrage réel de cluster n'est possible après la bascule.
 
 ## Séquence
 
