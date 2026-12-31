@@ -3,7 +3,6 @@ import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
 import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Search, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import DrawerRoute from "./traefik/DrawerRoute";
-import CarteStack from "../components/CarteStack";
 import { accentRoute, type Accent, type Route_ } from "./traefik/route";
 import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
 import { ApiError } from "../api";
@@ -180,18 +179,34 @@ function Routes({ d }: { d: Depot }) {
         </select>
       </div>
       {groupes.length ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-start">
-          {groupes.map(([stack, g]) => (
-            <CarteStack key={stack} id={stack} testId="carte-stack" diagramme={stack}
-              icone={<StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={g.serveur} size={26} />}
-              titre={stack.split("/").slice(1).join("/") || stack} sousTitre={`serveur ${g.serveur} · ${g.routes.length} route${g.routes.length > 1 ? "s" : ""}`}
-              alerte={pire(g.routes) === "ui-examiner"}
-              corps={<div className="space-y-3">{g.sections.map(([sub, rs]) => (
-                <div key={sub} data-testid="sous-stack" className="space-y-2">
-                  {sub !== stack && <div className="text-sm font-medium" data-testid="intertitre-sous-stack">{sub.slice(stack.length + 1)}</div>}
-                  <div className="space-y-3 divide-y divide-base-300/70">{fusionner(rs).map((f) => <div key={f.cle} className="pt-3 first:pt-0"><BlocRoutes f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}</div>
-                </div>))}</div>} />
-          ))}
+        <div className="space-y-4">
+          {groupes.map(([stack, g]) => {
+            const [server, ...rest] = stack.split("/");
+            const aExaminer = pire(g.routes) === "ui-examiner";
+            return (
+              <section key={stack} className="rounded-box border border-base-300 bg-base-100" data-testid="carte-stack">
+                <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
+                  <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300" aria-hidden><StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={server} size={20} /></span>
+                  <div>
+                    <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>
+                    {rest.length > 0 && <div className="text-xs text-base-content/60">serveur {server}</div>}
+                  </div>
+                  <span className="badge badge-ghost badge-sm">{g.routes.length} route{g.routes.length > 1 ? "s" : ""}</span>
+                  {aExaminer && <span className="badge badge-warning badge-sm">à examiner</span>}
+                </header>
+                {g.sections.map(([sub, rs]) => (
+                  <div key={sub} data-testid="sous-stack">
+                    {sub !== stack && (
+                      <div className="flex items-center gap-2 px-4 py-1.5 bg-base-200/30 border-b border-base-300 text-sm font-medium" data-testid="intertitre-sous-stack"><span>{sub.slice(stack.length + 1)}</span></div>
+                    )}
+                    <div className="divide-y divide-base-300">
+                      {fusionner(rs).map((f) => <div key={f.cle} className="px-4 py-3"><BlocRoutes f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}
+                    </div>
+                  </div>
+                ))}
+              </section>
+            );
+          })}
         </div>
       ) : (
         <EtatVide icon={RouteOff} titre={toutes.length ? "Aucune route ne correspond aux filtres" : "Aucune route trouvée"}>
