@@ -2,6 +2,7 @@
 import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
 import { ArrowRight, ChevronRight, Copy, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Search, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
+import CarteStack from "../components/CarteStack";
 import DrawerRoute from "./traefik/DrawerRoute";
 import { accentRoute, type Accent, type Route_ } from "./traefik/route";
 import { Handle, MarkerType, type Node, type NodeProps, Position } from "@xyflow/react";
@@ -110,8 +111,8 @@ function BlocRoutes({ f, stack, serveur, ouvrir, q }: { f: Fusion; stack: string
   const ports = [...new Set(f.routes.flatMap((r) => (r.port ? [r.port] : [])))];
   const decoupe = (u: string) => { try { const x = new URL(u); return [x.host, x.pathname === "/" ? "" : x.pathname] as const; } catch { return [u, ""] as const; } };
   return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2" data-testid="carte-route">
-      <div className="min-w-0 flex-1 basis-72 space-y-1.5">
+    <div className="flex items-start gap-2" data-testid="carte-route">
+      <div className="min-w-0 flex-1 space-y-1.5">
         <ul className="space-y-0.5">
           {visibles.map((r, i) => {
             const [hote, chemin] = r.domaine ? decoupe(r.domaine) : ["", ""];
@@ -132,14 +133,14 @@ function BlocRoutes({ f, stack, serveur, ouvrir, q }: { f: Fusion; stack: string
             {deplie ? "Réduire la liste" : `+ ${caches} autre${caches > 1 ? "s" : ""} domaine${caches > 1 ? "s" : ""}`}
           </button>
         )}
-        {(services.length > 0 || ports.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/60">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/60">
+          <Acces r={premiere} />
+          {(services.length > 0 || ports.length > 0) && <>
             {services.map((sv) => <span key={sv} className="inline-flex items-center gap-1"><StackIcon stack={stack} service={sv} server={serveur} size={12} /><span className="font-mono">{sv}</span></span>)}
             {ports.length > 0 && <span>· port{ports.length > 1 ? "s" : ""} <span className="font-mono">{ports.join(", ")}</span></span>}
-          </div>
-        )}
+          </>}
+        </div>
       </div>
-      <div className="w-64 shrink-0"><Acces r={premiere} /></div>
       <button type="button" className="btn btn-ghost btn-sm btn-square shrink-0" onClick={() => ouvrir(premiere)} aria-haspopup="dialog" title="Voir le détail de l'accès" aria-label={`Détails de la route ${premiere.domaine ?? premiere.stack}`}><ChevronRight size={16} /></button>
     </div>
   );
@@ -207,33 +208,24 @@ function Routes({ d }: { d: Depot }) {
         </select>
       </div>
       {groupes.length ? (
-        <div className="space-y-4">
+        <div className="columns-1 lg:columns-2 2xl:columns-3 gap-4" data-testid="grille-stacks">
           {groupes.map(([stack, g]) => {
             const [server, ...rest] = stack.split("/");
             const aExaminer = pire(g.routes) === "ui-examiner";
             return (
-              <details key={stack} open className="group rounded-box border border-base-300 bg-base-100" data-testid="carte-stack">
-                <summary className="rounded-t-box flex cursor-pointer list-none flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 group-open:border-b border-base-300 [&::-webkit-details-marker]:hidden">
-                  <ChevronRight size={16} className="shrink-0 text-base-content/50 transition-transform group-open:rotate-90" aria-hidden />
-                  <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300" aria-hidden><StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={server} size={20} /></span>
-                  <div>
-                    <h2 className="font-semibold leading-tight">{rest.length ? rest.join("/") : stack}</h2>
-                    {rest.length > 0 && <div className="text-xs text-base-content/60">serveur {server}</div>}
-                  </div>
-                  <span className="badge badge-ghost badge-sm">{g.routes.length} route{g.routes.length > 1 ? "s" : ""}</span>
-                  {aExaminer && <span className="badge badge-warning badge-sm">à examiner</span>}
-                </summary>
-                {g.sections.map(([sub, rs]) => (
-                  <div key={sub} data-testid="sous-stack">
-                    {sub !== stack && (
-                      <div className="flex items-center gap-2 px-4 py-1.5 bg-base-200/30 border-b border-base-300 text-sm font-medium" data-testid="intertitre-sous-stack"><span>{sub.slice(stack.length + 1)}</span></div>
-                    )}
-                    <div className="divide-y divide-base-300">
-                      {fusionner(rs).map((f) => <div key={f.cle} className="px-4 py-3"><BlocRoutes q={query.trim().toLocaleLowerCase()} f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}
-                    </div>
-                  </div>
-                ))}
-              </details>
+              <div key={stack} className="mb-4 break-inside-avoid">
+                <CarteStack id={stack} testId="carte-stack" diagramme={stack}
+                  icone={<StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={server} size={26} />}
+                  titre={rest.length ? rest.join("/") : stack} sousTitre={`serveur ${server} · ${g.routes.length} route${g.routes.length > 1 ? "s" : ""}`}
+                  alerte={aExaminer}
+                  corps={<div className="space-y-3">{g.sections.map(([sub, rs]) => (
+                    <div key={sub} data-testid="sous-stack" className="space-y-2">
+                      {sub !== stack && <div className="text-sm font-medium border-b border-base-300/70 pb-1" data-testid="intertitre-sous-stack">{sub.slice(stack.length + 1)}</div>}
+                      <div className="divide-y divide-base-300/70">
+                        {fusionner(rs).map((f) => <div key={f.cle} className="py-2.5 first:pt-0 last:pb-0"><BlocRoutes q={query.trim().toLocaleLowerCase()} f={f} stack={sub} serveur={g.serveur} ouvrir={(r) => setOuverte({ r, serveur: g.serveur })} /></div>)}
+                      </div>
+                    </div>))}</div>} />
+              </div>
             );
           })}
         </div>
