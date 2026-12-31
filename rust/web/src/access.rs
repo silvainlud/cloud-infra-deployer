@@ -134,6 +134,14 @@ impl Access {
         }
     }
 
+    /// Permission détenue sur **toutes** les stacks (`tous`) : pour les informations transversales (journaux, dérive globale).
+    pub(crate) fn allows_all(&self, p: Permission) -> bool {
+        match self.model {
+            AccessModel::Historique => true,
+            AccessModel::Perimetres => matches!(self.grants.visible(p, self.now), Visible::AllResolved),
+        }
+    }
+
     pub(crate) fn has_global(&self, p: Permission) -> bool {
         self.grants.check_global(p, self.now).is_allowed()
     }
