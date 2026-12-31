@@ -99,6 +99,26 @@ pub struct OperationViews {
     pub access_admin: Option<Arc<deployer_application::access_admin::AccessAdmin>>,
 }
 
+impl OperationViews {
+    /// Remplace les vues par celles du proxy de déploiement en conservant tout ce qui est construit localement au démarrage
+    /// (sauvegardes, lecteur, liens, dépôt, gestion des accès) : sans cela, `access_admin` était perdu dès que le proxy était monté.
+    pub fn adopt_gateway_views(&mut self, views: OperationViews) {
+        let (backups, reader, links, repo_root, access_admin) = (
+            self.backups.take(),
+            self.reader.take(),
+            self.links.take(),
+            self.repo_root.take(),
+            self.access_admin.take(),
+        );
+        *self = views;
+        self.backups = backups;
+        self.reader = reader;
+        self.links = links;
+        self.repo_root = repo_root;
+        self.access_admin = access_admin;
+    }
+}
+
 pub struct AppState {
     pub runs: Arc<RunService>,
     pub queries: QueryService,
@@ -909,6 +929,49 @@ fn shared_traefik_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_views_never_drop_the_access_admin_built_at_startup() {
+        let admin = deployer_application::access_admin::AccessAdmin::new(
+            Arc::new(NoGroups),
+            Arc::new(deployer_application::access_admin::TracingAudit),
+        );
+        let mut local = OperationViews {
+            access_admin: Some(Arc::new(admin)),
+            repo_root: Some("/x".into()),
+            ..Default::default()
+        };
+        local.adopt_gateway_views(OperationViews::default());
+        assert!(local.access_admin.is_some() && local.repo_root.is_some());
+    }
+
+    struct NoGroups;
+    #[async_trait::async_trait]
+    impl deployer_application::access_admin::GroupAdmin for NoGroups {
+        async fn list_groups(
+            &self,
+        ) -> Result<
+            Vec<deployer_domain::access::delegation::ManagedGroup>,
+            deployer_application::access_admin::AdminError,
+        > {
+            Ok(vec![])
+        }
+        async fn apply(
+            &self,
+            _: &deployer_domain::access::delegation::Change,
+        ) -> Result<Option<String>, deployer_application::access_admin::AdminError> {
+            Ok(None)
+        }
+        async fn search_users(
+            &self,
+            _: &str,
+        ) -> Result<
+            Vec<deployer_application::access_admin::UserRef>,
+            deployer_application::access_admin::AdminError,
+        > {
+            Ok(vec![])
+        }
+    }
 
     #[test]
     fn safe_next_accepte_les_chemins_du_site() {

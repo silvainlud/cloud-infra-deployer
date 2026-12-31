@@ -72,22 +72,50 @@ pub fn sync_only(env: &dyn Fn(&str) -> Option<String>) -> bool {
     )
 }
 
-/// Service de gestion des accès (même compte de service que la synchronisation) ; `None` sans configuration.
+static ADMIN_REASON: OnceLock<String> = OnceLock::new();
+
+/// Raison précise (sans secret) pour laquelle la gestion des groupes n'est pas disponible ; `None` si elle l'est ou n'a pas été évaluée.
+pub fn admin_unavailable_reason() -> Option<&'static str> {
+    ADMIN_REASON.get().map(String::as_str)
+}
+
+/// Pourquoi aucun service de gestion des groupes : variable manquante ou erreur d'adresse, jamais la valeur du secret.
+pub fn admin_reason(env: &dyn Fn(&str) -> Option<String>) -> String {
+    let set = |k: &str| env(k).is_some_and(|v| !v.is_empty());
+    if !set("KEYCLOAK_DROITS_SECRET") {
+        return "KEYCLOAK_DROITS_SECRET absent ou vide dans le conteneur (à lister dans `environment:` du compose et à définir dans Coolify)".into();
+    }
+    match config_from_env(env, false) {
+        Err(e) => format!("configuration invalide : {e}"),
+        Ok(None) => "KEYCLOAK_DROITS_SECRET absent ou vide".into(),
+        Ok(Some(c)) => format!(
+            "compte de service `{}` configuré pour le realm `{}` mais client HTTP non construit (voir les journaux « droits : »)",
+            c.service_client_id, c.realm
+        ),
+    }
+}
+
+/// Service de gestion des accès (même compte de service que la synchronisation) ; `Err(raison)` sans configuration exploitable.
 pub fn admin(
     env: &dyn Fn(&str) -> Option<String>,
-) -> Option<Arc<deployer_application::access_admin::AccessAdmin>> {
-    let cfg = config_from_env(env, false).ok().flatten()?;
+) -> Result<Arc<deployer_application::access_admin::AccessAdmin>, String> {
+    let fail = |reason: String| {
+        tracing::error!(raison = %reason, "droits : gestion des groupes indisponible");
+        let _ = ADMIN_REASON.set(reason.clone());
+        Err(reason)
+    };
+    let cfg = match config_from_env(env, false) {
+        Ok(Some(c)) => c,
+        _ => return fail(admin_reason(env)),
+    };
     match deployer_adapters::HttpGroupAdmin::new(cfg) {
-        Ok(a) => Some(Arc::new(
+        Ok(a) => Ok(Arc::new(
             deployer_application::access_admin::AccessAdmin::new(
                 Arc::new(a),
                 Arc::new(deployer_application::access_admin::TracingAudit),
             ),
         )),
-        Err(e) => {
-            tracing::error!(erreur = %e, "droits : administration des groupes non configurable");
-            None
-        }
+        Err(e) => fail(format!("client Keycloak non construit : {e}")),
     }
 }
 
@@ -189,5 +217,31 @@ mod tests {
         let v = |s: &'static str| move |_: &str| Some(s.to_string());
         assert!(sync_only(&v("true")) && sync_only(&v("1")));
         assert!(!sync_only(&v("TRUE")) && !sync_only(&v("yes")) && !sync_only(&|_| None));
+    }
+
+    #[test]
+    fn admin_reason_names_the_missing_variable_and_never_the_secret() {
+        let r = admin_reason(&|_| None);
+        assert!(r.contains("KEYCLOAK_DROITS_SECRET"));
+        let empty = |k: &str| (k == "KEYCLOAK_DROITS_SECRET").then(String::new);
+        assert!(admin_reason(&empty).contains("absent ou vide"));
+        let no_issuer = |k: &str| (k == "KEYCLOAK_DROITS_SECRET").then(|| "TOPSECRET".to_string());
+        let r = admin_reason(&no_issuer);
+        assert!(r.contains("OIDC_ISSUER") && !r.contains("TOPSECRET"));
+        let no_client = |k: &str| match k {
+            "KEYCLOAK_DROITS_SECRET" => Some("TOPSECRET".to_string()),
+            "OIDC_ISSUER" => Some("https://a.org/realms/r".into()),
+            _ => None,
+        };
+        assert!(admin_reason(&no_client).contains("OIDC_CLIENT_ID"));
+        let bad = |k: &str| match k {
+            "KEYCLOAK_DROITS_SECRET" => Some("TOPSECRET".to_string()),
+            "OIDC_ISSUER" => Some("https://a.org".into()),
+            "OIDC_CLIENT_ID" => Some("d".into()),
+            _ => None,
+        };
+        assert!(admin_reason(&bad).contains("/realms/<realm>"));
+        assert!(admin(&|_| None).is_err());
+        assert!(admin_unavailable_reason().is_some());
     }
 }

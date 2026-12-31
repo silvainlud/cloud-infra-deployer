@@ -571,7 +571,7 @@ async fn serve() {
     let access_admin = if deployer_web::access::access_model(&process_env)
         .is_ok_and(|m| m == deployer_web::AccessModel::Perimetres)
     {
-        deployer_web::access_boot::admin(&process_env)
+        deployer_web::access_boot::admin(&process_env).ok()
     } else {
         None
     };
@@ -613,14 +613,7 @@ async fn serve() {
             runs: gateway_runs,
             version: version(),
         });
-        let backups_ui = state.operations.backups.take();
-        let reader = state.operations.reader.take();
-        let links = state.operations.links.take();
-        state.operations = views;
-        state.operations.backups = backups_ui;
-        state.operations.reader = reader;
-        state.operations.repo_root = Some(cfg.infra_dir.clone());
-        state.operations.links = links;
+        state.operations.adopt_gateway_views(views);
         state.operations.deployments = Some(service);
         tokio::spawn(async move {
             if let Err(e) = axum::serve(gl, gapp).await {

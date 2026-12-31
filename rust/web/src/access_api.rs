@@ -61,10 +61,12 @@ fn service(st: &Shared, a: &Access, write: bool) -> Result<Arc<AccessAdmin>, Api
         }
     }
     st.operations.access_admin.clone().ok_or_else(|| {
+        let why = crate::access_boot::admin_unavailable_reason()
+            .unwrap_or("service non initialisé (modèle de droits ou démarrage)");
         err(
             StatusCode::SERVICE_UNAVAILABLE,
             "gestion_acces_non_configuree",
-            "compte de service d'administration des groupes non configuré",
+            &format!("compte de service d'administration des groupes non configuré : {why}"),
         )
     })
 }
