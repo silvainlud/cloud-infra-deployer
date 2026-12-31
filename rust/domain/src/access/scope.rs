@@ -6,7 +6,7 @@ use std::fmt;
 /// Valeur réservée pour l'affectation explicite à tous les périmètres.
 pub const ALL_KEYWORD: &str = "tous";
 
-/// Nom exact d'une stack principale. Jamais une sous-stack, jamais le mot réservé `tous`.
+/// Nom exact d'une stack principale. Jamais une sous-stack, jamais le mot réservé `tous` (quelle qu'en soit la casse).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StackName(String);
 
@@ -15,8 +15,11 @@ impl StackName {
     pub fn parse(raw: &str) -> Option<StackName> {
         let ok = !raw.is_empty()
             && raw.len() <= 63
-            && raw != ALL_KEYWORD
-            && raw.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+            && !raw.eq_ignore_ascii_case(ALL_KEYWORD)
+            && raw
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric())
             && raw
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
@@ -112,12 +115,33 @@ mod tests {
 
     #[test]
     fn stack_names_are_exact_and_strict() {
-        for ok in ["losc", "keycloak", "a", "my-stack", "my_stack.v2", "RCL", "9lives"] {
+        for ok in [
+            "losc",
+            "keycloak",
+            "a",
+            "my-stack",
+            "my_stack.v2",
+            "RCL",
+            "9lives",
+        ] {
             assert!(StackName::parse(ok).is_some(), "{ok}");
         }
         for bad in [
-            "", " losc", "losc ", "a/b", "*", "?", "-x", ".x", "tous", "losc\n", "é", "a b",
-            "project/losc", "losc#api", &"a".repeat(64),
+            "",
+            " losc",
+            "losc ",
+            "a/b",
+            "*",
+            "?",
+            "-x",
+            ".x",
+            "tous",
+            "losc\n",
+            "é",
+            "a b",
+            "project/losc",
+            "losc#api",
+            &"a".repeat(64),
         ] {
             assert!(StackName::parse(bad).is_none(), "{bad:?}");
         }
@@ -126,7 +150,8 @@ mod tests {
     #[test]
     fn scope_all_only_from_explicit_keyword() {
         assert_eq!(Scope::parse("tous"), Some(Scope::All));
-        assert_eq!(Scope::parse("TOUS"), Some(Scope::Stack(StackName::parse("TOUS").unwrap())));
+        assert_eq!(Scope::parse("TOUS"), None);
+        assert_eq!(Scope::parse("Tous"), None);
         assert_eq!(Scope::parse(""), None);
         assert_eq!(Scope::parse("*"), None);
         assert_eq!(Scope::parse("losc-site"), Scope::parse("losc-site"));
@@ -138,8 +163,17 @@ mod tests {
         assert_eq!(Impact::of([]), Impact::Unresolved);
         let a = Impact::single(StackName::parse("a").unwrap());
         let b = Impact::single(StackName::parse("b").unwrap());
-        assert_eq!(Impact::union([a.clone(), b.clone()]).stacks().unwrap().len(), 2);
-        assert_eq!(Impact::union([a, Impact::Unresolved, b]), Impact::Unresolved);
+        assert_eq!(
+            Impact::union([a.clone(), b.clone()])
+                .stacks()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            Impact::union([a, Impact::Unresolved, b]),
+            Impact::Unresolved
+        );
         assert_eq!(Impact::union([]), Impact::Unresolved);
     }
 }

@@ -2,6 +2,7 @@
 //!
 //! Rien ici ne dépend d'un framework web, d'un client HTTP ni du système de fichiers.
 
+pub mod access;
 pub mod backups;
 pub mod cluster;
 pub mod confirmations;

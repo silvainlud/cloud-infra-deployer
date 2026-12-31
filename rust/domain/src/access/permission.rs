@@ -215,9 +215,9 @@ impl Profile {
 
     /// Permissions du profil, implications comprises. Jamais de droit global ; pas d'écriture Keycloak.
     pub fn permissions(self) -> BTreeSet<Permission> {
-        let reads = Permission::ALL.into_iter().filter(|p| {
-            p.reach() == Reach::Scoped && p.as_str().ends_with(".read")
-        });
+        let reads = Permission::ALL
+            .into_iter()
+            .filter(|p| p.reach() == Reach::Scoped && p.as_str().ends_with(".read"));
         let mut set: BTreeSet<Permission> = reads.collect();
         if self == Profile::Operator {
             set.extend(expand([
@@ -258,7 +258,9 @@ mod tests {
         assert!(c.contains(&Permission::BackupsRead));
         // Pas d'implication croisée entre sections ni descendante.
         assert!(!c.contains(&Permission::ApplicationsRead));
-        assert!(!Permission::BackupsRead.closure().contains(&Permission::BackupsOperate));
+        assert!(!Permission::BackupsRead
+            .closure()
+            .contains(&Permission::BackupsOperate));
     }
 
     #[test]
@@ -293,12 +295,21 @@ mod tests {
 
     #[test]
     fn global_permissions_are_the_expected_ones() {
-        let g: Vec<_> = Permission::ALL.into_iter().filter(|p| p.reach() == Reach::Global).map(Permission::as_str).collect();
+        let g: Vec<_> = Permission::ALL
+            .into_iter()
+            .filter(|p| p.reach() == Reach::Global)
+            .map(Permission::as_str)
+            .collect();
         assert_eq!(
             g,
             [
-                "admin.pipelines", "admin.traefik", "coolify-links.read", "coolify-links.write",
-                "confirmations.read", "confirmations.write", "access.manage"
+                "admin.pipelines",
+                "admin.traefik",
+                "coolify-links.read",
+                "coolify-links.write",
+                "confirmations.read",
+                "confirmations.write",
+                "access.manage"
             ]
         );
     }
