@@ -22,6 +22,7 @@ pub mod image_git;
 pub mod journal_tracing;
 pub mod keycloak_fs;
 pub mod keycloak_http;
+pub mod keycloak_roles_http;
 pub mod oidc;
 pub mod redis_cache;
 pub mod repo_fs;
@@ -51,6 +52,7 @@ pub use image_git::GitRepoAccess;
 pub use journal_tracing::TracingJournal;
 pub use keycloak_fs::FsKeycloakConfig;
 pub use keycloak_http::HttpKeycloak;
+pub use keycloak_roles_http::{HttpRoleAdmin, RolesConfig};
 pub use redis_cache::RedisImageCache;
 pub use repo_fs::FsInfraRepo;
 pub use sqlite::{
