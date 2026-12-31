@@ -976,13 +976,28 @@ fn urls_come_from_unambiguous_coolify_domains_never_from_markdown() {
         ),
     ]);
     let r = run_urls(&f, &d, &[], false, None, Some(&amb));
-    assert_eq!((r.plan.databasus_url.as_str(), r.plan.zerobyte_url.as_str()), ("", ""));
-    assert!(r.has(Level::Warning, "plusieurs domaines Coolify"), "{:?}", r.diagnostics);
-    assert!(r.has(Level::Warning, "non vérifiable"), "{:?}", r.diagnostics);
+    assert_eq!(
+        (r.plan.databasus_url.as_str(), r.plan.zerobyte_url.as_str()),
+        ("", "")
+    );
+    assert!(
+        r.has(Level::Warning, "plusieurs domaines Coolify"),
+        "{:?}",
+        r.diagnostics
+    );
+    assert!(
+        r.has(Level::Warning, "non vérifiable"),
+        "{:?}",
+        r.diagnostics
+    );
     // Hors ligne (aucune lecture Coolify) : pas d'URL inventée, information claire.
     let r = run_urls(&f, &d, &[], false, None, None);
     assert_eq!(r.plan.databasus_url, "");
-    assert!(r.has(Level::Info, "aucune lecture Coolify"), "{:?}", r.diagnostics);
+    assert!(
+        r.has(Level::Info, "aucune lecture Coolify"),
+        "{:?}",
+        r.diagnostics
+    );
     // Une URL explicite (databasus.url) prime sur Coolify.
     let mut f2 = f.clone();
     f2.databasus.url = "https://explicite.test".into();
