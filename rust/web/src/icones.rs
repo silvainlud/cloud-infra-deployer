@@ -57,10 +57,20 @@ fn parcourir(dir: &Path, rel: &str, profondeur: usize, out: &mut BTreeMap<String
     }
 }
 
-/// Stacks (chemins relatifs au dépôt) qui ont une icône → extension du fichier.
+/// Dossier des stacks : `src/` dans cloud-infra (`src/<serveur>/<stack>`), sinon la racine.
+fn racine_stacks(root: &Path) -> PathBuf {
+    let src = root.join("src");
+    if src.is_dir() {
+        src
+    } else {
+        root.to_path_buf()
+    }
+}
+
+/// Stacks (chemins `<serveur>/<stack>[/<sous-stack>]`, comme dans le diagramme) qui ont une icône → extension du fichier.
 pub fn lister(root: &Path) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    parcourir(root, "", 0, &mut out);
+    parcourir(&racine_stacks(root), "", 0, &mut out);
     out
 }
 
@@ -74,11 +84,12 @@ pub fn lire(root: &Path, chemin: &str) -> Option<(&'static str, Vec<u8>)> {
     {
         return None;
     }
-    let dir = root.join(rel);
+    let base = racine_stacks(root);
+    let dir = base.join(rel);
     let (ext, fichier) = icone_du_dossier(&dir)?;
     // Un lien symbolique ne doit pas faire sortir du dépôt.
     let reel = std::fs::canonicalize(&fichier).ok()?;
-    if !reel.starts_with(std::fs::canonicalize(root).ok()?) {
+    if !reel.starts_with(std::fs::canonicalize(&base).ok()?) {
         return None;
     }
     Some((content_type(ext), std::fs::read(reel).ok()?))
@@ -90,7 +101,7 @@ mod tests {
 
     fn depot() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
-        let p = d.path();
+        let p = &d.path().join("src");
         std::fs::create_dir_all(p.join("data2/immich/sub")).unwrap();
         std::fs::create_dir_all(p.join("data2/.git")).unwrap();
         std::fs::write(p.join("data2/immich/icon.png"), b"png").unwrap();
