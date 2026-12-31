@@ -37,6 +37,7 @@ export default function MesDroitsCarte() {
           <h2 className="card-title text-base"><KeyRound size={16} /> Mes droits</h2>
           <span className="badge badge-outline">{d.identite.nom}</span>
           <span className={`badge ${periph ? "badge-primary" : "badge-ghost"}`}>{periph ? "Droits par périmètre" : "Rôle historique"}</span>
+          {d.niveau && <span className="badge badge-secondary badge-soft" data-testid="niveau" title={`Niveau le plus élevé détenu : ${d.niveau.niveau_max}`}>{d.niveau.libelle}</span>}
           {!periph && <span className="badge badge-ghost">{d.role_historique ?? "aucun rôle"}</span>}
         </div>
 

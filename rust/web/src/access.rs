@@ -335,6 +335,12 @@ impl Access {
         let restant = (self.grants.valid_until() - self.now).num_seconds().max(0);
         Ok(serde_json::json!({
             "modele": if perimetres { "perimetres" } else { "historique" },
+            "niveau": if perimetres {
+                let (n, max, l) = deployer_domain::access::navigation::display_level(&self.effective_permissions());
+                serde_json::json!({"niveau": n, "niveau_max": max, "libelle": l})
+            } else {
+                serde_json::Value::Null
+            },
             "role_historique": role,
             "droits": self.summary(),
             "aucun_droit": effective.is_empty(),

@@ -93,6 +93,54 @@ pub fn derived_role(effective: &BTreeSet<Permission>) -> Option<&'static str> {
     }
 }
 
+/// Niveau d'affichage de la pastille de profil (modèle périmétré), calculé sur les permissions effectives : `administrateur` (tout le
+/// catalogue, ou `access.manage`), `operateur` / `lecteur` (exactement les ensembles des groupes par défaut), `personnalise` (tout autre
+/// ensemble ; `niveau_max` donne alors le plus haut niveau détenu), `aucun`. Aide visuelle : jamais une autorisation.
+pub fn display_level(
+    effective: &BTreeSet<Permission>,
+) -> (&'static str, &'static str, &'static str) {
+    use crate::access::defaults::default_groups;
+    let highest = if Permission::ALL.iter().all(|p| effective.contains(p))
+        || effective.contains(&Permission::AccessManage)
+    {
+        "administrateur"
+    } else if menu(effective).iter().any(|(_, agir)| *agir) {
+        "operateur"
+    } else if menu(effective).is_empty() {
+        "aucun"
+    } else {
+        "lecteur"
+    };
+    let exact = |key: &str| {
+        default_groups()
+            .into_iter()
+            .find(|g| g.key == key)
+            .is_some_and(|g| &g.permissions == effective)
+    };
+    let niveau = if highest == "aucun" {
+        "aucun"
+    } else if highest == "administrateur" && Permission::ALL.iter().all(|p| effective.contains(p)) {
+        "administrateur"
+    } else if exact("operator") {
+        "operateur"
+    } else if exact("viewer") {
+        "lecteur"
+    } else {
+        "personnalise"
+    };
+    (
+        niveau,
+        highest,
+        match niveau {
+            "administrateur" => "Administrateur",
+            "operateur" => "Opérateur",
+            "lecteur" => "Lecteur",
+            "aucun" => "Aucun droit",
+            _ => "Personnalisé",
+        },
+    )
+}
+
 /// Ancien modèle (rôle unique) : le lecteur voit tout sauf les accès, l'opérateur agit partout, sans rôle rien.
 pub fn legacy_permissions(role: Option<&str>) -> BTreeSet<Permission> {
     match role {

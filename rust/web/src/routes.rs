@@ -732,7 +732,14 @@ async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
                     .into_iter()
                     .map(|(id, agir)| (id.to_string(), json!({"agir": agir})))
                     .collect();
-            Json(json!({"identity": s.identity, "role": role_json, "acces": acces, "menu": menu, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response()
+            // Pastille de profil : niveau réel (modèle périmétré seulement ; l'historique garde `role`).
+            let niveau = if perimetres {
+                let (n, max, libelle) = deployer_domain::access::navigation::display_level(&perms);
+                json!({"niveau": n, "niveau_max": max, "libelle": libelle, "nb_droits": perms.len()})
+            } else {
+                serde_json::Value::Null
+            };
+            Json(json!({"identity": s.identity, "role": role_json, "affichage": niveau, "acces": acces, "menu": menu, "step_up_test": st.sessions.diagnostic_config().is_some() && matches!(st.auth, AuthMode::Oidc(_))})).into_response()
         }
         None => ApiError(
             StatusCode::UNAUTHORIZED,

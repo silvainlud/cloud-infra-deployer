@@ -2,7 +2,7 @@ export type Severity = "info" | "warning" | "error";
 export type RunStatus = "running" | "succeeded" | "failed" | "interrupted";
 export interface Finding { code: string; severity: Severity; subject: string; message: string }
 export interface Identity { subject: string; name: string; email: string | null; picture?: string | null; groups: string[] }
-export interface Me { identity: Identity; role: "viewer" | "operator" | null; step_up_test?: boolean; menu?: Record<string, { agir: boolean }>; acces?: { modele: string; globaux?: string[]; perimetres?: Record<string, string[]> } }
+export interface Me { identity: Identity; role: "viewer" | "operator" | null; affichage?: { niveau: "administrateur" | "operateur" | "lecteur" | "personnalise" | "aucun"; niveau_max: string; libelle: string; nb_droits: number } | null; step_up_test?: boolean; menu?: Record<string, { agir: boolean }>; acces?: { modele: string; globaux?: string[]; perimetres?: Record<string, string[]> } }
 export interface PipelineInput { name: string; kind: string; required: boolean; description: string }
 export interface Pipeline { id: string; title: string; description: string; launchable: boolean; read_only: boolean; inputs?: PipelineInput[] }
 /** Application déployable (ressource de ressources.yaml) et dernier changement de version lancé depuis l'interface. */
@@ -222,7 +222,7 @@ export interface LiensView {
 /** Diagnostic des droits de la personne connectée (`GET /api/me/droits`) : jamais de jeton ni d'information sur un autre utilisateur. */
 export interface MesDroitsSection { id: string; visible: boolean; agir: boolean; droit_lecture: string; droit_action: string | null; droit_manquant: string | null; droit_action_manquant: string | null; etendue: "tous" | string[] | null }
 export interface MesDroits {
-  modele: "historique" | "perimetres"; role_historique: string | null; identite: { nom: string };
+  modele: "historique" | "perimetres"; role_historique: string | null; niveau?: { niveau: string; niveau_max: string; libelle: string } | null; identite: { nom: string };
   droits: { globaux?: string[]; perimetres?: Record<string, string[]> };
   aucun_droit: boolean; valide_jusqu_a: string | null; expire_dans_s: number | null; renouvelable: boolean; problemes: string[]; connexion_depuis_s: number | null;
   sections: MesDroitsSection[];

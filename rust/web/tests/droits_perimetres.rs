@@ -1296,3 +1296,39 @@ async fn keycloak_read_on_one_scope_shows_the_keycloak_page_read_only() {
     let (_, me) = get(&e, "/api/me", Some(&sid)).await;
     assert_eq!(me["menu"], serde_json::json!({"keycloak": {"agir": false}}));
 }
+
+#[tokio::test]
+async fn profile_badge_level_reflects_the_real_level() {
+    let e = env();
+    let cases: [(serde_json::Value, &str); 5] = [
+        (serde_json::json!([grp_all("viewer")]), "lecteur"),
+        (serde_json::json!([grp_all("operator")]), "operateur"),
+        (
+            serde_json::json!([grp_all("administrator")]),
+            "administrateur",
+        ),
+        (
+            serde_json::json!([grp(
+                "a",
+                "losc".into(),
+                &["backups.read", "backups.operate"]
+            )]),
+            "personnalise",
+        ),
+        (serde_json::json!([]), "aucun"),
+    ];
+    for (claim, attendu) in cases {
+        let sid = login(&e, claim, 5);
+        let (_, me) = get(&e, "/api/me", Some(&sid)).await;
+        assert_eq!(me["affichage"]["niveau"], attendu, "{me}");
+    }
+}
+
+fn grp_all(key: &str) -> serde_json::Value {
+    let g = deployer_domain::access::defaults::default_groups()
+        .into_iter()
+        .find(|g| g.key == key)
+        .unwrap();
+    let roles: Vec<&str> = g.permissions.iter().map(|p| p.as_str()).collect();
+    serde_json::json!({"id": key, "groupe": key, "perimetre": "tous", "universel": true, "roles": roles})
+}

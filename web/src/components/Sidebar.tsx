@@ -56,6 +56,14 @@ const ROLE: Record<string, { label: string; ring: string }> = {
   viewer: { label: "Lecteur : consultation seule", ring: "ring-info" },
   none: { label: "Aucun rôle : accès limité", ring: "ring-warning" },
 };
+// Modèle périmétré : niveau réel calculé par le serveur (la logique des boutons garde `me.role`).
+const NIVEAU: Record<string, { label: string; ring: string }> = {
+  administrateur: { label: "Administrateur : tous les droits", ring: "ring-secondary" },
+  operateur: { label: "Opérateur : peut lancer et confirmer", ring: "ring-success" },
+  lecteur: { label: "Lecteur : consultation seule", ring: "ring-info" },
+  personnalise: { label: "Personnalisé", ring: "ring-accent" },
+  aucun: { label: "Aucun droit : accès limité", ring: "ring-warning" },
+};
 
 function initials(name: string): string {
   const p = name.split(/[\s@._-]+/).filter(Boolean);
@@ -89,13 +97,16 @@ function UserMenu({ me, collapsed }: { me: Me; collapsed: boolean }) {
     document.addEventListener("mousedown", down); document.addEventListener("keydown", key);
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
   }, [open]);
-  const role = ROLE[me.role ?? "none"];
+  const aff = me.affichage;
+  const role = aff
+    ? { ...NIVEAU[aff.niveau], label: aff.niveau === "personnalise" ? `Personnalisé : ${aff.nb_droits} droits, niveau le plus élevé ${aff.niveau_max}` : NIVEAU[aff.niveau].label }
+    : ROLE[me.role ?? "none"];
   const name = me.identity.name || me.identity.subject;
   return (
     <div className="relative" ref={ref}>
       <span className={open || !collapsed ? "block" : "tooltip tooltip-right block"} data-tip={`${name} · ${role.label}`} title={open ? undefined : `${name} · ${role.label}`}>
         <button className={`btn btn-ghost h-auto min-h-0 p-2 gap-3 justify-start font-normal ${collapsed ? "btn-circle p-1 mx-auto flex" : "w-full"}`} aria-label={`Compte de ${name}`} aria-haspopup="menu" aria-expanded={open} data-testid="user-menu" onClick={() => setOpen(!open)}>
-          <span className={`shrink-0 rounded-full ring-2 ring-offset-2 ring-offset-base-100 ${role.ring}`} data-testid="role-ring" data-role={me.role ?? "none"}><Avatar me={me} /></span>
+          <span className={`shrink-0 rounded-full ring-2 ring-offset-2 ring-offset-base-100 ${role.ring}`} data-testid="role-ring" data-role={aff?.niveau ?? me.role ?? "none"}><Avatar me={me} /></span>
           {!collapsed && (
             <span className="min-w-0 flex-1 text-left leading-tight">
               <span className="block text-sm font-medium truncate">{name}</span>
