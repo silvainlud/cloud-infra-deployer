@@ -287,6 +287,20 @@ mod tests {
         assert!(!autre.contains(&Permission::ApplicationsOperate));
     }
 
+    /// Contrat avec le mapper Java (`keycloak-provider`) : sa sortie de référence doit être lue sans aucun problème.
+    #[test]
+    fn the_keycloak_mapper_reference_output_is_accepted() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/acces/claim-mapper-v1.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let c = parse_claim(&v).unwrap();
+        assert!(c.issues.is_empty(), "{:?}", c.issues);
+        assert_eq!(c.groups.len(), 3);
+        let (scoped, global) = aggregate(&c.groups);
+        assert!(scoped[&Scope::parse("losc").unwrap()].contains(&Permission::ApplicationsOperate));
+        assert!(!scoped[&Scope::parse("rcl").unwrap()].contains(&Permission::ApplicationsOperate));
+        assert!(global.contains(&Permission::CoolifyLinksWrite));
+    }
+
     #[test]
     fn long_or_control_text_is_invalid() {
         let long = "x".repeat(129);

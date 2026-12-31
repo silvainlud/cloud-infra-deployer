@@ -1,0 +1,5 @@
+{"version":1,"groupes":[
+  {"id":"0b1c","groupe":"LOSC - Opérateurs","perimetre":"losc","roles":["applications.operate","applications.read"]},
+  {"id":"4d2e","groupe":"RCL - Lecteurs","perimetre":"rcl","roles":["applications.read"]},
+  {"id":"9f77","groupe":"Global - Liens Coolify","perimetre":null,"roles":["coolify-links.read","coolify-links.write"]}
+]}

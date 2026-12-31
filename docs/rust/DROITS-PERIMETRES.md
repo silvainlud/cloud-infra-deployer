@@ -1,6 +1,14 @@
 # Droits par section et par périmètre
 
-> **Statut : première proposition de spécification, à discuter ; non implémentée.**
+> **Statut : implémentation partielle, inactive par défaut** (réglage
+> `DEPLOYER_DROITS_MODELE`, voir `DROITS-INVENTAIRE.md` et `DROITS-BASCULE.md`).
+> Faits : domaine (catalogue, périmètres, claim, décision, résolution,
+> délégation), application côté serveur des sections sans pipeline
+> périmétré, filtrage des exécutions et du diagramme, synchronisation des
+> rôles (sur doublure), mapper Java (`keycloak-provider/`, non validé sur un
+> Keycloak réel). À faire : routes Keycloak, clusters, images Docker,
+> applications, crons, sauvegardes filtrées par stack ; adaptateur HTTP
+> d'administration Keycloak ; API et page de gestion des accès ; bascule.
 > Les noms de droits et de groupes ci-dessous sont proposés et ne correspondent
 > pas encore à une configuration Keycloak existante. Les droits peuvent varier
 > selon le périmètre d'une même personne. L'interface doit proposer deux
@@ -699,3 +707,30 @@ sessions déjà ouvertes : voir la section 7.
 5. Quelle disponibilité prévoir si la synchronisation des rôles échoue au
    démarrage et comment éviter les suppressions dues à des versions du
    deployer simultanément différentes ?
+
+### Décisions prises à l'implémentation (valeur la plus sûre : refus par défaut)
+
+1. Objet non résolu, ambigu ou en conflit : exclu pour tout périmètre, visible
+   seulement par un avertissement d'administration. Une opération globale
+   (`tous`) est refusée si un nœud du catalogue est non résolu. Un dossier de
+   serveur sans compose n'est pas un objet. Reste à brancher les relations
+   `jobs.yaml`, `keycloak.yaml`, `clusters/*.yaml`, alias `ressources.yaml`.
+2. Le mapper lit uniquement les appartenances directes aux groupes et les
+   rôles de client directs (aucun composite ni héritage) ; groupe à la fois
+   global et périmétré, ou plus de 64 groupes : écartés. Migration : voir
+   `DROITS-BASCULE.md` (correspondance des `sub` validée, jamais par e-mail).
+3. Les droits valent au plus jusqu'à l'`exp` du jeton d'identité, renouvelés
+   par le jeton de renouvellement ; Keycloak indisponible = `503
+   keycloak_indisponible`, jamais de droits prolongés ni de liste vide.
+4. Sauvegardes de l'historique supprimé : à trancher avec l'utilisateur à la
+   bascule (`DROITS-BASCULE.md`) ; aucun retour arrière ne restaure l'historique.
+5. Échec de synchronisation au démarrage : le deployer démarre, l'état est
+   exposé, la gestion des accès reste bloquée ; marqueur de version
+   `deployer.catalogue.v1` : un deployer plus ancien ou plus récent ne supprime
+   rien ; verrou de coordination obligatoire (verrou local fourni, verrou
+   partagé à ajouter pour plusieurs instances).
+6. Droits globaux : uniquement par groupes `perimetre: null`, gérés dans
+   Keycloak et non par l'interface ; l'interface ne gère que les groupes
+   périmétrés ; accorder `tous` exige de le détenir.
+7. Une exécution d'impact global ou inconnu n'est visible qu'avec
+   `admin.pipelines` ; route ou tâche non classée : refusée.
