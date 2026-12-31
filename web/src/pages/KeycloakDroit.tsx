@@ -4,6 +4,17 @@ import { ShieldAlert } from "lucide-react";
 import type { DiagnosticDroit } from "../keycloakApi";
 
 export default function DroitAucun({ d }: { d?: DiagnosticDroit }) {
+  // Modèle des droits par périmètre : pas de groupes deployer-keycloak ; l'ancien texte n'est servi que par le modèle historique (le serveur
+  // ne fournit `diagnostic_droit` que dans ce modèle).
+  if (!d) return (
+    <div role="status" className="alerte-ambre text-sm items-start" data-testid="droit-aucun">
+      <ShieldAlert size={16} className="mt-0.5" />
+      <div className="space-y-1.5 flex-1 min-w-0">
+        <p className="font-medium">Il vous manque la permission keycloak.read sur au moins un périmètre</p>
+        <p>Demandez un groupe <code>Deployer | …</code> qui la porte, puis reconnectez-vous. Vos droits actuels : Diagnostic &gt; Mes droits.</p>
+      </div>
+    </div>
+  );
   const op = d?.groupes_operateur.join(" ou ") || "deployer-keycloak";
   const ad = d?.groupes_admin.join(" ou ") || "deployer-keycloak-admin";
   const claim = d?.claim ?? "groups";

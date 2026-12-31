@@ -102,7 +102,7 @@ export default function Confirmations({ me }: { me: Me }) {
         {erreurs.map((s) => <div key={s.id} role="note" className="text-xs text-warning">{s.erreur}</div>)}
       </EnTete>
       {err && <div role="alert" className="alert alert-error text-sm">{err}</div>}
-        {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent le rôle opérateur.</div>}
+        {!isAdmin && <div role="note" className="alert alert-soft text-sm">Lecture seule : décider et proposer une pull request demandent un droit d'opération.</div>}
         <div className="ui-barre" role="toolbar" aria-label="Filtres">
           <div className="flex flex-wrap gap-2">
             {FILTERS.map((f) => (

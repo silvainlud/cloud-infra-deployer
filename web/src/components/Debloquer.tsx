@@ -22,7 +22,7 @@ export function Debloquer({ alias, canUnlock, holder }: { alias: string; canUnlo
   };
   return (
     <>
-      <span className={canUnlock ? "" : "tooltip tooltip-left"} data-tip={canUnlock ? undefined : "Rôle opérateur requis"}>
+      <span className={canUnlock ? "" : "tooltip tooltip-left"} data-tip={canUnlock ? undefined : "Droit d'opération requis"}>
         <button className="btn btn-warning btn-sm" disabled={!canUnlock} onClick={() => { setError(undefined); dialog.current?.showModal(); }} data-testid={`debloquer-${alias}`}>
           <LockOpen size={15} /> Débloquer
         </button>

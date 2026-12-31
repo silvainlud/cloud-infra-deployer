@@ -26,7 +26,7 @@ export function DepotChip({ me, depot, collapsed = false }: { me: Me; depot: Ret
   if (!d) return null;
   const r = d.revision;
   const canSync = me.role === "operator" && d.synchro.disponible;
-  const why = me.role !== "operator" ? "Rôle opérateur requis" : d.synchro.raison ?? "";
+  const why = me.role !== "operator" ? "Droit d'opération requis" : d.synchro.raison ?? "";
   const run = async () => {
     setBusy(true); setMsg(undefined);
     try { const { id } = await api.submitTask("depot-synchronisation", {}); depot.reload(); nav(`/runs/${id}`); }

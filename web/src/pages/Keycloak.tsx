@@ -303,8 +303,8 @@ export default function Keycloak() {
           <p className="text-base-content/70 text-sm">{realm ? "Les clients de ce realm, reliés à vos ressources. Lecture seule : rien n'est écrit dans Keycloak depuis cette page." : "Bienvenue : choisissez un realm pour voir ses clients et leur lien avec vos ressources. Lecture seule."}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 ml-auto">
-          <span className={`badge badge-sm ${s.mode === "off" ? "badge-ghost" : s.mode === "lecture" ? "badge-info badge-soft" : "badge-warning badge-soft"}`} data-testid="mode">mode {s.mode}</span>
-          <span className="badge badge-sm badge-ghost gap-1" data-testid="role-keycloak"><ShieldCheck size={12} />droit Keycloak : {{ aucun: "aucun", lecture: "consultation seule", operateur: "opérateur", admin: "administrateur" }[s.role_keycloak]}</span>
+          <span className={`badge badge-sm ${s.mode === "off" ? "badge-ghost" : s.mode === "lecture" ? "badge-info badge-soft" : "badge-warning badge-soft"}`} data-testid="mode" title="Réglage global de l'instance (DEPLOYER_KEYCLOAK_MODE), indépendant de vos droits">Instance : {s.mode === "off" ? "désactivée" : s.mode === "lecture" ? "lecture seule" : "écriture activée"}</span>
+          {s.role_keycloak !== "aucun" && <span className="badge badge-sm badge-ghost gap-1" data-testid="role-keycloak" title="Vos permissions effectives, voir Diagnostic > Mes droits"><ShieldCheck size={12} />Vos droits : {{ lecture: "consultation", operateur: "opération", admin: "administration" }[s.role_keycloak]}{s.perimetres?.length ? ` (${s.perimetres.join(", ")})` : ""}</span>}
           {inventaire && <span className="text-xs text-base-content/60" data-testid="lu-a">lu le {fmtDate(inventaire.lu_a)}</span>}
           {inventaire && peutLier && (!realm || courant) && <button className="btn btn-soft btn-sm" onClick={() => setLier("choix")} data-testid="ouvrir-assistant"><Link2 size={14} /> Lier un client</button>}
           <button className="btn btn-primary btn-sm" onClick={() => void lire()} disabled={lecture || s.mode === "off"} data-testid="lire">

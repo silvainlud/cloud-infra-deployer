@@ -40,7 +40,7 @@ export default function Pipelines({ me }: { me: Me }) {
               <div className="card-actions justify-end">
                 <Link className="btn btn-ghost btn-sm" to={execLink({ pipeline: p.id })} data-testid={`historique-${p.id}`}><History size={16} /> Historique</Link>
                 <button className="btn btn-primary btn-sm" disabled={!canLaunch || !p.launchable || launching === p.id} onClick={() => launch(p.id)}
-                  title={canLaunch ? "" : "Rôle opérateur requis"}>
+                  title={canLaunch ? "" : "Droit d'opération requis"}>
                   <Play size={16} /> Lancer
                 </button>
               </div>

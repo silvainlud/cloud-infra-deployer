@@ -27,7 +27,7 @@ type Filter = "tous" | "a_corriger" | "lies";
 function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: boolean; busy: boolean; onDraft: (a: "ajouter" | "retirer") => void; onLier: () => void }) {
   const e = ETAT[s.etat];
   const p = s.proposition;
-  const why = !canEdit ? "Rôle opérateur requis" : !p ? "Aucune correction proposable (ambiguïté ou ressource introuvable dans Coolify)" : "";
+  const why = !canEdit ? "Droit d'opération requis" : !p ? "Aucune correction proposable (ambiguïté ou ressource introuvable dans Coolify)" : "";
   return (
     <div className={`card bg-base-100 border border-base-300 ui-carte ui-statique ui-entree ${s.attente ? "ui-neutre" : e.border}`} data-testid="carte-lien" data-stack={s.stack} data-etat={s.attente ? "en_cours" : s.etat} aria-busy={!!s.attente}>
       <div className="card-body gap-2 p-4">
@@ -76,7 +76,7 @@ function Card({ s, canEdit, busy, onDraft, onLier }: { s: LienStack; canEdit: bo
           ) : s.brouillon !== "propose" ? (
             <span className="inline-flex gap-1">
               {s.etat !== "illisible" && (
-                <span className="tooltip tooltip-left" data-tip={canEdit ? "Lier à la main : équipe, projet, environnement, ressource" : "Rôle opérateur requis"} title={canEdit ? "Lier à la main : équipe, projet, environnement, ressource" : "Rôle opérateur requis"}>
+                <span className="tooltip tooltip-left" data-tip={canEdit ? "Lier à la main : équipe, projet, environnement, ressource" : "Droit d'opération requis"} title={canEdit ? "Lier à la main : équipe, projet, environnement, ressource" : "Droit d'opération requis"}>
                   <button className="btn btn-ghost btn-xs" disabled={!canEdit || busy} onClick={onLier} data-testid="choisir"><ListChecks size={13} /> Lier…</button>
                 </span>
               )}

@@ -20,7 +20,7 @@ const ETAPES = [
 interface Verif { id: string; niveau: "ok" | "warn" | "error"; texte: string }
 function verifier(d: ConformiteTracking, canEdit: boolean): Verif[] {
   const v: Verif[] = [];
-  v.push({ id: "role", niveau: canEdit ? "ok" : "error", texte: canEdit ? "Rôle opérateur : vous pouvez proposer la pull request." : "Le rôle opérateur (admin) est requis pour proposer la pull request." });
+  v.push({ id: "role", niveau: canEdit ? "ok" : "error", texte: canEdit ? "Droit d'opération : vous pouvez proposer la pull request." : "Le droit d'opération est requis pour proposer la pull request." });
   v.push({ id: "vide", niveau: d.total > 0 ? "ok" : "error", texte: d.total > 0 ? `${d.total} changement${d.total > 1 ? "s" : ""} au brouillon.` : "Le brouillon est vide." });
   const obsoletes = d.sources.filter((s) => s.erreur);
   v.push(obsoletes.length ? { id: "applicable", niveau: "error", texte: obsoletes.map((s) => s.erreur).join(" ; ") } : { id: "applicable", niveau: "ok", texte: "Le brouillon s'applique au dépôt tel qu'il est maintenant." });

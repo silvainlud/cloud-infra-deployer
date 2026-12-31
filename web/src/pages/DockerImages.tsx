@@ -50,7 +50,7 @@ function ImageCard({ image, operator, onRefresh, refreshing }: { image: DockerIm
       </div>
       <div className="w-24 shrink-0 flex items-center justify-end gap-1" data-testid="colonne-etat">
         <StatutCompact status={image.status} state={image.versions.state} />
-        <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Rôle opérateur requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
+        <button className="btn btn-ghost btn-sm btn-square" onClick={onRefresh} disabled={!operator || refreshing} title={operator ? "Actualiser cette image" : "Droit d'opération requis"} aria-label={`Actualiser ${image.id}`} data-testid="actualiser-entree"><RefreshCw size={15} className={refreshing ? "animate-spin" : ""} /></button>
       </div>
     </div>
   );
@@ -171,8 +171,8 @@ export default function DockerImages() {
         titre="Images Docker"
         sousTitre="Inventaire des images déclarées, versions disponibles et vulnérabilités."
         actions={<div className="flex gap-2">
-          <Link to="/images-docker/assistant" className={`btn btn-outline btn-sm ${operator ? "" : "btn-disabled"}`} aria-disabled={!operator} title={operator ? undefined : "Rôle opérateur requis"} data-testid="ouvrir-assistant"><GitPullRequest size={15} /> Préciser des versions</Link>
-          <button className="btn btn-outline btn-sm" onClick={() => void refresh()} disabled={!operator || refreshing === "*"} title={operator ? "Actualiser toutes les images" : "Rôle opérateur requis"} data-testid="actualiser-images"><RefreshCw size={15} className={refreshing === "*" || actives.length ? "animate-spin" : ""} /> Actualiser</button>
+          <Link to="/images-docker/assistant" className={`btn btn-outline btn-sm ${operator ? "" : "btn-disabled"}`} aria-disabled={!operator} title={operator ? undefined : "Droit d'opération requis"} data-testid="ouvrir-assistant"><GitPullRequest size={15} /> Préciser des versions</Link>
+          <button className="btn btn-outline btn-sm" onClick={() => void refresh()} disabled={!operator || refreshing === "*"} title={operator ? "Actualiser toutes les images" : "Droit d'opération requis"} data-testid="actualiser-images"><RefreshCw size={15} className={refreshing === "*" || actives.length ? "animate-spin" : ""} /> Actualiser</button>
         </div>}
       />
 

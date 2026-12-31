@@ -31,7 +31,7 @@ function ChangeVersion({ app, canDeploy, busy }: { app: Application; canDeploy: 
   const v = value.trim();
   const invalid = v !== "" && !matches(app.motif, v);
   const same = v !== "" && v === app.valeur_courante;
-  const tip = !canDeploy ? "Rôle opérateur requis" : busy ? "Un déploiement est déjà en cours" : undefined;
+  const tip = !canDeploy ? "Droit d'opération requis" : busy ? "Un déploiement est déjà en cours" : undefined;
 
   const open = () => { setValue(""); setError(undefined); dialog.current?.showModal(); };
   const submit = async () => {

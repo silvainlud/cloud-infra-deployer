@@ -341,6 +341,11 @@ async fn statut(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiE
             "mode": kc.service.mode,
             "role_keycloak": if a.allows_all(Permission::KeycloakAdmin) { "admin" } else if a.allows_all(Permission::KeycloakOperate) { "operateur" } else { "lecture" },
             "inventaire_lu_a": kc.service.dernier().map(|i| i.lu_a),
+            "perimetres": match a.visible(Permission::KeycloakRead) {
+                Some(Visible::AllResolved) => vec!["tous".to_string()],
+                Some(Visible::Only(set)) => set.iter().map(|s| s.to_string()).collect(),
+                None => vec![],
+            },
         })));
     }
     let role = match role_keycloak(&st, &s) {

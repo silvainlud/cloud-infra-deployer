@@ -19,7 +19,7 @@ export default function LierStacks({ me }: { me: Me }) {
   if (local.loading && !local.data) return <div className="space-y-3" aria-busy="true" data-testid="chargement-liaison"><div className="skeleton h-10 w-full" /><div className="skeleton h-40 w-full" /></div>;
   if (!local.data) return <div role="alert" className="alert alert-error">{local.error?.message ?? "Chargement impossible"}</div>;
   const file = demandees.map((n) => local.data!.stacks.find((s) => s.stack === n)).filter((s): s is NonNullable<typeof s> => !!s);
-  if (me.role !== "operator") return <div role="note" className="alert alert-soft text-sm">Le rôle opérateur est requis pour lier des stacks. <button className="btn btn-sm" onClick={() => retour()}>Retour à Liens Coolify</button></div>;
+  if (me.role !== "operator") return <div role="note" className="alert alert-soft text-sm">Le droit d'opération est requis pour lier des stacks. <button className="btn btn-sm" onClick={() => retour()}>Retour à Liens Coolify</button></div>;
   if (file.length === 0) return <div role="note" className="alert text-sm" data-testid="liaison-vide">Aucune stack à lier. <button className="btn btn-sm" onClick={() => retour()}>Retour à Liens Coolify</button></div>;
   return (
     <div className="flex flex-col gap-8">
