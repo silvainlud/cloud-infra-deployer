@@ -7,7 +7,7 @@ use crate::access::Access;
 use crate::routes::{require_header, ApiError, Shared};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::{get, put};
+use axum::routing::get;
 use axum::{Json, Router};
 use deployer_application::access_admin::{AccessAdmin, AccessAdminError};
 use deployer_application::access_sync::SyncState;
@@ -23,15 +23,11 @@ use std::sync::Arc;
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/acces/groupes", get(list).post(create))
+        .route("/api/acces/apercu", get(preview))
         .route(
             "/api/acces/groupes/{id}",
             axum::routing::patch(update).delete(remove),
         )
-        .route(
-            "/api/acces/groupes/{id}/membres/{sujet}",
-            put(add_member).delete(remove_member),
-        )
-        .route("/api/acces/utilisateurs", get(users))
 }
 
 fn err(status: StatusCode, code: &'static str, msg: &str) -> ApiError {
@@ -153,9 +149,10 @@ async fn list(State(st): State<Shared>, a: Access) -> Result<Json<Value>, ApiErr
         .map(|p| json!({"nom": p.as_str(), "description": p.description()}))
         .collect();
     let groupes: Vec<Value> = groups.iter().map(group_json).collect();
-    Ok(Json(
-        json!({"groupes": groupes, "profils": profils, "catalogue": catalogue}),
-    ))
+    Ok(Json(json!({
+        "groupes": groupes, "profils": profils, "catalogue": catalogue,
+        "console_groupes": std::env::var("OIDC_ISSUER").ok().and_then(|i| crate::access_boot::console_groups_url(&i)),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -306,56 +303,23 @@ async fn remove(
     Ok(Json(json!({"membres_affectes": effect.affected_members})))
 }
 
-async fn add_member(
-    State(st): State<Shared>,
-    a: Access,
-    headers: HeaderMap,
-    Path((id, sujet)): Path<(String, String)>,
-) -> Result<Json<Value>, ApiError> {
-    require_header(&headers)?;
-    let svc = service(&st, &a, true)?;
-    svc.apply(
-        a.grants(),
-        &subject(&a),
-        &Change::AddMember { id, subject: sujet },
-        a.now(),
-    )
-    .await
-    .map_err(map_err)?;
-    Ok(Json(json!({"ok": true})))
-}
-
-async fn remove_member(
-    State(st): State<Shared>,
-    a: Access,
-    headers: HeaderMap,
-    Path((id, sujet)): Path<(String, String)>,
-) -> Result<Json<Value>, ApiError> {
-    require_header(&headers)?;
-    let svc = service(&st, &a, true)?;
-    svc.apply(
-        a.grants(),
-        &subject(&a),
-        &Change::RemoveMember { id, subject: sujet },
-        a.now(),
-    )
-    .await
-    .map_err(map_err)?;
-    Ok(Json(json!({"ok": true})))
-}
-
 #[derive(Deserialize)]
-struct UsersQuery {
-    q: String,
+struct PreviewQuery {
+    perimetre: String,
 }
 
-async fn users(
+/// Stacks couvertes par un périmètre (aperçu pour l'assistant et la page du groupe). Réservé à `access.manage` : l'aperçu montre des
+/// stacks qui peuvent sortir des droits de la personne ; il ne donne que des noms, jamais de contenu.
+async fn preview(
     State(st): State<Shared>,
     a: Access,
-    Query(q): Query<UsersQuery>,
+    Query(q): Query<PreviewQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let svc = service(&st, &a, false)?;
+    service(&st, &a, false)?;
+    let scope = parse_scope(&q.perimetre)?;
+    let catalog = st.queries.catalog().await?;
+    let p = deployer_domain::access::preview::preview(&catalog, &scope);
     Ok(Json(
-        json!({"utilisateurs": svc.search_users(&q.q).await.map_err(map_err)?}),
+        json!({"perimetre": scope.as_str(), "stacks": p.stacks, "non_resolus": p.non_resolus}),
     ))
 }

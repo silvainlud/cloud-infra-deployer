@@ -95,6 +95,13 @@ pub fn admin_reason(env: &dyn Fn(&str) -> Option<String>) -> String {
     }
 }
 
+/// Adresse de la liste des groupes dans la console d'administration Keycloak (`<base>/admin/master/console/#/<realm>/groups`), déduite de
+/// l'issuer ; le groupe s'ouvre en ajoutant `/<id>`. `None` si l'issuer n'a pas la forme attendue.
+pub fn console_groups_url(issuer: &str) -> Option<String> {
+    let (base, realm) = split_issuer(issuer)?;
+    Some(format!("{base}/admin/master/console/#/{realm}/groups"))
+}
+
 /// Service de gestion des accès (même compte de service que la synchronisation) ; `Err(raison)` sans configuration exploitable.
 pub fn admin(
     env: &dyn Fn(&str) -> Option<String>,
@@ -243,5 +250,14 @@ mod tests {
         assert!(admin_reason(&bad).contains("/realms/<realm>"));
         assert!(admin(&|_| None).is_err());
         assert!(admin_unavailable_reason().is_some());
+    }
+
+    #[test]
+    fn console_url_is_derived_from_the_issuer_only() {
+        assert_eq!(
+            console_groups_url("https://auth.example.org/realms/dep").as_deref(),
+            Some("https://auth.example.org/admin/master/console/#/dep/groups")
+        );
+        assert_eq!(console_groups_url("https://auth.example.org"), None);
     }
 }

@@ -57,12 +57,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/clusters/{nom}"),
     ("GET", "/api/depot"),
     ("GET", "/api/acces/groupes"),
+    ("GET", "/api/acces/apercu"),
     ("POST", "/api/acces/groupes"),
     ("PATCH", "/api/acces/groupes/{id}"),
     ("DELETE", "/api/acces/groupes/{id}"),
-    ("PUT", "/api/acces/groupes/{id}/membres/{sujet}"),
-    ("DELETE", "/api/acces/groupes/{id}/membres/{sujet}"),
-    ("GET", "/api/acces/utilisateurs"),
     ("GET", "/api/icones"),
     ("GET", "/api/icones/{chemin}"),
     ("POST", "/api/depot/webhook"),
@@ -961,15 +959,6 @@ mod tests {
             _: &deployer_domain::access::delegation::Change,
         ) -> Result<Option<String>, deployer_application::access_admin::AdminError> {
             Ok(None)
-        }
-        async fn search_users(
-            &self,
-            _: &str,
-        ) -> Result<
-            Vec<deployer_application::access_admin::UserRef>,
-            deployer_application::access_admin::AdminError,
-        > {
-            Ok(vec![])
         }
     }
 

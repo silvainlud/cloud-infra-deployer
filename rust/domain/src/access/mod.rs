@@ -11,6 +11,7 @@ pub mod diagram;
 pub mod grants;
 pub mod navigation;
 pub mod permission;
+pub mod preview;
 pub mod resolve;
 pub mod scope;
 

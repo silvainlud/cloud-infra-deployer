@@ -44,14 +44,6 @@ pub enum Change {
     Delete {
         id: String,
     },
-    AddMember {
-        id: String,
-        subject: String,
-    },
-    RemoveMember {
-        id: String,
-        subject: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,16 +207,6 @@ pub fn decide(
             check_grantable(actor, &g.permissions, &g.scope, now)?;
             Ok(Effect {
                 affected_members: g.members.len(),
-            })
-        }
-        Change::AddMember { id, subject } | Change::RemoveMember { id, subject } => {
-            let g = find(id)?;
-            if subject == actor_subject || g.members.contains(actor_subject) {
-                return Err(Refusal::SelfModification);
-            }
-            check_grantable(actor, &g.permissions, &g.scope, now)?;
-            Ok(Effect {
-                affected_members: 1,
             })
         }
     }
@@ -540,67 +522,6 @@ mod tests {
         assert_eq!(
             decide(&a, "moi", &gs, &Change::Delete { id: "g1".into() }, now()),
             Err(Refusal::SelfModification)
-        );
-        assert_eq!(
-            decide(
-                &a,
-                "moi",
-                &gs,
-                &Change::AddMember {
-                    id: "g1".into(),
-                    subject: "x".into()
-                },
-                now()
-            ),
-            Err(Refusal::SelfModification)
-        );
-        let other = [group(
-            "g2",
-            "RCL - Sauvegardes",
-            "rcl",
-            &[Permission::BackupsRead],
-            &["autre"],
-        )];
-        assert_eq!(
-            decide(
-                &a,
-                "moi",
-                &other,
-                &Change::AddMember {
-                    id: "g2".into(),
-                    subject: "moi".into()
-                },
-                now()
-            ),
-            Err(Refusal::SelfModification)
-        );
-        assert_eq!(
-            decide(
-                &a,
-                "moi",
-                &other,
-                &Change::RemoveMember {
-                    id: "g2".into(),
-                    subject: "moi".into()
-                },
-                now()
-            ),
-            Err(Refusal::SelfModification)
-        );
-        assert_eq!(
-            decide(
-                &a,
-                "moi",
-                &other,
-                &Change::AddMember {
-                    id: "g2".into(),
-                    subject: "x".into()
-                },
-                now()
-            ),
-            Ok(Effect {
-                affected_members: 1
-            })
         );
     }
 

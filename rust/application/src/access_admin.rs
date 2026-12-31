@@ -19,14 +19,6 @@ impl std::fmt::Display for AdminError {
     }
 }
 
-/// Utilisateur proposé à la sélection des membres.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct UserRef {
-    /// Sujet OIDC (`sub`).
-    pub subject: String,
-    pub name: String,
-}
-
 /// Administration Keycloak des groupes de droits **périmétrés** du client deployer. L'implémentation ne voit que les groupes
 /// portant l'attribut `perimetre` valide ; les groupes globaux et tous les autres lui sont invisibles.
 #[async_trait]
@@ -35,8 +27,6 @@ pub trait GroupAdmin: Send + Sync {
     async fn list_groups(&self) -> Result<Vec<ManagedGroup>, AdminError>;
     /// Applique un changement déjà autorisé. Renvoie l'identifiant du groupe créé pour `Create`.
     async fn apply(&self, change: &Change) -> Result<Option<String>, AdminError>;
-    /// Recherche d'utilisateurs (nom, borné à 20 résultats).
-    async fn search_users(&self, query: &str) -> Result<Vec<UserRef>, AdminError>;
 }
 
 /// Journal d'audit des modifications d'accès.
@@ -89,8 +79,6 @@ fn describe(c: &Change) -> (String, String) {
         Change::Create { name, .. } => ("creation".into(), name.clone()),
         Change::Update { id, .. } => ("modification".into(), id.clone()),
         Change::Delete { id } => ("suppression".into(), id.clone()),
-        Change::AddMember { id, .. } => ("ajout_membre".into(), id.clone()),
-        Change::RemoveMember { id, .. } => ("retrait_membre".into(), id.clone()),
     }
 }
 
@@ -106,13 +94,6 @@ impl AccessAdmin {
     pub async fn groups(&self) -> Result<Vec<ManagedGroup>, AccessAdminError> {
         self.admin
             .list_groups()
-            .await
-            .map_err(AccessAdminError::Backend)
-    }
-
-    pub async fn search_users(&self, q: &str) -> Result<Vec<UserRef>, AccessAdminError> {
-        self.admin
-            .search_users(q)
             .await
             .map_err(AccessAdminError::Backend)
     }
@@ -194,9 +175,6 @@ mod tests {
             }
             self.applied.lock().unwrap().push(c.clone());
             Ok(None)
-        }
-        async fn search_users(&self, _: &str) -> Result<Vec<UserRef>, AdminError> {
-            Ok(vec![])
         }
     }
     #[derive(Default)]

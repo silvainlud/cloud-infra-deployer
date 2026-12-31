@@ -575,9 +575,7 @@ async fn clusters_and_images_need_their_own_read_permission() {
 
 mod acces {
     use super::*;
-    use deployer_application::access_admin::{
-        AccessAdmin, AdminError, GroupAdmin, TracingAudit, UserRef,
-    };
+    use deployer_application::access_admin::{AccessAdmin, AdminError, GroupAdmin, TracingAudit};
     use deployer_domain::access::delegation::{Change, ManagedGroup};
     use deployer_domain::access::Scope;
     use std::sync::Mutex;
@@ -595,12 +593,6 @@ mod acces {
         async fn apply(&self, c: &Change) -> Result<Option<String>, AdminError> {
             self.applied.lock().unwrap().push(c.clone());
             Ok(None)
-        }
-        async fn search_users(&self, _: &str) -> Result<Vec<UserRef>, AdminError> {
-            Ok(vec![UserRef {
-                subject: "u2".into(),
-                name: "Bob".into(),
-            }])
         }
     }
 
@@ -760,6 +752,10 @@ mod acces {
         );
     }
 
+    fn fake_applied_is_empty(f: &Fake) -> bool {
+        f.applied.lock().unwrap().is_empty()
+    }
+
     #[tokio::test]
     async fn self_modification_and_unknown_names_are_refused() {
         let (e, fake) = with_fake();
@@ -768,43 +764,66 @@ mod acces {
             name: "Deployer | losc - Lecteurs".into(),
             scope: Scope::parse("losc").unwrap(),
             permissions: [deployer_domain::access::Permission::BackupsRead].into(),
-            members: ["x".to_string()].into(),
+            members: ["u".to_string()].into(),
         });
         let m = manager(&e);
-        // s'ajouter soi-même (le sujet de la session de test est « u »)
-        let (st, body) = send(&e, "PUT", "/api/acces/groupes/g1/membres/u", &m, None, true).await;
+        // modifier ou supprimer un groupe dont on est membre (le sujet de la session de test est « u »)
+        let (st, body) = send(
+            &e,
+            "PATCH",
+            "/api/acces/groupes/g1",
+            &m,
+            Some(serde_json::json!({"permissions": ["backups.read"]})),
+            true,
+        )
+        .await;
         assert_eq!(
             (st, body["code"].as_str()),
             (StatusCode::FORBIDDEN, Some("auto_modification"))
         );
+        let (st, _) = send(&e, "DELETE", "/api/acces/groupes/g1", &m, None, true).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
         let (st, _) = send(
             &e,
-            "PUT",
-            "/api/acces/groupes/inconnu/membres/u2",
+            "PATCH",
+            "/api/acces/groupes/inconnu",
             &m,
-            None,
+            Some(serde_json::json!({"permissions": ["backups.read"]})),
             true,
         )
         .await;
         assert_eq!(st, StatusCode::NOT_FOUND);
-        let (st, _) = send(
-            &e,
-            "PUT",
-            "/api/acces/groupes/g1/membres/u2",
-            &m,
-            None,
-            true,
-        )
-        .await;
-        assert_eq!(st, StatusCode::OK);
+        // l'affectation de personnes se fait dans Keycloak : ni ajout, ni retrait, ni recherche d'utilisateurs
+        for (verb, path) in [
+            ("PUT", "/api/acces/groupes/g1/membres/u2"),
+            ("DELETE", "/api/acces/groupes/g1/membres/u2"),
+        ] {
+            let (st, _) = send(&e, verb, path, &m, None, true).await;
+            assert!(
+                matches!(st, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED),
+                "{verb} {path} : {st}"
+            );
+        }
+        assert!(fake_applied_is_empty(&fake));
         let (st, body) = get(&e, "/api/acces/groupes", Some(&m)).await;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(body["groupes"][0]["nom"], "Deployer | losc - Lecteurs");
-        let (st, body) = get(&e, "/api/acces/utilisateurs?q=bo", Some(&m)).await;
+        let (st, _) = get(&e, "/api/acces/utilisateurs?q=bo", Some(&m)).await;
+        assert!(matches!(
+            st,
+            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+        ));
+        // aperçu des stacks d'un périmètre : stacks nommées seulement, `tous` = toutes, inconnu = vide
+        let (st, body) = get(&e, "/api/acces/apercu?perimetre=tous", Some(&m)).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(!body["stacks"].as_array().unwrap().is_empty());
+        let (st, body) = get(&e, "/api/acces/apercu?perimetre=n-existe-pas", Some(&m)).await;
         assert_eq!(
-            (st, body["utilisateurs"][0]["subject"].as_str()),
-            (StatusCode::OK, Some("u2"))
+            (st, body["stacks"].as_array().map(|a| a.len())),
+            (StatusCode::OK, Some(0))
         );
+        let (st, _) = get(&e, "/api/acces/apercu?perimetre=a%20b", Some(&m)).await;
+        assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
         // nom en double
         let (st, body) = send(&e, "POST", "/api/acces/groupes", &m, Some(serde_json::json!({"nom": "lecteurs", "perimetre": "losc", "permissions": ["backups.read"]})), true).await;
         assert_eq!(

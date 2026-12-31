@@ -7,7 +7,7 @@
 
 use crate::keycloak_roles_http::{HttpRoleAdmin, RolesConfig};
 use async_trait::async_trait;
-use deployer_application::access_admin::{AdminError, GroupAdmin, UserRef};
+use deployer_application::access_admin::{AdminError, GroupAdmin};
 use deployer_application::access_sync::{DefaultGroupAdmin, DefaultInventory, SyncError};
 use deployer_domain::access::defaults::{DefaultGroup, ATTR_DEFAULT, ATTR_UNIVERSAL};
 use deployer_domain::access::delegation::{Change, ManagedGroup};
@@ -37,12 +37,6 @@ struct RoleRep {
 #[derive(Deserialize)]
 struct UserJson {
     id: String,
-    #[serde(default)]
-    username: Option<String>,
-    #[serde(default, rename = "firstName")]
-    first_name: Option<String>,
-    #[serde(default, rename = "lastName")]
-    last_name: Option<String>,
 }
 
 pub struct HttpGroupAdmin {
@@ -290,58 +284,7 @@ impl GroupAdmin for HttpGroupAdmin {
                 .await?;
                 Ok(None)
             }
-            Change::AddMember { id, subject } => {
-                self.send(
-                    self.http.put(self.u(&["users", subject, "groups", id])?),
-                    &token,
-                    "ajout du membre",
-                )
-                .await?;
-                Ok(None)
-            }
-            Change::RemoveMember { id, subject } => {
-                self.send(
-                    self.http.delete(self.u(&["users", subject, "groups", id])?),
-                    &token,
-                    "retrait du membre",
-                )
-                .await?;
-                Ok(None)
-            }
         }
-    }
-
-    async fn search_users(&self, query: &str) -> Result<Vec<UserRef>, AdminError> {
-        let q = query.trim();
-        if q.chars().count() < 2 || q.chars().count() > 64 {
-            return Ok(vec![]);
-        }
-        let (token, _) = self.session().await?;
-        let mut u = self.u(&["users"])?;
-        u.query_pairs_mut()
-            .append_pair("search", q)
-            .append_pair("max", "20")
-            .append_pair("briefRepresentation", "true");
-        let users: Vec<UserJson> = self.get(&token, u, "utilisateurs").await?;
-        Ok(users
-            .into_iter()
-            .map(|u| {
-                let full = [u.first_name.as_deref(), u.last_name.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let full = full.trim().to_string();
-                UserRef {
-                    name: if full.is_empty() {
-                        u.username.unwrap_or_default()
-                    } else {
-                        full
-                    },
-                    subject: u.id,
-                }
-            })
-            .collect())
     }
 }
 

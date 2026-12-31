@@ -130,13 +130,13 @@ async fn create_update_members_and_delete_round_trip_and_unmanaged_groups_are_in
         .await
         .unwrap()
         .unwrap();
-    admin
-        .apply(&Change::AddMember {
-            id: id.clone(),
-            subject: "u1".into(),
-        })
-        .await
-        .unwrap();
+    // les personnes s'affectent dans Keycloak : simulé ici directement dans le faux serveur
+    kc.lock()
+        .unwrap()
+        .members
+        .entry(id.clone())
+        .or_default()
+        .insert("u1".into());
     let g = admin.list_groups().await.unwrap();
     assert_eq!(g.len(), 1);
     assert_eq!(
@@ -159,14 +159,6 @@ async fn create_update_members_and_delete_round_trip_and_unmanaged_groups_are_in
         admin.list_groups().await.unwrap()[0].permissions,
         BTreeSet::from([Permission::BackupsRead])
     );
-    admin
-        .apply(&Change::RemoveMember {
-            id: id.clone(),
-            subject: "u1".into(),
-        })
-        .await
-        .unwrap();
-    assert!(admin.list_groups().await.unwrap()[0].members.is_empty());
     admin.apply(&Change::Delete { id }).await.unwrap();
     assert!(admin.list_groups().await.unwrap().is_empty());
     // les groupes non gérés n'ont jamais été touchés

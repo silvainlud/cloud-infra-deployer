@@ -753,13 +753,50 @@
           "operationId": "creerGroupeAcces"
         }
       },
+      "/api/acces/apercu": {
+        "get": {
+          "tags": [
+            "Droits"
+          ],
+          "summary": "Aperçu des stacks d'un périmètre",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` (l'aperçu montre des stacks qui peuvent sortir des droits de la personne : noms seulement). Paramètre `perimetre` : nom exact de stack principale ou `tous`. Liste les stacks principales du catalogue cloud-infra couvertes (serveurs, sous-stacks, services) ; vide si le périmètre ne correspond à aucune stack connue.",
+          "parameters": [
+            {
+              "name": "perimetre",
+              "in": "query",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Aperçu"
+            },
+            "401": {
+              "$ref": "#/components/responses/NonAuthentifie"
+            },
+            "403": {
+              "description": "Droit `access.manage` absent"
+            },
+            "404": {
+              "description": "Gestion des accès indisponible"
+            },
+            "422": {
+              "description": "Périmètre invalide"
+            }
+          },
+          "operationId": "apercuPerimetreAcces"
+        }
+      },
       "/api/acces/groupes/{id}": {
         "patch": {
           "tags": [
             "Droits"
           ],
           "summary": "Modifier un groupe",
-          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Champs facultatifs : `nom` (type de droits), `perimetre` (recompose le nom `Deployer | <périmètre> - <type>`), `permissions`. Affecte tous les membres ; refusé si l'acteur en est membre.",
+          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Champs facultatifs : `nom` (type de droits), `perimetre` (recompose le nom `Deployer | <périmètre> - <type>`), `permissions`. Refusé si l'acteur est membre du groupe (les membres s'affectent dans Keycloak).",
           "responses": {
             "200": {
               "description": "Fait"
@@ -819,94 +856,6 @@
             }
           },
           "operationId": "supprimerGroupeAcces"
-        }
-      },
-      "/api/acces/groupes/{id}/membres/{sujet}": {
-        "put": {
-          "tags": [
-            "Droits"
-          ],
-          "summary": "Ajouter un membre",
-          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. `sujet` : identifiant Keycloak (`sub`). Refusé pour soi-même.",
-          "responses": {
-            "200": {
-              "description": "Fait"
-            },
-            "401": {
-              "$ref": "#/components/responses/NonAuthentifie"
-            },
-            "403": {
-              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
-            },
-            "404": {
-              "description": "Gestion des accès indisponible ou groupe introuvable"
-            },
-            "502": {
-              "description": "Keycloak n'a pas pu appliquer la demande"
-            },
-            "503": {
-              "description": "Catalogue non synchronisé ou compte de service non configuré"
-            }
-          },
-          "operationId": "ajouterMembreAcces"
-        },
-        "delete": {
-          "tags": [
-            "Droits"
-          ],
-          "summary": "Retirer un membre",
-          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Refusé pour soi-même.",
-          "responses": {
-            "200": {
-              "description": "Fait"
-            },
-            "401": {
-              "$ref": "#/components/responses/NonAuthentifie"
-            },
-            "403": {
-              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
-            },
-            "404": {
-              "description": "Gestion des accès indisponible ou groupe introuvable"
-            },
-            "502": {
-              "description": "Keycloak n'a pas pu appliquer la demande"
-            },
-            "503": {
-              "description": "Catalogue non synchronisé ou compte de service non configuré"
-            }
-          },
-          "operationId": "retirerMembreAcces"
-        }
-      },
-      "/api/acces/utilisateurs": {
-        "get": {
-          "tags": [
-            "Droits"
-          ],
-          "summary": "Rechercher des utilisateurs",
-          "description": "Modèle `perimetres` seulement ; droit global `access.manage` ; en-tête X-Requested-With: deployer pour les écritures. Paramètre `q` (2 à 64 caractères) ; 20 résultats au plus.",
-          "responses": {
-            "200": {
-              "description": "Fait"
-            },
-            "401": {
-              "$ref": "#/components/responses/NonAuthentifie"
-            },
-            "403": {
-              "description": "Droit `access.manage` absent, escalade ou auto-modification refusée"
-            },
-            "404": {
-              "description": "Gestion des accès indisponible ou groupe introuvable"
-            },
-            "502": {
-              "description": "Keycloak n'a pas pu appliquer la demande"
-            },
-            "503": {
-              "description": "Catalogue non synchronisé ou compte de service non configuré"
-            }
-          },
-          "operationId": "chercherUtilisateursAcces"
         }
       },
     "/api/tasks": {
@@ -2794,7 +2743,7 @@
     },
     {
       "name": "Droits",
-      "description": "Gestion des accès par périmètre (modèle `perimetres` seulement, droit `access.manage`) : groupes Lecteur/Opérateur ou personnalisés, membres. Voir docs/rust/DROITS-PERIMETRES.md."
+      "description": "Gestion des accès par périmètre (modèle `perimetres` seulement, droit `access.manage`) : définition des groupes Lecteur/Opérateur ou personnalisés ; les membres s'affectent dans Keycloak. Voir docs/rust/DROITS-PERIMETRES.md."
     },
     {
       "name": "Santé",
