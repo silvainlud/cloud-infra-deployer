@@ -1,11 +1,11 @@
 // Panneau latéral (droite) : détails d'une route Traefik, ouvert au clic sur sa carte. Données déjà chargées par la page (aucune API de plus).
 // Accessible : role="dialog" aria-modal, Échap / clic sur l'overlay / bouton ferment, focus piégé puis rendu à l'élément d'origine.
-import { ExternalLink, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Server, TriangleAlert, X } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { ExternalLink, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Server, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
+import Tiroir from "../../components/Tiroir";
 import StackIcon from "../../components/StackIcon";
 import { accentRoute, type Accent, type Route_ } from "./route";
 
-const BANDE: Record<Accent, string> = { "ui-ok": "border-t-success", "ui-info": "border-t-info", "ui-examiner": "border-t-warning", "ui-neutre": "border-t-base-300" };
 const ETAT: Record<Accent, string> = { "ui-ok": "Accès restreint", "ui-info": "Public", "ui-examiner": "À examiner", "ui-neutre": "Sans domaine" };
 const TON: Record<Accent, string> = { "ui-ok": "ok", "ui-info": "info", "ui-examiner": "warn", "ui-neutre": "neutre" };
 
@@ -14,43 +14,13 @@ function Ligne({ k, children, testId }: { k: string; children: ReactNode; testId
 }
 
 export default function DrawerRoute({ route: r, serveur, onClose }: { route: Route_; serveur: string; onClose: () => void }) {
-  const box = useRef<HTMLElement>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
-  const titreId = useId();
   const accent = accentRoute(r);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    closeBtn.current?.focus();
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
-      if (e.key !== "Tab" || !box.current) return;
-      const f = [...box.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
-      if (f.length === 0) return;
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      else if (!box.current.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
-    };
-    document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("keydown", key); prev?.focus?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const titre = r.domaine ? r.domaine.replace(/^https?:\/\//, "") : r.stack;
   return (
-    <div className="fixed inset-0 z-50" data-testid="route-drawer">
-      <div className="drawer-fade absolute inset-0 bg-black/45" onClick={onClose} aria-hidden data-testid="route-drawer-overlay" />
-      <aside ref={box} role="dialog" aria-modal="true" aria-labelledby={titreId}
-        className={`drawer-in absolute inset-y-0 right-0 w-[28rem] max-w-full bg-base-100 border-l border-base-300 border-t-4 ${BANDE[accent]} shadow-2xl overflow-y-auto overscroll-contain`}>
-        <div className="p-4 border-b border-base-300 flex items-start gap-3">
-          <span className="grid place-items-center size-11 rounded-xl bg-base-200 shrink-0"><StackIcon stack={r.stack} service={r.service ?? undefined} server={serveur} size={26} /></span>
-          <div className="min-w-0 flex-1 space-y-1">
-            <span className="ui-pastille" data-ton={TON[accent]}>{ETAT[accent]}</span>
-            <h2 id={titreId} className="font-semibold text-lg leading-tight break-all">{titre}</h2>
-            <p className="text-xs text-base-content/70 font-mono">{serveur} / {r.stack}</p>
-          </div>
-          <button ref={closeBtn} className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Fermer le détail" data-testid="route-drawer-fermer"><X size={16} /></button>
-        </div>
-        <dl className="px-4 py-2 divide-y divide-base-300">
+    <Tiroir testId="route-drawer" titre={titre} sousTitre={`${serveur} / ${r.stack}`} onFermer={onClose} largeur="30rem"
+      icone={<StackIcon stack={r.stack} service={r.service ?? undefined} server={serveur} size={26} />}
+      pastilles={<span className="ui-pastille" data-ton={TON[accent]}>{ETAT[accent]}</span>}>
+      <dl className="px-4 py-2 divide-y divide-base-300">
           <Ligne k="Domaine" testId="drawer-domaine">
             {r.domaine
               ? <a className="link link-primary inline-flex items-center gap-1 break-all" href={r.domaine} target="_blank" rel="noreferrer noopener">{r.domaine}<ExternalLink size={12} aria-hidden /></a>
@@ -94,7 +64,6 @@ export default function DrawerRoute({ route: r, serveur, onClose }: { route: Rou
           </Ligne>
         </dl>
         <p className="px-4 pb-4 text-xs text-base-content/70">L'accès est la configuration <strong>déclarée</strong> par le compose du dépôt, pas une preuve du routage déployé. Points d'entrée et TLS sont décrits par les fichiers dynamiques (onglet « Fichiers dynamiques »).</p>
-      </aside>
-    </div>
+    </Tiroir>
   );
 }

@@ -1,6 +1,6 @@
 // Page Traefik : routes déclarées dans cloud-infra (par serveur, exposition), fichiers dynamiques parsés, synchronisation (état, historique, comparaison).
 import { EtatVide, PageHero, type TonPastille } from "../components/PageHero";
-import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
+import { ArrowRight, FileX2, FolderOpen, Inbox, RouteOff, CircleCheck, CircleHelp, CircleX, FileCode, FileText, Globe, KeyRound, Layers, Lock, Network, Puzzle, Route, Search, Server, ShieldCheck, TriangleAlert, Workflow } from "lucide-react";
 import { useMemo, useState } from "react";
 import DrawerRoute from "./traefik/DrawerRoute";
 import { accentRoute, type Route_ } from "./traefik/route";
@@ -72,55 +72,110 @@ const opTon = (s: string): TonPastille => (s === "reussi" ? "ok" : s === "echec"
 const opAccent = (s: string) => (s === "reussi" ? "ui-ok" : s === "echec" ? "ui-erreur" : s === "en_cours" ? "ui-info" : "ui-neutre");
 
 /* ---------- Routes ---------- */
-function Routes({ d }: { d: Depot }) {
-  const [ouverte, setOuverte] = useState<{ id: string; r: Route_; serveur: string }>();
-  const dom = d.domaines;
-  const bandeau = (
-    <div className="space-y-1 text-sm" data-testid="domaines-source">
-      <p className="text-base-content/70">Domaines lus dans Coolify{dom?.lu_a ? <> à {new Date(dom.lu_a).toLocaleTimeString("fr-FR")}</> : null} ; accès d'après les labels des compose du dépôt{dom?.revision ? <> (révision <code>{dom.revision}</code>)</> : null}, configuration déclarée : le routage effectivement déployé n'est pas vérifié.</p>
-      {dom?.etat === "indisponible" && <p className="text-warning" data-testid="domaines-indisponibles"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables : {dom.cause}</p>}
-      {Object.entries(dom?.indisponibles ?? {}).map(([t, c]) => <p key={t} className="text-warning" data-testid="equipe-indisponible"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Équipe Coolify « {t} » non lue ({c}) : ses domaines sont non vérifiables, pas absents.</p>)}
-      {Object.entries(dom?.composes_illisibles ?? {}).map(([t, c]) => <p key={t} className="text-warning"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Compose de {t} illisible : {c}</p>)}
-      {d.headscale?.etat === "non_verifiable" && <p className="text-warning" data-testid="headscale-non-verifiable"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />DNS Headscale non vérifiable : {d.headscale.cause}</p>}
+type Filtre = "tous" | "vpn" | "public" | "inconnu" | "examiner";
+const FILTRES: [Filtre, string][] = [["tous", "Tous les accès"], ["vpn", "VPN requis"], ["public", "Public"], ["inconnu", "Accès inconnu / non vérifiable"], ["examiner", "À examiner"]];
+const correspond = (r: Route_, f: Filtre) =>
+  f === "tous" ? true
+    : f === "vpn" ? r.acces === "connu" && r.reseau === "restreint_vpn"
+    : f === "public" ? r.acces === "connu" && r.reseau === "public"
+    : f === "inconnu" ? r.acces === "inconnu" || r.etat === "non_verifiable"
+    : accentRoute(r) === "ui-examiner";
+
+/** Ligne d'une route dans sa stack : domaine, service, port, accès. Cliquable vers le tiroir de détail. */
+function LigneRoute({ r, stack, serveur, ouvrir }: { r: Route_; stack: string; serveur: string; ouvrir: () => void }) {
+  return (
+    <div className={`flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-3 ${accentRoute(r)} ui-carte ui-statique`} data-testid="carte-route">
+      <div className="min-w-0 flex-1 space-y-1">
+        {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover font-medium break-all">{r.domaine}</a>
+          : <span className="font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
+          {r.service && <span className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={r.service} server={serveur} size={12} />{r.service}</span>}
+          {r.port && <span className="ui-pastille" data-ton="neutre">port {r.port}</span>}
+          <Acces r={r} />
+        </div>
+      </div>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={ouvrir} aria-haspopup="dialog" aria-label={`Détails de la route ${r.domaine ?? r.stack}`}>Détails</button>
     </div>
   );
-  if (!d.serveurs.length) return <div className="space-y-3" data-testid="routes">{bandeau}<EtatVide icon={RouteOff} titre="Aucune route trouvée">Aucun domaine Coolify rattaché à une stack du dépôt{dom?.etat === "indisponible" || Object.keys(dom?.indisponibles ?? {}).length ? " (lecture incomplète : voir ci-dessus)" : ""}.</EtatVide></div>;
+}
+
+function Routes({ d }: { d: Depot }) {
+  const [ouverte, setOuverte] = useState<{ r: Route_; serveur: string }>();
+  const [query, setQuery] = useState("");
+  const [filtre, setFiltre] = useState<Filtre>("tous");
+  const [serveur, setServeur] = useState("tous");
+  const dom = d.domaines;
+  const bandeau = (
+    <div className="space-y-1" data-testid="domaines-source">
+      <div role="note" className="alert bg-base-100 border border-base-300 text-sm">
+        <CircleHelp size={18} className="shrink-0 text-info" />
+        <span>Domaines lus dans Coolify{dom?.lu_a ? <> à {new Date(dom.lu_a).toLocaleTimeString("fr-FR")}</> : null} ; accès d'après les labels des compose du dépôt{dom?.revision ? <> (révision <code>{dom.revision}</code>)</> : null}, configuration déclarée : le routage effectivement déployé n'est pas vérifié. Les stacks sans domaine configuré ne sont pas listées.</span>
+      </div>
+      {dom?.etat === "indisponible" && <p role="alert" className="alert alert-warning text-sm" data-testid="domaines-indisponibles"><TriangleAlert size={16} aria-hidden />Domaines non vérifiables : {dom.cause}</p>}
+      {Object.entries(dom?.indisponibles ?? {}).map(([t, c]) => <p key={t} role="alert" className="alert alert-warning text-sm" data-testid="equipe-indisponible"><TriangleAlert size={16} aria-hidden />Équipe Coolify « {t} » non lue ({c}) : ses domaines sont non vérifiables, pas absents.</p>)}
+      {Object.entries(dom?.composes_illisibles ?? {}).map(([t, c]) => <p key={t} role="alert" className="alert alert-warning text-sm"><TriangleAlert size={16} aria-hidden />Compose de {t} illisible : {c}</p>)}
+      {d.headscale?.etat === "non_verifiable" && <p role="alert" className="alert alert-warning text-sm" data-testid="headscale-non-verifiable"><TriangleAlert size={16} aria-hidden />DNS Headscale non vérifiable : {d.headscale.cause}</p>}
+    </div>
+  );
+  const toutes = useMemo(() => d.serveurs.flatMap((s) => s.routes.map((r) => ({ r, serveur: s.serveur }))), [d.serveurs]);
+  const groupes = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    const par = new Map<string, { serveur: string; routes: Route_[] }>();
+    for (const { r, serveur: sv } of toutes) {
+      if (serveur !== "tous" && sv !== serveur) continue;
+      if (!correspond(r, filtre)) continue;
+      if (q && !`${r.stack} ${r.service ?? ""} ${r.domaine ?? ""} ${r.ressource ?? ""}`.toLocaleLowerCase().includes(q)) continue;
+      const g = par.get(r.stack) ?? { serveur: sv, routes: [] };
+      g.routes.push(r);
+      par.set(r.stack, g);
+    }
+    const examiner = (g: { routes: Route_[] }) => g.routes.filter((r) => accentRoute(r) === "ui-examiner").length;
+    return [...par.entries()].sort((a, b) => examiner(b[1]) - examiner(a[1]) || a[0].localeCompare(b[0]));
+  }, [toutes, query, filtre, serveur]);
+  const nExaminer = toutes.filter(({ r }) => accentRoute(r) === "ui-examiner").length;
+  const nVpn = toutes.filter(({ r }) => correspond(r, "vpn")).length;
   return (
-    <div className="ui-sections" data-testid="routes">
+    <div className="space-y-4" data-testid="routes">
       {bandeau}
-      {d.serveurs.map((s) => {
-        const byStack = new Map<string, Route_[]>();
-        s.routes.forEach((r) => byStack.set(r.stack, [...(byStack.get(r.stack) ?? []), r]));
-        return (
-          <section key={s.serveur} className="space-y-3" data-testid={`serveur-${s.serveur}`}>
-            <h2 className="flex items-center gap-2 text-lg font-semibold"><Server size={18} />{s.serveur}<span className="ui-pastille" data-ton="primary">{s.routes.length} route{s.routes.length > 1 ? "s" : ""}</span></h2>
-            <div className="ui-grille-sections md:grid-cols-2 xl:grid-cols-3">
-              {[...byStack].map(([stack, rs]) => (
-                <div key={stack} className="space-y-2 min-w-0" data-testid="carte-stack">
-                  <h3 className="flex items-center gap-2"><StackIcon stack={stack} service={rs[0].service} server={s.serveur} size={22} /><span className="font-mono text-sm font-semibold">{stack}</span></h3>
-                  {rs.map((r, i) => {
-                    const id = `${s.serveur}/${stack}/${i}`, ouvrir = () => setOuverte({ id, r, serveur: s.serveur });
-                    return (
-                    <div key={i} role="button" tabIndex={0} aria-haspopup="dialog" aria-label={`Détails de la route ${r.domaine ?? r.stack}`} data-testid="carte-route" data-selected={ouverte?.id === id ? "oui" : "non"}
-                      onClick={ouvrir} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); ouvrir(); } }}
-                      className={`border border-base-300 bg-base-100 px-3 py-2.5 text-sm space-y-1.5 ui-carte ui-statique ui-entree cursor-pointer hover:bg-base-200/50 ${accentRoute(r)} ${ouverte?.id === id ? "ui-selectionnee" : ""}`}>
-                      {r.domaine ? <a href={r.domaine} target="_blank" rel="noreferrer noopener" className="link link-hover break-all" onClick={(e) => e.stopPropagation()}>{r.domaine}</a>
-                        : r.etat === "aucun_domaine" ? <span className="text-base-content/70" data-testid="aucune-exposition">aucun domaine configuré dans Coolify{r.ressource ? <> pour <code>{r.ressource}</code></> : null}</span>
-                        : <span className="text-base-content font-medium" data-testid="url-non-renseignee"><TriangleAlert size={13} className="inline mr-1 -mt-0.5" aria-hidden />Domaines non vérifiables{r.ressource ? <> pour <code>{r.ressource}</code></> : null}{r.acces_cause ? <> : {r.acces_cause}</> : null}</span>}
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-base-content/70">
-                        {r.service && <span className="ui-pastille" data-ton="neutre"><StackIcon stack={stack} service={r.service} server={s.serveur} size={12} />{r.service}</span>}
-                        {r.port && <span className="ui-pastille" data-ton="neutre">port {r.port}</span>}
-                        <Acces r={r} />
-                      </div>
-                    </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </section>
-        );
-      })}
+      <div className="flex flex-wrap gap-2 text-sm items-center">
+        <span className="badge badge-outline">{toutes.length} route{toutes.length === 1 ? "" : "s"}</span>
+        <span className="badge badge-ghost">{nVpn} VPN requis</span>
+        <span className={`badge ${nExaminer ? "badge-warning" : "badge-success"}`}>{nExaminer} à examiner</span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <label className="input input-bordered input-sm flex items-center gap-2 min-w-64">
+          <Search size={15} className="text-base-content/50" />
+          <input aria-label="Rechercher une route" placeholder="Stack, service ou domaine" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <select className="select select-bordered select-sm" aria-label="Filtrer par accès" value={filtre} onChange={(e) => setFiltre(e.target.value as Filtre)}>
+          {FILTRES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <select className="select select-bordered select-sm" aria-label="Filtrer par serveur" value={serveur} onChange={(e) => setServeur(e.target.value)}>
+          <option value="tous">Tous les serveurs</option>
+          {d.serveurs.map((s) => <option key={s.serveur} value={s.serveur}>{s.serveur}</option>)}
+        </select>
+      </div>
+      {groupes.length ? (
+        <div className="space-y-4">
+          {groupes.map(([stack, g]) => (
+            <section key={stack} className="rounded-box border border-base-300 bg-base-100" data-testid="carte-stack">
+              <header className="rounded-t-box flex flex-wrap items-center gap-3 px-4 py-3 bg-base-200/50 border-b border-base-300">
+                <span className="grid place-items-center w-8 h-8 rounded-full bg-base-100 border border-base-300" aria-hidden><StackIcon stack={stack} service={g.routes[0].service ?? undefined} server={g.serveur} size={20} /></span>
+                <div><h2 className="font-semibold leading-tight font-mono text-sm">{stack}</h2><div className="text-xs text-base-content/60">serveur {g.serveur}</div></div>
+                <span className="badge badge-ghost badge-sm">{g.routes.length} route{g.routes.length > 1 ? "s" : ""}</span>
+              </header>
+              <div className="divide-y divide-base-300">
+                {g.routes.map((r, i) => <LigneRoute key={i} r={r} stack={stack} serveur={g.serveur} ouvrir={() => setOuverte({ r, serveur: g.serveur })} />)}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <EtatVide icon={RouteOff} titre={toutes.length ? "Aucune route ne correspond aux filtres" : "Aucune route trouvée"}>
+          {toutes.length ? <button className="btn btn-ghost btn-sm" onClick={() => { setQuery(""); setFiltre("tous"); setServeur("tous"); }}>Effacer les filtres</button>
+            : <>Aucun domaine Coolify rattaché à une stack du dépôt{dom?.etat === "indisponible" || Object.keys(dom?.indisponibles ?? {}).length ? " (lecture incomplète : voir ci-dessus)" : ""}.</>}
+        </EtatVide>
+      )}
       {ouverte && <DrawerRoute route={ouverte.r} serveur={ouverte.serveur} onClose={() => setOuverte(undefined)} />}
     </div>
   );
