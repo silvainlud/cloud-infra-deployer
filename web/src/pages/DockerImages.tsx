@@ -83,7 +83,7 @@ function StackCard({ stack, sections, operator, onRefresh, refreshing }: { stack
       </header>
       {sections.map(([sub, list]) => (
         <div key={sub} data-testid="sous-stack">
-          {sub !== stack && (
+          {sub !== stack && list.length > 1 && (
             <div className="flex items-center gap-2 px-4 py-1.5 bg-base-200/30 border-b border-base-300 text-sm font-medium" data-testid="intertitre-sous-stack">
               <span>{sub.slice(stack.length + 1)}</span>
               {list.some((i) => i.status === "update_available") && <span className="badge badge-info badge-xs">{list.filter((i) => i.status === "update_available").length} mise{list.filter((i) => i.status === "update_available").length > 1 ? "s" : ""} à jour</span>}
