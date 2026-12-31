@@ -1,5 +1,7 @@
 # Menu « Conformité »
 
+> Évolution proposée, non implémentée : [domaines Coolify et cohérence DNS Headscale](SPEC-DOMAINES-COOLIFY.md).
+
 Regroupe, dans **un sous-menu de la barre latérale**, deux pages qui peuvent modifier cloud-infra : **Liens Coolify** (`/liens-coolify`, fichiers `.coolify.yaml`)
 et **Confirmations** (`/confirmations`, voir `CONFIRMATIONS.md`). Les anciennes adresses `/conformite`, `/conformite/coolify` et `/conformite/confirmations`
 redirigent vers ces pages.
