@@ -3,7 +3,7 @@
 //! Lecture : tout compte autorisé. Synchroniser : rôle opérateur et en-tête `X-Requested-With: deployer` ; l'action est journalisée
 //! avec l'acteur et l'origine de la cible, jamais l'adresse complète (elle peut porter un jeton).
 
-use crate::routes::{ApiError, Authed, Shared};
+use crate::routes::{ApiError, Shared};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -115,7 +115,11 @@ fn service(st: &Shared) -> Result<&Arc<DepotService>, ApiError> {
     ))
 }
 
-async fn state(State(st): State<Shared>, _a: Authed) -> Result<Json<serde_json::Value>, ApiError> {
+async fn state(State(st): State<Shared>, a: crate::access::Access) -> Result<Json<serde_json::Value>, ApiError> {
+    // Fraîcheur du dépôt : information non sensible ; toute personne qui voit des exécutions ou administre les pipelines.
+    if a.require_feature(deployer_domain::access::Permission::ExecutionsRead, deployer_domain::Action::View).is_err() {
+        a.require_global(deployer_domain::access::Permission::AdminPipelines, deployer_domain::Action::View)?;
+    }
     let s = service(&st)?.state(chrono::Utc::now()).await.map_err(|e| {
         tracing::error!(error = %e, "dépôt : lecture de la révision impossible");
         ApiError(
