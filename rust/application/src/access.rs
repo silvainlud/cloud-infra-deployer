@@ -31,6 +31,12 @@ pub fn pipeline_access(pipeline: &str, _params: &serde_json::Value) -> PipelineA
         | crate::deploy::github_pipelines::TRAEFIK_PROXY => Global(Permission::AdminTraefik),
         crate::backups::overview::PIPELINE_ID => AllStacks(Permission::BackupsOperate),
         crate::backups::overview::READ_PIPELINE_ID => AllStacks(Permission::BackupsRead),
+        // Analyses d'images : travaillent sur toutes les utilisations d'images du dépôt.
+        crate::images::pipelines::PIPELINE_ANALYSE | crate::images::pipelines::PIPELINE_SCAN => {
+            AllStacks(Permission::DockerImagesOperate)
+        }
+        // Relecture de l'inventaire Keycloak (lecture seule, tous les realms couverts).
+        deployer_domain::keycloak::PIPELINE_LECTURE => AllStacks(Permission::KeycloakRead),
         _ => Unclassified,
     }
 }
@@ -48,7 +54,6 @@ mod tests {
             "deploiement",
             "keycloak-application",
             "cluster-redemarrage",
-            "images-docker-scan",
             "crons-synchronisation",
             "applications-lecture",
         ] {
