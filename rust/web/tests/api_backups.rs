@@ -34,7 +34,7 @@ impl CoolifyReader for NoCoolify {
 /// Fixture Go du plan : jobs.yaml et dépôt de démonstration (absent = test ignoré).
 fn fixture() -> Option<(PathBuf, PathBuf)> {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../legacy-go/internal/sauvegardes/testdata");
+        .join("../domain/testdata/sauvegardes");
     (base.join("jobs.yaml").exists() && base.join("depot").exists())
         .then(|| (base.join("jobs.yaml"), base.join("depot")))
 }

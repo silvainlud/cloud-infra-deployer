@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 const TESTDATA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../legacy-go/internal/sauvegardes/testdata"
+    "/../domain/testdata/sauvegardes"
 );
 
 fn depot() -> FsDepot {

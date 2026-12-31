@@ -1,0 +1,10 @@
+# -- batch
+app.job.sync-cards.cron=${SYNC_CARDS_CRON:-}
+app.job.sync-cards.healthcheck-uuid=${SYNC_CARDS_HEALTHCHECK_UUID:}
+
+app.job.prices.cron=${SYNC_PRICES_CRON:0 0 6 * * *}
+app.job.prices.healthcheck-uuid=aaaaaaaa-0000-4000-8000-000000000000
+app.job.news.healthcheck-uuid = ${NEWS_UUID:}   
+# app.job.mort.healthcheck-uuid=commenté
+spring.http.serviceclient.healthchecks.base-url=${HEALTHCHECKS_BASE_URL:https://ping.example/ping}
+app.job.mort.healthcheck-uuid=05712bf6-23b8-4713-ac4d-ff3aec11f734

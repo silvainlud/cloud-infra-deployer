@@ -375,34 +375,12 @@ Règle : **le détail des erreurs techniques est dans les journaux de la gateway
 
 ## Lancer en local
 
-Sans Coolify ni GitHub : un faux Coolify et un faux émetteur OIDC fournissent tout ce qu'il faut (dans le dev container ou avec Go 1.23).
+Le proxy Go n'est plus lancé en local (le faux Coolify / faux OIDC `cmd/dev` est supprimé) : voir « Service web Rust en local (`.env.local`) » plus bas
+(`make rust-run`, `DEPLOYER_AUTH_DEV=1`). Valider un fichier d'autorisation :
 
 ```bash
-# Valider un fichier d'autorisation
-(cd legacy-go && go run ./cmd/deploy-gateway valider internal/config/testdata/cloud-infra-pilote.yaml)
+(cd rust && cargo run -q -p deployer-web -- valider domain/testdata/cloud-infra-pilote.yaml)
 ```
-
-```bash
-# Terminal 1 : faux Coolify (:18081), faux OIDC (:18082) et jeton valide 1 h dans /tmp/deploy-dev.jeton
-make dev-gateway
-```
-
-```bash
-# Terminal 2 : le proxy sur 127.0.0.1:8080 (RESSOURCES=... pour un autre fichier)
-make run
-```
-
-```bash
-# Terminal 3 : essais
-curl -s localhost:8080/healthz
-DEPLOY_LISTEN=127.0.0.1:8080 go run -C legacy-go ./cmd/deploy-gateway sante && echo ok
-J=$(cat /tmp/deploy-dev.jeton)
-curl -s -XPOST localhost:8080/api/tasks -H "Authorization: Bearer $J" \
-  -d '{"pipeline":"deploiement","params":{"ressource":"riftbound-api","valeur":"1.4.2","cle_idempotence":"essai-1"}}'
-curl -s localhost:8080/api/tasks/<id>/result -H "Authorization: Bearer $J"
-```
-
-Avec l'image : `docker build -t deploy-gateway .` puis `docker run --rm -p 8080:8080 -v $PWD/deploy:/config:ro -e DEPLOY_OWNER_ID=... -e COOLIFY_PROJECT_URL=... -e COOLIFY_PROJECT_TOKEN=... deploy-gateway`.
 
 **Tester l'action** : en local, `make bats` rejoue les scripts de l'action (`deployer.sh`, Deployment, rapport, healthcheck) contre
 `tests/fake_server.py`. Une exécution réelle exige un runner GitHub (jeton OIDC émis par GitHub) : c'est le rôle du job `action`
@@ -411,12 +389,12 @@ de `ci.yml`, puis du dépôt pilote une fois la stack du proxy déployée.
 ## Développement
 
 ```bash
-make legacy-test    # go vet, go test, bats, shellcheck
+make legacy-test    # go vet, go test (Go gelé, image du proxy en production), bats, shellcheck
 tests/lancer.sh     # bats seul (Docker si bats n'est pas installé)
 ```
 
-Un dev container est fourni (`.devcontainer/`). Le faux Coolify (`legacy-go/internal/fakecoolify`) et le faux proxy/GitHub
-(`tests/fake_server.py`) rejouent succès, échec, délai et 5xx.
+Un dev container est fourni (`.devcontainer/`, sans Go). Le faux proxy/GitHub
+(`tests/fake_server.py`) rejoue succès, échec, délai et 5xx.
 
 Le workflow `ci.yml` exécute les tests, construit l'image (sans la publier) et exécute l'action contre un faux proxy.
 

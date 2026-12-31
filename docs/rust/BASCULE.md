@@ -126,6 +126,12 @@ rapport de sauvegardes avec le Go, une fuite de secret dans un journal ou une r�
 
 ## 4. Étape finale : supprimer `legacy-go/`
 
+**État (décommissionnement partiel).** Déjà fait : les actions `crons` et `sauvegardes` n'utilisent plus Go (`cargo run -p deployer-web -- valider-… / ecrire-crons`) ;
+les fixtures lues par les tests Rust sont copiées dans `rust/domain/testdata/{editeur,traefik,sauvegardes}` ; `legacy-go/cmd/dev`, les cibles `make dev-gateway`/`run`
+et le Go du devcontainer sont retirés. **Reste (bloquant tant que la production est sur l'image Go)** : `legacy-go/` (sources, `go.mod`, Dockerfiles), la construction et la
+publication des images Go dans `release.yml` (job `publier`, `tests` avec `go vet`/`go test`), le job `redeployer` (déploie `TAG_VERSION_DEPLOY_GATEWAY`), `ci.yml` (jobs `go`, `image-go`),
+et le job `validation` de `sync-sauvegardes.yml` de cloud-infra, qui lance encore le Go via `legacy-go` de ce dépôt. À faire dans l'ordre ci-dessous une fois ces points basculés.
+
 À faire seulement après plusieurs jours en production sur Rust sans retour arrière :
 
 1. `release.yml` : supprimer `IMAGE`/`IMAGE_WRITER` Go, la construction depuis `legacy-go/`, les étapes `go vet`/`go test`, et faire de `publier-rs`

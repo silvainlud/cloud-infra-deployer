@@ -2,14 +2,12 @@
   "name": "cloud-infra-deployer",
   "image": "mcr.microsoft.com/devcontainers/base:bookworm",
   "features": {
-    "ghcr.io/devcontainers/features/go:1": { "version": "1.23" },
     "ghcr.io/devcontainers/features/rust:1": { "profile": "default", "components": "clippy,rustfmt" },
     "ghcr.io/devcontainers/features/node:1": { "version": "22" },
     "ghcr.io/devcontainers/features/docker-in-docker:2": { "moby": true, "dockerDashComposeVersion": "v2" }
   },
   "overrideFeatureInstallOrder": [
     "ghcr.io/devcontainers/features/docker-in-docker",
-    "ghcr.io/devcontainers/features/go",
     "ghcr.io/devcontainers/features/rust",
     "ghcr.io/devcontainers/features/node"
   ],
@@ -31,11 +29,10 @@
     "5173": { "label": "interface web (vite)" }
   },
   "postStartCommand": "sudo update-alternatives --set iptables /usr/sbin/iptables-nft; sudo update-alternatives --set ip6tables /usr/sbin/ip6tables-nft; docker info >/dev/null 2>&1 || sudo /usr/local/share/docker-init.sh true",
-  "postCreateCommand": "sudo rm -f /etc/apt/sources.list.d/yarn.list && sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3 && (cd legacy-go && go mod download) && (cd web && npm ci && sudo env \"PATH=$PATH\" npx playwright-core install-deps chromium)",
+  "postCreateCommand": "sudo rm -f /etc/apt/sources.list.d/yarn.list && sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck jq curl python3 && (cd web && npm ci && sudo env \"PATH=$PATH\" npx playwright-core install-deps chromium)",
   "customizations": {
     "vscode": {
       "extensions": [
-        "golang.go",
         "timonwong.shellcheck",
         "jetmartin.bats",
         "rust-lang.rust-analyzer",

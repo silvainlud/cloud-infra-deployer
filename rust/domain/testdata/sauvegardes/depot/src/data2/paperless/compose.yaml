@@ -1,0 +1,15 @@
+services:
+  webserver:
+    image: ghcr.io/paperless-ngx/paperless-ngx:2
+    volumes:
+      - /mnt/hdd/app-data/paperless/paperless/media:/usr/src/paperless/media
+      - /mnt/hdd/app-data/paperless/paperless/data:/usr/src/paperless/data
+      - /mnt/hdd/app-data/paperless/paperless/export:/usr/src/paperless/export
+  db:
+    image: postgres:18
+    volumes:
+      - /mnt/hdd/app-data/paperless/pgdata-18:/var/lib/postgresql
+  autre-disque:
+    image: example/x:1
+    volumes:
+      - /app-data/paperless/x:/x

@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: dev undev help check legacy-test vet test bats lint run \
+.PHONY: dev undev help check legacy-test vet test bats lint \
 	rust-fmt rust-lint rust-test rust-build rust-run web-install web-build web-dev test-e2e e2e-rapport docker
 
 help: ## Liste les cibles
@@ -7,7 +7,7 @@ help: ## Liste les cibles
 
 check: rust-fmt rust-lint rust-test web-build ## Vérifications du nouveau code (Rust + web)
 
-# --- ancien code Go et scripts de l'action (conservé) ---
+# --- Go gelé (legacy-go/ : seulement l'image du proxy en production, plus de développement) et scripts de l'action ---
 legacy-test: vet test bats lint ## Go (vet, test), bats et shellcheck
 
 vet:
@@ -125,16 +125,3 @@ e2e-rapport: ## Ouvre (ou sert sur http://localhost:8099) le dernier rapport e2e
 
 docker: ## Image de développement
 	docker build -f deploy/Dockerfile -t cloud-infra-deployer:dev .
-
-# --- essai local : faux Coolify + faux OIDC (terminal 1), proxy (terminal 2) ---
-RESSOURCES ?= $(CURDIR)/legacy-go/internal/config/testdata/cloud-infra-pilote.yaml
-.PHONY: dev-gateway run
-dev-gateway:
-	cd legacy-go && go run ./cmd/dev $(RESSOURCES) /tmp/deploy-dev.jeton
-
-run:
-	mkdir -p /tmp/deploy-dev-etat
-	DEPLOY_RESSOURCES_FILE=$(RESSOURCES) DEPLOY_STATE_DIR=/tmp/deploy-dev-etat DEPLOY_LISTEN=127.0.0.1:8080 \
-	DEPLOY_OWNER_ID=37145433 DEPLOY_OIDC_ISSUER=http://127.0.0.1:18082 DEPLOY_OIDC_JWKS_URL=http://127.0.0.1:18082/jwks \
-	COOLIFY_PROJECT_URL=http://127.0.0.1:18081 COOLIFY_PROJECT_TOKEN=dev-token \
-	cd legacy-go && go run ./cmd/deploy-gateway serve

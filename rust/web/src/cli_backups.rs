@@ -520,7 +520,7 @@ mod tests {
 
     const TESTDATA: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../legacy-go/internal/sauvegardes/testdata"
+        "/../domain/testdata/sauvegardes"
     );
     fn no_env(_: &str) -> Option<String> {
         None

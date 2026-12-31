@@ -39,7 +39,7 @@ fichiers indiqués ; ceux qui portent un test Go de même nom sont marqués « p
   doubles ; l'image Docker n'a pas été construite dans cette session (elle l'est par la CI).
 - **Release** : `release.yml` publie l'image Go (redéployée automatiquement) et, dans un job séparé, les images Rust `-rs` sans redéploiement (voir `docs/rust/BASCULE.md`) ; `ci.yml` les construit aussi.
   Rien ne déploie l'image Rust automatiquement : la bascule suit `BASCULE.md`.
-- **`legacy-go/cmd/dev`** (faux Coolify et faux OIDC pour essayer le proxy) : non porté ; remplacé par `DEPLOYER_AUTH_DEV=1` et `.env.local`.
+- **`legacy-go/cmd/dev`** (faux Coolify et faux OIDC pour essayer le proxy) : supprimé, non porté ; remplacé par `DEPLOYER_AUTH_DEV=1` et `.env.local`.
 - **`EtatService`** (Go, Traefik) : non repris, il n'est utilisé par aucune route.
 - **Limitation de débit** : clés propres à chaque volet (`sauvegardes`, `traefik`, `traefik-proxy`, `crons:<alias>`) ; le Go
   partageait d'autres clés par ressource.
