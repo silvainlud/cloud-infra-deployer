@@ -287,7 +287,7 @@ mod tests {
         assert!(!autre.contains(&Permission::ApplicationsOperate));
     }
 
-    /// Contrat avec le mapper Java (`keycloak-provider`) : sa sortie de référence doit être lue sans aucun problème.
+    /// Contrat avec le mapper Java (`keycloak-extension`) : sa sortie de référence doit être lue sans aucun problème.
     #[test]
     fn the_keycloak_mapper_reference_output_is_accepted() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/acces/claim-mapper-v1.json");

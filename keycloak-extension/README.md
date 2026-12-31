@@ -1,4 +1,6 @@
-# Mapper Keycloak « droits du deployer »
+# Extension Keycloak du deployer (mapper « droits par périmètre »)
+
+Extension Keycloak (Java) : jar unique `deployer-keycloak-extension.jar`, destiné à porter d'autres fonctionnalités du deployer ; la première est le mapper ci-dessous. Le nom du provider côté Keycloak (`deployer-access-mapper`) est **stable** : il désigne le mapper, pas le jar ; le renommer casserait les clients déjà configurés.
 
 Provider Keycloak (Java) qui ajoute au jeton le claim `deployer_acces` : pour **chaque** groupe de l'utilisateur, son périmètre et
 ses rôles de client. Les mappers standard perdent ce lien groupe → (périmètre, rôles) ; voir
@@ -27,8 +29,8 @@ Le deployer revérifie tout (version, périmètre, cohérence rôles/portée, r�
 ## Construction
 
 ```bash
-cd keycloak-provider
-mvn package            # produit target/deployer-keycloak-mapper.jar (Keycloak 26.8.2 par défaut)
+cd keycloak-extension
+mvn package            # produit target/deployer-keycloak-extension.jar (Keycloak 26.8.2 par défaut)
 mvn test               # tests de AccessClaimBuilder (JUnit 5)
 ```
 
@@ -36,7 +38,7 @@ mvn test               # tests de AccessClaimBuilder (JUnit 5)
 
 ## Déploiement (sur **chaque** membre du cluster Keycloak)
 
-1. Copier `deployer-keycloak-mapper.jar` dans `/opt/keycloak/providers/` (image personnalisée ou volume).
+1. Copier `deployer-keycloak-extension.jar` dans `/opt/keycloak/providers/` (image personnalisée ou volume).
 2. Reconstruire puis redémarrer : `kc.sh build` (mode optimisé) puis démarrage ; en conteneur, reconstruire l'image.
 3. Vérifier au démarrage que le provider `deployer-access-mapper` est listé (*Server info → Providers → protocol-mapper*).
 4. Garder le jar à la même version sur tous les nœuds (cluster `keycloak`, serveurs `data2` et `project`) ; le rejouer à chaque

@@ -3,7 +3,7 @@
 > **Statut : guide rédigé à partir du code et des documents du dépôt, jamais exécuté sur un Keycloak réel.** Les libellés de la
 > console d'administration (Keycloak 26.8.2) sont donnés de mémoire : les points non vérifiés sont marqués **⚠ non vérifié**.
 > Rien ici ne bascule le deployer : tant que `DEPLOYER_DROITS_MODELE` n'est pas positionné, le comportement actuel est inchangé.
-> Contexte : `DROITS-PERIMETRES.md` (§6, §8), `DROITS-BASCULE.md`, `keycloak-provider/README.md`.
+> Contexte : `DROITS-PERIMETRES.md` (§6, §8), `DROITS-BASCULE.md`, `keycloak-extension/README.md`.
 
 Convention : `<realm>` = le nom du nouveau realm (à choisir ; ce guide ne le présume pas), `<keycloak>` = `https://auth.silvain.eu`,
 `<deployer>` = l'URL publique du deployer. Ne jamais utiliser le realm `master`.
@@ -142,11 +142,11 @@ Les droits globaux ne passent pas par les groupes périmétrés (le deployer éc
 
 ## 8. Installer le provider Java sur tous les membres du cluster Keycloak
 
-Voir `keycloak-provider/README.md`. En résumé, **sur chaque nœud** (serveurs `data2` et `project`, version identique, **26.8.2**) :
+Voir `keycloak-extension/README.md`. En résumé, **sur chaque nœud** (serveurs `data2` et `project`, version identique, **26.8.2**) :
 
 ```bash
-cd keycloak-provider
-mvn package                               # target/deployer-keycloak-mapper.jar (dépendances Keycloak 26.8.2 en scope provided)
+cd keycloak-extension
+mvn package                               # target/deployer-keycloak-extension.jar (dépendances Keycloak 26.8.2 en scope provided)
 # copier le jar dans /opt/keycloak/providers/ (image personnalisée ou volume), puis :
 /opt/keycloak/bin/kc.sh build             # en conteneur : reconstruire l'image, puis redémarrer le nœud
 ```

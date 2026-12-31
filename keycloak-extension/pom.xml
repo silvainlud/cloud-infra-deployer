@@ -1,13 +1,13 @@
-<?xml version="1.0" encoding="UTF-8"?>
+# Extension Keycloak du deployer (mapper « droits par périmètre »)
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>eu.silvain.deployer</groupId>
-  <artifactId>deployer-keycloak-mapper</artifactId>
+  <artifactId>deployer-keycloak-extension</artifactId>
   <version>1.0.0</version>
   <packaging>jar</packaging>
-  <name>Deployer – mapper de droits par périmètre</name>
+  <name>Deployer – extension Keycloak (mapper de droits par périmètre)</name>
 
   <properties>
     <!-- Version de Keycloak ciblée par la spécification (DROITS-PERIMETRES.md §6.5). -->
@@ -51,6 +51,6 @@
   </dependencies>
 
   <build>
-    <finalName>deployer-keycloak-mapper</finalName>
+    <finalName>deployer-keycloak-extension</finalName>
   </build>
 </project>

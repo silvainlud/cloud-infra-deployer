@@ -1,0 +1,79 @@
+name: Extension Keycloak
+
+# Construit et teste l'extension Keycloak du deployer (keycloak-extension/), publie le jar en artefact et l'attache à la
+# GitHub Release créée par « Publier une version ». Fichier séparé : il ne touche à aucun autre workflow.
+on:
+  pull_request:
+    paths:
+      - 'keycloak-extension/**'
+      - '.github/workflows/keycloak-extension.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'keycloak-extension/**'
+      - '.github/workflows/keycloak-extension.yml'
+  workflow_dispatch:
+  # Une release créée avec GITHUB_TOKEN ne déclenche aucun autre workflow : on suit la fin du workflow de release.
+  workflow_run:
+    workflows: ['Publier une version']
+    types: [completed]
+
+concurrency:
+  group: keycloak-extension-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  construire:
+    name: Construire et tester (Keycloak 26.8.2)
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: keycloak-extension/pom.xml
+      - name: Tests et jar
+        working-directory: keycloak-extension
+        run: mvn --batch-mode --no-transfer-progress verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deployer-keycloak-extension
+          path: keycloak-extension/target/deployer-keycloak-extension.jar
+          if-no-files-found: error
+
+  attacher-a-la-release:
+    name: Attacher le jar à la dernière release
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: keycloak-extension/pom.xml
+      - name: Jar
+        working-directory: keycloak-extension
+        run: mvn --batch-mode --no-transfer-progress verify
+      - name: Attacher à la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Release créée par le run qui vient de finir : la plus récente non brouillon.
+          tag="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          test -n "$tag"
+          gh release upload "$tag" keycloak-extension/target/deployer-keycloak-extension.jar --clobber

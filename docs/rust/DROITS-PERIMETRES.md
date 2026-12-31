@@ -5,7 +5,7 @@
 > Faits : domaine (catalogue, périmètres, claim, décision, résolution,
 > délégation), application côté serveur des sections sans pipeline
 > périmétré, filtrage des exécutions et du diagramme, synchronisation des
-> rôles (sur doublure), mapper Java (`keycloak-provider/`, non validé sur un
+> rôles (sur doublure), mapper Java (`keycloak-extension/`, non validé sur un
 > Keycloak réel). À faire : routes Keycloak, clusters, images Docker,
 > applications, crons, sauvegardes filtrées par stack ; adaptateur HTTP
 > d'administration Keycloak ; API et page de gestion des accès ; bascule.

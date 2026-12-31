@@ -9,7 +9,7 @@ historique) : déployer cette version ne change rien tant que la variable n'est 
 ## Prérequis avant de basculer
 
 1. Toutes les routes et tâches **à classer** de `DROITS-INVENTAIRE.md` sont migrées (sinon, elles sont refusées après bascule).
-2. Le mapper `keycloak-provider` est validé sur Keycloak 26.8.2 (liste de validation de son README) et installé sur **tous** les
+2. Le mapper `keycloak-extension` est validé sur Keycloak 26.8.2 (liste de validation de son README) et installé sur **tous** les
    membres du cluster Keycloak.
 3. Adaptateur d'administration Keycloak (rôles, groupes, membres) et page de gestion des accès livrés, ou groupes créés à la main.
 4. Décisions de l'utilisateur ci-dessous prises.
