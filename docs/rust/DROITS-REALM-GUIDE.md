@@ -61,9 +61,10 @@ faux Keycloak, jamais sur un vrai. Verrou local au processus : une seule instanc
 
 ## 3. Client de service pour l'administration des groupes
 
-Consommé aujourd'hui par la **synchronisation du catalogue de rôles** au démarrage (`rust/adapters/src/keycloak_roles_http.rs`, `rust/web/src/access_boot.rs`,
-testée sur un faux Keycloak seulement). La gestion des groupes et des membres (page de gestion des accès) n'est pas encore écrite : les rôles `manage-users`
-ci-dessous ne servent qu'à elle et peuvent être omis tant qu'elle n'existe pas. Le nom `deployer-droits` est le défaut (`KEYCLOAK_DROITS_CLIENT_ID`).
+Ce client est utilisé par deux fonctions, toutes deux actives uniquement en modèle `perimetres` et seulement si `KEYCLOAK_DROITS_SECRET` est défini : la **synchronisation du
+catalogue de rôles** au démarrage (`rust/adapters/src/keycloak_roles_http.rs`, `rust/web/src/access_boot.rs`) et la **gestion des groupes et des membres** de la page Accès
+(`keycloak_groups_http.rs`, API `/api/acces/*`). Les deux sont testées sur un faux Keycloak seulement. Les rôles `manage-users` ci-dessous servent à la seconde ; pour la seule
+synchronisation, `view-clients` + `manage-clients` suffisent. Le nom `deployer-droits` est le défaut (`KEYCLOAK_DROITS_CLIENT_ID`).
 
 *Clients → Create client* : *Client ID* **`deployer-droits`** (provisoire) ; *Client authentication* On ; *Service accounts roles* On ; tous les flux
 (standard, implicit, direct access, device) **Off** ; aucune redirect URI. Pas de lien avec `deployer-acces` (qui sert à lire les clients dans les realms existants :
@@ -184,23 +185,46 @@ printf '%s' "$ID_TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | p
 
 ## 10. Variables d'environnement du deployer
 
-Existantes (lues par `rust/web/src/config.rs`) :
+Vérifié dans le code (`rust/web/src/config.rs`, `access.rs`, `access_boot.rs`, `main.rs`) : chaque variable ci-dessous est réellement lue. Dans le dépôt cloud-infra, `src/project/deployer/stack.env`
+(valeurs non secrètes, `env_file`) et `compose.yaml` (`environment:` : seules les variables listées là sont transmises au conteneur ; les secrets viennent de Coolify) font foi.
+
+**(a) À ajouter**
+
+| Variable | Valeur | Secret | Où |
+|---|---|---|---|
+| `DEPLOYER_DROITS_MODELE` | `perimetres` (absent ou `historique` = modèle actuel ; autre valeur = refus de démarrer) | non | `stack.env` au moment de la bascule (jamais avant) |
+| `KEYCLOAK_DROITS_SECRET` | secret du client `deployer-droits` (§3) | **oui** | variable Coolify **et** ligne `KEYCLOAK_DROITS_SECRET: ${KEYCLOAK_DROITS_SECRET:-}` à ajouter dans `environment:` de `compose.yaml` (sinon le conteneur ne la reçoit pas), + `.env.example` |
+| `KEYCLOAK_DROITS_CLIENT_ID` | `deployer-droits` (défaut ; à poser seulement si le client porte un autre nom) | non | `stack.env` |
+
+Sans `KEYCLOAK_DROITS_SECRET` : le deployer démarre, journalise « catalogue de rôles non synchronisé » et la page Accès (`/api/acces/*`) répond « gestion des accès non configurée » (503) ;
+les rôles doivent alors être créés à la main (§5).
+
+**(b) À modifier** (passage au realm dédié)
 
 | Variable | Valeur |
 |---|---|
-| `OIDC_ISSUER` | `<keycloak>/realms/<realm>` |
-| `OIDC_CLIENT_ID` | `deployer` |
-| `OIDC_CLIENT_SECRET` | secret du client (Coolify uniquement) |
-| `OIDC_REDIRECT_URL` | `<deployer>/auth/callback` (`https://` ⇒ cookies sécurisés) |
-| `OIDC_GROUPS_CLAIM` | `groups` (défaut ; utilisé seulement par le modèle historique) |
-| `DEPLOYER_DROITS_MODELE` | absent ou `historique` = modèle actuel ; **`perimetres`** = nouveau modèle ; toute autre valeur = refus de démarrer |
-| `DEPLOYER_VIEWER_GROUPS`, `DEPLOYER_OPERATOR_GROUPS`, `DEPLOYER_KEYCLOAK_*_GROUPS` | modèle historique uniquement ; sans effet en `perimetres` |
-| `DEPLOYER_KEYCLOAK_MODE`, `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_*` | accès du deployer aux realms existants (`KEYCLOAK-ACCES.md`), inchangés |
+| `OIDC_ISSUER` | `<adresse>/realms/<realm dédié>` (aujourd'hui `https://auth.silvain.eu/realms/Silvain.Eu`). Sert aussi à déduire l'adresse et le realm de la synchronisation. |
+| `OIDC_CLIENT_ID` | `deployer` (client du realm dédié, §2) ; c'est aussi le client dont les rôles sont synchronisés |
+| `OIDC_CLIENT_SECRET` | secret du client `deployer` **du nouveau realm** (variable Coolify, déjà obligatoire dans `compose.yaml`) |
+| `OIDC_REDIRECT_URL` | inchangée (`https://deploy.project.silvain.eu/auth/callback`) ; à enregistrer comme *Valid redirect URI* du client |
 
-Synchronisation des rôles : `KEYCLOAK_DROITS_SECRET`, `KEYCLOAK_DROITS_CLIENT_ID` (§3).
+**(c) Inutiles en modèle `perimetres`** (ne pas les supprimer avant la fin de la bascule : un retour arrière en a besoin) : `OIDC_GROUPS_CLAIM` (aujourd'hui `roles`), `DEPLOYER_VIEWER_GROUPS`,
+`DEPLOYER_OPERATOR_GROUPS`, `DEPLOYER_KEYCLOAK_*_GROUPS`, `DEPLOYER_CLUSTER_<NOM>_ADMIN_GROUPS`. Les droits viennent uniquement du claim `deployer_acces` du jeton d'identité.
 
-⚠ À ce jour, `DEPLOYER_DROITS_MODELE=perimetres` **ferme** les routes Keycloak, clusters, images Docker, applications et crons (non encore classées) :
-ne pas l'activer en production avant la fin de l'inventaire (`DROITS-INVENTAIRE.md`).
+**(d) Inchangées** : `KEYCLOAK_BASE_URL`, `KEYCLOAK_ACCES_<REALM>_*`, `DEPLOYER_KEYCLOAK_MODE` (accès du deployer aux realms **gérés**, `KEYCLOAK-ACCES.md`, rien à voir avec la connexion des personnes),
+`DEPLOYER_KEYCLOAK_REAUTH_MINUTES` / `DEPLOYER_REAUTH_MINUTES`, `DEPLOYER_STEP_UP_ACR` (défaut `2`), `DEPLOYER_STEP_UP_TTL_SECONDS` (défaut `300`), `DEPLOYER_CLUSTER_MODE`, `DEPLOYER_AUTH_DEV`
+(jamais en production). Aucune variable ne fixe la durée de vie des droits : c'est l'échéance du jeton d'identité, réglée dans Keycloak.
+
+**(e) Ordre d'activation sûr** (la connexion actuelle n'est pas touchée tant que les deux dernières étapes ne sont pas faites) :
+
+1. Realm dédié, client `deployer`, jar de l'extension déployé, mapper ajouté au client, client `deployer-droits` créé (§1 à §3, §8), groupe global d'administration créé à la main (§7) : **aucun changement de variable**.
+2. Dans cloud-infra : ajouter `KEYCLOAK_DROITS_SECRET` à `compose.yaml` (`environment:`) et `.env.example` ; saisir le secret dans Coolify ; redéployer sans changer le modèle (sans effet visible).
+3. Valider le claim sur un vrai jeton du nouveau realm (§9) **avant** de basculer.
+4. Bascule, en une seule modification : `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` du nouveau realm + `DEPLOYER_DROITS_MODELE=perimetres`, puis redéploiement. La synchronisation crée les rôles au démarrage ; affecter alors les rôles
+   (`access.manage`, etc.) au groupe global (§7), puis se reconnecter. En attendant, les connexions n'ont aucun droit (403), ce qui est le comportement voulu.
+5. Retour arrière : remettre les anciennes valeurs d'`OIDC_*` et retirer `DEPLOYER_DROITS_MODELE`, puis redéployer ; rien d'autre n'a été modifié.
+
+⚠ En modèle `perimetres`, certaines routes et tâches sont encore refusées (voir `DROITS-INVENTAIRE.md` : step-up, plans Keycloak, redémarrage de cluster réel) : ne basculer qu'une fois validé qu'on peut s'en passer.
 
 ## 10 bis. Flux d'authentification spécifique : step-up et ré-authentification
 
