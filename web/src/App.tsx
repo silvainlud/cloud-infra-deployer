@@ -1,5 +1,3 @@
-import { LogIn } from "lucide-react";
-import Logo from "./components/Logo";
 import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError } from "./api";
@@ -57,7 +55,7 @@ function Shell({ me }: { me: Me }) {
       <DepotBandeau depot={depot} />
       <BandeauCluster />
       <main className={plein ? "flex-1 min-h-0 p-2 overflow-auto" : wide ? "p-4" : "p-6 max-w-7xl mx-auto"}>
-        {authError && <div role="alert" className="alert alert-error mb-4">{ERREURS_CONNEXION[authError] ?? "La validation a échoué. Recommencez depuis l'action."}</div>}
+        {authError && <div className="mb-4"><PageErreur compact genre="refuse" titre="La validation a échoué" message={ERREURS_CONNEXION[authError] ?? "La validation a échoué. Recommencez depuis l'action."} testId="erreur-validation" /></div>}
         <ErrorBoundary key={path}>
         <Routes>
           <Route path="/" element={<Dashboard me={me} depot={depot} />} />
@@ -131,21 +129,7 @@ export default function App() {
   }, [aConnecter, erreurConnexion, lien]);
   if (me.loading || (aConnecter && erreurConnexion === null)) return <div className="min-h-screen grid place-items-center"><span className="loading loading-spinner loading-lg" /></div>;
   if (aConnecter)
-    return (
-      <div className="min-h-screen grid place-items-center bg-base-200">
-        <div className="card bg-base-100 border border-base-300 w-96">
-          <div className="card-body items-center text-center">
-            <Logo size={48} />
-            <h1 className="card-title">Deployer</h1>
-            <p className="text-base-content/70">Accès réservé, via le VPN, avec votre compte Keycloak.</p>
-            <div role="alert" className="alert alert-error text-left text-sm">
-              {ERREURS_CONNEXION[erreurConnexion ?? ""] ?? "La connexion a échoué."}
-            </div>
-            <a className="btn btn-primary" href={lien}><LogIn size={16} /> Se connecter</a>
-          </div>
-        </div>
-      </div>
-    );
+    return <PageErreur plein genre="session" testId="connexion-requise" lienConnexion={lien} message={(ERREURS_CONNEXION[erreurConnexion ?? ""] ?? "La connexion a échoué.") + " Accès réservé, via le VPN, avec votre compte Keycloak."} />;
   if (!me.data) return <PageErreur plein genre={me.error ? genreDe(me.error) : "serveur"} detail={me.error?.message} onReessayer={me.reload} />;
   return <ErrorBoundary><BrowserRouter><Shell me={me.data} /></BrowserRouter></ErrorBoundary>;
 }

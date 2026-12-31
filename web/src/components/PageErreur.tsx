@@ -41,16 +41,21 @@ interface Props {
   testId?: string;
   /** Remplace le titre et le message du genre (ex. « Exécution introuvable »). */
   titre?: string;
+  /** Code et icône propres à un cas particulier. */
+  code?: string;
+  icone?: LucideIcon;
   message?: string;
+  /** Adresse de reconnexion (genre « session ») ; par défaut, la page courante. */
+  lienConnexion?: string;
   children?: ReactNode;
 }
 
-export function PageErreur({ genre, detail, onReessayer, plein, compact, testId, titre, message, children }: Props) {
-  const g = { ...GENRES[genre], ...(titre && { titre }), ...(message && { message }) };
+export function PageErreur({ genre, detail, onReessayer, plein, compact, testId, titre, message, code, icone, lienConnexion, children }: Props) {
+  const g = { ...GENRES[genre], ...(titre && { titre }), ...(message && { message }), ...(code && { code }), ...(icone && { icone }) };
   const Icone = g.icone;
   const actions = (
     <div className="flex flex-wrap justify-center gap-2">
-      {genre === "session" && <a className="btn btn-primary btn-sm" href={"/auth/login?next=" + encodeURIComponent(window.location.pathname + window.location.search)}><LogIn size={14} /> Se reconnecter</a>}
+      {genre === "session" && <a className="btn btn-primary btn-sm" href={lienConnexion ?? "/auth/login?next=" + encodeURIComponent(window.location.pathname + window.location.search)}><LogIn size={14} /> Se reconnecter</a>}
       {onReessayer && genre !== "session" && <button type="button" className="btn btn-primary btn-sm" onClick={onReessayer}><RefreshCw size={14} /> Réessayer</button>}
       {plein
         ? <a className="btn btn-sm" href="/"><Home size={14} /> Tableau de bord</a>
