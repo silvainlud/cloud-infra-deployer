@@ -21,6 +21,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/auth/callback"),
     ("POST", "/auth/logout"),
     ("GET", "/api/me"),
+    ("GET", "/api/me/droits"),
     ("POST", "/api/step-up-test"),
     ("POST", "/api/step-up-test/result"),
     ("POST", "/api/step-up"),
@@ -240,6 +241,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/callback", get(callback))
         .route("/auth/logout", post(logout))
         .route("/api/me", get(me))
+        .route("/api/me/droits", get(me_droits))
         .route("/api/step-up-test", post(start_step_up_test))
         .route("/api/step-up-test/result", post(step_up_test_result))
         .route("/api/step-up", post(start_step_up))
@@ -727,6 +729,23 @@ async fn me(State(st): State<Shared>, mut parts: Parts) -> Response {
         )
         .into_response(),
     }
+}
+
+/// Diagnostic des droits de la personne connectée (session valide suffisante) : jamais de jeton ni d'information sur un autre utilisateur.
+async fn me_droits(
+    State(st): State<Shared>,
+    a: crate::access::Access,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sid = cookie_value(
+        headers.get(header::COOKIE).and_then(|v| v.to_str().ok()),
+        COOKIE,
+    );
+    let stored = sid.as_deref().and_then(|i| st.sessions.access_of(i));
+    let age = sid.as_deref().and_then(|i| st.sessions.age(i));
+    let mut v = a.diagnostic(&st, stored.as_ref(), age).await?;
+    v["identite"] = json!({"nom": a.session.identity.name});
+    Ok(Json(v))
 }
 
 async fn pipelines(

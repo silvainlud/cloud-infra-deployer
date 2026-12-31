@@ -1,4 +1,4 @@
-import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, DockerImageInventory, DockerImageDetail, WizardEntry, WizardSelection, WizardPreview, Me, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
+import type { ApplicationRead, BackupsRead, TaskQuery, TaskSearch, ConformiteTracking, LiensView, LienRessources, LienProposition, LiensLocal, LiensEtape, DepotState, BackupsView, ConfirmationsView, ProposedPr, DiagramStatus, DiagramView, DockerImageInventory, DockerImageDetail, WizardEntry, WizardSelection, WizardPreview, Me, MesDroits, Pipeline, Run, RunSummary, SyncOp, TaskItem } from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -72,6 +72,7 @@ function syncOpOf(t: TaskItem<SyncOp>): SyncOp {
 
 export const api = {
   me: () => request<Me>("/api/me"),
+  mesDroits: () => request<MesDroits>("/api/me/droits"),
   stepUpTestStart: () => request<{ url: string }>("/api/step-up-test", { method: "POST" }),
   stepUpTestResult: (id: string) => request<{ valide: boolean }>("/api/step-up-test/result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) }),
   stepUpStart: (pipeline: string, params: Record<string, unknown>) => request<StepUpPreparation>("/api/step-up", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pipeline, params }) }),

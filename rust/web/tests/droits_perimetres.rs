@@ -938,7 +938,7 @@ mod acces {
         for (method, path) in deployer_web::routes::ROUTES {
             if *path == "/healthz"
                 || path.starts_with("/auth/")
-                || *path == "/api/me"
+                || path.starts_with("/api/me")
                 || path.starts_with("/api/docs")
                 || path.starts_with("/api/openapi")
             {
@@ -1072,5 +1072,63 @@ fn every_mounted_route_is_declared() {
     assert!(
         missing.is_empty(),
         "routes montées non déclarées : {missing:?}"
+    );
+}
+
+#[tokio::test]
+async fn my_rights_diagnostic_lists_only_my_scope_and_the_missing_permission() {
+    let e = env();
+    let sid = login(
+        &e,
+        serde_json::json!([grp(
+            "a",
+            "losc".into(),
+            &["diagram.read", "executions.read"]
+        )]),
+        30,
+    );
+    let (st, v) = get(&e, "/api/me/droits", Some(&sid)).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["modele"], "perimetres");
+    assert_eq!(v["aucun_droit"], false);
+    assert!(v["expire_dans_s"].as_i64().unwrap() > 1700);
+    let stacks: Vec<_> = v["stacks"]["stacks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["stack"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        stacks,
+        vec!["losc".to_string()],
+        "aucune stack hors périmètre : {v}"
+    );
+    let section = |id: &str| {
+        v["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(section("diagramme")["visible"], true);
+    assert_eq!(section("executions")["agir"], false);
+    assert_eq!(section("traefik")["visible"], false);
+    assert_eq!(section("traefik")["droit_manquant"], "admin.traefik");
+    assert_eq!(section("keycloak")["droit_manquant"], "keycloak.read");
+    let text = v.to_string();
+    assert!(!text.contains("rcl") && !text.contains("refresh") && !text.contains("token"));
+    // sans droit : message exploitable, session valide suffisante
+    let none = login(&e, serde_json::json!([]), 30);
+    let (st, v) = get(&e, "/api/me/droits", Some(&none)).await;
+    assert_eq!(
+        (st, v["aucun_droit"].clone()),
+        (StatusCode::OK, serde_json::json!(true))
+    );
+    // sans session : 401
+    assert_eq!(
+        get(&e, "/api/me/droits", None).await.0,
+        StatusCode::UNAUTHORIZED
     );
 }

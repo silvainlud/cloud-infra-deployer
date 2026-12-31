@@ -205,6 +205,123 @@ impl Access {
             .collect()
     }
 
+    /// Page Diagnostic : les droits de **la personne connectée** et leur raison, jamais ceux d'un autre ni un jeton. Les stacks listées sont
+    /// celles que ses propres droits de lecture couvrent (résolution du catalogue, objets non résolus exclus).
+    pub(crate) async fn diagnostic(
+        &self,
+        st: &Shared,
+        stored: Option<&SessionAccess>,
+        session_age: Option<std::time::Duration>,
+    ) -> Result<serde_json::Value, ApiError> {
+        use deployer_domain::access::navigation::{ACCESS_ENTRY, ENTRIES};
+        let perimetres = self.model == AccessModel::Perimetres;
+        let role = match self.session.role {
+            Some(deployer_domain::Role::Operator) => Some("operator"),
+            Some(deployer_domain::Role::Viewer) => Some("viewer"),
+            None => None,
+        };
+        let effective = if perimetres {
+            self.effective_permissions()
+        } else {
+            deployer_domain::access::navigation::legacy_permissions(role)
+        };
+        let manque = |p: Permission| {
+            if effective.contains(&p) {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!(p.as_str())
+            }
+        };
+        let mut sections: Vec<serde_json::Value> = ENTRIES
+            .iter()
+            .map(|(id, see, act)| {
+                let etendue = if perimetres && see.reach() == Reach::Scoped {
+                    match self.grants.visible(*see, self.now) {
+                        Visible::AllResolved => serde_json::json!("tous"),
+                        Visible::Only(s) => {
+                            serde_json::json!(s.iter().map(|n| n.as_str()).collect::<Vec<_>>())
+                        }
+                    }
+                } else {
+                    serde_json::Value::Null
+                };
+                serde_json::json!({
+                    "id": id,
+                    "visible": effective.contains(see),
+                    "agir": act.is_some_and(|a| effective.contains(&a)),
+                    "droit_lecture": see.as_str(),
+                    "droit_action": act.map(Permission::as_str),
+                    "droit_manquant": manque(*see),
+                    "droit_action_manquant": act.map(|a| manque(a)),
+                    "etendue": etendue,
+                })
+            })
+            .collect();
+        sections.push(serde_json::json!({
+            "id": ACCESS_ENTRY, "visible": effective.contains(&Permission::AccessManage), "agir": effective.contains(&Permission::AccessManage),
+            "droit_lecture": Permission::AccessManage.as_str(), "droit_action": Permission::AccessManage.as_str(),
+            "droit_manquant": manque(Permission::AccessManage), "droit_action_manquant": manque(Permission::AccessManage), "etendue": null,
+        }));
+        // Stacks couvertes par au moins une lecture périmétrée de l'utilisateur.
+        let mut stacks = serde_json::Value::Null;
+        if perimetres {
+            let mut all = false;
+            let mut names = std::collections::BTreeSet::new();
+            for p in Permission::ALL
+                .into_iter()
+                .filter(|p| p.reach() == Reach::Scoped)
+            {
+                match self.grants.visible(p, self.now) {
+                    Visible::AllResolved => all = true,
+                    Visible::Only(s) => names.extend(s.iter().map(|n| n.as_str().to_string())),
+                }
+            }
+            let catalog = st.queries.catalog().await?;
+            let scopes: Vec<deployer_domain::access::Scope> = if all {
+                vec![deployer_domain::access::Scope::All]
+            } else {
+                names
+                    .iter()
+                    .filter_map(|n| deployer_domain::access::Scope::parse(n))
+                    .collect()
+            };
+            let mut out = std::collections::BTreeMap::new();
+            let mut non_resolus = 0usize;
+            for sc in scopes {
+                let pr = deployer_domain::access::preview::preview(&catalog, &sc);
+                non_resolus += pr.non_resolus;
+                for s in pr.stacks {
+                    out.insert(s.stack, s.serveurs);
+                }
+            }
+            let inconnues: Vec<&String> = if all {
+                vec![]
+            } else {
+                names.iter().filter(|n| !out.contains_key(*n)).collect()
+            };
+            stacks = serde_json::json!({
+                "tous": all,
+                "stacks": out.iter().map(|(s, v)| serde_json::json!({"stack": s, "serveurs": v})).collect::<Vec<_>>(),
+                "perimetres_sans_stack": inconnues,
+                "non_resolus": non_resolus,
+            });
+        }
+        let restant = (self.grants.valid_until() - self.now).num_seconds().max(0);
+        Ok(serde_json::json!({
+            "modele": if perimetres { "perimetres" } else { "historique" },
+            "role_historique": role,
+            "droits": self.summary(),
+            "aucun_droit": effective.is_empty(),
+            "valide_jusqu_a": perimetres.then(|| self.grants.valid_until().to_rfc3339()),
+            "expire_dans_s": perimetres.then_some(restant),
+            "renouvelable": stored.is_some_and(|a| a.refresh_token.is_some()),
+            "problemes": stored.map(|a| a.issues.clone()).unwrap_or_default(),
+            "connexion_depuis_s": session_age.map(|d| d.as_secs()),
+            "sections": sections,
+            "stacks": stacks,
+        }))
+    }
+
     /// Résumé des droits pour l'interface (menus, boutons) : une aide visuelle, jamais une autorisation.
     pub(crate) fn summary(&self) -> serde_json::Value {
         if self.model == AccessModel::Historique {

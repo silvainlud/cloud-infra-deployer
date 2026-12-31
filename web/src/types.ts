@@ -218,3 +218,13 @@ export interface LiensView {
   stacks: LienStack[]; equipes_illisibles: Record<string, string>;
   resume: { total: number; lies: number; manquants: number; incoherents: number; illisibles: number; non_verifiables: number; brouillons: number };
 }
+
+/** Diagnostic des droits de la personne connectée (`GET /api/me/droits`) : jamais de jeton ni d'information sur un autre utilisateur. */
+export interface MesDroitsSection { id: string; visible: boolean; agir: boolean; droit_lecture: string; droit_action: string | null; droit_manquant: string | null; droit_action_manquant: string | null; etendue: "tous" | string[] | null }
+export interface MesDroits {
+  modele: "historique" | "perimetres"; role_historique: string | null; identite: { nom: string };
+  droits: { globaux?: string[]; perimetres?: Record<string, string[]> };
+  aucun_droit: boolean; valide_jusqu_a: string | null; expire_dans_s: number | null; renouvelable: boolean; problemes: string[]; connexion_depuis_s: number | null;
+  sections: MesDroitsSection[];
+  stacks: null | { tous: boolean; stacks: { stack: string; serveurs: string[] }[]; perimetres_sans_stack: string[]; non_resolus: number };
+}

@@ -2749,6 +2749,53 @@
         }
       }
     },
+    "/api/me/droits": {
+      "get": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "lireMesDroits",
+        "summary": "Diagnostic de mes droits et de mon périmètre",
+        "responses": {
+          "200": {
+            "description": "Droits effectifs de la personne connectée uniquement : modèle actif, droits globaux et par périmètre, échéance, entrées de menu avec le droit manquant, stacks accessibles, problèmes de claim. Jamais de jeton ni de donnée d'un autre utilisateur.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Santé"
+        ],
+        "operationId": "sante",
+        "summary": "Sonde de santé",
+        "description": "Santé (interface et port GitHub)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/clusters": {
       "get": {
         "tags": [
