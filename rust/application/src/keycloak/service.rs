@@ -3,9 +3,9 @@ use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
     a_adopter, a_creer, a_supprimer, cibles, entree_minimale, planifier_avec_icones, realm_valide,
-    reprendre, souhaite, valeur_information, valider_depot, Action, ClientASupprimer, ClientDecl,
-    ClientObserve, LignePlan, LigneRapport, Niveau, NouvelleEntree, Origine, Plan, Secret,
-    StackFile, VariableCible,
+    reprendre, souhaite, souhaite_depuis, valeur_information, valider_depot, Action,
+    ClientASupprimer, ClientDecl, ClientObserve, LignePlan, LigneRapport, Niveau, NouvelleEntree,
+    Origine, Plan, Secret, StackFile, VariableCible,
 };
 use deployer_domain::keycloak::{
     classify, Classe, Declarations, Inventaire, InventaireRealm, LigneClient, Mode, Protections,
@@ -549,7 +549,7 @@ impl KeycloakService {
             .map(|f| {
                 gerees
                     .iter()
-                    .filter_map(|(_, d)| souhaite(d)?.stack)
+                    .filter_map(|(f, d)| souhaite_depuis(d, f)?.stack)
                     .map(|st| {
                         let src = f(&st);
                         (st, src)
@@ -742,14 +742,14 @@ impl KeycloakService {
                 (Action::SupprimerRole, None) => "supprimer_role",
                 _ => "mettre_a_jour",
             };
-            let Some((_, decl)) = frais
+            let Some((fichier, decl)) = frais
                 .gerees
                 .iter()
                 .find(|(_, d)| d.realm == l.realm && d.client_id == l.client_id)
             else {
                 continue;
             };
-            let Some(voulu) = souhaite(decl) else {
+            let Some(voulu) = souhaite_depuis(decl, fichier) else {
                 continue;
             };
             let diff = if diff.is_empty() { l.cle() } else { diff };

@@ -67,6 +67,27 @@ fn role_voulu(r: &RoleDecl) -> RoleVoulu {
     }
 }
 
+/// Stack (`serveur/stack[/sous-stack]`) du dossier d'un `keycloak.yaml` (`src/data2/immich/keycloak.yaml` → `data2/immich`) ; `None` sous
+/// le niveau d'une stack.
+fn stack_du_fichier(fichier: &str) -> Option<String> {
+    let mut p: Vec<&str> = fichier.split('/').filter(|s| !s.is_empty()).collect();
+    p.pop()?;
+    if p.first() == Some(&"src") {
+        p.remove(0);
+    }
+    (p.len() >= 2).then(|| p.join("/"))
+}
+
+/// Comme `souhaite`, avec le fichier de la déclaration : sans `ressource` ni `injection`, la stack du client est celle du dossier où vit
+/// son `keycloak.yaml` (le client est déclaré à côté de la stack qui le consomme).
+pub fn souhaite_depuis(c: &ClientDecl, fichier: &str) -> Option<Souhaite> {
+    let mut s = souhaite(c)?;
+    if s.stack.is_none() {
+        s.stack = stack_du_fichier(fichier);
+    }
+    Some(s)
+}
+
 /// État voulu d'une déclaration gérée ; `None` pour un simple lien (`mode: observe`).
 pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     if c.observe() {
@@ -388,7 +409,7 @@ pub fn planifier_avec_icones(
     let mut lignes = vec![];
     let mut supprimer_lignes: Vec<LignePlan> = vec![];
     for (fichier, d) in declarations {
-        let Some(mut voulu) = souhaite(d) else {
+        let Some(mut voulu) = souhaite_depuis(d, fichier) else {
             continue;
         };
         voulu.icone_sources = voulu
@@ -828,5 +849,35 @@ mod tests {
         c.attributs
             .insert(ATTR_LOGO_SOURCE.into(), "selfhst:autre".into());
         assert_eq!(plan(&c).lignes[0].action, Action::MettreAJour);
+    }
+
+    #[test]
+    fn la_stack_d_un_client_sans_ressource_est_le_dossier_de_son_fichier() {
+        // régression : le client Immich n'a ni `ressource` ni `injection`, son icône n'était donc jamais cherchée
+        let y = "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, profil: web-confidentiel, urls: {racine: 'https://a.x', redirections: [/cb]}}\n";
+        let d = decl(y);
+        assert_eq!(souhaite(&d[0].1).unwrap().stack, None);
+        let s = souhaite_depuis(&d[0].1, "src/data2/immich/keycloak.yaml").unwrap();
+        assert_eq!(s.stack.as_deref(), Some("data2/immich"));
+        assert_eq!(
+            souhaite_depuis(&d[0].1, "keycloak.yaml").unwrap().stack,
+            None
+        );
+        let (now, p) = (Utc::now(), Protections::default());
+        let icones = BTreeMap::from([(
+            "data2/immich".to_string(),
+            vec!["selfhst:immich".to_string()],
+        )]);
+        let mut c = observe("a", true);
+        c.redirections = vec!["https://a.x/cb".into()];
+        let o = BTreeMap::from([("R".to_string(), vec![c])]);
+        let plan = planifier_avec_icones(
+            &[("src/data2/immich/keycloak.yaml".into(), d[0].1.clone())],
+            &o,
+            &p,
+            now,
+            &icones,
+        );
+        assert_eq!(plan.lignes[0].ecarts[0].voulu, "selfhst:immich");
     }
 }
