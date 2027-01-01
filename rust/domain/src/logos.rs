@@ -73,6 +73,8 @@ pub struct EntreeLogo {
     pub envoye_le: Option<DateTime<Utc>>,
     pub erreur: Option<String>,
     pub etat: EtatLogo,
+    /// Client classé système (lecture seule absolue) : le deployer ne supprime JAMAIS son objet, même si le client ou son logo disparaît.
+    pub systeme: bool,
 }
 
 /// `true` : l'image doit être (re)convertie et envoyée. Rien n'est envoyé si l'image source, la source retenue et l'état sont inchangés ;
@@ -142,6 +144,7 @@ mod tests {
             envoye_le: Some(Utc::now()),
             erreur: None,
             etat,
+            systeme: false,
         }
     }
 

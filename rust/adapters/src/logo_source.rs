@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use deployer_application::keycloak::{
     KeycloakError, KeycloakReader, KeycloakService, LogoKeycloak,
 };
-use deployer_application::logos::{CibleLogo, SourceLogo, SourceLogos};
+use deployer_application::logos::{CibleLogo, Classement, SourceLogo, SourceLogos};
 use deployer_domain::keycloak::logo_declare_et_stack_depuis;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -95,5 +95,26 @@ impl SourceLogos for SourceLogosKeycloak {
             );
         }
         sorties
+    }
+
+    async fn classement(&self) -> Result<Classement, String> {
+        let inv = self
+            .keycloak
+            .inventaire()
+            .await
+            .map_err(|e| format!("inventaire Keycloak illisible : {e}"))?;
+        let mut c = Classement::default();
+        for r in inv.realms {
+            if r.erreur.is_some() {
+                continue; // realm illisible : ses clients restent « classement inconnu », aucune suppression
+            }
+            c.realms_lus.insert(r.realm.clone());
+            for l in r.clients {
+                if l.classe.est_systeme() {
+                    c.systemes.insert((r.realm.clone(), l.client.client_id));
+                }
+            }
+        }
+        Ok(c)
     }
 }

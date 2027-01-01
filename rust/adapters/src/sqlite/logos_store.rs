@@ -20,7 +20,7 @@ impl LogosStore for SqliteLogos {
         let conn = self.db.lock();
         let mut st = conn
             .prepare(
-                "SELECT realm, client_id, cle, empreinte, largeur, hauteur, source, envoye_le, erreur, etat
+                "SELECT realm, client_id, cle, empreinte, largeur, hauteur, source, envoye_le, erreur, etat, systeme
                  FROM logos_publies ORDER BY realm, client_id",
             )
             .map_err(se)?;
@@ -37,6 +37,7 @@ impl LogosStore for SqliteLogos {
                     r.get::<_, Option<String>>(7)?,
                     r.get::<_, Option<String>>(8)?,
                     r.get::<_, String>(9)?,
+                    r.get::<_, bool>(10)?,
                 ))
             })
             .map_err(se)?
@@ -56,6 +57,7 @@ impl LogosStore for SqliteLogos {
                     envoye,
                     erreur,
                     etat,
+                    systeme,
                 )| {
                     Ok(EntreeLogo {
                         realm,
@@ -70,6 +72,7 @@ impl LogosStore for SqliteLogos {
                         etat: EtatLogo::depuis_code(&etat).ok_or_else(|| {
                             AppError::Store(format!("état de logo inconnu : {etat}"))
                         })?,
+                        systeme,
                     })
                 },
             )
@@ -82,10 +85,10 @@ impl LogosStore for SqliteLogos {
         let garder = png.is_none();
         let image = png.filter(|p| !p.is_empty());
         conn.execute(
-            "INSERT INTO logos_publies (realm, client_id, cle, empreinte, largeur, hauteur, source, envoye_le, erreur, etat, png)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            "INSERT INTO logos_publies (realm, client_id, cle, empreinte, largeur, hauteur, source, envoye_le, erreur, etat, png, systeme)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13)
              ON CONFLICT(realm, client_id) DO UPDATE SET
-               cle = ?3, empreinte = ?4, largeur = ?5, hauteur = ?6, source = ?7, envoye_le = ?8, erreur = ?9, etat = ?10,
+               cle = ?3, empreinte = ?4, largeur = ?5, hauteur = ?6, source = ?7, envoye_le = ?8, erreur = ?9, etat = ?10, systeme = ?13,
                png = CASE WHEN ?12 THEN png ELSE ?11 END",
             rusqlite::params![
                 e.realm,
@@ -100,6 +103,7 @@ impl LogosStore for SqliteLogos {
                 e.etat.code(),
                 image,
                 garder,
+                e.systeme,
             ],
         )
         .map_err(se)?;
@@ -147,6 +151,7 @@ mod tests {
             envoye_le: Some(chrono::Utc::now()),
             erreur: None,
             etat,
+            systeme: false,
         }
     }
 
@@ -168,6 +173,10 @@ mod tests {
         s.enregistrer(&entree(EtatLogo::SansImage), Some(&[]))
             .unwrap();
         assert!(s.apercu("Silvain.Eu", "a/b").unwrap().is_none());
+        let mut sys = entree(EtatLogo::AJour);
+        sys.systeme = true;
+        s.enregistrer(&sys, None).unwrap();
+        assert!(s.toutes().unwrap()[0].systeme);
         s.retirer("Silvain.Eu", "a/b").unwrap();
         assert!(s.toutes().unwrap().is_empty());
     }

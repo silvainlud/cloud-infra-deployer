@@ -121,6 +121,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "logos_publies",
         include_str!("../../migrations/0017_logos_publies.sql"),
     ),
+    (
+        18,
+        "logos_systeme",
+        include_str!("../../migrations/0018_logos_systeme.sql"),
+    ),
 ];
 
 /// Une ligne « en cours » sans signe de vie depuis cette durée est présentée comme interrompue.

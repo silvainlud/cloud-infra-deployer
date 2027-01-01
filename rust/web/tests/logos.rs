@@ -48,6 +48,9 @@ impl SourceLogos for Une {
             })
             .collect()
     }
+    async fn classement(&self) -> Result<deployer_application::logos::Classement, String> {
+        Ok(Default::default())
+    }
 }
 struct Conv;
 impl ConvertisseurLogo for Conv {

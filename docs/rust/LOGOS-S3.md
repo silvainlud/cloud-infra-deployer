@@ -98,6 +98,13 @@ continuent et l'envoi est retenté au passage suivant.
 retiré des déclarations, ou quand son logo disparaît (le client passe « sans image »). Un objet déposé à la main dans le bucket n'est
 jamais touché.
 
+**Clients système : jamais de DELETE.** Les clients classés système (`classify`, lecture seule absolue : clients intégrés, `…-realm`,
+accès et interface du deployer, fichier central, `deployer.systeme`, etc.) gardent leur objet quoi qu'il arrive : client retiré des
+déclarations, logo disparu ou client supprimé de Keycloak. Le classement est relu à chaque passage (inventaire Keycloak) et mémorisé
+(colonne `logos_publies.systeme`, migration 0018) : un client vu une fois comme système reste protégé. Dans le doute, rien n'est
+supprimé : classement indisponible, ou realm non lu (ou non couvert, comme `master`) ⇒ suppression reportée, erreur notée sur le client,
+nouvel essai au passage suivant. Les clients système sont publiés comme les autres (un dossier d'icônes initial peut être déposé à la main).
+
 ## Planification et diagnostic
 
 * Tâche périodique : un premier passage ~45 s après le démarrage, puis toutes les `DEPLOYER_LOGOS_INTERVAL` (coupée en mode local
