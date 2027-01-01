@@ -24,6 +24,7 @@ pub mod keycloak_fs;
 pub mod keycloak_groups_http;
 pub mod keycloak_http;
 pub mod keycloak_roles_http;
+pub mod logo;
 pub mod oidc;
 pub mod redis_cache;
 pub mod repo_fs;

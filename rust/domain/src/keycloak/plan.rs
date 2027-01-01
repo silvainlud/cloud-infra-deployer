@@ -3,7 +3,7 @@
 //! L'étape 4 n'appliquera qu'un plan non expiré, une seule fois, dont l'empreinte est inchangée.
 
 use super::classify::{classify, Classe, Declarations, Declare, Protections};
-use super::observed::{ClientObserve, RoleObserve};
+use super::observed::{ClientObserve, RoleObserve, ATTR_LOGO, ATTR_LOGO_SOURCE};
 use super::stack_file::{client_integre, RoleAgrege, RoleDecl, ROLES_RESERVES};
 use super::{ClientDecl, Profil};
 use chrono::{DateTime, Duration, Utc};
@@ -28,6 +28,8 @@ pub struct Souhaite {
     pub roles_geres: bool,
     /// Le plan propose de supprimer un rôle ou un agrégat non déclaré (`roles` explicite, sauf `supprimer_orphelins: false`).
     pub supprimer_roles_orphelins: bool,
+    /// Logo déclaré (`representation.attributes.logoUri`) : URL http(s) à convertir en data URI à l'écriture, ou data URI déjà prête.
+    pub logo: Option<String>,
 }
 
 /// Rôle de client voulu. Les agrégats vers un rôle de realm ou d'un autre client sont **documentaires** : jamais écrits.
@@ -95,7 +97,14 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     } else {
         vec![]
     };
+    let logo = c
+        .representation
+        .as_ref()
+        .and_then(|r| r.get("attributes")?.get(ATTR_LOGO)?.as_str())
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty());
     Some(Souhaite {
+        logo,
         roles,
         roles_geres,
         supprimer_roles_orphelins: roles_geres
@@ -217,6 +226,17 @@ fn comparer(c: &ClientObserve, s: &Souhaite) -> Vec<Ecart> {
             actuel.join(", "),
             s.redirections.join(", "),
         ));
+    }
+    // Logo : comparé à l'URL d'origine mémorisée (jamais à la data URI stockée, qui ne ressemble pas à l'URL déclarée). Une data URI
+    // déclarée telle quelle est écrite sans être comparée.
+    if let Some(l) = s.logo.as_deref().filter(|l| !l.starts_with("data:")) {
+        if c.attribut(ATTR_LOGO_SOURCE) != Some(l) {
+            e.push(ecart(
+                ATTR_LOGO,
+                c.attribut(ATTR_LOGO_SOURCE).unwrap_or(""),
+                l,
+            ));
+        }
     }
     e
 }
@@ -681,5 +701,22 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn le_logo_est_compare_a_l_url_d_origine_memorisee() {
+        let y = "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, profil: web-confidentiel, urls: {racine: 'https://a.x', redirections: [/cb]}, representation: {attributes: {logoUri: 'https://a.x/l.png'}}}\n";
+        let (now, p) = (Utc::now(), Protections::default());
+        let mut c = observe("a", true);
+        c.redirections = vec!["https://a.x/cb".into()];
+        let obs = |c: ClientObserve| BTreeMap::from([("R".to_string(), vec![c])]);
+        let plan = planifier(&decl(y), &obs(c.clone()), &p, now);
+        assert_eq!(plan.lignes[0].action, Action::MettreAJour);
+        assert_eq!(plan.lignes[0].ecarts[0].champ, "logoUri");
+        // data URI en base, source mémorisée identique : aucun écart perpétuel
+        c.attributs
+            .insert(ATTR_LOGO_SOURCE.into(), "https://a.x/l.png".into());
+        let plan = planifier(&decl(y), &obs(c), &p, now);
+        assert_eq!(plan.lignes[0].action, Action::Conforme);
     }
 }

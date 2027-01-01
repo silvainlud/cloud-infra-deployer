@@ -31,7 +31,7 @@ pub use ecriture::{
 pub use injection::{cibles, valeur_information, VariableCible};
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, RoleObserve, ATTR_GERE, ATTR_ID,
-    ATTR_SYSTEME,
+    ATTR_LOGO, ATTR_LOGO_SOURCE, ATTR_SYSTEME,
 };
 pub use plan::{
     planifier, souhaite, Action, Ecart, LignePlan, Plan, RoleVoulu, Souhaite, VALIDITE_PLAN_MINUTES,

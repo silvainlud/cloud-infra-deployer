@@ -17,7 +17,7 @@ use deployer_application::keycloak::{
 use deployer_domain::keycloak::{
     client_integre, realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer,
     ClientGere, ClientObserve, DetailClient, RoleAgrege, RoleClient, RoleVoulu, Secret, Souhaite,
-    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID, ROLES_RESERVES,
+    ACCES_CLIENT_ID_PAR_DEFAUT, ATTR_GERE, ATTR_ID, ATTR_LOGO, ATTR_LOGO_SOURCE, ROLES_RESERVES,
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -36,6 +36,8 @@ pub struct HttpKeycloak {
     base: Result<String, String>,
     env: EnvFn,
     http: reqwest::Client,
+    /// Client dédié au téléchargement des logos (jamais utilisé avec un jeton).
+    logo_http: reqwest::Client,
     jetons: Mutex<HashMap<String, (Secret, Instant, Instant)>>,
 }
 
@@ -172,6 +174,7 @@ impl HttpKeycloak {
             base,
             env,
             http,
+            logo_http: crate::logo::client(),
             jetons: Mutex::new(HashMap::new()),
         }
     }
@@ -576,6 +579,31 @@ fn corps_creation(c: &ClientACreer, v: &Souhaite) -> serde_json::Value {
 }
 
 impl HttpKeycloak {
+    /// Pose `logoUri` (data URI) et `deployer.logo.source` dans `attributes`. Échec du téléchargement : avertissement, valeurs existantes
+    /// inchangées (la synchronisation continue ; le plan signalera encore l'écart).
+    async fn appliquer_logo(
+        &self,
+        attrs: &mut serde_json::Map<String, serde_json::Value>,
+        client_id: &str,
+        logo: &str,
+    ) {
+        let est_data = logo.starts_with("data:");
+        if !est_data && attrs.get(ATTR_LOGO_SOURCE).and_then(|v| v.as_str()) == Some(logo) {
+            return; // source inchangée : pas de nouveau téléchargement
+        }
+        match crate::logo::vers_data_uri(&self.logo_http, logo).await {
+            Ok(data) => {
+                attrs.insert(ATTR_LOGO.into(), data.into());
+                if est_data {
+                    attrs.remove(ATTR_LOGO_SOURCE);
+                } else {
+                    attrs.insert(ATTR_LOGO_SOURCE.into(), logo.into());
+                }
+            }
+            Err(e) => tracing::warn!("keycloak : logo du client {client_id} non mis à jour : {e}"),
+        }
+    }
+
     async fn envoyer(
         &self,
         realm: &str,
@@ -855,7 +883,11 @@ impl HttpKeycloak {
 #[async_trait]
 impl KeycloakWriter for HttpKeycloak {
     async fn creer(&self, c: &ClientACreer, v: &Souhaite) -> Result<(), KeycloakError> {
-        let corps = corps_creation(c, v);
+        let mut corps = corps_creation(c, v);
+        if let (Some(logo), Some(attrs)) = (v.logo.as_deref(), corps["attributes"].as_object_mut())
+        {
+            self.appliquer_logo(attrs, c.client_id(), logo).await;
+        }
         self.envoyer(
             c.realm(),
             |h, base, jeton| {
@@ -933,6 +965,15 @@ impl KeycloakWriter for HttpKeycloak {
         o.insert("publicClient".into(), v.public.into());
         o.insert("bearerOnly".into(), v.bearer_only.into());
         o.insert("redirectUris".into(), serde_json::json!(v.redirections));
+        if let Some(logo) = v.logo.as_deref() {
+            let attrs = o.entry("attributes").or_insert(serde_json::Value::Null);
+            if !attrs.is_object() {
+                *attrs = serde_json::json!({});
+            }
+            if let Some(a) = attrs.as_object_mut() {
+                self.appliquer_logo(a, c.client_id(), logo).await;
+            }
+        }
         self.envoyer(
             &realm,
             |h, base, jeton| {

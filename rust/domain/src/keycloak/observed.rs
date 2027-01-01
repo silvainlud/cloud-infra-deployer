@@ -7,6 +7,10 @@ pub const ATTR_GERE: &str = "deployer.managed";
 pub const ATTR_ID: &str = "deployer.id";
 /// Marquage manuel optionnel : le client est protégé.
 pub const ATTR_SYSTEME: &str = "deployer.systeme";
+/// Attribut Keycloak du logo du client (« Logo URL »), écrit par le deployer en data URI base64.
+pub const ATTR_LOGO: &str = "logoUri";
+/// URL d'origine du logo dont la data URI a été tirée : sert à ne pas re-télécharger ni signaler d'écart tant que la source est inchangée.
+pub const ATTR_LOGO_SOURCE: &str = "deployer.logo.source";
 
 /// Client Keycloak tel que lu (lecture seule). Ne porte **jamais** de secret : l'adaptateur ne désérialise pas ce champ.
 /// Seuls les attributs `deployer.*` sont conservés.

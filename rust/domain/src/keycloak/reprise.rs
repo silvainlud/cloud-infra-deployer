@@ -522,6 +522,13 @@ pub fn reprendre(id: &str, realm: &str, client_id: &str, d: &DetailClient) -> Re
             ecartes += 1;
             continue;
         }
+        // logo écrit par le deployer (data URI) : on reprend l'URL d'origine mémorisée, jamais la data URI
+        if k == "logoUri" && v.starts_with("data:") {
+            if let Some(src) = attributs.get("deployer.logo.source") {
+                attrs.insert(s(k), s(src));
+            }
+            continue;
+        }
         attrs.insert(s(k), s(v));
     }
     if (profil == "web-confidentiel" || profil == "spa-public-pkce")
