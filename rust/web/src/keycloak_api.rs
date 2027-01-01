@@ -80,9 +80,7 @@ pub fn build(
         )
         .avec_icones({
             let racine = infra_dir.to_path_buf();
-            Arc::new(move |stack: &str| {
-                deployer_adapters::logo::icone_de_stack(&racine, stack).map(|(source, _)| source)
-            })
+            Arc::new(move |stack: &str| deployer_adapters::logo::sources_icone(&racine, stack))
         })
         .avec_persistance(Arc::new(SqliteKcPlans::new(db.clone())))
         .avec_ecriture(http.clone(), audit.clone())

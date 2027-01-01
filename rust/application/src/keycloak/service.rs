@@ -166,12 +166,12 @@ pub struct KeycloakService {
     ouvertures: Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>,
     /// Liens en attente dans le brouillon (`realm/client_id`) : un client en brouillon de lien n'est pas supprimable. Posé après coup.
     brouillons: Mutex<Option<FournisseurBrouillons>>,
-    /// Source attendue de l'icône d'une stack (`serveur/stack` → `stack:<dossier>#<empreinte>`), pour signaler l'écart de logo au plan.
+    /// Sources acceptables du logo par défaut d'une stack, pour signaler l'écart de logo au plan.
     icones: Option<FournisseurIcones>,
 }
 
-/// Source de l'icône d'une stack ; `None` : pas d'icône.
-pub type FournisseurIcones = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+/// Sources acceptables du logo par défaut d'une stack (la première est affichée dans l'écart).
+pub type FournisseurIcones = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 
 /// Lecture des liens en attente dans le brouillon (`realm/client_id`).
 pub type FournisseurBrouillons = std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>;
@@ -543,14 +543,17 @@ impl KeycloakService {
                 observes.insert(r, clients);
             }
         }
-        let icones: std::collections::BTreeMap<String, String> = self
+        let icones: std::collections::BTreeMap<String, Vec<String>> = self
             .icones
             .as_ref()
             .map(|f| {
                 gerees
                     .iter()
                     .filter_map(|(_, d)| souhaite(d)?.stack)
-                    .filter_map(|st| f(&st).map(|src| (st, src)))
+                    .map(|st| {
+                        let src = f(&st);
+                        (st, src)
+                    })
                     .collect()
             })
             .unwrap_or_default();

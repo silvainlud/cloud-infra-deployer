@@ -32,8 +32,9 @@ pub struct Souhaite {
     pub logo: Option<String>,
     /// Stack (`serveur/stack`) à laquelle le client est rattaché : son icône (`icon.*`) sert de logo quand `logo` est absent.
     pub stack: Option<String>,
-    /// Source attendue de l'icône de la stack (`stack:<dossier>#<empreinte>`), fournie au plan par l'appelant ; sans effet si `logo` est déclaré.
-    pub icone_source: Option<String>,
+    /// Sources acceptables du logo par défaut (voir `SOURCES_ICONE` : la première est celle affichée dans l'écart), fournies au plan par
+    /// l'appelant ; sans effet si `logo` est déclaré.
+    pub icone_sources: Vec<String>,
 }
 
 /// Rôle de client voulu. Les agrégats vers un rôle de realm ou d'un autre client sont **documentaires** : jamais écrits.
@@ -120,7 +121,7 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     Some(Souhaite {
         logo,
         stack,
-        icone_source: None,
+        icone_sources: vec![],
         roles,
         roles_geres,
         supprimer_roles_orphelins: roles_geres
@@ -250,11 +251,11 @@ fn comparer(c: &ClientObserve, s: &Souhaite) -> Vec<Ecart> {
         if actuel != Some(l) {
             e.push(ecart(ATTR_LOGO, actuel.unwrap_or(""), l));
         }
-    } else if let (None, Some(i)) = (&s.logo, s.icone_source.as_deref()) {
+    } else if let (None, Some(attendu)) = (&s.logo, s.icone_sources.first()) {
         // un logo posé à la main dans Keycloak (sans source mémorisée) n'est ni signalé ni écrasé
         let manuel = c.logo_pose && actuel.is_none();
-        if actuel != Some(i) && !manuel {
-            e.push(ecart(ATTR_LOGO, actuel.unwrap_or(""), i));
+        if !actuel.is_some_and(|a| s.icone_sources.iter().any(|x| x == a)) && !manuel {
+            e.push(ecart(ATTR_LOGO, actuel.unwrap_or(""), attendu));
         }
     }
     e
@@ -363,14 +364,15 @@ pub fn planifier(
     )
 }
 
-/// Comme `planifier`, avec la source attendue de l'icône de chaque stack (`serveur/stack` → `stack:<dossier>#<empreinte>`) : le plan
-/// signale alors un écart « logoUri » quand elle diffère de `deployer.logo.source`.
+/// Comme `planifier`, avec les sources acceptables du logo par défaut de chaque stack (`serveur/stack` → `stack:<dossier>#<empreinte>`,
+/// `selfhst:<nom>`, `selfhst:-` si rien n'a été trouvé) : le plan signale un écart « logoUri » quand `deployer.logo.source` n'en fait
+/// pas partie.
 pub fn planifier_avec_icones(
     declarations: &[(String, ClientDecl)],
     observes: &BTreeMap<String, Vec<ClientObserve>>,
     protections: &Protections,
     maintenant: DateTime<Utc>,
-    icones: &BTreeMap<String, String>,
+    icones: &BTreeMap<String, Vec<String>>,
 ) -> Plan {
     let decls = Declarations::new(
         declarations
@@ -389,7 +391,12 @@ pub fn planifier_avec_icones(
         let Some(mut voulu) = souhaite(d) else {
             continue;
         };
-        voulu.icone_source = voulu.stack.as_ref().and_then(|s| icones.get(s)).cloned();
+        voulu.icone_sources = voulu
+            .stack
+            .as_ref()
+            .and_then(|s| icones.get(s))
+            .cloned()
+            .unwrap_or_default();
         let base = |action, raison: Option<String>, ecarts| LignePlan {
             realm: d.realm.clone(),
             client_id: d.client_id.clone(),
@@ -764,7 +771,10 @@ mod tests {
     fn l_icone_de_stack_est_un_ecart_sauf_logo_manuel() {
         let y = "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, ressource: data2/app, profil: web-confidentiel, urls: {racine: 'https://a.x', redirections: [/cb]}}\n";
         let (now, p) = (Utc::now(), Protections::default());
-        let icones = BTreeMap::from([("data2/app".to_string(), "stack:data2/app#ab".to_string())]);
+        let icones = BTreeMap::from([(
+            "data2/app".to_string(),
+            vec!["stack:data2/app#ab".to_string()],
+        )]);
         let mut c = observe("a", true);
         c.redirections = vec!["https://a.x/cb".into()];
         let plan = |c: &ClientObserve| {
@@ -794,5 +804,29 @@ mod tests {
             Action::Conforme,
             "logo manuel intact"
         );
+    }
+
+    #[test]
+    fn repli_selfhst_accepte_tout_candidat_ou_l_absence_memorisee() {
+        let y = "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, ressource: data2/app, profil: web-confidentiel, urls: {racine: 'https://a.x', redirections: [/cb]}}\n";
+        let (now, p) = (Utc::now(), Protections::default());
+        let src = ["selfhst:paperless-ngx", "selfhst:paperless", "selfhst:-"]
+            .map(String::from)
+            .to_vec();
+        let icones = BTreeMap::from([("data2/app".to_string(), src)]);
+        let mut c = observe("a", true);
+        c.redirections = vec!["https://a.x/cb".into()];
+        let plan = |c: &ClientObserve| {
+            let o = BTreeMap::from([("R".to_string(), vec![c.clone()])]);
+            planifier_avec_icones(&decl(y), &o, &p, now, &icones)
+        };
+        assert_eq!(plan(&c).lignes[0].ecarts[0].voulu, "selfhst:paperless-ngx");
+        for ok in ["selfhst:paperless", "selfhst:-"] {
+            c.attributs.insert(ATTR_LOGO_SOURCE.into(), ok.into());
+            assert_eq!(plan(&c).lignes[0].action, Action::Conforme, "{ok}");
+        }
+        c.attributs
+            .insert(ATTR_LOGO_SOURCE.into(), "selfhst:autre".into());
+        assert_eq!(plan(&c).lignes[0].action, Action::MettreAJour);
     }
 }

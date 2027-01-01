@@ -48,19 +48,38 @@ fn mime_detecte(o: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// Échec d'un téléchargement : `Absent` (404) est définitif, `Autre` peut être passager.
+pub enum Echec {
+    Absent,
+    Autre(String),
+}
+
 /// Télécharge `url` et renvoie la data URI. Une valeur déjà en `data:` est renvoyée telle quelle (jamais ré-encodée).
 pub async fn vers_data_uri(http: &reqwest::Client, source: &str) -> Result<String, String> {
+    telecharger(http, source).await.map_err(|e| match e {
+        Echec::Absent => "logo : statut 404".to_string(),
+        Echec::Autre(m) => m,
+    })
+}
+
+async fn telecharger(http: &reqwest::Client, source: &str) -> Result<String, Echec> {
     if source.starts_with("data:") {
         return Ok(source.to_string());
     }
-    let url = url_admise(source)?;
+    let url = url_admise(source).map_err(Echec::Autre)?;
     let mut r = http
         .get(url)
         .send()
         .await
-        .map_err(|_| "logo injoignable".to_string())?;
+        .map_err(|_| Echec::Autre("logo injoignable".to_string()))?;
+    if r.status().as_u16() == 404 {
+        return Err(Echec::Absent);
+    }
     if !r.status().is_success() {
-        return Err(format!("logo : statut {}", r.status().as_u16()));
+        return Err(Echec::Autre(format!(
+            "logo : statut {}",
+            r.status().as_u16()
+        )));
     }
     let ct = r
         .headers()
@@ -73,23 +92,31 @@ pub async fn vers_data_uri(http: &reqwest::Client, source: &str) -> Result<Strin
         .trim()
         .to_lowercase();
     if !ct.starts_with("image/") {
-        return Err(format!("logo : type {ct:?} refusé (image/* attendu)"));
+        return Err(Echec::Autre(format!(
+            "logo : type {ct:?} refusé (image/* attendu)"
+        )));
     }
     if r.content_length().is_some_and(|n| n > TAILLE_MAX as u64) {
-        return Err(format!("logo trop gros (plus de {} Ko)", TAILLE_MAX / 1024));
+        return Err(Echec::Autre(format!(
+            "logo trop gros (plus de {} Ko)",
+            TAILLE_MAX / 1024
+        )));
     }
     let mut octets = Vec::new();
     while let Some(morceau) = r
         .chunk()
         .await
-        .map_err(|_| "logo : lecture interrompue".to_string())?
+        .map_err(|_| Echec::Autre("logo : lecture interrompue".to_string()))?
     {
         octets.extend_from_slice(&morceau);
         if octets.len() > TAILLE_MAX {
-            return Err(format!("logo trop gros (plus de {} Ko)", TAILLE_MAX / 1024));
+            return Err(Echec::Autre(format!(
+                "logo trop gros (plus de {} Ko)",
+                TAILLE_MAX / 1024
+            )));
         }
     }
-    data_uri_depuis_octets(&octets)
+    data_uri_depuis_octets(&octets).map_err(Echec::Autre)
 }
 
 /// Data URI d'une image déjà lue : type reconnu par les premiers octets, SVG avec script refusé.
@@ -108,51 +135,123 @@ pub fn data_uri_depuis_octets(octets: &[u8]) -> Result<String, String> {
     ))
 }
 
-/// Icône de la stack : `icon.<ext>` de son dossier, sinon du dossier parent (sous-stack ; jamais le dossier du serveur). Même ordre
-/// d'extensions que l'interface. Renvoie `(source, data URI)` ; la source `stack:<dossier>#<empreinte>` change quand l'image change.
-/// `None` : aucune icône (ou chemin invalide, lien symbolique sortant, fichier trop gros ou illisible).
-pub fn icone_de_stack(racine: &std::path::Path, stack: &str) -> Option<(String, String)> {
+/// Fichier `icon.<ext>` d'un dossier du dépôt (même ordre d'extensions que l'interface) : `(source, data URI)` avec la source
+/// `stack:<dossier>#<empreinte>`, qui change quand l'image change. `None` : absent, trop gros, illisible ou hors du dépôt.
+fn icone_du_dossier(base: &std::path::Path, dossier: &std::path::Path) -> Option<(String, String)> {
     use sha2::{Digest, Sha256};
+    for ext in ["svg", "png", "webp", "jpg", "jpeg", "gif", "ico"] {
+        let Ok(fichier) = std::fs::canonicalize(base.join(dossier).join(format!("icon.{ext}")))
+        else {
+            continue;
+        };
+        let ok = fichier.starts_with(base)
+            && std::fs::metadata(&fichier)
+                .is_ok_and(|m| m.is_file() && m.len() <= TAILLE_MAX as u64);
+        let Some(octets) = ok.then(|| std::fs::read(&fichier).ok()).flatten() else {
+            continue;
+        };
+        let data = data_uri_depuis_octets(&octets).ok()?;
+        let h: String = Sha256::digest(&octets)
+            .iter()
+            .take(6)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        return Some((format!("stack:{}#{h}", dossier.display()), data));
+    }
+    None
+}
+
+/// `(source, data URI)` d'un fichier `icon.*`.
+pub type IconeFichier = (String, String);
+
+/// Icône propre de la stack et icône héritée du plus proche dossier parent qui en a une (jamais le niveau serveur), comme l'interface.
+/// Chemin invalide (`..`, dossier caché) : aucune des deux.
+pub fn icones_de_stack(
+    racine: &std::path::Path,
+    stack: &str,
+) -> (Option<IconeFichier>, Option<IconeFichier>) {
     use std::path::Component;
     let rel = std::path::Path::new(stack);
     if !rel
         .components()
         .all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')))
     {
-        return None;
+        return (None, None);
     }
     let base = racine.join("src");
     let base = std::fs::canonicalize(if base.is_dir() {
         base
     } else {
         racine.to_path_buf()
-    })
-    .ok()?;
+    });
+    let Ok(base) = base else {
+        return (None, None);
+    };
     let segments: Vec<_> = rel.components().collect();
-    for n in (2..=segments.len()).rev() {
-        let dossier: std::path::PathBuf = segments[..n].iter().collect();
-        for ext in ["svg", "png", "webp", "jpg", "jpeg", "gif", "ico"] {
-            let Ok(fichier) =
-                std::fs::canonicalize(base.join(&dossier).join(format!("icon.{ext}")))
-            else {
-                continue;
-            };
-            let ok = fichier.starts_with(&base)
-                && std::fs::metadata(&fichier)
-                    .is_ok_and(|m| m.is_file() && m.len() <= TAILLE_MAX as u64);
-            let Some(octets) = ok.then(|| std::fs::read(&fichier).ok()).flatten() else {
-                continue;
-            };
-            let data = data_uri_depuis_octets(&octets).ok()?;
-            let h: String = Sha256::digest(&octets)
-                .iter()
-                .take(6)
-                .map(|b| format!("{b:02x}"))
-                .collect();
-            return Some((format!("stack:{}#{h}", dossier.display()), data));
+    let propre = (segments.len() >= 2)
+        .then(|| icone_du_dossier(&base, rel))
+        .flatten();
+    let heritee = (2..segments.len()).rev().find_map(|n| {
+        icone_du_dossier(&base, &segments[..n].iter().collect::<std::path::PathBuf>())
+    });
+    (propre, heritee)
+}
+
+/// Sources acceptables du logo par défaut d'une stack, sans réseau (la première est celle affichée dans l'écart du plan) : l'icône
+/// propre seule si elle existe ; sinon chaque nom selfh.st candidat (`selfhst:<nom>`), l'icône héritée, puis `selfhst:-` (rien trouvé).
+pub fn sources_icone(racine: &std::path::Path, stack: &str) -> Vec<String> {
+    let (propre, heritee) = icones_de_stack(racine, stack);
+    if let Some((s, _)) = propre {
+        return vec![s];
+    }
+    deployer_domain::keycloak::noms_icone_selfhst(stack)
+        .into_iter()
+        .map(|n| format!("selfhst:{n}"))
+        .chain(heritee.map(|(s, _)| s))
+        .chain(std::iter::once(SOURCE_AUCUNE.to_string()))
+        .collect()
+}
+
+/// Source mémorisée quand ni `icon.*` ni selfh.st n'ont de logo pour la stack (le plan la juge conforme : pas de nouvelle recherche).
+pub const SOURCE_AUCUNE: &str = "selfhst:-";
+
+/// Résultat de la résolution du logo par défaut d'une stack.
+pub enum Resolu {
+    /// Logo trouvé : source à mémoriser et data URI.
+    Logo(String, String),
+    /// Rien nulle part : on mémorise `selfhst:-` sans poser de logo.
+    Aucun,
+    /// Échec passager (réseau, type refusé…) : rien n'est écrit, le plan signalera encore l'écart.
+    Incertain(String),
+}
+
+/// Résolution de l'interface : `icon.*` de la stack, puis selfh.st (noms candidats dans l'ordre, un 404 passe au suivant), puis
+/// `icon.*` du parent. `cdn` : base des icônes selfh.st.
+pub async fn resoudre_logo_stack(
+    http: &reqwest::Client,
+    racine: &std::path::Path,
+    stack: &str,
+    cdn: &str,
+) -> Resolu {
+    let (propre, heritee) = icones_de_stack(racine, stack);
+    if let Some((s, d)) = propre {
+        return Resolu::Logo(s, d);
+    }
+    let mut incertain = None;
+    for nom in deployer_domain::keycloak::noms_icone_selfhst(stack) {
+        match telecharger(http, &format!("{cdn}/{nom}.svg")).await {
+            Ok(d) => return Resolu::Logo(format!("selfhst:{nom}"), d),
+            Err(Echec::Absent) => {}
+            Err(Echec::Autre(m)) => incertain = Some(m),
         }
     }
-    None
+    if let Some((s, d)) = heritee {
+        return Resolu::Logo(s, d);
+    }
+    match incertain {
+        Some(m) => Resolu::Incertain(m),
+        None => Resolu::Aucun,
+    }
 }
 
 #[cfg(test)]
@@ -257,24 +356,55 @@ mod tests {
     }
 
     #[test]
-    fn icone_de_stack_propre_puis_du_parent_jamais_hors_depot() {
+    fn icones_propre_et_heritee_jamais_hors_depot() {
         let d = tempfile::tempdir().unwrap();
         let s = d.path().join("src/data2/app/sub");
         std::fs::create_dir_all(&s).unwrap();
         std::fs::write(d.path().join("src/data2/app/icon.png"), PNG).unwrap();
-        let (src, data) = icone_de_stack(d.path(), "data2/app/sub").unwrap();
+        let (propre, heritee) = icones_de_stack(d.path(), "data2/app/sub");
+        assert!(propre.is_none());
+        let (src, data) = heritee.unwrap();
         assert!(src.starts_with("stack:data2/app#") && data.starts_with("data:image/png;base64,"));
         std::fs::write(s.join("icon.svg"), "<svg/>").unwrap();
-        assert!(icone_de_stack(d.path(), "data2/app/sub")
+        assert!(icones_de_stack(d.path(), "data2/app/sub")
+            .0
             .unwrap()
             .1
             .starts_with("data:image/svg+xml"));
-        assert!(icone_de_stack(d.path(), "data2/autre").is_none());
-        assert!(icone_de_stack(d.path(), "../x/y").is_none());
+        assert_eq!(icones_de_stack(d.path(), "../x/y"), (None, None));
         std::fs::write(d.path().join("src/data2/icon.png"), PNG).unwrap();
-        assert!(
-            icone_de_stack(d.path(), "data2/autre").is_none(),
+        assert_eq!(
+            icones_de_stack(d.path(), "data2/autre"),
+            (None, None),
             "pas d'icône au niveau du serveur"
+        );
+    }
+
+    #[tokio::test]
+    async fn repli_selfhst_apres_icon_et_avant_le_parent() {
+        let b = serveur().await; // sert /ok.png… : on s'en sert comme « CDN » avec des noms de fichier .svg
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src/data2/paperless")).unwrap();
+        let h = client();
+        // « paperless-ngx.svg » absent (404) puis « paperless.svg » absent : rien nulle part
+        assert!(matches!(
+            resoudre_logo_stack(&h, d.path(), "data2/paperless", &b).await,
+            Resolu::Aucun
+        ));
+        // icon.* propre : prioritaire, aucun téléchargement
+        std::fs::write(d.path().join("src/data2/paperless/icon.png"), PNG).unwrap();
+        assert!(
+            matches!(resoudre_logo_stack(&h, d.path(), "data2/paperless", "http://127.0.0.1:9").await, Resolu::Logo(s, _) if s.starts_with("stack:data2/paperless#"))
+        );
+        // CDN injoignable et pas d'icône : incertain, jamais « aucun »
+        assert!(matches!(
+            resoudre_logo_stack(&h, d.path(), "data2/immich", "http://127.0.0.1:9").await,
+            Resolu::Incertain(_)
+        ));
+        // sources acceptables pour le plan
+        assert_eq!(
+            sources_icone(d.path(), "data2/immich"),
+            ["selfhst:immich", "selfhst:-"]
         );
     }
 }

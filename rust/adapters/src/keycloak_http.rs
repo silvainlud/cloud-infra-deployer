@@ -40,6 +40,8 @@ pub struct HttpKeycloak {
     logo_http: reqwest::Client,
     /// Racine du dépôt cloud-infra : sert à lire l'icône de la stack d'un client (absent : pas de logo par défaut).
     depot: Option<std::path::PathBuf>,
+    /// Base des icônes selfh.st (modifiable pour les essais).
+    cdn: String,
     jetons: Mutex<HashMap<String, (Secret, Instant, Instant)>>,
 }
 
@@ -189,6 +191,7 @@ impl HttpKeycloak {
             http,
             logo_http: crate::logo::client(),
             depot: None,
+            cdn: deployer_domain::keycloak::ICONS_CDN.to_string(),
             jetons: Mutex::new(HashMap::new()),
         }
     }
@@ -606,12 +609,30 @@ impl HttpKeycloak {
         } else if let (Some(racine), Some(stack)) = (&self.depot, v.stack.as_deref()) {
             // un logo posé à la main dans Keycloak (sans source mémorisée) n'est jamais remplacé par l'icône de la stack
             let manuel = attrs.contains_key(ATTR_LOGO) && !attrs.contains_key(ATTR_LOGO_SOURCE);
-            if let (false, Some((source, data))) =
-                (manuel, crate::logo::icone_de_stack(racine, stack))
+            let actuel = attrs.get(ATTR_LOGO_SOURCE).and_then(|s| s.as_str());
+            // même jugement que le plan : une source acceptable n'est ni recherchée ni réécrite
+            if manuel
+                || actuel.is_some_and(|a| {
+                    crate::logo::sources_icone(racine, stack)
+                        .iter()
+                        .any(|s| s == a)
+                })
             {
-                if attrs.get(ATTR_LOGO_SOURCE).and_then(|s| s.as_str()) != Some(source.as_str()) {
+                return;
+            }
+            match crate::logo::resoudre_logo_stack(&self.logo_http, racine, stack, &self.cdn).await
+            {
+                crate::logo::Resolu::Logo(source, data) => {
                     attrs.insert(ATTR_LOGO.into(), data.into());
                     attrs.insert(ATTR_LOGO_SOURCE.into(), source.into());
+                }
+                crate::logo::Resolu::Aucun => {
+                    attrs.insert(ATTR_LOGO_SOURCE.into(), crate::logo::SOURCE_AUCUNE.into());
+                }
+                crate::logo::Resolu::Incertain(e) => {
+                    tracing::warn!(
+                        "keycloak : logo par défaut du client {client_id} non mis à jour : {e}"
+                    );
                 }
             }
         }

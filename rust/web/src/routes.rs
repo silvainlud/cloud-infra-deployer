@@ -794,7 +794,9 @@ async fn icones_liste(
     if let Some(v) = &visibles {
         icones.retain(|chemin, _| v.contains(chemin));
     }
-    Ok(Json(json!({ "icones": icones })))
+    Ok(Json(
+        json!({ "icones": icones, "regle": deployer_domain::keycloak::regle_icones() }),
+    ))
 }
 
 /// Image d'une stack ou sous-stack, lue dans le dépôt.
