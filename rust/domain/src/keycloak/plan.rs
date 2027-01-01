@@ -30,6 +30,8 @@ pub struct Souhaite {
     pub supprimer_roles_orphelins: bool,
     /// Logo déclaré (`representation.attributes.logoUri`) : URL http(s) à convertir en data URI à l'écriture, ou data URI déjà prête.
     pub logo: Option<String>,
+    /// Stack (`serveur/stack`) à laquelle le client est rattaché : son icône (`icon.*`) sert de logo quand `logo` est absent.
+    pub stack: Option<String>,
 }
 
 /// Rôle de client voulu. Les agrégats vers un rôle de realm ou d'un autre client sont **documentaires** : jamais écrits.
@@ -103,8 +105,19 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
         .and_then(|r| r.get("attributes")?.get(ATTR_LOGO)?.as_str())
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty());
+    let stack = c
+        .ressource
+        .iter()
+        .chain(
+            c.injection
+                .iter()
+                .flat_map(|i| i.ressource.iter().chain(i.ressources.iter())),
+        )
+        .next()
+        .cloned();
     Some(Souhaite {
         logo,
+        stack,
         roles,
         roles_geres,
         supprimer_roles_orphelins: roles_geres

@@ -38,6 +38,8 @@ pub struct HttpKeycloak {
     http: reqwest::Client,
     /// Client dédié au téléchargement des logos (jamais utilisé avec un jeton).
     logo_http: reqwest::Client,
+    /// Racine du dépôt cloud-infra : sert à lire l'icône de la stack d'un client (absent : pas de logo par défaut).
+    depot: Option<std::path::PathBuf>,
     jetons: Mutex<HashMap<String, (Secret, Instant, Instant)>>,
 }
 
@@ -159,6 +161,12 @@ fn base_valide(brut: &str) -> Result<String, String> {
 const MAX_REQUETES_COMPOSITES: usize = 60;
 
 impl HttpKeycloak {
+    /// Active le logo par défaut : l'icône (`icon.*`) de la stack du client, quand il ne déclare pas de `logoUri`.
+    pub fn avec_depot(mut self, racine: std::path::PathBuf) -> Self {
+        self.depot = Some(racine);
+        self
+    }
+
     pub fn new(env: EnvFn) -> Self {
         let base = match env("KEYCLOAK_BASE_URL") {
             Some(b) => base_valide(&b),
@@ -175,6 +183,7 @@ impl HttpKeycloak {
             env,
             http,
             logo_http: crate::logo::client(),
+            depot: None,
             jetons: Mutex::new(HashMap::new()),
         }
     }
@@ -585,6 +594,28 @@ impl HttpKeycloak {
         &self,
         attrs: &mut serde_json::Map<String, serde_json::Value>,
         client_id: &str,
+        v: &Souhaite,
+    ) {
+        if let Some(logo) = v.logo.as_deref() {
+            self.logo_declare(attrs, client_id, logo).await;
+        } else if let (Some(racine), Some(stack)) = (&self.depot, v.stack.as_deref()) {
+            // un logo posé à la main dans Keycloak (sans source mémorisée) n'est jamais remplacé par l'icône de la stack
+            let manuel = attrs.contains_key(ATTR_LOGO) && !attrs.contains_key(ATTR_LOGO_SOURCE);
+            if let (false, Some((source, data))) =
+                (manuel, crate::logo::icone_de_stack(racine, stack))
+            {
+                if attrs.get(ATTR_LOGO_SOURCE).and_then(|s| s.as_str()) != Some(source.as_str()) {
+                    attrs.insert(ATTR_LOGO.into(), data.into());
+                    attrs.insert(ATTR_LOGO_SOURCE.into(), source.into());
+                }
+            }
+        }
+    }
+
+    async fn logo_declare(
+        &self,
+        attrs: &mut serde_json::Map<String, serde_json::Value>,
+        client_id: &str,
         logo: &str,
     ) {
         let est_data = logo.starts_with("data:");
@@ -884,9 +915,8 @@ impl HttpKeycloak {
 impl KeycloakWriter for HttpKeycloak {
     async fn creer(&self, c: &ClientACreer, v: &Souhaite) -> Result<(), KeycloakError> {
         let mut corps = corps_creation(c, v);
-        if let (Some(logo), Some(attrs)) = (v.logo.as_deref(), corps["attributes"].as_object_mut())
-        {
-            self.appliquer_logo(attrs, c.client_id(), logo).await;
+        if let Some(attrs) = corps["attributes"].as_object_mut() {
+            self.appliquer_logo(attrs, c.client_id(), v).await;
         }
         self.envoyer(
             c.realm(),
@@ -965,14 +995,12 @@ impl KeycloakWriter for HttpKeycloak {
         o.insert("publicClient".into(), v.public.into());
         o.insert("bearerOnly".into(), v.bearer_only.into());
         o.insert("redirectUris".into(), serde_json::json!(v.redirections));
-        if let Some(logo) = v.logo.as_deref() {
-            let attrs = o.entry("attributes").or_insert(serde_json::Value::Null);
-            if !attrs.is_object() {
-                *attrs = serde_json::json!({});
-            }
-            if let Some(a) = attrs.as_object_mut() {
-                self.appliquer_logo(a, c.client_id(), logo).await;
-            }
+        let attrs = o.entry("attributes").or_insert(serde_json::Value::Null);
+        if !attrs.is_object() {
+            *attrs = serde_json::json!({});
+        }
+        if let Some(a) = attrs.as_object_mut() {
+            self.appliquer_logo(a, c.client_id(), v).await;
         }
         self.envoyer(
             &realm,

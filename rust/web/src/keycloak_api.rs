@@ -65,7 +65,7 @@ pub fn build(
     env: EnvLookup,
 ) -> Result<Arc<KeycloakWeb>, String> {
     let mode = Mode::parse(env("DEPLOYER_KEYCLOAK_MODE").as_deref())?;
-    let http = Arc::new(HttpKeycloak::new(env.clone()));
+    let http = Arc::new(HttpKeycloak::new(env.clone()).avec_depot(infra_dir.to_path_buf()));
     let reader: Arc<dyn KeycloakReader> = http.clone();
     let audit = Arc::new(SqliteKcAudit::new(db.clone()));
     let config = Arc::new(FsKeycloakConfig::new(infra_dir));

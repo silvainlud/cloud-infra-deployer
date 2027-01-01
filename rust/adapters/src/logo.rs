@@ -89,9 +89,14 @@ pub async fn vers_data_uri(http: &reqwest::Client, source: &str) -> Result<Strin
             return Err(format!("logo trop gros (plus de {} Ko)", TAILLE_MAX / 1024));
         }
     }
-    let mime = mime_detecte(&octets).ok_or("logo : contenu non reconnu comme image")?;
+    data_uri_depuis_octets(&octets)
+}
+
+/// Data URI d'une image déjà lue : type reconnu par les premiers octets, SVG avec script refusé.
+pub fn data_uri_depuis_octets(octets: &[u8]) -> Result<String, String> {
+    let mime = mime_detecte(octets).ok_or("logo : contenu non reconnu comme image")?;
     if mime == "image/svg+xml"
-        && String::from_utf8_lossy(&octets)
+        && String::from_utf8_lossy(octets)
             .to_lowercase()
             .contains("<script")
     {
@@ -99,8 +104,55 @@ pub async fn vers_data_uri(http: &reqwest::Client, source: &str) -> Result<Strin
     }
     Ok(format!(
         "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&octets)
+        base64::engine::general_purpose::STANDARD.encode(octets)
     ))
+}
+
+/// Icône de la stack : `icon.<ext>` de son dossier, sinon du dossier parent (sous-stack ; jamais le dossier du serveur). Même ordre
+/// d'extensions que l'interface. Renvoie `(source, data URI)` ; la source `stack:<dossier>#<empreinte>` change quand l'image change.
+/// `None` : aucune icône (ou chemin invalide, lien symbolique sortant, fichier trop gros ou illisible).
+pub fn icone_de_stack(racine: &std::path::Path, stack: &str) -> Option<(String, String)> {
+    use sha2::{Digest, Sha256};
+    use std::path::Component;
+    let rel = std::path::Path::new(stack);
+    if !rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')))
+    {
+        return None;
+    }
+    let base = racine.join("src");
+    let base = std::fs::canonicalize(if base.is_dir() {
+        base
+    } else {
+        racine.to_path_buf()
+    })
+    .ok()?;
+    let segments: Vec<_> = rel.components().collect();
+    for n in (2..=segments.len()).rev() {
+        let dossier: std::path::PathBuf = segments[..n].iter().collect();
+        for ext in ["svg", "png", "webp", "jpg", "jpeg", "gif", "ico"] {
+            let Ok(fichier) =
+                std::fs::canonicalize(base.join(&dossier).join(format!("icon.{ext}")))
+            else {
+                continue;
+            };
+            let ok = fichier.starts_with(&base)
+                && std::fs::metadata(&fichier)
+                    .is_ok_and(|m| m.is_file() && m.len() <= TAILLE_MAX as u64);
+            let Some(octets) = ok.then(|| std::fs::read(&fichier).ok()).flatten() else {
+                continue;
+            };
+            let data = data_uri_depuis_octets(&octets).ok()?;
+            let h: String = Sha256::digest(&octets)
+                .iter()
+                .take(6)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            return Some((format!("stack:{}#{h}", dossier.display()), data));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -202,5 +254,27 @@ mod tests {
             .await
             .unwrap_err()
             .contains("injoignable"));
+    }
+
+    #[test]
+    fn icone_de_stack_propre_puis_du_parent_jamais_hors_depot() {
+        let d = tempfile::tempdir().unwrap();
+        let s = d.path().join("src/data2/app/sub");
+        std::fs::create_dir_all(&s).unwrap();
+        std::fs::write(d.path().join("src/data2/app/icon.png"), PNG).unwrap();
+        let (src, data) = icone_de_stack(d.path(), "data2/app/sub").unwrap();
+        assert!(src.starts_with("stack:data2/app#") && data.starts_with("data:image/png;base64,"));
+        std::fs::write(s.join("icon.svg"), "<svg/>").unwrap();
+        assert!(icone_de_stack(d.path(), "data2/app/sub")
+            .unwrap()
+            .1
+            .starts_with("data:image/svg+xml"));
+        assert!(icone_de_stack(d.path(), "data2/autre").is_none());
+        assert!(icone_de_stack(d.path(), "../x/y").is_none());
+        std::fs::write(d.path().join("src/data2/icon.png"), PNG).unwrap();
+        assert!(
+            icone_de_stack(d.path(), "data2/autre").is_none(),
+            "pas d'icône au niveau du serveur"
+        );
     }
 }
