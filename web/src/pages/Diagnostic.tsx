@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { PageHero } from "../components/PageHero";
+import LogosClientsCarte from "../components/LogosClientsCarte";
 import MesDroitsCarte, { NonResolusCarte } from "../components/MesDroitsCarte";
 import type { Me } from "../types";
 
@@ -57,6 +58,7 @@ export default function Diagnostic({ me }: { me: Me }) {
           <div><button type="button" className="btn btn-sm btn-outline" onClick={lancer} disabled={loading || !me.step_up_test}>{loading ? "Diagnostic en cours…" : "Tester le step-up Keycloak"}</button></div>
         </div>
       </section>
+      <LogosClientsCarte />
     </div>
   );
 }

@@ -17,6 +17,7 @@ mod import;
 mod kc_audit_store;
 mod kc_plan_store;
 mod link_draft_store;
+mod logos_store;
 mod operation_store;
 mod run_store;
 mod state_store;
@@ -26,6 +27,7 @@ pub use import::{import_json, ImportReport};
 pub use kc_audit_store::SqliteKcAudit;
 pub use kc_plan_store::SqliteKcPlans;
 pub use link_draft_store::SqliteLinkDraftStore;
+pub use logos_store::SqliteLogos;
 pub use operation_store::SqliteOperationStore;
 pub use run_store::SqliteRunStore;
 pub use state_store::SqliteDeployStateStore;
@@ -113,6 +115,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         16,
         "run_impact",
         include_str!("../../migrations/0016_run_impact.sql"),
+    ),
+    (
+        17,
+        "logos_publies",
+        include_str!("../../migrations/0017_logos_publies.sql"),
     ),
 ];
 

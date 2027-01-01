@@ -24,6 +24,9 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 regex = "1"
 serde_path_to_error = "0.1"
 redis = { version = "1.8.6", features = ["tokio-comp", "connection-manager", "tokio-rustls-comp", "tls-rustls-webpki-roots"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico"] }
+resvg = { version = "0.51.0", default-features = false }
+hmac = "0.12"
 
 [dev-dependencies]
 tempfile = "3"

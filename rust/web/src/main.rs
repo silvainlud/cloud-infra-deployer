@@ -230,6 +230,7 @@ async fn start_gateway(
         deployments: None,
         keycloak: None,
         images: None,
+        logos: None,
         clusters: None,
         access_admin: None,
     };
@@ -399,6 +400,14 @@ async fn serve() {
     )
     .unwrap_or_else(|e| fail(&e));
     tracing::info!(mode = ?keycloak.service.mode, "gestion des clients Keycloak montée");
+    // Logos des clients Keycloak publiés vers S3 : désactivés (sans appel réseau ni tâche) tant que le S3 n'est pas configuré.
+    let logos = deployer_web::logos_api::build(
+        deployer_web::backups_ui::process_env_arc(),
+        &cfg.infra_dir,
+        db.clone(),
+        keycloak.service.clone(),
+    )
+    .unwrap_or_else(|e| fail(&e));
     // Clusters redémarrables (spec CLUSTERS-REDEMARRAGE.md) : pipelines `cluster-*` de l'interface seulement, mode `lecture` par défaut.
     let clusters = deployer_web::cluster_api::build(
         &cfg.infra_dir,
@@ -507,6 +516,7 @@ async fn serve() {
         tracing::info!("analyse périodique des images Docker désactivée en mode local (DEPLOYER_DOCKER_IMAGES_AUTO=1 pour l'activer)");
     }
     deployer_web::images_api::start(&images.runtime, runs.clone(), auto_images);
+    deployer_web::logos_api::start(logos.clone(), !cfg.auth_dev);
     clusters.service.observer_taches(&runs);
     clusters.service.demarrer_lectures();
     let gateway_runs = runs.clone();
@@ -625,6 +635,7 @@ async fn serve() {
     if let Some(deployments) = state.operations.deployments.clone() {
         images.deployments.set(deployments);
     }
+    state.operations.logos = Some(logos);
     state.operations.keycloak = Some(keycloak);
     state.operations.clusters = Some(clusters);
     state.operations.confirmations = Some(confirmations);

@@ -20,7 +20,7 @@ pub use pipelines::{
 };
 pub use ports::{
     AuditStore, ConfigSource, Constat, CoolifyVariables, EtatVariable, KeycloakConfig,
-    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, PlanStore,
+    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, Lien, LogoKeycloak, PlanStore,
     RessourceCoolify, StackDeclaration,
 };
 pub use service::{

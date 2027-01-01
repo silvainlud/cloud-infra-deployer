@@ -14,6 +14,7 @@ pub mod domaines;
 pub mod error;
 pub mod images;
 pub mod keycloak;
+pub mod logos;
 pub mod operations;
 pub mod pipelines;
 pub mod ports;

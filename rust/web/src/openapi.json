@@ -2125,6 +2125,154 @@
         }
       }
     },
+    "/api/diagnostic/logos": {
+      "get": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "lireLogosClientsKeycloak",
+        "summary": "Logos des clients Keycloak publiés sur S3",
+        "description": "Administrateurs seulement (contrôle côté API). État de la fonctionnalité (désactivée : variables d'environnement manquantes), dernier et prochain passage, et un enregistrement par client déclaré dans les `keycloak.yaml` (géré ou observé) : realm, clientId, clé d'objet, source retenue, dimensions, date du dernier envoi, état (`a_jour`, `sans_image`, `erreur`) et raison de l'erreur. Jamais de secret.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "État et liste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Libre"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          },
+          "503": {
+            "description": "Publication des logos non montée"
+          }
+        }
+      }
+    },
+    "/api/diagnostic/logos/apercu": {
+      "get": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "lireApercuLogoClientKeycloak",
+        "summary": "Aperçu du logo publié d'un client",
+        "description": "Administrateurs seulement. Image PNG mémorisée lors du dernier envoi, servie par le deployer (jamais l'URL publique du bucket).",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "realm",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nom technique du realm."
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`clientId` Keycloak, brut."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          },
+          "404": {
+            "description": "Aucun aperçu pour ce client"
+          }
+        }
+      }
+    },
+    "/api/diagnostic/logos/rafraichir": {
+      "post": {
+        "tags": [
+          "Session et compte"
+        ],
+        "operationId": "rafraichirLogosClientsKeycloak",
+        "summary": "Forcer le rafraîchissement des logos",
+        "description": "Administrateurs seulement. Relit toutes les sources, reconvertit et renvoie tous les logos vers S3, même sans changement. S'exécute en arrière-plan ; l'action est journalisée avec son auteur. Refusé (409) si un passage est en cours ou si la fonctionnalité est désactivée.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XRequestedWith"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Passage démarré",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "demarre"
+                  ],
+                  "properties": {
+                    "demarre": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "En-tête CSRF manquant"
+          },
+          "401": {
+            "$ref": "#/components/responses/NonAuthentifie"
+          },
+          "403": {
+            "$ref": "#/components/responses/Interdit"
+          },
+          "409": {
+            "description": "Passage déjà en cours (`deja_en_cours`) ou fonctionnalité désactivée (`logos_desactives`)"
+          },
+          "503": {
+            "description": "Publication des logos non montée"
+          }
+        }
+      }
+    },
     "/api/docker-images": {
       "get": {
         "tags": [

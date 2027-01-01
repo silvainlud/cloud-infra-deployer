@@ -23,6 +23,22 @@ pub enum KeycloakError {
     Autre(String),
 }
 
+/// Logo tel que posé dans Keycloak pour un client : valeur brute de `logoUri` (data URI ou URL) et `deployer.logo.source` s'il existe
+/// (absent : logo posé à la main). Jamais journalisé : la valeur peut être une image entière.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LogoKeycloak {
+    pub valeur: String,
+    pub source: Option<String>,
+}
+
+impl std::fmt::Debug for LogoKeycloak {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogoKeycloak")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Lecture de Keycloak : **aucune méthode d'écriture** (le port d'écriture est un autre trait, introduit à l'étape 4, qui n'accepte
 /// que des `ClientGere`). Un client d'accès par realm, palier `view-clients`.
 #[async_trait]
@@ -71,6 +87,13 @@ pub trait KeycloakReader: Send + Sync {
                 })
                 .collect(),
         ))
+    }
+    /// Logos posés dans Keycloak, par `clientId`, pour les clients du realm qui en ont un (publication des logos vers S3).
+    async fn logos(
+        &self,
+        _realm: &str,
+    ) -> Result<std::collections::BTreeMap<String, LogoKeycloak>, KeycloakError> {
+        Ok(Default::default())
     }
     /// `clientId` du client d'accès réellement utilisé pour ce realm (variable d'environnement) : il est protégé (système) même si le
     /// fichier central en nomme un autre.

@@ -33,6 +33,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/tasks/{id}/result"),
     ("GET", "/api/diagram"),
     ("GET", "/api/diagram/status"),
+    ("GET", "/api/diagnostic/logos"),
+    ("GET", "/api/diagnostic/logos/apercu"),
+    ("POST", "/api/diagnostic/logos/rafraichir"),
     ("GET", "/api/docker-images"),
     ("GET", "/api/docker-images/entree"),
     ("GET", "/api/traefik"),
@@ -101,6 +104,8 @@ pub struct OperationViews {
     pub clusters: Option<Arc<crate::cluster_api::ClusterWeb>>,
     /// Inventaire des images Docker (cache, versions, analyses de vulnérabilités).
     pub images: Option<Arc<deployer_application::images::ImagesService>>,
+    /// Publication des logos des clients Keycloak vers S3 (page Diagnostic) ; toujours montée, désactivée sans configuration S3.
+    pub logos: Option<Arc<deployer_application::logos::LogosService>>,
     /// Gestion des accès (groupes périmétrés, membres) : absente hors modèle `perimetres` ou sans compte de service.
     pub access_admin: Option<Arc<deployer_application::access_admin::AccessAdmin>>,
 }
@@ -109,12 +114,13 @@ impl OperationViews {
     /// Remplace les vues par celles du proxy de déploiement en conservant tout ce qui est construit localement au démarrage
     /// (sauvegardes, lecteur, liens, dépôt, gestion des accès) : sans cela, `access_admin` était perdu dès que le proxy était monté.
     pub fn adopt_gateway_views(&mut self, views: OperationViews) {
-        let (backups, reader, links, repo_root, access_admin) = (
+        let (backups, reader, links, repo_root, access_admin, logos) = (
             self.backups.take(),
             self.reader.take(),
             self.links.take(),
             self.repo_root.take(),
             self.access_admin.take(),
+            self.logos.take(),
         );
         *self = views;
         self.backups = backups;
@@ -122,6 +128,7 @@ impl OperationViews {
         self.links = links;
         self.repo_root = repo_root;
         self.access_admin = access_admin;
+        self.logos = logos;
     }
 }
 
@@ -259,6 +266,7 @@ pub fn router(state: AppState) -> Router {
         .merge(crate::confirmations_api::routes())
         .merge(crate::depot_api::routes())
         .merge(crate::images_api::routes())
+        .merge(crate::logos_api::routes())
         .merge(crate::keycloak_api::routes())
         .merge(crate::cluster_api::routes())
         .merge(crate::access_api::routes())

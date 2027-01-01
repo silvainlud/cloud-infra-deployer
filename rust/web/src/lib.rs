@@ -22,6 +22,7 @@ pub mod gateway_config;
 pub mod icones;
 pub mod images_api;
 pub mod keycloak_api;
+pub mod logos_api;
 pub mod read_scope;
 pub mod routes;
 pub mod run_links;

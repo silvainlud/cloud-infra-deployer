@@ -38,8 +38,9 @@ pub use observed::{
     ATTR_LOGO, ATTR_LOGO_SOURCE, ATTR_SYSTEME,
 };
 pub use plan::{
-    planifier, planifier_avec_icones, souhaite, souhaite_depuis, Action, Ecart, LignePlan, Plan,
-    RoleVoulu, Souhaite, VALIDITE_PLAN_MINUTES,
+    logo_declare_et_stack, logo_declare_et_stack_depuis, planifier, planifier_avec_icones,
+    souhaite, souhaite_depuis, Action, Ecart, LignePlan, Plan, RoleVoulu, Souhaite,
+    VALIDITE_PLAN_MINUTES,
 };
 pub use reprise::{
     entree_minimale, reprendre, violations_yamllint, DetailClient, LigneRapport, Origine, Reprise,

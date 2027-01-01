@@ -16,6 +16,7 @@ pub mod domaines;
 pub mod finding;
 pub mod identity;
 pub mod keycloak;
+pub mod logos;
 pub mod run;
 pub mod stack;
 pub mod traefik;

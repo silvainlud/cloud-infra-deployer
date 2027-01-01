@@ -78,6 +78,15 @@ fn stack_du_fichier(fichier: &str) -> Option<String> {
     (p.len() >= 2).then(|| p.join("/"))
 }
 
+/// Comme `logo_declare_et_stack`, avec le repli sur le dossier du `keycloak.yaml` (même règle que `souhaite_depuis`).
+pub fn logo_declare_et_stack_depuis(
+    c: &ClientDecl,
+    fichier: &str,
+) -> (Option<String>, Option<String>) {
+    let (logo, stack) = logo_declare_et_stack(c);
+    (logo, stack.or_else(|| stack_du_fichier(fichier)))
+}
+
 /// Comme `souhaite`, avec le fichier de la déclaration : sans `ressource` ni `injection`, la stack du client est celle du dossier où vit
 /// son `keycloak.yaml` (le client est déclaré à côté de la stack qui le consomme).
 pub fn souhaite_depuis(c: &ClientDecl, fichier: &str) -> Option<Souhaite> {
@@ -86,6 +95,28 @@ pub fn souhaite_depuis(c: &ClientDecl, fichier: &str) -> Option<Souhaite> {
         s.stack = stack_du_fichier(fichier);
     }
     Some(s)
+}
+
+/// Logo déclaré (`representation.attributes.logoUri`) et stack (`serveur/stack`) d'un client déclaré, géré ou observé : les deux
+/// entrées de la résolution du logo (voir `deployer_adapters::logo`).
+pub fn logo_declare_et_stack(c: &ClientDecl) -> (Option<String>, Option<String>) {
+    let logo = c
+        .representation
+        .as_ref()
+        .and_then(|r| r.get("attributes")?.get(ATTR_LOGO)?.as_str())
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty());
+    let stack = c
+        .ressource
+        .iter()
+        .chain(
+            c.injection
+                .iter()
+                .flat_map(|i| i.ressource.iter().chain(i.ressources.iter())),
+        )
+        .next()
+        .cloned();
+    (logo, stack)
 }
 
 /// État voulu d'une déclaration gérée ; `None` pour un simple lien (`mode: observe`).
@@ -123,22 +154,7 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     } else {
         vec![]
     };
-    let logo = c
-        .representation
-        .as_ref()
-        .and_then(|r| r.get("attributes")?.get(ATTR_LOGO)?.as_str())
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty());
-    let stack = c
-        .ressource
-        .iter()
-        .chain(
-            c.injection
-                .iter()
-                .flat_map(|i| i.ressource.iter().chain(i.ressources.iter())),
-        )
-        .next()
-        .cloned();
+    let (logo, stack) = logo_declare_et_stack(c);
     Some(Souhaite {
         logo,
         stack,

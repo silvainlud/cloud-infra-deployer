@@ -66,6 +66,46 @@ async fn telecharger(http: &reqwest::Client, source: &str) -> Result<String, Ech
     if source.starts_with("data:") {
         return Ok(source.to_string());
     }
+    let octets = telecharger_http(http, source).await?;
+    data_uri_depuis_octets(&octets).map_err(Echec::Autre)
+}
+
+/// Octets de l'image (`data:` décodée, ou URL téléchargée) : mêmes contrôles que `vers_data_uri` (https, 512 Ko, signature, SVG sans script).
+pub async fn octets_du_logo(http: &reqwest::Client, source: &str) -> Result<Vec<u8>, String> {
+    let o = if source.starts_with("data:") {
+        octets_de_data_uri(source)?
+    } else {
+        telecharger_http(http, source).await.map_err(|e| match e {
+            Echec::Absent => "logo : statut 404".to_string(),
+            Echec::Autre(m) => m,
+        })?
+    };
+    data_uri_depuis_octets(&o)?;
+    Ok(o)
+}
+
+/// Octets d'une data URI base64 (`data:<mime>;base64,…`), bornés à `TAILLE_MAX`.
+pub fn octets_de_data_uri(data: &str) -> Result<Vec<u8>, String> {
+    let (entete, charge) = data
+        .strip_prefix("data:")
+        .and_then(|d| d.split_once(','))
+        .ok_or("logo : data URI illisible")?;
+    if !entete.ends_with(";base64") {
+        return Err("logo : data URI non base64".into());
+    }
+    if charge.len() > TAILLE_MAX * 4 / 3 + 8 {
+        return Err(format!("logo trop gros (plus de {} Ko)", TAILLE_MAX / 1024));
+    }
+    let o = base64::engine::general_purpose::STANDARD
+        .decode(charge.trim())
+        .map_err(|_| "logo : data URI illisible".to_string())?;
+    if o.len() > TAILLE_MAX {
+        return Err(format!("logo trop gros (plus de {} Ko)", TAILLE_MAX / 1024));
+    }
+    Ok(o)
+}
+
+async fn telecharger_http(http: &reqwest::Client, source: &str) -> Result<Vec<u8>, Echec> {
     let url = url_admise(source).map_err(Echec::Autre)?;
     let mut r = http
         .get(url)
@@ -116,7 +156,7 @@ async fn telecharger(http: &reqwest::Client, source: &str) -> Result<String, Ech
             )));
         }
     }
-    data_uri_depuis_octets(&octets).map_err(Echec::Autre)
+    Ok(octets)
 }
 
 /// Data URI d'une image déjà lue : type reconnu par les premiers octets, SVG avec script refusé.
@@ -251,6 +291,62 @@ pub async fn resoudre_logo_stack(
     match incertain {
         Some(m) => Resolu::Incertain(m),
         None => Resolu::Aucun,
+    }
+}
+
+/// Source du logo d'un client posé à la main dans Keycloak (sans `deployer.logo.source`).
+pub const SOURCE_MANUEL: &str = "keycloak:manuel";
+
+/// Image source d'un client pour la publication S3 : même résolution que l'écriture de `logoUri`, sans la dupliquer.
+/// 1. logo posé à la main dans Keycloak (sans `deployer.logo.source`), prioritaire pour un client observé ou sans `logoUri` déclaré ;
+/// 2. `logoUri` déclaré (déjà converti dans Keycloak quand la source correspond : pas de second téléchargement) ;
+/// 3. logo par défaut de la stack (valeur déjà écrite dans Keycloak, sinon `resoudre_logo_stack` : `icon.*`, selfh.st, `icon.*` du parent).
+///
+/// `Ok(None)` : aucune image nulle part. `Err` : résolution impossible pour l'instant (réseau, image refusée).
+pub async fn resoudre_source(
+    http: &reqwest::Client,
+    racine: Option<&std::path::Path>,
+    cdn: &str,
+    cible: &deployer_application::logos::CibleLogo,
+    kc: Option<&deployer_application::keycloak::LogoKeycloak>,
+) -> Result<Option<deployer_application::logos::SourceLogo>, String> {
+    use deployer_application::logos::SourceLogo;
+    let fait = |octets: Vec<u8>, source: &str| {
+        Ok(Some(SourceLogo {
+            octets,
+            source: source.to_string(),
+        }))
+    };
+    if let Some(k) = kc.filter(|k| k.source.is_none() && (cible.observe || cible.declare.is_none()))
+    {
+        return fait(octets_du_logo(http, &k.valeur).await?, SOURCE_MANUEL);
+    }
+    if let Some(decl) = cible.declare.as_deref() {
+        let deja =
+            kc.filter(|k| k.source.as_deref() == Some(decl) && k.valeur.starts_with("data:"));
+        let octets = match deja {
+            Some(k) => octets_du_logo(http, &k.valeur).await?,
+            None => octets_du_logo(http, decl).await?,
+        };
+        let libelle = if decl.starts_with("data:") {
+            "declare:data"
+        } else {
+            decl
+        };
+        return fait(octets, libelle);
+    }
+    if let Some((k, s)) = kc.and_then(|k| Some((k, k.source.as_deref()?))) {
+        if s != SOURCE_AUCUNE && k.valeur.starts_with("data:") {
+            return fait(octets_du_logo(http, &k.valeur).await?, s);
+        }
+    }
+    let (Some(racine), Some(stack)) = (racine, cible.stack.as_deref()) else {
+        return Ok(None);
+    };
+    match resoudre_logo_stack(http, racine, stack, cdn).await {
+        Resolu::Logo(source, data) => fait(octets_de_data_uri(&data)?, &source),
+        Resolu::Aucun => Ok(None),
+        Resolu::Incertain(e) => Err(e),
     }
 }
 
@@ -406,5 +502,192 @@ mod tests {
             sources_icone(d.path(), "data2/immich"),
             ["selfhst:immich", "selfhst:-"]
         );
+    }
+
+    // --- résolution de la source publiée sur S3 ---------------------------------------------------------------------------
+
+    use deployer_application::keycloak::LogoKeycloak;
+    use deployer_application::logos::CibleLogo;
+
+    fn cible(declare: Option<&str>, stack: Option<&str>, observe: bool) -> CibleLogo {
+        CibleLogo {
+            realm: "r".into(),
+            client_id: "c".into(),
+            declare: declare.map(String::from),
+            stack: stack.map(String::from),
+            observe,
+        }
+    }
+    fn data(o: &[u8]) -> String {
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(o)
+        )
+    }
+
+    #[tokio::test]
+    async fn source_logo_manuel_prioritaire_sur_la_stack() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src/data2/app")).unwrap();
+        std::fs::write(
+            d.path().join("src/data2/app/icon.png"),
+            b"\x89PNG\r\n\x1a\nSTACK",
+        )
+        .unwrap();
+        let manuel = LogoKeycloak {
+            valeur: data(PNG),
+            source: None,
+        };
+        let s = resoudre_source(
+            &client(),
+            Some(d.path()),
+            "http://127.0.0.1:9",
+            &cible(None, Some("data2/app"), false),
+            Some(&manuel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (s.octets.as_slice(), s.source.as_str()),
+            (PNG, SOURCE_MANUEL)
+        );
+        // un client observé : le logo manuel l'emporte même sur un logoUri déclaré (jamais écrit dans Keycloak)
+        let s = resoudre_source(
+            &client(),
+            None,
+            "",
+            &cible(Some("https://exemple.org/l.png"), None, true),
+            Some(&manuel),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(s.source, SOURCE_MANUEL);
+    }
+
+    #[tokio::test]
+    async fn source_declaree_sans_second_telechargement_quand_keycloak_l_a_deja() {
+        let b = serveur().await;
+        let url = format!("{b}/ok.png");
+        // Keycloak porte déjà la conversion de cette source : aucun accès réseau (l'URL serait injoignable)
+        let kc = LogoKeycloak {
+            valeur: data(b"\x89PNG\r\n\x1a\nDEJA"),
+            source: Some("http://127.0.0.1:9/x.png".into()),
+        };
+        let s = resoudre_source(
+            &client(),
+            None,
+            "",
+            &cible(Some("http://127.0.0.1:9/x.png"), None, false),
+            Some(&kc),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(s.octets, b"\x89PNG\r\n\x1a\nDEJA");
+        // source changée : téléchargée
+        let s = resoudre_source(
+            &client(),
+            None,
+            "",
+            &cible(Some(&url), None, false),
+            Some(&kc),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (s.octets.as_slice(), s.source.as_str()),
+            (PNG, url.as_str())
+        );
+        // logoUri déclaré en data URI
+        let s = resoudre_source(
+            &client(),
+            None,
+            "",
+            &cible(Some(&data(PNG)), None, false),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (s.octets.as_slice(), s.source.as_str()),
+            (PNG, "declare:data")
+        );
+        // déclaré mais illisible : erreur, jamais « sans image »
+        assert!(resoudre_source(
+            &client(),
+            None,
+            "",
+            &cible(Some(&format!("{b}/faux.png")), None, false),
+            None
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn source_par_defaut_de_la_stack_puis_rien() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src/data2/paperless")).unwrap();
+        let sans = cible(None, Some("data2/paperless"), false);
+        // rien nulle part (selfh.st sans cet icône) : aucune image
+        let b = serveur().await;
+        assert!(resoudre_source(&client(), Some(d.path()), &b, &sans, None)
+            .await
+            .unwrap()
+            .is_none());
+        // CDN injoignable et pas d'icône : incertain, jamais « aucune image »
+        assert!(
+            resoudre_source(&client(), Some(d.path()), "http://127.0.0.1:9", &sans, None)
+                .await
+                .is_err()
+        );
+        // icon.* de la stack
+        std::fs::write(
+            d.path().join("src/data2/paperless/icon.png"),
+            b"\x89PNG\r\n\x1a\nSTACK",
+        )
+        .unwrap();
+        let s = resoudre_source(&client(), Some(d.path()), "http://127.0.0.1:9", &sans, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(s.source.starts_with("stack:data2/paperless#") && s.octets.ends_with(b"STACK"));
+        // valeur écrite par le deployer dans Keycloak (source mémorisée) : relue sans recherche
+        let kc = LogoKeycloak {
+            valeur: data(PNG),
+            source: Some("selfhst:app".into()),
+        };
+        let s = resoudre_source(&client(), None, "", &cible(None, None, false), Some(&kc))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (s.octets.as_slice(), s.source.as_str()),
+            (PNG, "selfhst:app")
+        );
+        // « aucun logo » mémorisé (`selfhst:-`) : pas d'image
+        let kc = LogoKeycloak {
+            valeur: String::new(),
+            source: Some(SOURCE_AUCUNE.into()),
+        };
+        assert!(
+            resoudre_source(&client(), None, "", &cible(None, None, false), Some(&kc))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn data_uri_decodee_et_bornee() {
+        assert_eq!(octets_de_data_uri(&data(PNG)).unwrap(), PNG);
+        assert!(octets_de_data_uri("data:image/png,xxx").is_err());
+        assert!(octets_de_data_uri("data:image/png;base64,%%%").is_err());
+        let gros = format!("data:image/png;base64,{}", "A".repeat(TAILLE_MAX * 2));
+        assert!(octets_de_data_uri(&gros).unwrap_err().contains("trop gros"));
     }
 }

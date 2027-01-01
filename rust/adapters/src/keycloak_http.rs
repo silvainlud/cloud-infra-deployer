@@ -12,7 +12,7 @@
 
 use async_trait::async_trait;
 use deployer_application::keycloak::{
-    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter,
+    KeycloakError, KeycloakReader, KeycloakSecrets, KeycloakWriter, LogoKeycloak,
 };
 use deployer_domain::keycloak::{
     client_integre, realm_env_key, realm_valide, ClientAAdopter, ClientACreer, ClientASupprimer,
@@ -514,6 +514,61 @@ impl KeycloakReader for HttpKeycloak {
     }
 
     async fn clients(&self, realm: &str) -> Result<Vec<ClientObserve>, KeycloakError> {
+        Ok(self
+            .clients_json(realm)
+            .await?
+            .into_iter()
+            .map(|c| observe(realm, c))
+            .collect())
+    }
+
+    async fn logos(&self, realm: &str) -> Result<BTreeMap<String, LogoKeycloak>, KeycloakError> {
+        Ok(self
+            .clients_json(realm)
+            .await?
+            .into_iter()
+            .filter_map(|c| {
+                let attrs = c.attributes?;
+                let valeur = attrs.get(ATTR_LOGO)?.as_str()?.trim().to_string();
+                let source = attrs
+                    .get(ATTR_LOGO_SOURCE)
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.is_empty())
+                    .map(String::from);
+                (!valeur.is_empty()).then_some((c.client_id, LogoKeycloak { valeur, source }))
+            })
+            .collect())
+    }
+}
+
+/// Corps d'un nouveau client : profil déplié (voir `docs/rust/KEYCLOAK-CLIENTS.md` §6.3). Jamais de secret : Keycloak le génère.
+fn corps_creation(c: &ClientACreer, v: &Souhaite) -> serde_json::Value {
+    let web = v.flux_standard;
+    let mut attributs = serde_json::json!({
+        ATTR_GERE: "true",
+        ATTR_ID: c.id(),
+    });
+    if web {
+        attributs["pkce.code.challenge.method"] = "S256".into();
+    }
+    serde_json::json!({
+        "clientId": c.client_id(),
+        "name": c.nom().unwrap_or(c.client_id()),
+        "enabled": true,
+        "protocol": "openid-connect",
+        "publicClient": v.public,
+        "bearerOnly": v.bearer_only,
+        "standardFlowEnabled": web,
+        "implicitFlowEnabled": false,
+        "directAccessGrantsEnabled": false,
+        "redirectUris": v.redirections,
+        "attributes": attributs,
+    })
+}
+
+impl HttpKeycloak {
+    /// Clients bruts du realm (toutes les pages), avec leurs attributs.
+    async fn clients_json(&self, realm: &str) -> Result<Vec<ClientJson>, KeycloakError> {
         if !realm_valide(realm) {
             return Err(KeycloakError::Autre(format!(
                 "realm {realm:?} : nom non admis"
@@ -560,7 +615,7 @@ impl KeycloakReader for HttpKeycloak {
                 KeycloakError::Autre(format!("realm {realm} : liste des clients illisible"))
             })?;
             let n = page.len();
-            tout.extend(page.into_iter().map(|c| observe(realm, c)));
+            tout.extend(page);
             if n < PAGE || tout.len() >= MAX_CLIENTS {
                 break;
             }
@@ -568,34 +623,7 @@ impl KeycloakReader for HttpKeycloak {
         }
         Ok(tout)
     }
-}
 
-/// Corps d'un nouveau client : profil déplié (voir `docs/rust/KEYCLOAK-CLIENTS.md` §6.3). Jamais de secret : Keycloak le génère.
-fn corps_creation(c: &ClientACreer, v: &Souhaite) -> serde_json::Value {
-    let web = v.flux_standard;
-    let mut attributs = serde_json::json!({
-        ATTR_GERE: "true",
-        ATTR_ID: c.id(),
-    });
-    if web {
-        attributs["pkce.code.challenge.method"] = "S256".into();
-    }
-    serde_json::json!({
-        "clientId": c.client_id(),
-        "name": c.nom().unwrap_or(c.client_id()),
-        "enabled": true,
-        "protocol": "openid-connect",
-        "publicClient": v.public,
-        "bearerOnly": v.bearer_only,
-        "standardFlowEnabled": web,
-        "implicitFlowEnabled": false,
-        "directAccessGrantsEnabled": false,
-        "redirectUris": v.redirections,
-        "attributes": attributs,
-    })
-}
-
-impl HttpKeycloak {
     /// Pose `logoUri` (data URI) et `deployer.logo.source` dans `attributes`. Échec du téléchargement : avertissement, valeurs existantes
     /// inchangées (la synchronisation continue ; le plan signalera encore l'écart).
     async fn appliquer_logo(
