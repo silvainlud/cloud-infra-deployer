@@ -2,8 +2,8 @@ use super::ports::*;
 use crate::ports::{Clock, InfraRepo};
 use deployer_domain::confirmations::unified_diff;
 use deployer_domain::keycloak::{
-    a_adopter, a_creer, a_supprimer, cibles, entree_minimale, planifier, realm_valide, reprendre,
-    souhaite, valeur_information, valider_depot, Action, ClientASupprimer, ClientDecl,
+    a_adopter, a_creer, a_supprimer, cibles, entree_minimale, planifier_avec_icones, realm_valide,
+    reprendre, souhaite, valeur_information, valider_depot, Action, ClientASupprimer, ClientDecl,
     ClientObserve, LignePlan, LigneRapport, Niveau, NouvelleEntree, Origine, Plan, Secret,
     StackFile, VariableCible,
 };
@@ -166,7 +166,12 @@ pub struct KeycloakService {
     ouvertures: Mutex<std::collections::HashMap<String, (std::time::Instant, String)>>,
     /// Liens en attente dans le brouillon (`realm/client_id`) : un client en brouillon de lien n'est pas supprimable. Posé après coup.
     brouillons: Mutex<Option<FournisseurBrouillons>>,
+    /// Source attendue de l'icône d'une stack (`serveur/stack` → `stack:<dossier>#<empreinte>`), pour signaler l'écart de logo au plan.
+    icones: Option<FournisseurIcones>,
 }
+
+/// Source de l'icône d'une stack ; `None` : pas d'icône.
+pub type FournisseurIcones = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// Lecture des liens en attente dans le brouillon (`realm/client_id`).
 pub type FournisseurBrouillons = std::sync::Arc<dyn Fn() -> Vec<String> + Send + Sync>;
@@ -224,7 +229,14 @@ impl KeycloakService {
             delai_suppression: std::time::Duration::from_secs(5),
             ouvertures: Mutex::new(std::collections::HashMap::new()),
             brouillons: Mutex::new(None),
+            icones: None,
         }
+    }
+
+    /// Donne au plan la source de l'icône des stacks (logo par défaut des clients).
+    pub fn avec_icones(mut self, f: FournisseurIcones) -> Self {
+        self.icones = Some(f);
+        self
     }
 
     /// Monte l'écriture (étape 4) : port d'écriture et audit. Sans cet appel, `appliquer` refuse toujours.
@@ -531,7 +543,18 @@ impl KeycloakService {
                 observes.insert(r, clients);
             }
         }
-        let plan = planifier(&gerees, &observes, &prot, self.clock.now());
+        let icones: std::collections::BTreeMap<String, String> = self
+            .icones
+            .as_ref()
+            .map(|f| {
+                gerees
+                    .iter()
+                    .filter_map(|(_, d)| souhaite(d)?.stack)
+                    .filter_map(|st| f(&st).map(|src| (st, src)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let plan = planifier_avec_icones(&gerees, &observes, &prot, self.clock.now(), &icones);
         Ok(Calcul {
             plan,
             gerees,

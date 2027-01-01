@@ -32,6 +32,8 @@ pub struct Souhaite {
     pub logo: Option<String>,
     /// Stack (`serveur/stack`) à laquelle le client est rattaché : son icône (`icon.*`) sert de logo quand `logo` est absent.
     pub stack: Option<String>,
+    /// Source attendue de l'icône de la stack (`stack:<dossier>#<empreinte>`), fournie au plan par l'appelant ; sans effet si `logo` est déclaré.
+    pub icone_source: Option<String>,
 }
 
 /// Rôle de client voulu. Les agrégats vers un rôle de realm ou d'un autre client sont **documentaires** : jamais écrits.
@@ -118,6 +120,7 @@ pub fn souhaite(c: &ClientDecl) -> Option<Souhaite> {
     Some(Souhaite {
         logo,
         stack,
+        icone_source: None,
         roles,
         roles_geres,
         supprimer_roles_orphelins: roles_geres
@@ -242,13 +245,16 @@ fn comparer(c: &ClientObserve, s: &Souhaite) -> Vec<Ecart> {
     }
     // Logo : comparé à l'URL d'origine mémorisée (jamais à la data URI stockée, qui ne ressemble pas à l'URL déclarée). Une data URI
     // déclarée telle quelle est écrite sans être comparée.
+    let actuel = c.attribut(ATTR_LOGO_SOURCE);
     if let Some(l) = s.logo.as_deref().filter(|l| !l.starts_with("data:")) {
-        if c.attribut(ATTR_LOGO_SOURCE) != Some(l) {
-            e.push(ecart(
-                ATTR_LOGO,
-                c.attribut(ATTR_LOGO_SOURCE).unwrap_or(""),
-                l,
-            ));
+        if actuel != Some(l) {
+            e.push(ecart(ATTR_LOGO, actuel.unwrap_or(""), l));
+        }
+    } else if let (None, Some(i)) = (&s.logo, s.icone_source.as_deref()) {
+        // un logo posé à la main dans Keycloak (sans source mémorisée) n'est ni signalé ni écrasé
+        let manuel = c.logo_pose && actuel.is_none();
+        if actuel != Some(i) && !manuel {
+            e.push(ecart(ATTR_LOGO, actuel.unwrap_or(""), i));
         }
     }
     e
@@ -348,6 +354,24 @@ pub fn planifier(
     protections: &Protections,
     maintenant: DateTime<Utc>,
 ) -> Plan {
+    planifier_avec_icones(
+        declarations,
+        observes,
+        protections,
+        maintenant,
+        &BTreeMap::new(),
+    )
+}
+
+/// Comme `planifier`, avec la source attendue de l'icône de chaque stack (`serveur/stack` → `stack:<dossier>#<empreinte>`) : le plan
+/// signale alors un écart « logoUri » quand elle diffère de `deployer.logo.source`.
+pub fn planifier_avec_icones(
+    declarations: &[(String, ClientDecl)],
+    observes: &BTreeMap<String, Vec<ClientObserve>>,
+    protections: &Protections,
+    maintenant: DateTime<Utc>,
+    icones: &BTreeMap<String, String>,
+) -> Plan {
     let decls = Declarations::new(
         declarations
             .iter()
@@ -362,7 +386,10 @@ pub fn planifier(
     let mut lignes = vec![];
     let mut supprimer_lignes: Vec<LignePlan> = vec![];
     for (fichier, d) in declarations {
-        let Some(voulu) = souhaite(d) else { continue };
+        let Some(mut voulu) = souhaite(d) else {
+            continue;
+        };
+        voulu.icone_source = voulu.stack.as_ref().and_then(|s| icones.get(s)).cloned();
         let base = |action, raison: Option<String>, ecarts| LignePlan {
             realm: d.realm.clone(),
             client_id: d.client_id.clone(),
@@ -731,5 +758,41 @@ mod tests {
             .insert(ATTR_LOGO_SOURCE.into(), "https://a.x/l.png".into());
         let plan = planifier(&decl(y), &obs(c), &p, now);
         assert_eq!(plan.lignes[0].action, Action::Conforme);
+    }
+
+    #[test]
+    fn l_icone_de_stack_est_un_ecart_sauf_logo_manuel() {
+        let y = "version: 1\nclients:\n  - {id: a, realm: R, client_id: a, ressource: data2/app, profil: web-confidentiel, urls: {racine: 'https://a.x', redirections: [/cb]}}\n";
+        let (now, p) = (Utc::now(), Protections::default());
+        let icones = BTreeMap::from([("data2/app".to_string(), "stack:data2/app#ab".to_string())]);
+        let mut c = observe("a", true);
+        c.redirections = vec!["https://a.x/cb".into()];
+        let plan = |c: &ClientObserve| {
+            let o = BTreeMap::from([("R".to_string(), vec![c.clone()])]);
+            planifier_avec_icones(&decl(y), &o, &p, now, &icones)
+        };
+        let l = &plan(&c).lignes[0];
+        assert_eq!(l.action, Action::MettreAJour);
+        assert_eq!(
+            (l.ecarts[0].champ.as_str(), l.ecarts[0].voulu.as_str()),
+            ("logoUri", "stack:data2/app#ab")
+        );
+        c.attributs
+            .insert(ATTR_LOGO_SOURCE.into(), "stack:data2/app#cd".into());
+        assert_eq!(
+            plan(&c).lignes[0].action,
+            Action::MettreAJour,
+            "empreinte changée"
+        );
+        c.attributs
+            .insert(ATTR_LOGO_SOURCE.into(), "stack:data2/app#ab".into());
+        assert_eq!(plan(&c).lignes[0].action, Action::Conforme);
+        c.attributs.remove(ATTR_LOGO_SOURCE);
+        c.logo_pose = true;
+        assert_eq!(
+            plan(&c).lignes[0].action,
+            Action::Conforme,
+            "logo manuel intact"
+        );
     }
 }

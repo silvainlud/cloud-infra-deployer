@@ -125,6 +125,11 @@ fn observe(realm: &str, c: ClientJson) -> ClientObserve {
             )
             .filter(|u| !u.is_empty())
             .collect(),
+        logo_pose: c
+            .attributes
+            .iter()
+            .flatten()
+            .any(|(k, v)| k.as_str() == "logoUri" && v.as_str().is_some_and(|s| !s.is_empty())),
         // seuls les attributs du deployer sont gardés
         attributs: c
             .attributes
