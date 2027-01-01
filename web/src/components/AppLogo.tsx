@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { iconNamesFor, regleIcones, setRegleIcones, type RegleIcones } from "../diagram/logos";
 
 // --- Icônes personnalisées : fichier `icon.<extension>` à la racine d'une stack ou sous-stack du dépôt (GET /api/icones) ---
 let custom: Record<string, string> | null = null;
@@ -12,7 +11,7 @@ function loadCustom() {
   fetch("/api/icones", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : { icones: {} }))
     .catch(() => ({ icones: {} }))
-    .then((d: { icones?: Record<string, string>; regle?: RegleIcones }) => { setRegleIcones(d.regle); custom = d.icones ?? {}; listeners.forEach((l) => l()); });
+    .then((d: { icones?: Record<string, string> }) => { custom = d.icones ?? {}; listeners.forEach((l) => l()); });
 }
 
 const iconUrl = (stack: string, ext: string) => `/api/icones/${stack.split("/").map(encodeURIComponent).join("/")}?e=${ext}`;
@@ -42,31 +41,41 @@ export function useStackIcon(stack: string | undefined): string | undefined {
 /** Adresses déjà refusées (404, hors ligne, bloquées) : inutile de les redemander pendant la session. */
 const failed = new Set<string>();
 
-/** Nom d'icône selfh.st : minuscules, séparateurs `-` (`Immich_Server` → `immich-server`). */
-export const iconName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-
-/** Adresses CDN candidates, dans l'ordre des noms, sans doublon. */
-export function cdnIcons(names: string[]): string[] {
-  const cdn = regleIcones()?.cdn ?? ""; // base CDN selfh.st (jsDelivr), donnée du serveur
-  const generiques = new Set(regleIcones()?.generiques ?? []);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of names) {
-    const n = iconName(raw);
-    if (!n || generiques.has(n) || seen.has(n)) continue;
-    seen.add(n);
-    out.push(`${cdn}/${encodeURIComponent(n)}.svg`);
-  }
-  return out;
+/**
+ * Adresses CDN selfh.st à essayer pour ces noms, dans l'ordre : la règle (noms connus, normalisation, noms génériques écartés) n'existe
+ * qu'une fois, côté serveur (`GET /api/icones/noms`, domaine Rust), et sert aussi la synchro Keycloak. `null` tant que la réponse n'est pas là.
+ */
+const cdnCache = new Map<string, Promise<string[]>>();
+const cdnDone = new Map<string, string[]>();
+function useCdnUrls(names: string[], actif: boolean): string[] | null {
+  const k = names.join("\n");
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!actif || cdnDone.has(k)) return;
+    let p = cdnCache.get(k);
+    if (!p) {
+      const q = names.map((n) => `n=${encodeURIComponent(n)}`).join("&");
+      p = fetch(`/api/icones/noms?${q}`, { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : { urls: [] }))
+        .catch(() => ({ urls: [] }))
+        .then((d: { urls?: string[] }) => { cdnDone.set(k, d.urls ?? []); return d.urls ?? []; });
+      cdnCache.set(k, p);
+    }
+    let vivant = true;
+    p.then(() => vivant && refresh((x) => x + 1));
+    return () => { vivant = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [k, actif]);
+  return actif ? cdnDone.get(k) ?? null : [];
 }
 
 /** Icône personnalisée de la stack (`icon.<extension>` du dépôt) d'abord, sinon icônes du CDN selfh.st l'une après l'autre (par nom), sinon l'icône du parent (sous-stack), sinon `fallback`. Échec silencieux (hors ligne, 404, CSP). */
 export function AppLogo({ stack, names, fallback, alt = "", className = "", style, remote = true }: { stack?: string; names: string[]; fallback: ReactNode; alt?: string; className?: string; style?: CSSProperties; remote?: boolean }) {
   const { own, inherited } = useStackIcons(stack);
-  const pret = regleIcones() !== null; // les données de la règle viennent du serveur avec la liste des icônes
-  const key = `${own ?? ""}|${inherited ?? ""}#${names.join("|")}${pret}`;
+  const cdn = useCdnUrls(names, remote);
+  const key = `${own ?? ""}|${inherited ?? ""}#${names.join("|")}#${cdn === null}`;
   const candidates = useMemo(
-    () => [...(own ? [own] : []), ...(remote && pret ? cdnIcons(names.flatMap(iconNamesFor)) : []), ...(inherited ? [inherited] : [])],
+    () => [...(own ? [own] : []), ...(cdn ?? []), ...(inherited ? [inherited] : [])],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [key, remote],
   );

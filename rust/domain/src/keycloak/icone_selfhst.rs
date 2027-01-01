@@ -1,8 +1,7 @@
 //! Noms d'icônes selfh.st à essayer pour la stack d'un client Keycloak (logo par défaut, après `icon.*`).
 //!
-//! **Source unique de la règle** : les données (alias, motifs, noms génériques) sont ici et l'interface les lit dans `GET /api/icones`
-//! (`regle`) ; `web/src/diagram/logos.ts` (`iconNamesFor`) et `web/src/components/AppLogo.tsx` (`iconName`, `cdnIcons`) n'ont gardé que
-//! l'algorithme, à tenir aligné avec `noms_candidats` (test de parité ci-dessous).
+//! **Implémentation unique de la règle**, utilisée par la synchro Keycloak et par l'interface (qui l'interroge via
+//! `GET /api/icones/noms` : plus aucune copie en TypeScript).
 //! Ordre de l'interface : nom de la stack, puis ses dossiers parents du plus proche au plus lointain ; chaque nom donne d'abord
 //! l'alias ou le motif connu, puis lui-même ; nom normalisé, noms génériques écartés, sans doublon.
 
@@ -73,17 +72,6 @@ const GENERIQUES: &[&str] = &[
     "app-server",
 ];
 
-/// La règle (données) servie à l'interface par `GET /api/icones` (`regle`) : **source unique** des alias, motifs et noms génériques ;
-/// `web/src/diagram/logos.ts` ne garde que l'algorithme et lit ces données.
-pub fn regle() -> serde_json::Value {
-    serde_json::json!({
-        "cdn": ICONS_CDN,
-        "alias": ALIAS.iter().map(|(a, v)| [a, v]).collect::<Vec<_>>(),
-        "motifs": MOTIFS.iter().map(|(p, m, v)| serde_json::json!({"prefixe": p, "motif": m, "icone": v})).collect::<Vec<_>>(),
-        "generiques": GENERIQUES,
-    })
-}
-
 /// `iconName` de l'interface : minuscules, séparateurs `-`.
 fn nom_icone(nom: &str) -> String {
     let mut out = String::new();
@@ -123,18 +111,29 @@ fn noms_pour(nom: &str) -> Vec<String> {
     }
 }
 
-/// Noms d'icône candidats (`dozzle`, `paperless-ngx`…) pour une stack `serveur/stack[/sous-stack]`.
-pub fn noms_candidats(stack: &str) -> Vec<String> {
-    let parties: Vec<&str> = stack.split('/').filter(|p| !p.is_empty()).collect();
-    let Some((dernier, parents)) = parties.split_last() else {
-        return vec![];
-    };
+/// Noms d'icône candidats pour une liste de noms (stack, service, dossiers parents… : l'ordre de l'appelant est l'ordre d'essai).
+pub fn noms_candidats_liste<S: AsRef<str>>(noms: &[S]) -> Vec<String> {
     let mut vus = std::collections::BTreeSet::new();
-    std::iter::once(*dernier)
-        .chain(parents.iter().rev().copied())
-        .flat_map(noms_pour)
+    noms.iter()
+        .flat_map(|n| noms_pour(n.as_ref()))
         .map(|n| nom_icone(&n))
         .filter(|n| !n.is_empty() && !GENERIQUES.contains(&n.as_str()) && vus.insert(n.clone()))
+        .collect()
+}
+
+/// Noms d'icône candidats (`dozzle`, `paperless-ngx`…) pour une stack `serveur/stack[/sous-stack]` : son nom, puis ses dossiers parents
+/// du plus proche au plus lointain.
+pub fn noms_candidats(stack: &str) -> Vec<String> {
+    let parties: Vec<&str> = stack.split('/').filter(|p| !p.is_empty()).collect();
+    let ordre: Vec<&str> = parties.iter().rev().copied().collect();
+    noms_candidats_liste(&ordre)
+}
+
+/// Adresses CDN des icônes candidates d'une liste de noms, dans l'ordre d'essai (servies à l'interface par `GET /api/icones/noms`).
+pub fn urls_candidates<S: AsRef<str>>(noms: &[S]) -> Vec<String> {
+    noms_candidats_liste(noms)
+        .into_iter()
+        .map(|n| format!("{ICONS_CDN}/{n}.svg"))
         .collect()
 }
 
@@ -143,8 +142,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parite_avec_l_interface() {
-        // mêmes résultats que cdnIcons(names.flatMap(iconNamesFor)) de StackIcon.tsx pour `stack.split("/")`
+    fn regle_des_noms_d_icone() {
+        // cas repris de l'ancienne règle de l'interface (logos.ts / AppLogo.tsx)
         assert_eq!(noms_candidats("data2/dozzle"), ["dozzle"]);
         assert_eq!(
             noms_candidats("data2/paperless"),
@@ -165,5 +164,13 @@ mod tests {
         );
         assert!(noms_candidats("data2/app").is_empty());
         assert_eq!(noms_candidats("data2/valkey"), ["redis", "valkey"]);
+        assert_eq!(
+            noms_candidats_liste(&["Immich_Server", "web", "dozzle-agent"]),
+            ["immich", "immich-server", "dozzle", "dozzle-agent"]
+        );
+        assert_eq!(
+            urls_candidates(&["dozzle"]),
+            [format!("{ICONS_CDN}/dozzle.svg")]
+        );
     }
 }

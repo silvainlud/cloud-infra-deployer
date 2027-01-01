@@ -1999,6 +1999,19 @@
         }
       }
     },
+    "/api/icones/noms": {
+      "get": {
+        "tags": ["Dépôt cloud-infra"],
+        "operationId": "nomsIcones",
+        "summary": "Adresses CDN selfh.st à essayer pour des noms",
+        "description": "Règle unique de résolution des noms d'icône (noms connus, normalisation, noms génériques écartés), partagée avec la synchronisation Keycloak : renvoie, dans l'ordre d'essai, les adresses du CDN selfh.st pour les noms donnés (paramètre n répété : stack, service, dossiers parents).",
+        "parameters": [{"name": "n", "in": "query", "required": false, "schema": {"type": "array", "items": {"type": "string"}}}],
+        "responses": {
+          "200": {"description": "Adresses candidates", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"$ref": "#/components/responses/NonAuthentifie"}
+        }
+      }
+    },
     "/api/icones/{chemin}": {
       "get": {
         "tags": ["Dépôt cloud-infra"],

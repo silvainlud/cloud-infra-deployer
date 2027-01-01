@@ -69,6 +69,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("PATCH", "/api/acces/groupes/{id}"),
     ("DELETE", "/api/acces/groupes/{id}"),
     ("GET", "/api/icones"),
+    ("GET", "/api/icones/noms"),
     ("GET", "/api/icones/{chemin}"),
     ("POST", "/api/depot/webhook"),
 ];
@@ -249,6 +250,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/step-up/{id}", get(read_step_up))
         .route("/api/pipelines", get(pipelines))
         .route("/api/icones", get(icones_liste))
+        .route("/api/icones/noms", get(icones_noms))
         .route("/api/icones/{*chemin}", get(icone_stack))
         .route("/api/diagram", get(diagram))
         .route("/api/diagram/status", get(diagram_status))
@@ -794,8 +796,23 @@ async fn icones_liste(
     if let Some(v) = &visibles {
         icones.retain(|chemin, _| v.contains(chemin));
     }
+    Ok(Json(json!({ "icones": icones })))
+}
+
+/// Adresses CDN (selfh.st) à essayer, dans l'ordre, pour des noms (`?n=` répété : stack, service, dossiers parents…) : la règle de
+/// résolution des noms est celle du domaine, partagée avec la synchro Keycloak.
+async fn icones_noms(
+    a: crate::access::Access,
+    axum::extract::RawQuery(q): axum::extract::RawQuery,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    a.require_feature(Permission::DiagramRead, deployer_domain::Action::View)?;
+    let noms: Vec<String> = url::form_urlencoded::parse(q.unwrap_or_default().as_bytes())
+        .filter(|(k, _)| k == "n")
+        .map(|(_, v)| v.into_owned())
+        .take(32)
+        .collect();
     Ok(Json(
-        json!({ "icones": icones, "regle": deployer_domain::keycloak::regle_icones() }),
+        json!({ "urls": deployer_domain::keycloak::urls_icones_selfhst(&noms) }),
     ))
 }
 

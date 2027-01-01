@@ -29,7 +29,9 @@ pub use classify::{
 pub use ecriture::{
     a_adopter, a_creer, a_supprimer, ClientAAdopter, ClientACreer, ClientASupprimer,
 };
-pub use icone_selfhst::{noms_candidats as noms_icone_selfhst, regle as regle_icones, ICONS_CDN};
+pub use icone_selfhst::{
+    noms_candidats as noms_icone_selfhst, urls_candidates as urls_icones_selfhst, ICONS_CDN,
+};
 pub use injection::{cibles, valeur_information, VariableCible};
 pub use observed::{
     ClientObserve, Inventaire, InventaireRealm, LigneClient, RoleObserve, ATTR_GERE, ATTR_ID,

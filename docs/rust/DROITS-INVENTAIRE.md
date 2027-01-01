@@ -24,6 +24,7 @@ Complète [`DROITS-PERIMETRES.md`](DROITS-PERIMETRES.md) (§7, §8 étape 1). É
 | `GET /api/me` | session ; ajoute `acces` (aide visuelle) | fait |
 | `GET /api/diagram`, `/api/diagram/status` | `diagram.read`, filtrées (liens aux deux extrémités visibles, non résolus exclus) | fait |
 | `GET /api/icones`, `/api/icones/{*chemin}` | `diagram.read`, filtrées | fait |
+| `GET /api/icones/noms` | `diagram.read` (noms d'icône selfh.st à essayer, règle du domaine) | fait |
 | `GET /api/traefik` | `admin.traefik` (global) | fait |
 | `GET /api/pipelines` | `admin.pipelines` (global) | fait |
 | `GET /api/confirmations`, `/suivi`, `PUT /decision` | `confirmations.read` / `confirmations.write` (global) | fait |
